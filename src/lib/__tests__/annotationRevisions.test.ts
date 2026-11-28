@@ -3,10 +3,12 @@ import type { Dimension, DrawingEntry, PointGroup } from "../../types/project";
 import {
   duplicateAnnotationRevisionData,
   ensureDrawingAnnotationRevisions,
+  formatReviewTimestamp,
   hasAnnotationRevisionNameCollision,
   nextAnnotationRevisionName,
   resolveLatestAnnotationRevisionId,
   resolveUniqueAnnotationRevisionName,
+  touchAnnotationRevision,
 } from "../annotationRevisions";
 
 describe("annotationRevisions", () => {
@@ -273,5 +275,38 @@ describe("annotationRevisions", () => {
         "Vendor A",
       ),
     ).toBe("Vendor A");
+  });
+
+  it("updates and formats a review's updatedAt timestamp cleanly", () => {
+    const drawings: DrawingEntry[] = [
+      {
+        id: "drw-1",
+        filename: "part.pdf",
+        archivePath: "drawings/drw-1.pdf",
+        pageCount: 1,
+        annotationRevisions: [
+          {
+            id: "rev-1",
+            name: "Review 1",
+            createdAt: "2026-11-28T00:00:00Z",
+            updatedAt: "2026-11-28T00:00:00Z",
+          },
+        ],
+        latestAnnotationRevisionId: "rev-1",
+      },
+    ];
+    const touched = touchAnnotationRevision(
+      drawings,
+      "drw-1",
+      "rev-1",
+      "2026-11-28T15:30:00Z",
+    );
+    expect(touched[0].annotationRevisions?.[0].updatedAt).toBe(
+      "2026-11-28T15:30:00Z",
+    );
+    expect(formatReviewTimestamp("2026-11-28T15:30:00Z")).toMatch(
+      /^\d{4}-\d{2}-\d{2} \d{2}:\d{2}$/,
+    );
+    expect(formatReviewTimestamp("invalid")).toBe("");
   });
 });

@@ -59,6 +59,7 @@ import {
   nextAnnotationRevisionName,
   resolveLatestAnnotationRevisionId,
   resolveUniqueAnnotationRevisionName,
+  touchAnnotationRevision,
 } from "./lib/annotationRevisions";
 import {
   createDefaultGdtSpec,
@@ -71,7 +72,16 @@ import {
   parsePointFromFieldCaptures,
   type PointCaptureField,
 } from "./lib/annotationRecognize";
-import { extractTextLinesInMarker } from "./lib/pdfTextExtract";
+import {
+  extractTextLinesForMarkers,
+  extractTextLinesInMarker,
+} from "./lib/pdfTextExtract";
+import {
+  compareDimensionWithExtractedLines,
+  computeDimensionReviewSnapshot,
+  isReviewEligibleDimension,
+  type DimensionReviewEntry,
+} from "./lib/reviewDiff";
 import {
   createEmptyProject,
   createPart,
@@ -132,6 +142,10 @@ export default function App() {
     revisionId: string;
     reviewName: string;
   } | null>(null);
+  const [reviewResultsByScope, setReviewResultsByScope] = useState<
+    Record<string, Record<string, DimensionReviewEntry>>
+  >({});
+  const [reviewRunning, setReviewRunning] = useState<boolean>(false);
   const [pdfBytes, setPdfBytes] = useState<Uint8Array | null>(null);
   const [currentPage, setCurrentPage] = useState<number>(1);
   const [zoom, setZoom] = useState<number>(1);
@@ -313,6 +327,55 @@ export default function App() {
       );
     });
   }, [project, activeDrawingId, resolvedActiveRevisionId]);
+
+  // Automatically bump updatedAt on the active Review whenever its annotations or point groups are mutated
+  const prevReviewMutationRef = useRef<{
+    scopeKey: string | null;
+    dimensions: Dimension[] | undefined;
+    pointGroups: PointGroup[] | undefined;
+  }>({ scopeKey: null, dimensions: undefined, pointGroups: undefined });
+
+  useEffect(() => {
+    const scopeKey =
+      project && activeDrawingId && resolvedActiveRevisionId
+        ? `${project.projectId}::${activeDrawingId}::${resolvedActiveRevisionId}`
+        : null;
+    const prev = prevReviewMutationRef.current;
+    prevReviewMutationRef.current = {
+      scopeKey,
+      dimensions: project?.dimensions,
+      pointGroups: project?.pointGroups,
+    };
+    if (!scopeKey || prev.scopeKey !== scopeKey) return;
+    if (
+      prev.dimensions === project?.dimensions &&
+      prev.pointGroups === project?.pointGroups
+    ) {
+      return;
+    }
+    const targetDrawingId = activeDrawingId!;
+    const targetRevisionId = resolvedActiveRevisionId!;
+    const now = new Date().toISOString();
+    setProject((cur) =>
+      cur
+        ? {
+            ...cur,
+            drawings: touchAnnotationRevision(
+              cur.drawings,
+              targetDrawingId,
+              targetRevisionId,
+              now,
+            ),
+          }
+        : cur,
+    );
+  }, [
+    project?.projectId,
+    project?.dimensions,
+    project?.pointGroups,
+    activeDrawingId,
+    resolvedActiveRevisionId,
+  ]);
 
   // Keep selectedDimensionIds pruned to existing items on the active drawing
   useEffect(() => {
@@ -966,6 +1029,7 @@ export default function App() {
       }
       const current = revisions.find((r) => r.id === revisionId);
       if (current && current.name === trimmed) return;
+      const now = new Date().toISOString();
       setProject((prev) => {
         if (!prev) return prev;
         return {
@@ -975,7 +1039,9 @@ export default function App() {
               ? {
                   ...d,
                   annotationRevisions: (d.annotationRevisions ?? []).map((r) =>
-                    r.id === revisionId ? { ...r, name: trimmed } : r,
+                    r.id === revisionId
+                      ? { ...r, name: trimmed, updatedAt: now }
+                      : r,
                   ),
                 }
               : d,
@@ -1377,6 +1443,184 @@ export default function App() {
     markDirty();
     showStatus("info", "Sorted annotations");
   }, [activeDrawingId, resolvedActiveRevisionId, markDirty, showStatus]);
+
+  const activeReviewScopeKey = activeDrawingId
+    ? `${activeDrawingId}::${resolvedActiveRevisionId ?? "default"}`
+    : null;
+
+  const activeReviewResults = useMemo<Record<string, DimensionReviewEntry>>(
+    () =>
+      activeReviewScopeKey
+        ? reviewResultsByScope[activeReviewScopeKey] ?? {}
+        : {},
+    [activeReviewScopeKey, reviewResultsByScope],
+  );
+
+  const activeReviewCount = useMemo(
+    () => Object.keys(activeReviewResults).length,
+    [activeReviewResults],
+  );
+
+  const handleRunReview = useCallback(
+    async (targetIds: string[] | "all") => {
+      if (!pdfBytes || !activeReviewScopeKey) return;
+      const targetSet =
+        targetIds === "all" ? null : new Set<string>(targetIds);
+      const targets = activeDrawingDimensions.filter(
+        (d) =>
+          isReviewEligibleDimension(d) &&
+          (targetSet === null || targetSet.has(d.id)),
+      );
+      if (targets.length === 0) {
+        showStatus(
+          "info",
+          "No eligible placed annotations to review (Points & Datums are skipped)",
+        );
+        return;
+      }
+
+      setReviewRunning(true);
+      try {
+        const extractedById = await extractTextLinesForMarkers(
+          pdfBytes,
+          targets.map((d) => ({ id: d.id, marker: d.marker! })),
+        );
+
+        const suspiciousEntries: Record<string, DimensionReviewEntry> = {};
+        const clearedIds = new Set<string>();
+        let suspiciousCount = 0;
+        let verifiedCount = 0;
+        for (const dim of targets) {
+          const lines = extractedById.get(dim.id) ?? [];
+          const entry = compareDimensionWithExtractedLines(dim, lines);
+          if (entry.status === "suspicious") {
+            suspiciousEntries[dim.id] = entry;
+            suspiciousCount += 1;
+          } else {
+            clearedIds.add(dim.id);
+            verifiedCount += 1;
+          }
+        }
+
+        setReviewResultsByScope((prev) => {
+          const merged: Record<string, DimensionReviewEntry> = {
+            ...(prev[activeReviewScopeKey] ?? {}),
+          };
+          for (const id of clearedIds) {
+            delete merged[id];
+          }
+          Object.assign(merged, suspiciousEntries);
+          return {
+            ...prev,
+            [activeReviewScopeKey]: merged,
+          };
+        });
+
+        showStatus(
+          "info",
+          suspiciousCount > 0
+            ? `Reviewed ${targets.length}: ${suspiciousCount} suspicious (${verifiedCount} OK)`
+            : `Reviewed ${targets.length}: all matched`,
+        );
+      } catch (err) {
+        showStatus(
+          "error",
+          err instanceof Error ? err.message : "Review failed",
+        );
+      } finally {
+        setReviewRunning(false);
+      }
+    },
+    [pdfBytes, activeReviewScopeKey, activeDrawingDimensions, showStatus],
+  );
+
+  const handleClearReview = useCallback(async () => {
+    if (!activeReviewScopeKey) return;
+    const currentEntries = Object.values(activeReviewResults);
+    if (currentEntries.length === 0) return;
+    const flaggedCount = currentEntries.filter(
+      (e) => e.status === "flagged",
+    ).length;
+    if (flaggedCount > 0) {
+      const ok = await confirmAction(
+        `Clear all ${currentEntries.length} review banners (including ${flaggedCount} flagged issue${flaggedCount === 1 ? "" : "s"})?`,
+        { title: "Clear Review Results", kind: "warning" },
+      );
+      if (!ok) return;
+    }
+    setReviewResultsByScope((prev) => {
+      const next = { ...prev };
+      delete next[activeReviewScopeKey];
+      return next;
+    });
+    showStatus("info", "Cleared review results");
+  }, [activeReviewScopeKey, activeReviewResults, showStatus]);
+
+  const handleAcceptReview = useCallback(
+    (dimensionId: string) => {
+      if (!activeReviewScopeKey) return;
+      setReviewResultsByScope((prev) => {
+        const scope = prev[activeReviewScopeKey];
+        if (!scope || !(dimensionId in scope)) return prev;
+        const nextScope = { ...scope };
+        delete nextScope[dimensionId];
+        return { ...prev, [activeReviewScopeKey]: nextScope };
+      });
+    },
+    [activeReviewScopeKey],
+  );
+
+  const handleFlagReview = useCallback(
+    (dimensionId: string) => {
+      if (!activeReviewScopeKey) return;
+      const dim = activeDrawingDimensions.find((d) => d.id === dimensionId);
+      if (!dim) return;
+      const snapshot = computeDimensionReviewSnapshot(dim);
+      setReviewResultsByScope((prev) => {
+        const scope = prev[activeReviewScopeKey];
+        const existing = scope?.[dimensionId];
+        if (!existing) return prev;
+        return {
+          ...prev,
+          [activeReviewScopeKey]: {
+            ...scope,
+            [dimensionId]: {
+              ...existing,
+              status: "flagged",
+              flaggedSnapshot: snapshot,
+            },
+          },
+        };
+      });
+    },
+    [activeReviewScopeKey, activeDrawingDimensions],
+  );
+
+  const handleDismissFlaggedReview = useCallback(
+    async (dimensionId: string) => {
+      if (!activeReviewScopeKey) return;
+      const entry = activeReviewResults[dimensionId];
+      if (!entry) return;
+      const dim = activeDrawingDimensions.find((d) => d.id === dimensionId);
+      if (dim && entry.flaggedSnapshot !== undefined) {
+        const currentSnap = computeDimensionReviewSnapshot(dim);
+        if (currentSnap === entry.flaggedSnapshot) {
+          const ok = await confirmAction(
+            `Annotation "${dim.name.trim() || "Untitled"}" has not been modified since it was flagged. Dismiss the warning anyway?`,
+            { title: "Dismiss Unmodified Issue", kind: "warning" },
+          );
+          if (!ok) return;
+        }
+      }
+      handleAcceptReview(dimensionId);
+    },
+    [
+      activeReviewScopeKey,
+      activeReviewResults,
+      activeDrawingDimensions,
+      handleAcceptReview,
+    ],
+  );
 
   const handleReorderDimensions = useCallback(
     (sourceId: string, targetSectionSlot: number) => {
@@ -3341,6 +3585,12 @@ export default function App() {
                           onStartPlacing={setPlacingDimensionId}
                           onClearMarker={handleClearMarker}
                           onAutoRecognizeDimension={handleAutoRecognizeDimension}
+                          reviewResults={activeReviewResults}
+                          onAcceptReview={handleAcceptReview}
+                          onFlagReview={handleFlagReview}
+                          onDismissFlaggedReview={(id) =>
+                            void handleDismissFlaggedReview(id)
+                          }
                         />
                       </div>
 
@@ -3480,6 +3730,10 @@ export default function App() {
                 onClearSelection={clearSelection}
                 onMoveMarker={handleMoveMarker}
                 onBatchMoveMarkers={handleBatchMoveMarkers}
+                reviewCount={activeReviewCount}
+                reviewRunning={reviewRunning}
+                onRunReview={handleRunReview}
+                onClearReview={() => void handleClearReview()}
                 onCancelPlacing={() => setPlacingDimensionId(null)}
               />
             ) : (

@@ -137,6 +137,8 @@ pub struct AnnotationRevision {
     pub name: String,
     #[serde(default)]
     pub created_at: String,
+    #[serde(default)]
+    pub updated_at: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
@@ -540,11 +542,13 @@ mod tests {
                             id: "rev-drw-1-1".to_string(),
                             name: "Rev 1".to_string(),
                             created_at: "2026-11-28T00:00:00Z".to_string(),
+                            updated_at: Some("2026-11-28T00:30:00Z".to_string()),
                         },
                         AnnotationRevision {
                             id: "rev-drw-1-2".to_string(),
                             name: "Disputed Copy".to_string(),
                             created_at: "2026-11-28T01:00:00Z".to_string(),
+                            updated_at: None,
                         },
                     ],
                     latest_annotation_revision_id: Some("rev-drw-1-1".to_string()),

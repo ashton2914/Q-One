@@ -19,11 +19,40 @@ export function createAnnotationRevision(
     (typeof crypto !== "undefined" && typeof crypto.randomUUID === "function"
       ? `rev-${crypto.randomUUID()}`
       : `rev-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`);
+  const timestamp = createdAt ?? new Date().toISOString();
   return {
     id: generatedId,
     name: name.trim() || "Review 1",
-    createdAt: createdAt ?? new Date().toISOString(),
+    createdAt: timestamp,
+    updatedAt: timestamp,
   };
+}
+
+export function touchAnnotationRevision(
+  drawings: readonly DrawingEntry[],
+  drawingId: string,
+  revisionId: string,
+  timestamp?: string,
+): DrawingEntry[] {
+  const now = timestamp ?? new Date().toISOString();
+  return drawings.map((d) =>
+    d.id === drawingId
+      ? {
+          ...d,
+          annotationRevisions: (d.annotationRevisions ?? []).map((r) =>
+            r.id === revisionId ? { ...r, updatedAt: now } : r,
+          ),
+        }
+      : d,
+  );
+}
+
+export function formatReviewTimestamp(iso?: string | null): string {
+  if (!iso) return "";
+  const date = new Date(iso);
+  if (Number.isNaN(date.getTime())) return "";
+  const pad = (n: number) => String(n).padStart(2, "0");
+  return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())} ${pad(date.getHours())}:${pad(date.getMinutes())}`;
 }
 
 export function hasAnnotationRevisionNameCollision(
@@ -73,7 +102,10 @@ export function ensureDrawingAnnotationRevisions(
       suffix += 1;
     }
     seen.add(candidate.toLowerCase());
-    return candidate === rev.name ? rev : { ...rev, name: candidate };
+    const resolvedUpdatedAt = rev.updatedAt || rev.createdAt || fallbackCreatedAt;
+    return candidate === rev.name && rev.updatedAt === resolvedUpdatedAt
+      ? rev
+      : { ...rev, name: candidate, updatedAt: resolvedUpdatedAt };
   });
 
   const hasValidLatest =

@@ -8,6 +8,7 @@ import {
   useState,
 } from "react";
 import {
+  AlertTriangle,
   ArrowUpDown,
   Check,
   ChevronDown,
@@ -54,6 +55,10 @@ import {
 } from "../lib/dimensions";
 import { evaluateFormulaInput } from "../lib/mathEval";
 import { resolveLinkedPointDisplayTokens } from "../lib/pointGroups";
+import {
+  computeDimensionReviewSnapshot,
+  type DimensionReviewEntry,
+} from "../lib/reviewDiff";
 import { FloatingMenu } from "./ui";
 import type {
   AnnotationKind,
@@ -111,6 +116,10 @@ export interface DimensionSidebarProps {
   onResumePointEntryForGroup?: (groupId: string) => void;
   onAddPointsToGroup?: (groupId: string, pointIds: string[]) => void;
   onRemovePointsFromGroups?: (pointIds: string[]) => void;
+  reviewResults?: Record<string, DimensionReviewEntry>;
+  onAcceptReview?: (dimensionId: string) => void;
+  onFlagReview?: (dimensionId: string) => void;
+  onDismissFlaggedReview?: (dimensionId: string) => void;
 }
 
 interface InlineEditCardProps {
@@ -1635,6 +1644,10 @@ export function DimensionSidebar({
   onResumePointEntryForGroup,
   onAddPointsToGroup,
   onRemovePointsFromGroups,
+  reviewResults,
+  onAcceptReview,
+  onFlagReview,
+  onDismissFlaggedReview,
 }: DimensionSidebarProps) {
   const [contextMenu, setContextMenu] = useState<{
     dimensionId: string;
@@ -2441,7 +2454,11 @@ export function DimensionSidebar({
                             onSelectDimension(dim.id);
                           }
                         }}
-                        className={`group flex items-start justify-between gap-1.5 rounded-md border px-2 py-2 transition-colors select-none focus:outline-none ${
+                        className={`group flex items-start justify-between gap-1.5 border px-2 py-2 transition-colors select-none focus:outline-none ${
+                          reviewResults?.[dim.id]
+                            ? "rounded-t-md rounded-b-none"
+                            : "rounded-md"
+                        } ${
                           isDraggingThis
                             ? "cursor-grabbing border-blue-500/70 bg-neutral-800/70 opacity-45"
                             : dragState?.active
@@ -2598,7 +2615,13 @@ export function DimensionSidebar({
                           {kind === "non_dimensional" && (
                             <div className="mt-1 space-y-1 text-[11px]">
                               {dim.notes.trim() ? (
-                                <div className="line-clamp-2 text-neutral-300">
+                                <div
+                                  className={
+                                    isSelected
+                                      ? "whitespace-pre-wrap break-words leading-relaxed text-neutral-200"
+                                      : "line-clamp-2 text-neutral-300"
+                                  }
+                                >
                                   {dim.notes.trim()}
                                 </div>
                               ) : (
@@ -2615,7 +2638,13 @@ export function DimensionSidebar({
                           {kind === "note" && (
                             <div className="mt-1 space-y-1 text-[11px]">
                               {dim.notes.trim() ? (
-                                <div className="line-clamp-2 text-neutral-300">
+                                <div
+                                  className={
+                                    isSelected
+                                      ? "whitespace-pre-wrap break-words leading-relaxed text-neutral-200"
+                                      : "line-clamp-2 text-neutral-300"
+                                  }
+                                >
                                   {dim.notes.trim()}
                                 </div>
                               ) : (
@@ -2653,10 +2682,16 @@ export function DimensionSidebar({
                           {kind !== "note" &&
                             kind !== "non_dimensional" &&
                             dim.notes.trim() && (
-                            <div className="mt-1 line-clamp-1 text-[11px] text-neutral-500">
-                              {dim.notes.trim()}
-                            </div>
-                          )}
+                              <div
+                                className={`mt-1 text-[11px] ${
+                                  isSelected
+                                    ? "whitespace-pre-wrap break-words leading-relaxed text-neutral-300"
+                                    : "line-clamp-1 text-neutral-500"
+                                }`}
+                              >
+                                {dim.notes.trim()}
+                              </div>
+                            )}
 
                           {/* Linked Points & Notes badges (for Linear, GD&T, and Non-Dimensional) */}
                           {(kind === "linear" ||
@@ -2770,6 +2805,112 @@ export function DimensionSidebar({
                           </button>
                         </div>
                       </div>
+                      {(() => {
+                        const reviewEntry = reviewResults?.[dim.id];
+                        if (!reviewEntry) return null;
+                        if (reviewEntry.status === "flagged") {
+                          const wasModified =
+                            reviewEntry.flaggedSnapshot !== undefined &&
+                            computeDimensionReviewSnapshot(dim) !==
+                              reviewEntry.flaggedSnapshot;
+                          const diffSummary = reviewEntry.diffs.join(" · ");
+                          return (
+                            <div
+                              onClick={(e) => e.stopPropagation()}
+                              className="flex items-center justify-between gap-2 rounded-b-md border border-t-0 border-rose-500/50 bg-rose-950/55 px-2.5 py-1 text-[11px] text-rose-200"
+                            >
+                              <div className="flex min-w-0 flex-1 items-center gap-1.5">
+                                <AlertTriangle className="h-3 w-3 shrink-0 text-rose-400" />
+                                <span className="shrink-0 font-medium text-rose-200">
+                                  Flagged
+                                </span>
+                                {wasModified && (
+                                  <span className="shrink-0 rounded bg-emerald-500/20 px-1 py-[0.5px] text-[9px] font-medium text-emerald-300 ring-1 ring-emerald-500/40">
+                                    Edited
+                                  </span>
+                                )}
+                                {diffSummary && (
+                                  <span
+                                    title={diffSummary}
+                                    className="truncate font-mono text-[10px] text-rose-300/85"
+                                  >
+                                    {diffSummary}
+                                  </span>
+                                )}
+                              </div>
+                              <button
+                                type="button"
+                                aria-label="Close flagged issue"
+                                title={
+                                  wasModified
+                                    ? "Close flagged issue"
+                                    : "Close flagged issue (unmodified — will ask confirmation)"
+                                }
+                                onClick={() =>
+                                  onDismissFlaggedReview?.(dim.id)
+                                }
+                                className="inline-flex shrink-0 items-center gap-0.5 rounded px-1.5 py-0.5 text-[10px] font-medium text-rose-200 transition-colors hover:bg-rose-500/25 hover:text-white"
+                              >
+                                <X className="h-3 w-3" />
+                                Close
+                              </button>
+                            </div>
+                          );
+                        }
+
+                        const isSuspicious =
+                          reviewEntry.status === "suspicious";
+                        const diffSummary = reviewEntry.diffs.join(" · ");
+                        return (
+                          <div
+                            onClick={(e) => e.stopPropagation()}
+                            className={`flex items-center justify-between gap-2 rounded-b-md border border-t-0 px-2.5 py-1 text-[11px] ${
+                              isSuspicious
+                                ? "border-amber-500/45 bg-amber-500/10 text-amber-200"
+                                : "border-emerald-500/35 bg-emerald-500/10 text-emerald-200"
+                            }`}
+                          >
+                            <div className="flex min-w-0 flex-1 items-center gap-1.5">
+                              {isSuspicious ? (
+                                <AlertTriangle className="h-3 w-3 shrink-0 text-amber-400" />
+                              ) : (
+                                <Check className="h-3 w-3 shrink-0 text-emerald-400" />
+                              )}
+                              <span className="shrink-0 font-medium">
+                                {isSuspicious ? "Suspicious" : "Verified"}
+                              </span>
+                              {diffSummary && (
+                                <span
+                                  title={diffSummary}
+                                  className="truncate font-mono text-[10px] text-amber-200/85"
+                                >
+                                  {diffSummary}
+                                </span>
+                              )}
+                            </div>
+                            <div className="flex shrink-0 items-center gap-1">
+                              <button
+                                type="button"
+                                aria-label="Confirm annotation OK"
+                                title="Confirm OK (dismiss banner)"
+                                onClick={() => onAcceptReview?.(dim.id)}
+                                className="rounded p-0.5 text-emerald-300 transition-colors hover:bg-emerald-500/25 hover:text-emerald-100"
+                              >
+                                <Check className="h-3.5 w-3.5" />
+                              </button>
+                              <button
+                                type="button"
+                                aria-label="Flag annotation as issue"
+                                title="Flag as issue"
+                                onClick={() => onFlagReview?.(dim.id)}
+                                className="rounded p-0.5 text-rose-300 transition-colors hover:bg-rose-500/25 hover:text-rose-100"
+                              >
+                                <X className="h-3.5 w-3.5" />
+                              </button>
+                            </div>
+                          </div>
+                        );
+                      })()}
                       {showDropAfterLast && (
                         <div className="pointer-events-none mt-1.5 h-0.5 rounded-full bg-blue-500 shadow-[0_0_6px_rgba(59,130,246,0.8)]" />
                       )}

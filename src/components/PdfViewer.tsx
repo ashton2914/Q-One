@@ -28,10 +28,12 @@ import {
   Move,
   RefreshCw,
   RotateCcw,
+  ScanSearch,
   ScanText,
   SlidersHorizontal,
   Sun,
   TextCursor,
+  Trash2,
   X,
   ZoomIn,
   ZoomOut,
@@ -66,6 +68,7 @@ import {
   type PdfDisplaySettings,
 } from "../lib/pdfDisplay";
 import { loadAppSettings, saveAppSettings } from "../lib/tauriApi";
+import { isReviewEligibleDimension } from "../lib/reviewDiff";
 import { getAnnotationKind } from "../lib/annotations";
 import { getAnnotationPage } from "../lib/dimensions";
 import type { PointCaptureField } from "../lib/annotationRecognize";
@@ -179,6 +182,10 @@ export interface PdfViewerProps {
   onBatchMoveMarkers?: (
     updates: Array<{ id: string; marker: MarkerPosition }>,
   ) => void;
+  reviewCount?: number;
+  reviewRunning?: boolean;
+  onRunReview?: (dimensionIds: string[] | "all") => void | Promise<void>;
+  onClearReview?: () => void;
   onCancelPlacing: () => void;
 }
 
@@ -841,6 +848,10 @@ export function PdfViewer({
   onClearSelection,
   onMoveMarker,
   onBatchMoveMarkers,
+  reviewCount = 0,
+  reviewRunning = false,
+  onRunReview,
+  onClearReview,
   onCancelPlacing,
 }: PdfViewerProps) {
   const containerRef = useRef<HTMLDivElement | null>(null);
@@ -873,6 +884,9 @@ export function PdfViewer({
   } | null>(null);
   const [batchMoveSession, setBatchMoveSession] = useState<{
     phase: "select" | "move";
+    selectedIds: string[];
+  } | null>(null);
+  const [reviewSession, setReviewSession] = useState<{
     selectedIds: string[];
   } | null>(null);
   const [displaySettings, setDisplaySettings] = useState<PdfDisplaySettings>(
@@ -922,26 +936,66 @@ export function PdfViewer({
 
   useEffect(() => {
     setBatchMoveSession(null);
+    setReviewSession(null);
   }, [drawingId]);
 
-  // Close batch move when another exclusive overlay mode opens
+  // Close batch move / review when another exclusive overlay mode opens
   useEffect(() => {
     if (pointEntrySession || placingDimensionId || pointCapturePage !== null) {
       setBatchMoveSession(null);
+      setReviewSession(null);
     }
   }, [pointEntrySession, placingDimensionId, pointCapturePage]);
 
   const handleToggleBatchMoveTool = useCallback(() => {
     setBatchMoveSession((prev) => {
       if (prev) return null;
+      setReviewSession(null);
       if (pointEntrySession) onClosePointEntry?.();
       if (placingDimensionId) onCancelPlacing();
       return { phase: "select", selectedIds: [] };
     });
   }, [pointEntrySession, placingDimensionId, onClosePointEntry, onCancelPlacing]);
 
+  const handleToggleReviewTool = useCallback(() => {
+    setReviewSession((prev) => {
+      if (prev) return null;
+      setBatchMoveSession(null);
+      if (pointEntrySession) onClosePointEntry?.();
+      if (placingDimensionId) onCancelPlacing();
+      return { selectedIds: [] };
+    });
+  }, [pointEntrySession, placingDimensionId, onClosePointEntry, onCancelPlacing]);
+
+  const eligibleReviewIdsSet = new Set(
+    dimensions.filter(isReviewEligibleDimension).map((d) => d.id),
+  );
+  const eligibleReviewIdsRef = useRef<Set<string>>(eligibleReviewIdsSet);
+  eligibleReviewIdsRef.current = eligibleReviewIdsSet;
+
   const handleToggleBatchMoveIds = useCallback(
     (ids: string[], mode: "toggle" | "add" | "remove") => {
+      if (reviewSession) {
+        const eligible = eligibleReviewIdsRef.current;
+        setReviewSession((prev) => {
+          if (!prev) return prev;
+          const set = new Set(prev.selectedIds);
+          for (const id of ids) {
+            if (!eligible.has(id)) continue;
+            if (mode === "add") {
+              set.add(id);
+            } else if (mode === "remove") {
+              set.delete(id);
+            } else if (set.has(id)) {
+              set.delete(id);
+            } else {
+              set.add(id);
+            }
+          }
+          return { selectedIds: [...set] };
+        });
+        return;
+      }
       setBatchMoveSession((prev) => {
         if (!prev) return prev;
         const set = new Set(prev.selectedIds);
@@ -959,8 +1013,36 @@ export function PdfViewer({
         return { ...prev, selectedIds: [...set] };
       });
     },
-    [],
+    [reviewSession],
   );
+
+  // Review tool keyboard shortcut: Esc clears selection or exits review bar
+  useEffect(() => {
+    if (!isActive || !reviewSession) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.isComposing || e.metaKey || e.ctrlKey || e.altKey) return;
+      const target = e.target as HTMLElement | null;
+      if (
+        target &&
+        (target.tagName === "INPUT" ||
+          target.tagName === "TEXTAREA" ||
+          target.tagName === "SELECT" ||
+          target.isContentEditable)
+      ) {
+        return;
+      }
+      if (e.key === "Escape") {
+        e.preventDefault();
+        if (reviewSession.selectedIds.length > 0) {
+          setReviewSession({ selectedIds: [] });
+        } else {
+          setReviewSession(null);
+        }
+      }
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [isActive, reviewSession]);
 
   // Batch Move keyboard shortcuts: Space confirms selection -> move phase; Esc clears selection or exits; Enter finishes
   useEffect(() => {
@@ -1033,6 +1115,7 @@ export function PdfViewer({
   const switchViewerTool = useCallback(
     (nextTool: ViewerTool) => {
       setBatchMoveSession(null);
+      setReviewSession(null);
       if (pointEntrySession) {
         onClosePointEntry?.();
       }
@@ -2156,11 +2239,17 @@ export function PdfViewer({
             onClick={() => switchViewerTool("hand")}
             aria-label="Pan tool (C)"
             aria-pressed={
-              viewerTool === "hand" && !pointEntrySession && !batchMoveSession
+              viewerTool === "hand" &&
+              !pointEntrySession &&
+              !batchMoveSession &&
+              !reviewSession
             }
             title="Pan — Drag or use WASD to pan, Q/E to zoom (C)"
             className={`inline-flex items-center gap-1 rounded px-2 py-1 text-[11px] transition-colors ${
-              viewerTool === "hand" && !pointEntrySession && !batchMoveSession
+              viewerTool === "hand" &&
+              !pointEntrySession &&
+              !batchMoveSession &&
+              !reviewSession
                 ? "bg-neutral-700/90 text-white"
                 : "text-neutral-400 hover:bg-neutral-800 hover:text-neutral-200"
             }`}
@@ -2174,11 +2263,17 @@ export function PdfViewer({
             onClick={() => switchViewerTool("text")}
             aria-label="Text selection tool (V)"
             aria-pressed={
-              viewerTool === "text" && !pointEntrySession && !batchMoveSession
+              viewerTool === "text" &&
+              !pointEntrySession &&
+              !batchMoveSession &&
+              !reviewSession
             }
             title="Text Selection — Select & copy PDF text (V)"
             className={`inline-flex items-center gap-1 rounded px-2 py-1 text-[11px] transition-colors ${
-              viewerTool === "text" && !pointEntrySession && !batchMoveSession
+              viewerTool === "text" &&
+              !pointEntrySession &&
+              !batchMoveSession &&
+              !reviewSession
                 ? "bg-neutral-700/90 text-white"
                 : "text-neutral-400 hover:bg-neutral-800 hover:text-neutral-200"
             }`}
@@ -2221,6 +2316,28 @@ export function PdfViewer({
               <Move className="h-3.5 w-3.5" />
               <span className="font-medium">Move</span>
               <span className="font-mono text-[10px] opacity-65">M</span>
+            </button>
+          )}
+          {onRunReview && (
+            <button
+              type="button"
+              onClick={handleToggleReviewTool}
+              aria-label="Review annotations tool"
+              aria-pressed={Boolean(reviewSession)}
+              title="Review — Compare annotations against current PDF text to spot revision changes"
+              className={`inline-flex items-center gap-1 rounded px-2 py-1 text-[11px] transition-colors ${
+                reviewSession
+                  ? "bg-amber-500/20 text-amber-200 ring-1 ring-amber-400/60"
+                  : "text-neutral-400 hover:bg-neutral-800 hover:text-neutral-200"
+              }`}
+            >
+              <ScanSearch className="h-3.5 w-3.5" />
+              <span className="font-medium">Review</span>
+              {reviewCount > 0 && (
+                <span className="rounded-full bg-amber-500/25 px-1 font-mono text-[9px] font-semibold text-amber-300">
+                  {reviewCount}
+                </span>
+              )}
             </button>
           )}
         </div>
@@ -2706,6 +2823,67 @@ export function PdfViewer({
         );
       })()}
 
+      {reviewSession && onRunReview && (
+        <div className="pointer-events-auto absolute left-1/2 top-12 z-30 flex w-max max-w-[calc(100%-24px)] -translate-x-1/2 items-center gap-2.5 rounded-lg border border-neutral-700/90 bg-neutral-950/95 px-3 py-1.5 text-xs shadow-2xl backdrop-blur-md">
+          <span className="rounded bg-amber-500/20 px-1.5 py-0.5 font-mono text-[10px] font-semibold text-amber-300 ring-1 ring-amber-500/40">
+            REVIEW
+          </span>
+          <span className="font-mono text-[11px] text-neutral-200">
+            {reviewSession.selectedIds.length} / {eligibleReviewIdsSet.size}{" "}
+            selected
+          </span>
+          <span className="text-[11px] text-neutral-400">
+            Click or drag box to select · Alt+drag remove · Points &amp; Datums skipped
+          </span>
+          <div className="flex items-center gap-1.5">
+            <button
+              type="button"
+              disabled={reviewRunning || reviewSession.selectedIds.length === 0}
+              onClick={() => {
+                const ids = [...reviewSession.selectedIds];
+                setReviewSession({ selectedIds: [] });
+                void onRunReview(ids);
+              }}
+              className="inline-flex items-center gap-1 rounded bg-blue-600 px-2 py-0.5 text-[11px] font-medium text-white transition-colors hover:bg-blue-500 disabled:cursor-not-allowed disabled:opacity-40"
+            >
+              <ScanSearch className="h-3 w-3" />
+              {reviewRunning ? "Reviewing…" : "Review Selected"}
+            </button>
+            <button
+              type="button"
+              disabled={reviewRunning || eligibleReviewIdsSet.size === 0}
+              onClick={() => {
+                setReviewSession({ selectedIds: [] });
+                void onRunReview("all");
+              }}
+              className="inline-flex items-center gap-1 rounded border border-neutral-700 bg-neutral-900 px-2 py-0.5 text-[11px] font-medium text-neutral-100 transition-colors hover:bg-neutral-800 disabled:cursor-not-allowed disabled:opacity-40"
+            >
+              Review All ({eligibleReviewIdsSet.size})
+            </button>
+            {reviewCount > 0 && onClearReview && (
+              <button
+                type="button"
+                disabled={reviewRunning}
+                onClick={() => onClearReview()}
+                title="Clear all review banners on this drawing"
+                className="inline-flex items-center gap-1 rounded border border-neutral-700 bg-neutral-900 px-2 py-0.5 text-[11px] font-medium text-neutral-300 transition-colors hover:border-rose-500/50 hover:bg-rose-950/60 hover:text-rose-300 disabled:cursor-not-allowed disabled:opacity-40"
+              >
+                <Trash2 className="h-3 w-3" />
+                Clear ({reviewCount})
+              </button>
+            )}
+            <button
+              type="button"
+              onClick={() => setReviewSession(null)}
+              className="inline-flex items-center gap-1 rounded bg-neutral-100 px-2 py-0.5 text-[11px] font-medium text-neutral-950 transition-colors hover:bg-white"
+            >
+              <Check className="h-3 w-3" />
+              Done
+            </button>
+          </div>
+        </div>
+      )}
+
       {batchMoveSession && (
         <div className="pointer-events-auto absolute left-1/2 top-12 z-30 flex w-max max-w-[calc(100%-24px)] -translate-x-1/2 items-center gap-2.5 rounded-lg border border-neutral-700/90 bg-neutral-950/95 px-3 py-1.5 text-xs shadow-2xl backdrop-blur-md">
           <span className="rounded bg-blue-500/20 px-1.5 py-0.5 font-mono text-[10px] font-semibold text-blue-300 ring-1 ring-blue-500/40">
@@ -2863,8 +3041,14 @@ export function PdfViewer({
                     ? pointEntrySession.calibration
                     : null
                 }
-                batchMovePhase={batchMoveSession?.phase ?? null}
-                batchMoveSelectedIds={batchMoveSession?.selectedIds ?? []}
+                batchMovePhase={
+                  batchMoveSession?.phase ?? (reviewSession ? "select" : null)
+                }
+                batchMoveSelectedIds={
+                  batchMoveSession?.selectedIds ??
+                  reviewSession?.selectedIds ??
+                  []
+                }
                 displaySettings={displaySettings}
                 onToggleBatchMoveIds={handleToggleBatchMoveIds}
                 onBatchMoveMarkers={onBatchMoveMarkers}

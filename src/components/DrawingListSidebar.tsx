@@ -20,6 +20,7 @@ import {
 } from "lucide-react";
 import type { DrawingEntry, Part } from "../types/project";
 import {
+  formatReviewTimestamp,
   hasAnnotationRevisionNameCollision,
   resolveLatestAnnotationRevisionId,
 } from "../lib/annotationRevisions";
@@ -714,135 +715,158 @@ export function DrawingListSidebar({
                                         : "border-neutral-800/70 bg-neutral-900/40 text-neutral-300 hover:border-neutral-700 hover:bg-neutral-800/50"
                                     }`}
                                   >
-                                    <div className="flex min-w-0 flex-1 items-center gap-1.5">
-                                      <span
-                                        className={`h-1.5 w-1.5 shrink-0 rounded-full ${
-                                          isRevActive
-                                            ? "bg-emerald-400"
-                                            : "bg-neutral-600"
-                                        }`}
-                                      />
-                                      {isRevEditing ? (
-                                        (() => {
-                                          const isDuplicateRevName =
-                                            hasAnnotationRevisionNameCollision(
-                                              revisions,
-                                              draftRevisionName,
-                                              rev.id,
-                                            );
-                                          return (
-                                            <input
-                                              ref={(el) => {
-                                                if (el) {
-                                                  revInputRefs.current.set(
-                                                    revKey,
-                                                    el,
-                                                  );
-                                                } else {
-                                                  revInputRefs.current.delete(
-                                                    revKey,
-                                                  );
-                                                }
-                                              }}
-                                              type="text"
-                                              aria-label="Review name"
-                                              aria-invalid={
-                                                isDuplicateRevName || undefined
-                                              }
-                                              title={
-                                                isDuplicateRevName
-                                                  ? "A review with this name already exists"
-                                                  : undefined
-                                              }
-                                              value={draftRevisionName}
-                                              onClick={(e) =>
-                                                e.stopPropagation()
-                                              }
-                                              onDoubleClick={(e) =>
-                                                e.stopPropagation()
-                                              }
-                                              onChange={(e) =>
-                                                setDraftRevisionName(
-                                                  e.target.value,
-                                                )
-                                              }
-                                              onBlur={() =>
-                                                commitEditingRevision(
-                                                  drw.id,
-                                                  rev.id,
-                                                )
-                                              }
-                                              onKeyDown={(e) => {
-                                                if (e.nativeEvent.isComposing)
-                                                  return;
-                                                if (e.key === "Enter") {
-                                                  e.preventDefault();
-                                                  if (isDuplicateRevName) {
-                                                    onRenameAnnotationRevision(
-                                                      drw.id,
-                                                      rev.id,
-                                                      draftRevisionName,
+                                    <div className="min-w-0 flex-1">
+                                      <div className="flex items-center gap-1.5">
+                                        <span
+                                          className={`h-1.5 w-1.5 shrink-0 rounded-full ${
+                                            isRevActive
+                                              ? "bg-emerald-400"
+                                              : "bg-neutral-600"
+                                          }`}
+                                        />
+                                        {isRevEditing ? (
+                                          (() => {
+                                            const isDuplicateRevName =
+                                              hasAnnotationRevisionNameCollision(
+                                                revisions,
+                                                draftRevisionName,
+                                                rev.id,
+                                              );
+                                            return (
+                                              <input
+                                                ref={(el) => {
+                                                  if (el) {
+                                                    revInputRefs.current.set(
+                                                      revKey,
+                                                      el,
                                                     );
-                                                    return;
+                                                  } else {
+                                                    revInputRefs.current.delete(
+                                                      revKey,
+                                                    );
                                                   }
+                                                }}
+                                                type="text"
+                                                aria-label="Review name"
+                                                aria-invalid={
+                                                  isDuplicateRevName || undefined
+                                                }
+                                                title={
+                                                  isDuplicateRevName
+                                                    ? "A review with this name already exists"
+                                                    : undefined
+                                                }
+                                                value={draftRevisionName}
+                                                onClick={(e) =>
+                                                  e.stopPropagation()
+                                                }
+                                                onDoubleClick={(e) =>
+                                                  e.stopPropagation()
+                                                }
+                                                onChange={(e) =>
+                                                  setDraftRevisionName(
+                                                    e.target.value,
+                                                  )
+                                                }
+                                                onBlur={() =>
                                                   commitEditingRevision(
                                                     drw.id,
                                                     rev.id,
-                                                  );
-                                                } else if (e.key === "Escape") {
-                                                  e.preventDefault();
-                                                  cancelEditingRevision();
+                                                  )
                                                 }
-                                              }}
-                                              className={`min-w-0 flex-1 rounded border bg-neutral-950 px-1 py-0.5 font-mono text-[11px] font-medium text-neutral-100 focus:outline-none ${
-                                                isDuplicateRevName
-                                                  ? "border-rose-500/80 text-rose-200"
-                                                  : "border-blue-500/70"
-                                              }`}
-                                            />
-                                          );
-                                        })()
-                                      ) : (
-                                        <span
-                                          title="Double-click to rename review"
-                                          onClick={(e) => {
-                                            e.stopPropagation();
-                                            if (
-                                              revClickTimerRef.current !== null
-                                            ) {
-                                              window.clearTimeout(
-                                                revClickTimerRef.current,
-                                              );
-                                              revClickTimerRef.current = null;
-                                            }
-                                            revClickTimerRef.current =
-                                              window.setTimeout(() => {
-                                                revClickTimerRef.current = null;
-                                                onSelectDrawing(drw.id, rev.id);
-                                              }, 220);
-                                          }}
-                                          onDoubleClick={(e) => {
-                                            e.stopPropagation();
-                                            startEditingRevision(
-                                              drw.id,
-                                              rev.id,
-                                              rev.name,
+                                                onKeyDown={(e) => {
+                                                  if (e.nativeEvent.isComposing)
+                                                    return;
+                                                  if (e.key === "Enter") {
+                                                    e.preventDefault();
+                                                    if (isDuplicateRevName) {
+                                                      onRenameAnnotationRevision(
+                                                        drw.id,
+                                                        rev.id,
+                                                        draftRevisionName,
+                                                      );
+                                                      return;
+                                                    }
+                                                    commitEditingRevision(
+                                                      drw.id,
+                                                      rev.id,
+                                                    );
+                                                  } else if (
+                                                    e.key === "Escape"
+                                                  ) {
+                                                    e.preventDefault();
+                                                    cancelEditingRevision();
+                                                  }
+                                                }}
+                                                className={`min-w-0 flex-1 rounded border bg-neutral-950 px-1 py-0.5 font-mono text-[11px] font-medium text-neutral-100 focus:outline-none ${
+                                                  isDuplicateRevName
+                                                    ? "border-rose-500/80 text-rose-200"
+                                                    : "border-blue-500/70"
+                                                }`}
+                                              />
                                             );
-                                          }}
-                                          className="truncate font-medium text-neutral-200"
-                                        >
-                                          {rev.name}
-                                        </span>
-                                      )}
-                                      {isRevLatest && (
-                                        <span
-                                          title="Selected official review for this drawing version"
-                                          className="inline-flex shrink-0 items-center gap-0.5 rounded-full bg-emerald-500/15 px-1.5 py-[1px] font-sans text-[9px] font-medium text-emerald-300 ring-1 ring-emerald-500/40"
-                                        >
-                                          <Check className="h-2.5 w-2.5" />
-                                          Selected
-                                        </span>
-                                      )}
+                                          })()
+                                        ) : (
+                                          <span
+                                            title="Double-click to rename review"
+                                            onClick={(e) => {
+                                              e.stopPropagation();
+                                              if (
+                                                revClickTimerRef.current !== null
+                                              ) {
+                                                window.clearTimeout(
+                                                  revClickTimerRef.current,
+                                                );
+                                                revClickTimerRef.current = null;
+                                              }
+                                              revClickTimerRef.current =
+                                                window.setTimeout(() => {
+                                                  revClickTimerRef.current =
+                                                    null;
+                                                  onSelectDrawing(
+                                                    drw.id,
+                                                    rev.id,
+                                                  );
+                                                }, 220);
+                                            }}
+                                            onDoubleClick={(e) => {
+                                              e.stopPropagation();
+                                              startEditingRevision(
+                                                drw.id,
+                                                rev.id,
+                                                rev.name,
+                                              );
+                                            }}
+                                            className="truncate font-medium text-neutral-200"
+                                          >
+                                            {rev.name}
+                                          </span>
+                                        )}
+                                        {isRevLatest && (
+                                          <span
+                                            title="Selected official review for this drawing version"
+                                            className="inline-flex shrink-0 items-center gap-0.5 rounded-full bg-emerald-500/15 px-1.5 py-[1px] font-sans text-[9px] font-medium text-emerald-300 ring-1 ring-emerald-500/40"
+                                          >
+                                            <Check className="h-2.5 w-2.5" />
+                                            Selected
+                                          </span>
+                                        )}
+                                      </div>
+                                      {(() => {
+                                        const formattedTime =
+                                          formatReviewTimestamp(
+                                            rev.updatedAt ?? rev.createdAt,
+                                          );
+                                        if (!formattedTime) return null;
+                                        return (
+                                          <div
+                                            title={`Last modified: ${rev.updatedAt ?? rev.createdAt}`}
+                                            className="mt-0.5 pl-3 font-mono text-[9px] text-neutral-500"
+                                          >
+                                            {formattedTime}
+                                          </div>
+                                        );
+                                      })()}
                                     </div>
                                     <div className="flex shrink-0 items-center gap-1">
                                       <span className="font-mono text-[10px] text-neutral-400">
