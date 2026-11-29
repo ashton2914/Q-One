@@ -9,6 +9,7 @@ import {
   resolveLatestAnnotationRevisionId,
   resolveUniqueAnnotationRevisionName,
   touchAnnotationRevision,
+  updateAnnotationRevisionReviewResults,
 } from "../annotationRevisions";
 
 describe("annotationRevisions", () => {
@@ -308,5 +309,29 @@ describe("annotationRevisions", () => {
       /^\d{4}-\d{2}-\d{2} \d{2}:\d{2}$/,
     );
     expect(formatReviewTimestamp("invalid")).toBe("");
+
+    const withReview = updateAnnotationRevisionReviewResults(
+      touched,
+      "drw-1",
+      "rev-1",
+      () => ({
+        "dim-1": {
+          dimensionId: "dim-1",
+          status: "suspicious",
+          diffs: ["Nominal: 10 → 12"],
+        },
+      }),
+    );
+    expect(
+      withReview[0].annotationRevisions?.[0].reviewResults?.["dim-1"]?.status,
+    ).toBe("suspicious");
+
+    const cleared = updateAnnotationRevisionReviewResults(
+      withReview,
+      "drw-1",
+      "rev-1",
+      () => ({}),
+    );
+    expect(cleared[0].annotationRevisions?.[0].reviewResults).toBeUndefined();
   });
 });

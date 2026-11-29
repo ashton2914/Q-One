@@ -1,17 +1,13 @@
-import type { Dimension, GdtDatumRef } from "../types/project";
+import type {
+  Dimension,
+  DimensionReviewEntry,
+  DimensionReviewStatus,
+  GdtDatumRef,
+} from "../types/project";
 import { getAnnotationKind } from "./annotations";
 import { parseAnnotationFromRegionText } from "./annotationRecognize";
 
-export type DimensionReviewStatus = "verified" | "suspicious" | "flagged";
-
-export interface DimensionReviewEntry {
-  dimensionId: string;
-  status: DimensionReviewStatus;
-  /** Concise human-readable list of detected differences (empty when matched cleanly). */
-  diffs: string[];
-  /** Snapshot captured when marked as flagged, used to check whether the user modified it before closing. */
-  flaggedSnapshot?: string;
-}
+export type { DimensionReviewEntry, DimensionReviewStatus };
 
 /**
  * Only Note, Non-Dimensional, Linear, and GD&T annotations with a PDF marker are checked.
@@ -170,6 +166,14 @@ export function compareDimensionWithExtractedLines(
       normalizeId(dim.name) !== normalizeId(parsed.name)
     ) {
       diffs.push(`ID: ${dim.name || "—"} → ${parsed.name}`);
+    }
+    const curQty = dim.quantity && dim.quantity > 0 ? dim.quantity : 1;
+    const parsedQty =
+      parsed.quantity !== undefined && parsed.quantity > 0
+        ? parsed.quantity
+        : 1;
+    if (parsed.quantity !== undefined && curQty !== parsedQty) {
+      diffs.push(`Qty: ${curQty}X → ${parsedQty}X`);
     }
     const curGdt = dim.gdt;
     const nextGdt = parsed.gdt;

@@ -14,11 +14,14 @@ import { DrawingListSidebar } from "./components/DrawingListSidebar";
 import { MenuBar } from "./components/MenuBar";
 import {
   PdfViewer,
+  type CompareReviewOption,
   type DrawingSwitchOption,
   type PointEntrySession,
   type ScrollToPageRequest,
 } from "./components/PdfViewer";
+import { ReviewCompareView } from "./components/ReviewCompareView";
 import { ProjectWorkspace } from "./components/ProjectWorkspace";
+import { PreferencesModal } from "./components/PreferencesModal";
 import { QOneLogo } from "./components/QOneLogo";
 import { Button, EmptyState } from "./components/ui";
 import { confirmAction } from "./lib/confirm";
@@ -60,6 +63,7 @@ import {
   resolveLatestAnnotationRevisionId,
   resolveUniqueAnnotationRevisionName,
   touchAnnotationRevision,
+  updateAnnotationRevisionReviewResults,
 } from "./lib/annotationRevisions";
 import {
   createDefaultGdtSpec,
@@ -89,17 +93,22 @@ import {
   normalizeLoadedProject,
   reparentPart,
   resolveLatestDrawingId,
+  type DrawingSortMode,
 } from "./lib/partTree";
+import { DEFAULT_PDF_DISPLAY_SETTINGS } from "./lib/pdfDisplay";
 import {
   clearDrawings,
   getDrawingBytes,
   importPdf,
+  loadAppSettings,
   openProject,
   pickOpenProjectFile,
   pickPdfFile,
   pickSaveProjectFile,
   removeDrawingBytes,
+  saveAppSettings,
   saveProject,
+  type AppSettings,
 } from "./lib/tauriApi";
 import {
   computeHighlightUnionRegion,
@@ -116,6 +125,7 @@ import type {
   PointGroup,
   PointGroupCalibration,
   ProjectData,
+  ProjectWorkspaceState,
 } from "./types/project";
 
 interface StatusMessage {
@@ -142,10 +152,134 @@ export default function App() {
     revisionId: string;
     reviewName: string;
   } | null>(null);
-  const [reviewResultsByScope, setReviewResultsByScope] = useState<
-    Record<string, Record<string, DimensionReviewEntry>>
-  >({});
   const [reviewRunning, setReviewRunning] = useState<boolean>(false);
+  const [preferencesOpen, setPreferencesOpen] = useState<boolean>(false);
+  const [appSettings, setAppSettings] = useState<AppSettings>({
+    pdfDisplay: { ...DEFAULT_PDF_DISPLAY_SETTINGS },
+    drawingSortMode: "custom",
+    autoSaveEnabled: false,
+    autoSaveDelaySeconds: 5,
+  });
+  const [projectDrawingSortMode, setProjectDrawingSortMode] =
+    useState<DrawingSortMode>("custom");
+  const [expandedDrawingIds, setExpandedDrawingIds] = useState<string[]>([]);
+
+  const viewportSnapshotRef = useRef<{
+    pdfZoom: number | null;
+    pdfScrollLeft: number | null;
+    pdfScrollTop: number | null;
+    pdfCurrentPage: number | null;
+    dimensionSidebarScrollTop: number | null;
+    projectCanvasZoom: number | null;
+    projectCanvasScrollLeft: number | null;
+    projectCanvasScrollTop: number | null;
+    annotationsMode: "view" | "edit";
+    annotationsCategory: string;
+    annotationsScrollTop: number | null;
+  }>({
+    pdfZoom: null,
+    pdfScrollLeft: null,
+    pdfScrollTop: null,
+    pdfCurrentPage: null,
+    dimensionSidebarScrollTop: null,
+    projectCanvasZoom: null,
+    projectCanvasScrollLeft: null,
+    projectCanvasScrollTop: null,
+    annotationsMode: "view",
+    annotationsCategory: "all",
+    annotationsScrollTop: null,
+  });
+
+  const [pdfRestoreState, setPdfRestoreState] = useState<{
+    key: number;
+    zoom: number;
+    scrollLeft: number;
+    scrollTop: number;
+    page?: number | null;
+  } | null>(null);
+  const [dimSidebarRestoreScroll, setDimSidebarRestoreScroll] = useState<{
+    key: number;
+    scrollTop: number;
+  } | null>(null);
+  const [projectRestoreViewport, setProjectRestoreViewport] = useState<{
+    key: number;
+    zoom: number;
+    scrollLeft: number;
+    scrollTop: number;
+  } | null>(null);
+  const [annotationsRestoreState, setAnnotationsRestoreState] = useState<{
+    key: number;
+    mode?: "view" | "edit";
+    category?: string;
+    scrollTop?: number;
+  } | null>(null);
+  const [compareTarget, setCompareTarget] = useState<{
+    drawingId: string;
+    revisionId: string;
+  } | null>(null);
+  const [compareBasePdfBytes, setCompareBasePdfBytes] =
+    useState<Uint8Array | null>(null);
+  const compareLoadSeqRef = useRef<number>(0);
+
+  const handlePdfViewportChange = useCallback(
+    (state: {
+      zoom: number;
+      scrollLeft: number;
+      scrollTop: number;
+      page: number;
+    }) => {
+      viewportSnapshotRef.current.pdfZoom = state.zoom;
+      viewportSnapshotRef.current.pdfScrollLeft = state.scrollLeft;
+      viewportSnapshotRef.current.pdfScrollTop = state.scrollTop;
+      viewportSnapshotRef.current.pdfCurrentPage = state.page;
+    },
+    [],
+  );
+
+  const handleDimSidebarScrollChange = useCallback((scrollTop: number) => {
+    viewportSnapshotRef.current.dimensionSidebarScrollTop = scrollTop;
+  }, []);
+
+  const handleProjectViewportChange = useCallback(
+    (state: { zoom: number; scrollLeft: number; scrollTop: number }) => {
+      viewportSnapshotRef.current.projectCanvasZoom = state.zoom;
+      viewportSnapshotRef.current.projectCanvasScrollLeft = state.scrollLeft;
+      viewportSnapshotRef.current.projectCanvasScrollTop = state.scrollTop;
+    },
+    [],
+  );
+
+  const handleAnnotationsStateChange = useCallback(
+    (state: { mode: "view" | "edit"; category: string; scrollTop: number }) => {
+      viewportSnapshotRef.current.annotationsMode = state.mode;
+      viewportSnapshotRef.current.annotationsCategory = state.category;
+      viewportSnapshotRef.current.annotationsScrollTop = state.scrollTop;
+    },
+    [],
+  );
+
+  useEffect(() => {
+    let cancelled = false;
+    void loadAppSettings().then((loaded) => {
+      if (!cancelled) {
+        setAppSettings(loaded);
+        setProjectDrawingSortMode((prev) =>
+          project ? prev : loaded.drawingSortMode,
+        );
+      }
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, []);
+
+  const handleUpdateAppSettings = useCallback((patch: Partial<AppSettings>) => {
+    setAppSettings((prev) => ({
+      ...prev,
+      ...patch,
+    }));
+    void saveAppSettings(patch);
+  }, []);
   const [pdfBytes, setPdfBytes] = useState<Uint8Array | null>(null);
   const [currentPage, setCurrentPage] = useState<number>(1);
   const [zoom, setZoom] = useState<number>(1);
@@ -406,9 +540,118 @@ export default function App() {
     });
   }, [project]);
 
+  const compareReviewOptions = useMemo<CompareReviewOption[]>(() => {
+    if (!project || !activeDrawingId) return [];
+    const orderedDrawings: DrawingEntry[] = [
+      ...activePartDrawings,
+      ...project.drawings.filter(
+        (d) => !activePartDrawings.some((ap) => ap.id === d.id),
+      ),
+    ];
+    const options: CompareReviewOption[] = [];
+    for (const drw of orderedDrawings) {
+      const drawingLabel = drw.version?.trim()
+        ? `Version: ${drw.version.trim()}`
+        : drw.filename;
+      const revisions =
+        drw.annotationRevisions && drw.annotationRevisions.length > 0
+          ? drw.annotationRevisions
+          : [
+              {
+                id: makeDefaultAnnotationRevisionId(drw.id),
+                name: "Review 1",
+                createdAt: "",
+                updatedAt: "",
+              },
+            ];
+      for (const rev of revisions) {
+        if (
+          drw.id === activeDrawingId &&
+          rev.id === resolvedActiveRevisionId
+        ) {
+          continue;
+        }
+        const count =
+          dimCountByRevision.get(`${drw.id}:${rev.id}`) ??
+          project.dimensions.filter(
+            (d) =>
+              d.drawingId === drw.id &&
+              (d.annotationRevisionId ??
+                makeDefaultAnnotationRevisionId(drw.id)) === rev.id,
+          ).length;
+        options.push({
+          drawingId: drw.id,
+          revisionId: rev.id,
+          drawingLabel,
+          revisionLabel: rev.name,
+          annotationCount: count,
+          isSameDrawing: drw.id === activeDrawingId,
+        });
+      }
+    }
+    return options;
+  }, [
+    project,
+    activeDrawingId,
+    resolvedActiveRevisionId,
+    activePartDrawings,
+    dimCountByRevision,
+  ]);
+
+  // Clear compare mode when project or active drawing/revision changes
+  useEffect(() => {
+    setCompareTarget(null);
+    setCompareBasePdfBytes(null);
+  }, [project?.projectId, activeDrawingId, resolvedActiveRevisionId]);
+
   const showStatus = useCallback((kind: "info" | "error", text: string) => {
     setStatus({ kind, text });
   }, []);
+
+  const handleStartCompare = useCallback(
+    async (baseDrawingId: string, baseRevisionId: string) => {
+      const seq = ++compareLoadSeqRef.current;
+      try {
+        let bytes: Uint8Array;
+        if (baseDrawingId === activeDrawingId && pdfBytes) {
+          bytes = pdfBytes;
+        } else {
+          bytes = await getDrawingBytes(baseDrawingId);
+        }
+        if (compareLoadSeqRef.current !== seq) return;
+        setCompareBasePdfBytes(bytes);
+        setCompareTarget({ drawingId: baseDrawingId, revisionId: baseRevisionId });
+      } catch (err) {
+        if (compareLoadSeqRef.current !== seq) return;
+        showStatus(
+          "error",
+          `Failed to load base drawing for compare: ${
+            err instanceof Error ? err.message : String(err)
+          }`,
+        );
+      }
+    },
+    [activeDrawingId, pdfBytes, showStatus],
+  );
+
+  const compareBaseDrawing = useMemo(() => {
+    if (!project || !compareTarget) return null;
+    return (
+      project.drawings.find((d) => d.id === compareTarget.drawingId) ?? null
+    );
+  }, [project, compareTarget]);
+
+  const compareBaseDimensions = useMemo(() => {
+    if (!project || !compareTarget) return [];
+    const defaultRevId = makeDefaultAnnotationRevisionId(
+      compareTarget.drawingId,
+    );
+    return project.dimensions.filter(
+      (d) =>
+        d.drawingId === compareTarget.drawingId &&
+        (d.annotationRevisionId ?? defaultRevId) === compareTarget.revisionId,
+    );
+  }, [project, compareTarget]);
 
   useEffect(() => {
     if (!status || status.kind === "error") return;
@@ -499,60 +742,242 @@ export default function App() {
       if (!path) return;
       const opened = await openProject(path);
       const normalized = normalizeLoadedProject(opened.project);
+      const ws = normalized.workspaceState ?? null;
+
+      // Resolve remembered drawing & load its PDF bytes if different from backend default
+      const validDrawingIds = new Set(normalized.drawings.map((d) => d.id));
+      const restoredDrawingId =
+        ws?.activeDrawingId && validDrawingIds.has(ws.activeDrawingId)
+          ? ws.activeDrawingId
+          : opened.activeDrawingId;
+
+      let restoredPdfBytes = opened.pdfBytes;
+      if (restoredDrawingId && restoredDrawingId !== opened.activeDrawingId) {
+        try {
+          restoredPdfBytes = await getDrawingBytes(restoredDrawingId);
+        } catch {
+          restoredPdfBytes = opened.pdfBytes;
+        }
+      }
+
+      const restoredDrawing = restoredDrawingId
+        ? normalized.drawings.find((d) => d.id === restoredDrawingId) ?? null
+        : null;
+      const restoredRevId =
+        ws?.activeAnnotationRevisionId &&
+        restoredDrawing?.annotationRevisions?.some(
+          (r) => r.id === ws.activeAnnotationRevisionId,
+        )
+          ? ws.activeAnnotationRevisionId
+          : resolveLatestAnnotationRevisionId(restoredDrawing);
+
+      const validPartIds = new Set(normalized.parts.map((p) => p.id));
+      const ownerPart = restoredDrawingId
+        ? normalized.parts.find((p) => p.drawingIds.includes(restoredDrawingId))
+        : undefined;
+      const initialPartId =
+        ws?.activePartId && validPartIds.has(ws.activePartId)
+          ? ws.activePartId
+          : ownerPart?.id ?? normalized.parts[0]?.id ?? null;
+
+      const restoredModule: ActiveModule =
+        ws?.activeModule === "drawing" ||
+        ws?.activeModule === "annotations" ||
+        ws?.activeModule === "project"
+          ? ws.activeModule
+          : "project";
+
+      const restoredSidebarView: "drawings" | "dimensions" =
+        ws?.drawingSidebarView === "dimensions" && restoredDrawingId
+          ? "dimensions"
+          : "drawings";
+
+      const restoredSortMode: DrawingSortMode =
+        ws?.drawingSortMode === "alpha_asc" ||
+        ws?.drawingSortMode === "alpha_desc" ||
+        ws?.drawingSortMode === "custom"
+          ? ws.drawingSortMode
+          : appSettings.drawingSortMode;
+
+      const restoredExpanded = Array.isArray(ws?.expandedDrawingIds)
+        ? ws!.expandedDrawingIds.filter((id) => validDrawingIds.has(id))
+        : [];
+
+      const restoreKey = Date.now();
       drawingLoadSeqRef.current += 1;
       setProject(normalized);
       setProjectFilePath(path);
-      const ownerPart = opened.activeDrawingId
-        ? normalized.parts.find((p) =>
-            p.drawingIds.includes(opened.activeDrawingId!),
-          )
-        : undefined;
-      const initialPartId = ownerPart?.id ?? normalized.parts[0]?.id ?? null;
       setSelectedPartId(initialPartId);
       setActivePartId(initialPartId);
-      setDrawingSidebarView("drawings");
-      setActiveDrawingId(opened.activeDrawingId);
-      setPdfBytes(opened.pdfBytes);
-      setCurrentPage(1);
-      const firstDrwDim = opened.activeDrawingId
+      setDrawingSidebarView(restoredSidebarView);
+      setActiveDrawingId(restoredDrawingId);
+      setActiveAnnotationRevisionId(restoredRevId);
+      setPdfBytes(restoredPdfBytes);
+      setProjectDrawingSortMode(restoredSortMode);
+      setExpandedDrawingIds(restoredExpanded);
+
+      const restoredPage =
+        typeof ws?.pdfCurrentPage === "number" && ws.pdfCurrentPage >= 1
+          ? ws.pdfCurrentPage
+          : 1;
+      setCurrentPage(restoredPage);
+
+      const firstDrwDim = restoredDrawingId
         ? normalized.dimensions.find(
             (d) =>
               (d.drawingId ?? d.marker?.drawingId ?? null) ===
-              opened.activeDrawingId,
+                restoredDrawingId &&
+              (!restoredRevId ||
+                (d.annotationRevisionId ?? restoredRevId) === restoredRevId),
           )
         : undefined;
       setSelectedDimensionId(firstDrwDim?.id ?? null);
       setEditingDimensionId(null);
       setPlacingDimensionId(null);
       setIsDirty(false);
-      setActiveModule("project");
-      if (opened.activeDrawingId) {
-        setFitRequestKey((k) => k + 1);
+      setActiveModule(restoredModule);
+
+      // Seed snapshot ref with restored values so saving immediately without scrolling preserves them
+      viewportSnapshotRef.current = {
+        pdfZoom: typeof ws?.pdfZoom === "number" ? ws.pdfZoom : null,
+        pdfScrollLeft:
+          typeof ws?.pdfScrollLeft === "number" ? ws.pdfScrollLeft : null,
+        pdfScrollTop:
+          typeof ws?.pdfScrollTop === "number" ? ws.pdfScrollTop : null,
+        pdfCurrentPage: restoredPage,
+        dimensionSidebarScrollTop:
+          typeof ws?.dimensionSidebarScrollTop === "number"
+            ? ws.dimensionSidebarScrollTop
+            : null,
+        projectCanvasZoom:
+          typeof ws?.projectCanvasZoom === "number"
+            ? ws.projectCanvasZoom
+            : null,
+        projectCanvasScrollLeft:
+          typeof ws?.projectCanvasScrollLeft === "number"
+            ? ws.projectCanvasScrollLeft
+            : null,
+        projectCanvasScrollTop:
+          typeof ws?.projectCanvasScrollTop === "number"
+            ? ws.projectCanvasScrollTop
+            : null,
+        annotationsMode:
+          ws?.annotationsMode === "edit" ? "edit" : "view",
+        annotationsCategory: ws?.annotationsCategory ?? "all",
+        annotationsScrollTop:
+          typeof ws?.annotationsScrollTop === "number"
+            ? ws.annotationsScrollTop
+            : null,
+      };
+
+      if (
+        restoredDrawingId &&
+        typeof ws?.pdfZoom === "number" &&
+        ws.pdfZoom > 0
+      ) {
+        setZoom(ws.pdfZoom);
+        setPdfRestoreState({
+          key: restoreKey,
+          zoom: ws.pdfZoom,
+          scrollLeft: ws.pdfScrollLeft ?? 0,
+          scrollTop: ws.pdfScrollTop ?? 0,
+          page: restoredPage,
+        });
+      } else {
+        setPdfRestoreState(null);
+        if (restoredDrawingId) {
+          setFitRequestKey((k) => k + 1);
+        }
       }
+
+      if (typeof ws?.dimensionSidebarScrollTop === "number") {
+        setDimSidebarRestoreScroll({
+          key: restoreKey,
+          scrollTop: ws.dimensionSidebarScrollTop,
+        });
+      } else {
+        setDimSidebarRestoreScroll(null);
+      }
+
+      if (
+        typeof ws?.projectCanvasZoom === "number" ||
+        typeof ws?.projectCanvasScrollLeft === "number" ||
+        typeof ws?.projectCanvasScrollTop === "number"
+      ) {
+        setProjectRestoreViewport({
+          key: restoreKey,
+          zoom: ws?.projectCanvasZoom ?? 1,
+          scrollLeft: ws?.projectCanvasScrollLeft ?? 0,
+          scrollTop: ws?.projectCanvasScrollTop ?? 0,
+        });
+      } else {
+        setProjectRestoreViewport(null);
+      }
+
+      if (
+        ws?.annotationsMode ||
+        ws?.annotationsCategory ||
+        typeof ws?.annotationsScrollTop === "number"
+      ) {
+        setAnnotationsRestoreState({
+          key: restoreKey,
+          mode: ws?.annotationsMode === "edit" ? "edit" : "view",
+          category: ws?.annotationsCategory ?? "all",
+          scrollTop: ws?.annotationsScrollTop ?? 0,
+        });
+      } else {
+        setAnnotationsRestoreState(null);
+      }
+
       showStatus("info", `Opened project "${normalized.name}"`);
     } catch (err) {
       showStatus("error", err instanceof Error ? err.message : String(err));
     }
-  }, [confirmDiscardIfDirty, showStatus]);
+  }, [confirmDiscardIfDirty, appSettings.drawingSortMode, showStatus]);
 
   const persistProject = useCallback(
-    async (forcePrompt: boolean) => {
+    async (forcePrompt: boolean, silent = false) => {
       if (!project || isSavingRef.current) return;
       isSavingRef.current = true;
       try {
         let targetPath = forcePrompt ? null : projectFilePath;
         if (!targetPath) {
+          if (silent) return;
           targetPath = await pickSaveProjectFile(project.name);
           if (!targetPath) return;
         }
         const revisionAtSaveStart = editRevisionRef.current;
         const savedAt = new Date().toISOString();
+        const vp = viewportSnapshotRef.current;
+        const workspaceState: ProjectWorkspaceState = {
+          activeModule,
+          activePartId,
+          activeDrawingId,
+          activeAnnotationRevisionId: resolvedActiveRevisionId,
+          drawingSidebarView,
+          drawingSortMode: projectDrawingSortMode,
+          expandedDrawingIds,
+          pdfZoom: vp.pdfZoom ?? zoom,
+          pdfScrollLeft: vp.pdfScrollLeft,
+          pdfScrollTop: vp.pdfScrollTop,
+          pdfCurrentPage: vp.pdfCurrentPage ?? currentPage,
+          dimensionSidebarScrollTop: vp.dimensionSidebarScrollTop,
+          projectCanvasZoom: vp.projectCanvasZoom,
+          projectCanvasScrollLeft: vp.projectCanvasScrollLeft,
+          projectCanvasScrollTop: vp.projectCanvasScrollTop,
+          annotationsMode: vp.annotationsMode,
+          annotationsCategory: vp.annotationsCategory,
+          annotationsScrollTop: vp.annotationsScrollTop,
+        };
         const snapshot: ProjectData = {
           ...project,
           updatedAt: savedAt,
+          workspaceState,
         };
         await saveProject(targetPath, snapshot);
-        setProject((prev) => (prev ? { ...prev, updatedAt: savedAt } : prev));
+        setProject((prev) =>
+          prev ? { ...prev, updatedAt: savedAt, workspaceState } : prev,
+        );
         setProjectFilePath(targetPath);
         if (
           shouldClearDirtyAfterSave(
@@ -562,16 +987,55 @@ export default function App() {
         ) {
           setIsDirty(false);
         }
-        const displayName = targetPath.split(/[\\/]/).pop() ?? targetPath;
-        showStatus("info", `Saved project to ${displayName}`);
+        if (!silent) {
+          const displayName = targetPath.split(/[\\/]/).pop() ?? targetPath;
+          showStatus("info", `Saved project to ${displayName}`);
+        }
       } catch (err) {
         showStatus("error", err instanceof Error ? err.message : String(err));
       } finally {
         isSavingRef.current = false;
       }
     },
-    [project, projectFilePath, showStatus],
+    [
+      project,
+      projectFilePath,
+      activeModule,
+      activePartId,
+      activeDrawingId,
+      resolvedActiveRevisionId,
+      drawingSidebarView,
+      projectDrawingSortMode,
+      expandedDrawingIds,
+      zoom,
+      currentPage,
+      showStatus,
+    ],
   );
+
+  // Debounced auto-save when enabled in Preferences (only for already-saved .qone projects)
+  useEffect(() => {
+    if (
+      !appSettings.autoSaveEnabled ||
+      !isDirty ||
+      !project ||
+      !projectFilePath
+    ) {
+      return;
+    }
+    const delayMs = Math.max(1000, appSettings.autoSaveDelaySeconds * 1000);
+    const timer = window.setTimeout(() => {
+      void persistProject(false, true);
+    }, delayMs);
+    return () => window.clearTimeout(timer);
+  }, [
+    appSettings.autoSaveEnabled,
+    appSettings.autoSaveDelaySeconds,
+    isDirty,
+    project,
+    projectFilePath,
+    persistProject,
+  ]);
 
   // Guard window close when there are unsaved changes
   useEffect(() => {
@@ -1444,16 +1908,9 @@ export default function App() {
     showStatus("info", "Sorted annotations");
   }, [activeDrawingId, resolvedActiveRevisionId, markDirty, showStatus]);
 
-  const activeReviewScopeKey = activeDrawingId
-    ? `${activeDrawingId}::${resolvedActiveRevisionId ?? "default"}`
-    : null;
-
   const activeReviewResults = useMemo<Record<string, DimensionReviewEntry>>(
-    () =>
-      activeReviewScopeKey
-        ? reviewResultsByScope[activeReviewScopeKey] ?? {}
-        : {},
-    [activeReviewScopeKey, reviewResultsByScope],
+    () => activeAnnotationRevision?.reviewResults ?? {},
+    [activeAnnotationRevision],
   );
 
   const activeReviewCount = useMemo(
@@ -1461,9 +1918,16 @@ export default function App() {
     [activeReviewResults],
   );
 
+  const activeAutoReviewCount = useMemo(
+    () =>
+      Object.values(activeReviewResults).filter((e) => e.status !== "manual")
+        .length,
+    [activeReviewResults],
+  );
+
   const handleRunReview = useCallback(
     async (targetIds: string[] | "all") => {
-      if (!pdfBytes || !activeReviewScopeKey) return;
+      if (!pdfBytes || !activeDrawingId || !resolvedActiveRevisionId) return;
       const targetSet =
         targetIds === "all" ? null : new Set<string>(targetIds);
       const targets = activeDrawingDimensions.filter(
@@ -1502,25 +1966,45 @@ export default function App() {
           }
         }
 
-        setReviewResultsByScope((prev) => {
-          const merged: Record<string, DimensionReviewEntry> = {
-            ...(prev[activeReviewScopeKey] ?? {}),
-          };
-          for (const id of clearedIds) {
-            delete merged[id];
-          }
-          Object.assign(merged, suspiciousEntries);
-          return {
-            ...prev,
-            [activeReviewScopeKey]: merged,
-          };
-        });
+        const targetDrawingId = activeDrawingId;
+        const targetRevisionId = resolvedActiveRevisionId;
+        setProject((prev) =>
+          prev
+            ? {
+                ...prev,
+                drawings: updateAnnotationRevisionReviewResults(
+                  prev.drawings,
+                  targetDrawingId,
+                  targetRevisionId,
+                  (cur) => {
+                    const merged: Record<string, DimensionReviewEntry> = {
+                      ...cur,
+                    };
+                    for (const id of clearedIds) {
+                      if (merged[id]?.status !== "manual") {
+                        delete merged[id];
+                      }
+                    }
+                    for (const [id, entry] of Object.entries(
+                      suspiciousEntries,
+                    )) {
+                      if (merged[id]?.status !== "manual") {
+                        merged[id] = entry;
+                      }
+                    }
+                    return merged;
+                  },
+                ),
+              }
+            : prev,
+        );
+        markDirty();
 
         showStatus(
           "info",
           suspiciousCount > 0
-            ? `Reviewed ${targets.length}: ${suspiciousCount} suspicious (${verifiedCount} OK)`
-            : `Reviewed ${targets.length}: all matched`,
+            ? `Auto-reviewed ${targets.length}: ${suspiciousCount} suspicious (${verifiedCount} OK)`
+            : `Auto-reviewed ${targets.length}: all matched`,
         );
       } catch (err) {
         showStatus(
@@ -1531,74 +2015,172 @@ export default function App() {
         setReviewRunning(false);
       }
     },
-    [pdfBytes, activeReviewScopeKey, activeDrawingDimensions, showStatus],
+    [
+      pdfBytes,
+      activeDrawingId,
+      resolvedActiveRevisionId,
+      activeDrawingDimensions,
+      markDirty,
+      showStatus,
+    ],
   );
 
-  const handleClearReview = useCallback(async () => {
-    if (!activeReviewScopeKey) return;
-    const currentEntries = Object.values(activeReviewResults);
-    if (currentEntries.length === 0) return;
-    const flaggedCount = currentEntries.filter(
+  const handleAddManualReview = useCallback(
+    (dimensionIds: string[], note: string) => {
+      if (!activeDrawingId || !resolvedActiveRevisionId) return;
+      const trimmed = note.trim();
+      if (!trimmed || dimensionIds.length === 0) return;
+      const targetDrawingId = activeDrawingId;
+      const targetRevisionId = resolvedActiveRevisionId;
+      setProject((prev) =>
+        prev
+          ? {
+              ...prev,
+              drawings: updateAnnotationRevisionReviewResults(
+                prev.drawings,
+                targetDrawingId,
+                targetRevisionId,
+                (cur) => {
+                  const next: Record<string, DimensionReviewEntry> = { ...cur };
+                  for (const id of dimensionIds) {
+                    next[id] = {
+                      dimensionId: id,
+                      status: "manual",
+                      diffs: [trimmed],
+                    };
+                  }
+                  return next;
+                },
+              ),
+            }
+          : prev,
+      );
+      markDirty();
+      showStatus(
+        "info",
+        `Added manual review to ${dimensionIds.length} annotation${dimensionIds.length === 1 ? "" : "s"}`,
+      );
+    },
+    [activeDrawingId, resolvedActiveRevisionId, markDirty, showStatus],
+  );
+
+  const handleClearAutoReview = useCallback(async () => {
+    if (!activeDrawingId || !resolvedActiveRevisionId) return;
+    const autoEntries = Object.values(activeReviewResults).filter(
+      (e) => e.status !== "manual",
+    );
+    if (autoEntries.length === 0) return;
+    const flaggedCount = autoEntries.filter(
       (e) => e.status === "flagged",
     ).length;
     if (flaggedCount > 0) {
       const ok = await confirmAction(
-        `Clear all ${currentEntries.length} review banners (including ${flaggedCount} flagged issue${flaggedCount === 1 ? "" : "s"})?`,
-        { title: "Clear Review Results", kind: "warning" },
+        `Clear all ${autoEntries.length} auto-review banners (including ${flaggedCount} flagged issue${flaggedCount === 1 ? "" : "s"})? Manual reviews will be kept.`,
+        { title: "Clear Auto-Review Results", kind: "warning" },
       );
       if (!ok) return;
     }
-    setReviewResultsByScope((prev) => {
-      const next = { ...prev };
-      delete next[activeReviewScopeKey];
-      return next;
-    });
-    showStatus("info", "Cleared review results");
-  }, [activeReviewScopeKey, activeReviewResults, showStatus]);
+    const targetDrawingId = activeDrawingId;
+    const targetRevisionId = resolvedActiveRevisionId;
+    setProject((prev) =>
+      prev
+        ? {
+            ...prev,
+            drawings: updateAnnotationRevisionReviewResults(
+              prev.drawings,
+              targetDrawingId,
+              targetRevisionId,
+              (cur) => {
+                const kept: Record<string, DimensionReviewEntry> = {};
+                for (const [id, entry] of Object.entries(cur)) {
+                  if (entry.status === "manual") {
+                    kept[id] = entry;
+                  }
+                }
+                return kept;
+              },
+            ),
+          }
+        : prev,
+    );
+    markDirty();
+    showStatus("info", "Cleared auto-review results");
+  }, [
+    activeDrawingId,
+    resolvedActiveRevisionId,
+    activeReviewResults,
+    markDirty,
+    showStatus,
+  ]);
 
   const handleAcceptReview = useCallback(
     (dimensionId: string) => {
-      if (!activeReviewScopeKey) return;
-      setReviewResultsByScope((prev) => {
-        const scope = prev[activeReviewScopeKey];
-        if (!scope || !(dimensionId in scope)) return prev;
-        const nextScope = { ...scope };
-        delete nextScope[dimensionId];
-        return { ...prev, [activeReviewScopeKey]: nextScope };
-      });
+      if (!activeDrawingId || !resolvedActiveRevisionId) return;
+      const targetDrawingId = activeDrawingId;
+      const targetRevisionId = resolvedActiveRevisionId;
+      setProject((prev) =>
+        prev
+          ? {
+              ...prev,
+              drawings: updateAnnotationRevisionReviewResults(
+                prev.drawings,
+                targetDrawingId,
+                targetRevisionId,
+                (cur) => {
+                  if (!(dimensionId in cur)) return cur;
+                  const next = { ...cur };
+                  delete next[dimensionId];
+                  return next;
+                },
+              ),
+            }
+          : prev,
+      );
+      markDirty();
     },
-    [activeReviewScopeKey],
+    [activeDrawingId, resolvedActiveRevisionId, markDirty],
   );
 
   const handleFlagReview = useCallback(
     (dimensionId: string) => {
-      if (!activeReviewScopeKey) return;
+      if (!activeDrawingId || !resolvedActiveRevisionId) return;
       const dim = activeDrawingDimensions.find((d) => d.id === dimensionId);
       if (!dim) return;
       const snapshot = computeDimensionReviewSnapshot(dim);
-      setReviewResultsByScope((prev) => {
-        const scope = prev[activeReviewScopeKey];
-        const existing = scope?.[dimensionId];
-        if (!existing) return prev;
-        return {
-          ...prev,
-          [activeReviewScopeKey]: {
-            ...scope,
-            [dimensionId]: {
-              ...existing,
-              status: "flagged",
-              flaggedSnapshot: snapshot,
-            },
-          },
-        };
-      });
+      const targetDrawingId = activeDrawingId;
+      const targetRevisionId = resolvedActiveRevisionId;
+      setProject((prev) =>
+        prev
+          ? {
+              ...prev,
+              drawings: updateAnnotationRevisionReviewResults(
+                prev.drawings,
+                targetDrawingId,
+                targetRevisionId,
+                (cur) => {
+                  const existing = cur[dimensionId];
+                  if (!existing) return cur;
+                  return {
+                    ...cur,
+                    [dimensionId]: {
+                      ...existing,
+                      status: "flagged",
+                      flaggedSnapshot: snapshot,
+                    },
+                  };
+                },
+              ),
+            }
+          : prev,
+      );
+      markDirty();
     },
-    [activeReviewScopeKey, activeDrawingDimensions],
+    [activeDrawingId, resolvedActiveRevisionId, activeDrawingDimensions, markDirty],
   );
 
   const handleDismissFlaggedReview = useCallback(
     async (dimensionId: string) => {
-      if (!activeReviewScopeKey) return;
+      if (!activeDrawingId || !resolvedActiveRevisionId) return;
       const entry = activeReviewResults[dimensionId];
       if (!entry) return;
       const dim = activeDrawingDimensions.find((d) => d.id === dimensionId);
@@ -1615,7 +2197,8 @@ export default function App() {
       handleAcceptReview(dimensionId);
     },
     [
-      activeReviewScopeKey,
+      activeDrawingId,
+      resolvedActiveRevisionId,
       activeReviewResults,
       activeDrawingDimensions,
       handleAcceptReview,
@@ -2558,6 +3141,9 @@ export default function App() {
           e.preventDefault();
           void applyPointCaptureRef.current();
         }
+      } else if ((e.metaKey || e.ctrlKey) && e.key === ",") {
+        e.preventDefault();
+        setPreferencesOpen(true);
       } else if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "s") {
         if (project) {
           e.preventDefault();
@@ -3294,6 +3880,65 @@ export default function App() {
     [project, selectedDimensionId, markDirty],
   );
 
+  // Delete / Backspace removes the currently selected annotation(s) in Drawing mode (with confirmation)
+  useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (
+        e.isComposing ||
+        e.metaKey ||
+        e.ctrlKey ||
+        e.altKey ||
+        activeModule !== "drawing" ||
+        drawingSidebarView !== "dimensions" ||
+        activeDrawingId === null ||
+        editingDimensionId ||
+        placingDimensionId ||
+        pointCaptureState ||
+        pointEntrySession
+      ) {
+        return;
+      }
+      if (e.key !== "Delete" && e.key !== "Backspace") return;
+      const target = e.target as HTMLElement | null;
+      const tag = target?.tagName;
+      if (
+        tag === "INPUT" ||
+        tag === "TEXTAREA" ||
+        tag === "SELECT" ||
+        target?.isContentEditable
+      ) {
+        return;
+      }
+      const idsToDelete =
+        selectedDimensionIds.length > 0
+          ? selectedDimensionIds
+          : selectedDimensionId
+            ? [selectedDimensionId]
+            : [];
+      if (idsToDelete.length === 0) return;
+      e.preventDefault();
+      if (idsToDelete.length === 1) {
+        void handleDeleteDimension(idsToDelete[0]);
+      } else {
+        void handleDeleteDimensionsBatch(idsToDelete);
+      }
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [
+    activeModule,
+    drawingSidebarView,
+    activeDrawingId,
+    editingDimensionId,
+    placingDimensionId,
+    pointCaptureState,
+    pointEntrySession,
+    selectedDimensionId,
+    selectedDimensionIds,
+    handleDeleteDimension,
+    handleDeleteDimensionsBatch,
+  ]);
+
   const handleSwitchDrawingInAnnotations = useCallback(
     async (drawingId: string) => {
       if (!project) return;
@@ -3348,6 +3993,7 @@ export default function App() {
         onSave={handleSave}
         onSaveAs={handleSaveAs}
         onCloseProject={() => void handleCloseProject()}
+        onOpenPreferences={() => setPreferencesOpen(true)}
       />
 
       {status && (
@@ -3456,6 +4102,8 @@ export default function App() {
                   void handleDetachPdf(partId, drwId)
                 }
                 onOpenDrawing={(drwId) => void handleOpenDrawing(drwId)}
+                restoreViewportState={projectRestoreViewport}
+                onViewportChange={handleProjectViewportChange}
               />
             </div>
 
@@ -3483,9 +4131,20 @@ export default function App() {
                 onDeleteRows={(ids) => void handleDeleteDimensionsBatch(ids)}
                 onLocateOnDrawing={handleLocateAnnotationOnDrawing}
                 onNotify={showStatus}
+                restoreState={annotationsRestoreState}
+                onStateChange={handleAnnotationsStateChange}
               />
             </div>
 
+            {(() => {
+              const isComparing = Boolean(
+                compareTarget &&
+                  compareBaseDrawing &&
+                  compareBasePdfBytes &&
+                  activeDrawing &&
+                  pdfBytes,
+              );
+              return (
             <div
               className={
                 activeModule === "drawing"
@@ -3493,6 +4152,83 @@ export default function App() {
                   : "hidden"
               }
             >
+              {isComparing &&
+                compareTarget &&
+                compareBaseDrawing &&
+                compareBasePdfBytes &&
+                activeDrawing &&
+                pdfBytes && (
+                  <ReviewCompareView
+                    baseDrawingId={compareBaseDrawing.id}
+                    baseRevisionId={compareTarget.revisionId}
+                    baseDrawingLabel={
+                      compareBaseDrawing.version?.trim()
+                        ? `Version: ${compareBaseDrawing.version.trim()}`
+                        : compareBaseDrawing.filename
+                    }
+                    baseRevisionLabel={
+                      compareBaseDrawing.annotationRevisions?.find(
+                        (r) => r.id === compareTarget.revisionId,
+                      )?.name ?? "Review 1"
+                    }
+                    basePdfBytes={compareBasePdfBytes}
+                    basePageCount={compareBaseDrawing.pageCount || 1}
+                    baseDimensions={compareBaseDimensions}
+                    currentDrawingId={activeDrawing.id}
+                    currentDrawingLabel={
+                      activeDrawing.version?.trim()
+                        ? `Version: ${activeDrawing.version.trim()}`
+                        : activeDrawing.filename
+                    }
+                    currentRevisionLabel={
+                      activeDrawing.annotationRevisions?.find(
+                        (r) => r.id === resolvedActiveRevisionId,
+                      )?.name ?? "Review 1"
+                    }
+                    currentPdfBytes={pdfBytes}
+                    currentPageCount={pageCount}
+                    currentDimensions={activeDrawingDimensions}
+                    compareOptions={compareReviewOptions}
+                    initialScrollTop={
+                      viewportSnapshotRef.current.dimensionSidebarScrollTop ?? 0
+                    }
+                    initialSelectedDimensionId={selectedDimensionId}
+                    initialPdfViewport={{
+                      zoom: viewportSnapshotRef.current.pdfZoom ?? zoom,
+                      scrollLeft:
+                        viewportSnapshotRef.current.pdfScrollLeft ?? 0,
+                      scrollTop: viewportSnapshotRef.current.pdfScrollTop ?? 0,
+                      page:
+                        viewportSnapshotRef.current.pdfCurrentPage ??
+                        currentPage,
+                    }}
+                    onSwitchBaseReview={(dId, rId) =>
+                      void handleStartCompare(dId, rId)
+                    }
+                    onExit={(exitScrollTop) => {
+                      setCompareTarget(null);
+                      setCompareBasePdfBytes(null);
+                      const targetScroll =
+                        exitScrollTop !== undefined
+                          ? exitScrollTop
+                          : viewportSnapshotRef.current
+                              .dimensionSidebarScrollTop;
+                      if (targetScroll !== null && targetScroll !== undefined) {
+                        viewportSnapshotRef.current.dimensionSidebarScrollTop =
+                          targetScroll;
+                        setDimSidebarRestoreScroll({
+                          key: Date.now(),
+                          scrollTop: targetScroll,
+                        });
+                      }
+                    }}
+                  />
+                )}
+              <div
+                className={
+                  isComparing ? "hidden" : "flex min-h-0 min-w-0 flex-1"
+                }
+              >
               <aside className="relative flex w-[356px] shrink-0 flex-col overflow-hidden border-r border-neutral-800 bg-neutral-950">
                 {(() => {
                   const isShowingDimensions =
@@ -3515,7 +4251,9 @@ export default function App() {
                       >
                         <DimensionSidebar
                           isActive={
-                            activeModule === "drawing" && isShowingDimensions
+                            activeModule === "drawing" &&
+                            !isComparing &&
+                            isShowingDimensions
                           }
                           dimensions={activeDrawingDimensions}
                           pointGroups={activeDrawingPointGroups}
@@ -3591,6 +4329,8 @@ export default function App() {
                           onDismissFlaggedReview={(id) =>
                             void handleDismissFlaggedReview(id)
                           }
+                          restoreScrollTop={dimSidebarRestoreScroll}
+                          onScrollTopChange={handleDimSidebarScrollChange}
                         />
                       </div>
 
@@ -3649,6 +4389,14 @@ export default function App() {
                           onDeleteAnnotationRevision={(drwId, revId) =>
                             void handleDeleteAnnotationRevision(drwId, revId)
                           }
+                          sortMode={projectDrawingSortMode}
+                          onSortModeChange={(mode) => {
+                            setProjectDrawingSortMode(mode);
+                            handleUpdateAppSettings({ drawingSortMode: mode });
+                            markDirty();
+                          }}
+                          expandedDrawingIds={expandedDrawingIds}
+                          onExpandedDrawingIdsChange={setExpandedDrawingIds}
                           onGoToProject={() => setActiveModule("project")}
                         />
                       </div>
@@ -3659,7 +4407,7 @@ export default function App() {
 
             {activeDrawing && pdfBytes ? (
               <PdfViewer
-                isActive={activeModule === "drawing"}
+                isActive={activeModule === "drawing" && !isComparing}
                 pdfBytes={pdfBytes}
                 drawingId={activeDrawing.id}
                 drawingFilename={activeDrawing.filename}
@@ -3731,9 +4479,15 @@ export default function App() {
                 onMoveMarker={handleMoveMarker}
                 onBatchMoveMarkers={handleBatchMoveMarkers}
                 reviewCount={activeReviewCount}
+                autoReviewCount={activeAutoReviewCount}
                 reviewRunning={reviewRunning}
                 onRunReview={handleRunReview}
-                onClearReview={() => void handleClearReview()}
+                onAddManualReview={handleAddManualReview}
+                onClearAutoReview={() => void handleClearAutoReview()}
+                compareReviewOptions={compareReviewOptions}
+                onStartCompare={(dId, rId) => void handleStartCompare(dId, rId)}
+                restoreViewportState={pdfRestoreState}
+                onViewportChange={handlePdfViewportChange}
                 onCancelPlacing={() => setPlacingDimensionId(null)}
               />
             ) : (
@@ -3790,10 +4544,20 @@ export default function App() {
                 />
               </main>
             )}
+              </div>
           </div>
+              );
+            })()}
           </>
         )}
       </div>
+
+      <PreferencesModal
+        open={preferencesOpen}
+        settings={appSettings}
+        onUpdateSettings={handleUpdateAppSettings}
+        onClose={() => setPreferencesOpen(false)}
+      />
     </div>
   );
 }

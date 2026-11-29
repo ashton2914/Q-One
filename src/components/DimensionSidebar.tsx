@@ -24,6 +24,7 @@ import {
   LocateFixed,
   MapPin,
   MapPinOff,
+  MessageSquare,
   Pencil,
   Plus,
   ScanText,
@@ -120,6 +121,8 @@ export interface DimensionSidebarProps {
   onAcceptReview?: (dimensionId: string) => void;
   onFlagReview?: (dimensionId: string) => void;
   onDismissFlaggedReview?: (dimensionId: string) => void;
+  restoreScrollTop?: { key: number; scrollTop: number } | null;
+  onScrollTopChange?: (scrollTop: number) => void;
 }
 
 interface InlineEditCardProps {
@@ -898,27 +901,66 @@ function InlineEditCard({
               <span className="text-[10px] uppercase tracking-wider text-neutral-500">
                 FCF
               </span>
-              <FeatureControlFrame gdt={gdt} />
+              <div className="flex items-center gap-1.5">
+                {dimension.quantity > 1 && (
+                  <span className="font-mono text-xs font-semibold text-neutral-200">
+                    {dimension.quantity}X
+                  </span>
+                )}
+                <FeatureControlFrame gdt={gdt} />
+              </div>
             </div>
 
-            {/* Geometric Characteristic Symbol */}
-            <div>
-              <label className="mb-1 block text-[11px] text-neutral-400">
-                Characteristic
-              </label>
-              <select
-                value={gdt.symbol}
-                onChange={(e) =>
-                  updateGdt({ symbol: e.target.value as GdtSymbol })
-                }
-                className="w-full rounded border border-neutral-700 bg-neutral-950 px-2 py-1 text-xs text-neutral-100 focus:border-neutral-400 focus:outline-none"
-              >
-                {GDT_SYMBOL_OPTIONS.map((opt) => (
-                  <option key={opt.value} value={opt.value}>
-                    {opt.glyph}  {opt.label} ({opt.group})
-                  </option>
-                ))}
-              </select>
+            {/* Qty (NX) + Geometric Characteristic Symbol */}
+            <div className="grid grid-cols-[72px_1fr] gap-2">
+              <div>
+                <label className="mb-1 block text-[11px] text-neutral-400">
+                  Qty
+                </label>
+                <div className="relative flex items-center">
+                  <input
+                    type="text"
+                    inputMode="numeric"
+                    aria-label="GD&T quantity"
+                    value={dimension.quantity > 1 ? String(dimension.quantity) : ""}
+                    placeholder="1"
+                    onChange={(e) => {
+                      const digits = e.target.value.replace(/\D/g, "");
+                      if (!digits) {
+                        onUpdate(dimension.id, { quantity: 1 });
+                        return;
+                      }
+                      const parsed = Math.max(
+                        1,
+                        Math.min(999, Number.parseInt(digits, 10) || 1),
+                      );
+                      onUpdate(dimension.id, { quantity: parsed });
+                    }}
+                    className="w-full rounded border border-neutral-700 bg-neutral-950 py-1 pl-2 pr-5 font-mono text-xs text-neutral-100 placeholder:text-neutral-600 focus:border-neutral-400 focus:outline-none"
+                  />
+                  <span className="pointer-events-none absolute right-2 font-mono text-[10px] text-neutral-500">
+                    X
+                  </span>
+                </div>
+              </div>
+              <div>
+                <label className="mb-1 block text-[11px] text-neutral-400">
+                  Characteristic
+                </label>
+                <select
+                  value={gdt.symbol}
+                  onChange={(e) =>
+                    updateGdt({ symbol: e.target.value as GdtSymbol })
+                  }
+                  className="w-full rounded border border-neutral-700 bg-neutral-950 px-2 py-1 text-xs text-neutral-100 focus:border-neutral-400 focus:outline-none"
+                >
+                  {GDT_SYMBOL_OPTIONS.map((opt) => (
+                    <option key={opt.value} value={opt.value}>
+                      {opt.glyph}  {opt.label} ({opt.group})
+                    </option>
+                  ))}
+                </select>
+              </div>
             </div>
 
             {/* Tolerance Zone: Diameter toggle + Value + Material Condition */}
@@ -1648,6 +1690,8 @@ export function DimensionSidebar({
   onAcceptReview,
   onFlagReview,
   onDismissFlaggedReview,
+  restoreScrollTop,
+  onScrollTopChange,
 }: DimensionSidebarProps) {
   const [contextMenu, setContextMenu] = useState<{
     dimensionId: string;
@@ -1868,6 +1912,7 @@ export function DimensionSidebar({
     const scroller = listScrollRef.current;
     if (isActive && scroller && scroller.clientHeight > 0) {
       savedListScrollTopRef.current = scroller.scrollTop;
+      onScrollTopChange?.(scroller.scrollTop);
     }
     if (listScrollRafRef.current === null) {
       listScrollRafRef.current = window.requestAnimationFrame(() => {
@@ -1876,6 +1921,23 @@ export function DimensionSidebar({
       });
     }
   };
+
+  const appliedRestoreScrollKeyRef = useRef<number>(0);
+  useLayoutEffect(() => {
+    if (
+      !restoreScrollTop ||
+      restoreScrollTop.key === appliedRestoreScrollKeyRef.current
+    ) {
+      return;
+    }
+    appliedRestoreScrollKeyRef.current = restoreScrollTop.key;
+    const clamped = Math.max(0, restoreScrollTop.scrollTop);
+    savedListScrollTopRef.current = clamped;
+    const scroller = listScrollRef.current;
+    if (scroller) {
+      scroller.scrollTop = clamped;
+    }
+  }, [restoreScrollTop]);
 
   useEffect(() => {
     return () => {
@@ -2600,7 +2662,12 @@ export function DimensionSidebar({
                           )}
 
                           {kind === "gdt" && gdt && (
-                            <div className="mt-1.5 flex flex-wrap items-center gap-2 text-[11px]">
+                            <div className="mt-1.5 flex flex-wrap items-center gap-1.5 text-[11px]">
+                              {dim.quantity > 1 && (
+                                <span className="font-mono text-xs font-semibold text-neutral-300">
+                                  {dim.quantity}X
+                                </span>
+                              )}
                               <FeatureControlFrame gdt={gdt} />
                               {markerStatus}
                             </div>
@@ -2808,6 +2875,50 @@ export function DimensionSidebar({
                       {(() => {
                         const reviewEntry = reviewResults?.[dim.id];
                         if (!reviewEntry) return null;
+                        const bannerBorderClass = isDraggingThis
+                          ? "border-blue-500/70 opacity-45"
+                          : dragState?.active
+                            ? "border-neutral-800/80"
+                            : isMultiSelected
+                              ? "border-blue-500/70"
+                              : isSelected
+                                ? "border-neutral-500"
+                                : isLinkedNoteToSelected
+                                  ? "border-blue-500/60"
+                                  : "border-neutral-800/80";
+                        if (reviewEntry.status === "manual") {
+                          const manualNote = reviewEntry.diffs.join(" · ");
+                          return (
+                            <div
+                              onClick={(e) => e.stopPropagation()}
+                              className={`flex items-start justify-between gap-2 rounded-b-md border border-t-0 bg-blue-500/10 px-2.5 py-1 text-[11px] text-blue-200 transition-colors ${bannerBorderClass}`}
+                            >
+                              <div className="flex min-w-0 flex-1 items-start gap-1.5">
+                                <MessageSquare className="mt-0.5 h-3 w-3 shrink-0 text-blue-400" />
+                                <span
+                                  title={manualNote}
+                                  className={
+                                    isSelected
+                                      ? "whitespace-pre-wrap break-words text-[11px] leading-relaxed text-blue-100"
+                                      : "truncate text-[11px] text-blue-100"
+                                  }
+                                >
+                                  {manualNote}
+                                </span>
+                              </div>
+                              <button
+                                type="button"
+                                aria-label="Remove manual review"
+                                title="Remove manual review"
+                                onClick={() => onAcceptReview?.(dim.id)}
+                                className="inline-flex shrink-0 items-center gap-0.5 rounded px-1.5 py-0.5 text-[10px] font-medium text-blue-200 transition-colors hover:bg-blue-500/25 hover:text-white"
+                              >
+                                <X className="h-3 w-3" />
+                                Close
+                              </button>
+                            </div>
+                          );
+                        }
                         if (reviewEntry.status === "flagged") {
                           const wasModified =
                             reviewEntry.flaggedSnapshot !== undefined &&
@@ -2817,7 +2928,7 @@ export function DimensionSidebar({
                           return (
                             <div
                               onClick={(e) => e.stopPropagation()}
-                              className="flex items-center justify-between gap-2 rounded-b-md border border-t-0 border-rose-500/50 bg-rose-950/55 px-2.5 py-1 text-[11px] text-rose-200"
+                              className={`flex items-center justify-between gap-2 rounded-b-md border border-t-0 bg-rose-950/55 px-2.5 py-1 text-[11px] text-rose-200 transition-colors ${bannerBorderClass}`}
                             >
                               <div className="flex min-w-0 flex-1 items-center gap-1.5">
                                 <AlertTriangle className="h-3 w-3 shrink-0 text-rose-400" />
@@ -2864,10 +2975,10 @@ export function DimensionSidebar({
                         return (
                           <div
                             onClick={(e) => e.stopPropagation()}
-                            className={`flex items-center justify-between gap-2 rounded-b-md border border-t-0 px-2.5 py-1 text-[11px] ${
+                            className={`flex items-center justify-between gap-2 rounded-b-md border border-t-0 px-2.5 py-1 text-[11px] transition-colors ${bannerBorderClass} ${
                               isSuspicious
-                                ? "border-amber-500/45 bg-amber-500/10 text-amber-200"
-                                : "border-emerald-500/35 bg-emerald-500/10 text-emerald-200"
+                                ? "bg-amber-500/10 text-amber-200"
+                                : "bg-emerald-500/10 text-emerald-200"
                             }`}
                           >
                             <div className="flex min-w-0 flex-1 items-center gap-1.5">

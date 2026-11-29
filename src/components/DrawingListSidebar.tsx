@@ -29,6 +29,7 @@ import {
   sortDrawings,
   type DrawingSortMode,
 } from "../lib/partTree";
+import { loadAppSettings, saveAppSettings } from "../lib/tauriApi";
 import { FloatingMenu } from "./ui/FloatingMenu";
 
 export interface DrawingListSidebarProps {
@@ -62,6 +63,10 @@ export interface DrawingListSidebarProps {
     revisionId: string,
   ) => void;
   onDeleteAnnotationRevision: (drawingId: string, revisionId: string) => void;
+  sortMode?: DrawingSortMode;
+  onSortModeChange?: (mode: DrawingSortMode) => void;
+  expandedDrawingIds?: string[];
+  onExpandedDrawingIdsChange?: (ids: string[]) => void;
   onGoToProject: () => void;
 }
 
@@ -86,6 +91,10 @@ export function DrawingListSidebar({
   onRenameAnnotationRevision,
   onMarkLatestAnnotationRevision,
   onDeleteAnnotationRevision,
+  sortMode: controlledSortMode,
+  onSortModeChange,
+  expandedDrawingIds: controlledExpandedIds,
+  onExpandedDrawingIdsChange,
   onGoToProject,
 }: DrawingListSidebarProps) {
   const prevCountRef = useRef<number>(drawings.length);
@@ -95,10 +104,56 @@ export function DrawingListSidebar({
   const versionClickTimerRef = useRef<number | null>(null);
   const revClickTimerRef = useRef<number | null>(null);
   const suppressClickRef = useRef<boolean>(false);
-  const [sortMode, setSortMode] = useState<DrawingSortMode>("custom");
-  const [expandedDrawingIds, setExpandedDrawingIds] = useState<Set<string>>(
+  const [internalSortMode, setInternalSortMode] =
+    useState<DrawingSortMode>("custom");
+  const sortMode = controlledSortMode ?? internalSortMode;
+  const setSortMode = (mode: DrawingSortMode) => {
+    setInternalSortMode(mode);
+    onSortModeChange?.(mode);
+  };
+  const sortModeHydratedRef = useRef<boolean>(false);
+
+  // Hydrate remembered Drawings sort mode from ~/.config/qone/settings.json when uncontrolled
+  useEffect(() => {
+    if (controlledSortMode !== undefined) return;
+    let cancelled = false;
+    void loadAppSettings()
+      .then((settings) => {
+        if (cancelled) return;
+        setInternalSortMode(settings.drawingSortMode);
+      })
+      .finally(() => {
+        if (!cancelled) {
+          sortModeHydratedRef.current = true;
+        }
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [controlledSortMode]);
+
+  // Persist Drawings sort mode whenever user changes it (uncontrolled fallback)
+  useEffect(() => {
+    if (controlledSortMode !== undefined || !sortModeHydratedRef.current) return;
+    void saveAppSettings({ drawingSortMode: internalSortMode });
+  }, [controlledSortMode, internalSortMode]);
+  const [internalExpandedIds, setInternalExpandedIds] = useState<Set<string>>(
     () => new Set(),
   );
+  const expandedDrawingIds = useMemo(
+    () =>
+      controlledExpandedIds !== undefined
+        ? new Set(controlledExpandedIds)
+        : internalExpandedIds,
+    [controlledExpandedIds, internalExpandedIds],
+  );
+  const updateExpandedIds = (updater: (prev: Set<string>) => Set<string>) => {
+    const next = updater(expandedDrawingIds);
+    if (controlledExpandedIds === undefined) {
+      setInternalExpandedIds(next);
+    }
+    onExpandedDrawingIdsChange?.([...next]);
+  };
   const [editingDrawingId, setEditingDrawingId] = useState<string | null>(null);
   const [draftVersion, setDraftVersion] = useState<string>("");
   const [editingRevision, setEditingRevision] = useState<{
@@ -160,7 +215,7 @@ export function DrawingListSidebar({
   };
 
   const toggleDrawingExpanded = (drawingId: string) => {
-    setExpandedDrawingIds((prev) => {
+    updateExpandedIds((prev) => {
       const next = new Set(prev);
       if (next.has(drawingId)) {
         next.delete(drawingId);
@@ -172,7 +227,7 @@ export function DrawingListSidebar({
   };
 
   const ensureDrawingExpanded = (drawingId: string) => {
-    setExpandedDrawingIds((prev) => {
+    updateExpandedIds((prev) => {
       if (prev.has(drawingId)) return prev;
       const next = new Set(prev);
       next.add(drawingId);

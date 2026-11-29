@@ -132,6 +132,17 @@ pub struct Part {
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 #[serde(rename_all = "camelCase")]
+pub struct DimensionReviewEntry {
+    pub dimension_id: String,
+    pub status: String,
+    #[serde(default)]
+    pub diffs: Vec<String>,
+    #[serde(default)]
+    pub flagged_snapshot: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
 pub struct AnnotationRevision {
     pub id: String,
     pub name: String,
@@ -139,6 +150,8 @@ pub struct AnnotationRevision {
     pub created_at: String,
     #[serde(default)]
     pub updated_at: Option<String>,
+    #[serde(default, skip_serializing_if = "HashMap::is_empty")]
+    pub review_results: HashMap<String, DimensionReviewEntry>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
@@ -190,6 +203,30 @@ pub struct PointGroup {
     pub calibration: Option<PointGroupCalibration>,
 }
 
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Default)]
+#[serde(rename_all = "camelCase", default)]
+pub struct ProjectWorkspaceState {
+    pub active_module: Option<String>,
+    pub active_part_id: Option<String>,
+    pub active_drawing_id: Option<String>,
+    pub active_annotation_revision_id: Option<String>,
+    pub drawing_sidebar_view: Option<String>,
+    pub drawing_sort_mode: Option<String>,
+    #[serde(default)]
+    pub expanded_drawing_ids: Vec<String>,
+    pub pdf_zoom: Option<f64>,
+    pub pdf_scroll_left: Option<f64>,
+    pub pdf_scroll_top: Option<f64>,
+    pub pdf_current_page: Option<u32>,
+    pub dimension_sidebar_scroll_top: Option<f64>,
+    pub project_canvas_zoom: Option<f64>,
+    pub project_canvas_scroll_left: Option<f64>,
+    pub project_canvas_scroll_top: Option<f64>,
+    pub annotations_mode: Option<String>,
+    pub annotations_category: Option<String>,
+    pub annotations_scroll_top: Option<f64>,
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 #[serde(rename_all = "camelCase")]
 pub struct ProjectData {
@@ -204,6 +241,8 @@ pub struct ProjectData {
     pub dimensions: Vec<Dimension>,
     #[serde(default)]
     pub point_groups: Vec<PointGroup>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub workspace_state: Option<ProjectWorkspaceState>,
 }
 
 #[derive(Default)]
@@ -543,12 +582,22 @@ mod tests {
                             name: "Rev 1".to_string(),
                             created_at: "2026-11-28T00:00:00Z".to_string(),
                             updated_at: Some("2026-11-28T00:30:00Z".to_string()),
+                            review_results: HashMap::from([(
+                                "dim-1".to_string(),
+                                DimensionReviewEntry {
+                                    dimension_id: "dim-1".to_string(),
+                                    status: "flagged".to_string(),
+                                    diffs: vec!["Nominal: 25.00 → 25.10".to_string()],
+                                    flagged_snapshot: Some("{\"nominal\":\"25.00\"}".to_string()),
+                                },
+                            )]),
                         },
                         AnnotationRevision {
                             id: "rev-drw-1-2".to_string(),
                             name: "Disputed Copy".to_string(),
                             created_at: "2026-11-28T01:00:00Z".to_string(),
                             updated_at: None,
+                            review_results: HashMap::new(),
                         },
                     ],
                     latest_annotation_revision_id: Some("rev-drw-1-1".to_string()),
@@ -646,6 +695,26 @@ mod tests {
                     anchor_val_y: "50".to_string(),
                 }),
             }],
+            workspace_state: Some(ProjectWorkspaceState {
+                active_module: Some("drawing".to_string()),
+                active_part_id: Some("part-root".to_string()),
+                active_drawing_id: Some("drw-1".to_string()),
+                active_annotation_revision_id: Some("rev-drw-1-1".to_string()),
+                drawing_sidebar_view: Some("dimensions".to_string()),
+                drawing_sort_mode: Some("alpha_desc".to_string()),
+                expanded_drawing_ids: vec!["drw-1".to_string()],
+                pdf_zoom: Some(1.75),
+                pdf_scroll_left: Some(240.0),
+                pdf_scroll_top: Some(1280.5),
+                pdf_current_page: Some(3),
+                dimension_sidebar_scroll_top: Some(420.0),
+                project_canvas_zoom: Some(0.9),
+                project_canvas_scroll_left: Some(80.0),
+                project_canvas_scroll_top: Some(45.0),
+                annotations_mode: Some("edit".to_string()),
+                annotations_category: Some("linear".to_string()),
+                annotations_scroll_top: Some(150.0),
+            }),
         };
         (project, map)
     }
@@ -682,6 +751,7 @@ mod tests {
             drawings: vec![],
             dimensions: vec![],
             point_groups: vec![],
+            workspace_state: None,
         };
         let empty_map = HashMap::new();
         write_qone_atomic(&empty_path, &empty_project, &empty_map).unwrap();

@@ -1,6 +1,7 @@
 import type {
   AnnotationRevision,
   Dimension,
+  DimensionReviewEntry,
   DrawingEntry,
   PointGroup,
 } from "../types/project";
@@ -42,6 +43,31 @@ export function touchAnnotationRevision(
           annotationRevisions: (d.annotationRevisions ?? []).map((r) =>
             r.id === revisionId ? { ...r, updatedAt: now } : r,
           ),
+        }
+      : d,
+  );
+}
+
+export function updateAnnotationRevisionReviewResults(
+  drawings: readonly DrawingEntry[],
+  drawingId: string,
+  revisionId: string,
+  updater: (
+    prev: Record<string, DimensionReviewEntry>,
+  ) => Record<string, DimensionReviewEntry>,
+): DrawingEntry[] {
+  return drawings.map((d) =>
+    d.id === drawingId
+      ? {
+          ...d,
+          annotationRevisions: (d.annotationRevisions ?? []).map((r) => {
+            if (r.id !== revisionId) return r;
+            const next = updater(r.reviewResults ?? {});
+            return {
+              ...r,
+              reviewResults: Object.keys(next).length > 0 ? next : undefined,
+            };
+          }),
         }
       : d,
   );

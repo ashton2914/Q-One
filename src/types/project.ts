@@ -92,11 +92,28 @@ export interface Part {
   latestDrawingId?: string | null;
 }
 
+export type DimensionReviewStatus =
+  | "verified"
+  | "suspicious"
+  | "flagged"
+  | "manual";
+
+export interface DimensionReviewEntry {
+  dimensionId: string;
+  status: DimensionReviewStatus;
+  /** Concise human-readable list of detected differences (empty when matched cleanly). */
+  diffs: string[];
+  /** Snapshot captured when marked as flagged, used to check whether the user modified it before closing. */
+  flaggedSnapshot?: string;
+}
+
 export interface AnnotationRevision {
   id: string;
   name: string;
   createdAt: string;
   updatedAt?: string;
+  /** Persisted Review tool results keyed by dimension ID. */
+  reviewResults?: Record<string, DimensionReviewEntry>;
 }
 
 export interface DrawingEntry {
@@ -137,6 +154,27 @@ export interface PointGroup {
   calibration?: PointGroupCalibration | null;
 }
 
+export interface ProjectWorkspaceState {
+  activeModule?: ActiveModule;
+  activePartId?: string | null;
+  activeDrawingId?: string | null;
+  activeAnnotationRevisionId?: string | null;
+  drawingSidebarView?: "drawings" | "dimensions";
+  drawingSortMode?: "custom" | "alpha_asc" | "alpha_desc";
+  expandedDrawingIds?: string[];
+  pdfZoom?: number | null;
+  pdfScrollLeft?: number | null;
+  pdfScrollTop?: number | null;
+  pdfCurrentPage?: number | null;
+  dimensionSidebarScrollTop?: number | null;
+  projectCanvasZoom?: number | null;
+  projectCanvasScrollLeft?: number | null;
+  projectCanvasScrollTop?: number | null;
+  annotationsMode?: "view" | "edit";
+  annotationsCategory?: string;
+  annotationsScrollTop?: number | null;
+}
+
 export interface ProjectData {
   schemaVersion: number;
   projectId: string;
@@ -147,6 +185,8 @@ export interface ProjectData {
   drawings: DrawingEntry[];
   dimensions: Dimension[];
   pointGroups?: PointGroup[];
+  /** Persisted UI/viewport state so reopening the .qone restores the exact last session view. */
+  workspaceState?: ProjectWorkspaceState | null;
 }
 
 export interface ImportedPdfPayload {

@@ -38,6 +38,17 @@ export interface ProjectWorkspaceProps {
   onAttachPdf: (partId: string) => void;
   onDetachPdf: (partId: string, drawingId: string) => void;
   onOpenDrawing: (drawingId: string) => void;
+  restoreViewportState?: {
+    key: number;
+    zoom: number;
+    scrollLeft: number;
+    scrollTop: number;
+  } | null;
+  onViewportChange?: (state: {
+    zoom: number;
+    scrollLeft: number;
+    scrollTop: number;
+  }) => void;
 }
 
 interface PanState {
@@ -351,16 +362,47 @@ export function ProjectWorkspace({
   onAttachPdf,
   onDetachPdf,
   onOpenDrawing,
+  restoreViewportState,
+  onViewportChange,
 }: ProjectWorkspaceProps) {
   const viewportRef = useRef<HTMLDivElement | null>(null);
   const canvasInnerRef = useRef<HTMLDivElement | null>(null);
   const rootDropZoneRef = useRef<HTMLDivElement | null>(null);
   const panRef = useRef<PanState | null>(null);
   const prevPartsCountRef = useRef<number>(project.parts.length);
+  const appliedRestoreKeyRef = useRef<number>(0);
 
   const [zoom, setZoom] = useState<number>(1);
   const zoomRef = useRef<number>(zoom);
   zoomRef.current = zoom;
+
+  useEffect(() => {
+    if (
+      !restoreViewportState ||
+      restoreViewportState.key === appliedRestoreKeyRef.current
+    ) {
+      return;
+    }
+    appliedRestoreKeyRef.current = restoreViewportState.key;
+    const clampedZoom = Math.min(2, Math.max(0.4, restoreViewportState.zoom));
+    setZoom(clampedZoom);
+    const rafId = window.requestAnimationFrame(() => {
+      const el = viewportRef.current;
+      if (!el) return;
+      el.scrollLeft = Math.max(0, restoreViewportState.scrollLeft);
+      el.scrollTop = Math.max(0, restoreViewportState.scrollTop);
+    });
+    return () => window.cancelAnimationFrame(rafId);
+  }, [restoreViewportState]);
+
+  useEffect(() => {
+    const el = viewportRef.current;
+    onViewportChange?.({
+      zoom,
+      scrollLeft: el?.scrollLeft ?? 0,
+      scrollTop: el?.scrollTop ?? 0,
+    });
+  }, [zoom, onViewportChange]);
 
   const [isPanning, setIsPanning] = useState<boolean>(false);
   const [editingPartId, setEditingPartId] = useState<string | null>(null);
@@ -811,6 +853,16 @@ export function ProjectWorkspace({
 
         <div
           ref={viewportRef}
+          onScroll={(e) => {
+            const el = e.currentTarget;
+            if (el.clientHeight > 0) {
+              onViewportChange?.({
+                zoom: zoomRef.current,
+                scrollLeft: el.scrollLeft,
+                scrollTop: el.scrollTop,
+              });
+            }
+          }}
           onPointerDown={handleCanvasPointerDown}
           onPointerMove={handleCanvasPointerMove}
           onPointerUp={stopCanvasPan}

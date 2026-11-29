@@ -149,6 +149,35 @@ describe("annotationRecognize", () => {
     });
   });
 
+  it("reconstructs vector-drawn ± symbols from CAD numeric gaps in notes and dimensions", () => {
+    // Spaced CAD vector ± in Note (e.g. "3-5 TRACKPAD SNAP RATIO AT C2 = 45% ± 15 GRAMS.")
+    const noteLines = reconstructTextLines([
+      { str: "3-5", x: 0.05, y: 0.2, width: 0.018, height: 0.012 },
+      {
+        str: "TRACKPAD SNAP RATIO AT C2 = 45%",
+        x: 0.08,
+        y: 0.2,
+        width: 0.186,
+        height: 0.012,
+      },
+      { str: "15 GRAMS.", x: 0.292, y: 0.2, width: 0.054, height: 0.012 },
+    ]);
+    expect(noteLines).toEqual([
+      "3-5 TRACKPAD SNAP RATIO AT C2 = 45% ± 15 GRAMS.",
+    ]);
+    expect(parseAnnotationFromRegionText("note", noteLines)).toEqual({
+      name: "3-5",
+      notes: "TRACKPAD SNAP RATIO AT C2 = 45% ± 15 GRAMS.",
+    });
+
+    // Compact CAD vector ± in Linear dimension (e.g. "0.15 ± 0.14")
+    const linearLines = reconstructTextLines([
+      { str: "0.15", x: 0.1, y: 0.4, width: 0.024, height: 0.012 },
+      { str: "0.14", x: 0.135, y: 0.4, width: 0.024, height: 0.012 },
+    ]);
+    expect(linearLines).toEqual(["0.15 ± 0.14"]);
+  });
+
   it("parses GD&T feature control frames and sanitizes applicability rules", () => {
     const pos = parseAnnotationFromRegionText("gdt", [
       "⌖ ⌀0.05 Ⓜ A B Ⓜ",
@@ -166,6 +195,17 @@ describe("annotationRecognize", () => {
         { datum: "", materialCondition: "" },
       ],
     });
+
+    // GD&T with leading quantity prefix (e.g. "2X ⌒ 0.1 309 AT LEFT AND RIGHT")
+    const profileWithQty = parseAnnotationFromRegionText("gdt", [
+      "2X ⌒ 0.1 309",
+      "AT LEFT AND RIGHT",
+    ]);
+    expect(profileWithQty?.quantity).toBe(2);
+    expect(profileWithQty?.name).toBe("309");
+    expect(profileWithQty?.gdt?.symbol).toBe("profile_line");
+    expect(profileWithQty?.gdt?.tolerance).toBe("0.1");
+    expect(profileWithQty?.notes).toBe("AT LEFT AND RIGHT");
 
     // Flatness should sanitize out datums & diameter zone
     const flat = parseAnnotationFromRegionText("gdt", ["⏥ 0.8"]);

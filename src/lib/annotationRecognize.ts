@@ -68,12 +68,25 @@ export function reconstructTextLines(
           const gap = cur.x - prevRight;
           const charWidth =
             prev.str.length > 0 ? prev.width / prev.str.length : 0.004;
-          const needsSpace =
-            gap > Math.max(charWidth * 0.28, 0.0015) &&
-            !out.endsWith(" ") &&
-            !cur.str.startsWith(" ");
-          if (needsSpace) {
-            out += " ";
+          const curTrimmed = cur.str.trim();
+          const outTrimmed = out.trimEnd();
+          // CAD exporters (e.g. Creo/ProE) often draw the ± symbol as vector strokes rather than text,
+          // leaving a ~1.5x–6x character-width gap between a numeric value and its tolerance number.
+          const isVectorPlusMinusGap =
+            gap > Math.max(charWidth * 1.45, 0.003) &&
+            gap < Math.max(charWidth * 6.5, 0.06) &&
+            /(?:^|[\s=(])\d+(?:\.\d+)?%?$/.test(outTrimmed) &&
+            /^\d+(?:\.\d+)?\b/.test(curTrimmed);
+          if (isVectorPlusMinusGap) {
+            out = `${outTrimmed} ± `;
+          } else {
+            const needsSpace =
+              gap > Math.max(charWidth * 0.28, 0.0015) &&
+              !out.endsWith(" ") &&
+              !cur.str.startsWith(" ");
+            if (needsSpace) {
+              out += " ";
+            }
           }
         }
         out += cur.str;
@@ -393,6 +406,16 @@ function parseGdtFromLines(
     : createDefaultGdtSpec();
 
   let working = fullText;
+  let detectedQuantity: number | undefined;
+  const qtyMatch = working.match(/(?:^|\s)(\d{1,3})\s*[xX×](?=\s|$)/);
+  if (qtyMatch) {
+    const parsedQty = Number.parseInt(qtyMatch[1], 10);
+    if (Number.isFinite(parsedQty) && parsedQty >= 1 && parsedQty <= 999) {
+      detectedQuantity = parsedQty;
+      working = working.replace(qtyMatch[0], " ").replace(/\s+/g, " ").trim();
+    }
+  }
+
   let detectedSymbol: GdtSymbol | null = null;
 
   for (const { pattern, symbol } of GDT_GLYPH_MAP) {
@@ -478,6 +501,9 @@ function parseGdtFromLines(
   const patch: Partial<Dimension> = {
     gdt: sanitizeGdtSpec(nextGdt),
   };
+  if (detectedQuantity !== undefined) {
+    patch.quantity = detectedQuantity;
+  }
 
   // Optional known type token
   const typeMatch = remainder.match(/\b(CTF|CTQ|SPC|REF|KPC|FAI)\b/i);

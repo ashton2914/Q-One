@@ -5,6 +5,7 @@ import {
   normalizePdfDisplaySettings,
   type PdfDisplaySettings,
 } from "./pdfDisplay";
+import type { DrawingSortMode } from "./partTree";
 import type {
   ImportedPdfPayload,
   OpenedProjectPayload,
@@ -13,6 +14,22 @@ import type {
 
 export interface AppSettings {
   pdfDisplay: PdfDisplaySettings;
+  drawingSortMode: DrawingSortMode;
+  autoSaveEnabled: boolean;
+  autoSaveDelaySeconds: number;
+}
+
+function normalizeDrawingSortMode(value: unknown): DrawingSortMode {
+  if (value === "alpha_asc" || value === "alpha_desc" || value === "custom") {
+    return value;
+  }
+  return "custom";
+}
+
+function normalizeAutoSaveDelaySeconds(value: unknown): number {
+  const num = typeof value === "number" ? Math.round(value) : 5;
+  if (!Number.isFinite(num)) return 5;
+  return Math.max(1, Math.min(300, num));
 }
 
 const LOCAL_SETTINGS_STORAGE_KEY = "qone.appSettings.v1";
@@ -110,6 +127,11 @@ export async function loadAppSettings(): Promise<AppSettings> {
     const raw = await invoke<Partial<AppSettings>>("load_app_settings");
     return {
       pdfDisplay: normalizePdfDisplaySettings(raw?.pdfDisplay),
+      drawingSortMode: normalizeDrawingSortMode(raw?.drawingSortMode),
+      autoSaveEnabled: Boolean(raw?.autoSaveEnabled),
+      autoSaveDelaySeconds: normalizeAutoSaveDelaySeconds(
+        raw?.autoSaveDelaySeconds,
+      ),
     };
   } catch {
     try {
@@ -118,18 +140,45 @@ export async function loadAppSettings(): Promise<AppSettings> {
         const parsed = JSON.parse(stored) as Partial<AppSettings>;
         return {
           pdfDisplay: normalizePdfDisplaySettings(parsed?.pdfDisplay),
+          drawingSortMode: normalizeDrawingSortMode(parsed?.drawingSortMode),
+          autoSaveEnabled: Boolean(parsed?.autoSaveEnabled),
+          autoSaveDelaySeconds: normalizeAutoSaveDelaySeconds(
+            parsed?.autoSaveDelaySeconds,
+          ),
         };
       }
     } catch {
       // Ignore storage failures
     }
-    return { pdfDisplay: { ...DEFAULT_PDF_DISPLAY_SETTINGS } };
+    return {
+      pdfDisplay: { ...DEFAULT_PDF_DISPLAY_SETTINGS },
+      drawingSortMode: "custom",
+      autoSaveEnabled: false,
+      autoSaveDelaySeconds: 5,
+    };
   }
 }
 
-export async function saveAppSettings(settings: AppSettings): Promise<void> {
+export async function saveAppSettings(
+  patch: Partial<AppSettings>,
+): Promise<void> {
+  const existing = await loadAppSettings();
   const normalized: AppSettings = {
-    pdfDisplay: normalizePdfDisplaySettings(settings.pdfDisplay),
+    pdfDisplay: patch.pdfDisplay
+      ? normalizePdfDisplaySettings(patch.pdfDisplay)
+      : existing.pdfDisplay,
+    drawingSortMode:
+      patch.drawingSortMode !== undefined
+        ? normalizeDrawingSortMode(patch.drawingSortMode)
+        : existing.drawingSortMode,
+    autoSaveEnabled:
+      patch.autoSaveEnabled !== undefined
+        ? Boolean(patch.autoSaveEnabled)
+        : existing.autoSaveEnabled,
+    autoSaveDelaySeconds:
+      patch.autoSaveDelaySeconds !== undefined
+        ? normalizeAutoSaveDelaySeconds(patch.autoSaveDelaySeconds)
+        : existing.autoSaveDelaySeconds,
   };
   try {
     await invoke<void>("save_app_settings", { settings: normalized });

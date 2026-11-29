@@ -21,9 +21,11 @@ import {
   Contrast,
   Copy,
   Crosshair,
+  GitCompareArrows,
   Hand,
   LocateFixed,
   Maximize2,
+  MessageSquarePlus,
   Moon,
   Move,
   RefreshCw,
@@ -117,8 +119,18 @@ export interface DrawingSwitchOption {
   label: string;
 }
 
+export interface CompareReviewOption {
+  drawingId: string;
+  revisionId: string;
+  drawingLabel: string;
+  revisionLabel: string;
+  annotationCount: number;
+  isSameDrawing: boolean;
+}
+
 export interface PdfViewerProps {
   isActive?: boolean;
+  readOnly?: boolean;
   pdfBytes: Uint8Array | null;
   drawingId: string | null;
   drawingFilename: string | null;
@@ -183,9 +195,32 @@ export interface PdfViewerProps {
     updates: Array<{ id: string; marker: MarkerPosition }>,
   ) => void;
   reviewCount?: number;
+  autoReviewCount?: number;
   reviewRunning?: boolean;
   onRunReview?: (dimensionIds: string[] | "all") => void | Promise<void>;
-  onClearReview?: () => void;
+  onAddManualReview?: (dimensionIds: string[], note: string) => void;
+  onClearAutoReview?: () => void;
+  compareReviewOptions?: CompareReviewOption[];
+  onStartCompare?: (drawingId: string, revisionId: string) => void;
+  externalViewportSync?: {
+    key: number;
+    zoom: number;
+    scrollLeft: number;
+    scrollTop: number;
+  } | null;
+  restoreViewportState?: {
+    key: number;
+    zoom: number;
+    scrollLeft: number;
+    scrollTop: number;
+    page?: number | null;
+  } | null;
+  onViewportChange?: (state: {
+    zoom: number;
+    scrollLeft: number;
+    scrollTop: number;
+    page: number;
+  }) => void;
   onCancelPlacing: () => void;
 }
 
@@ -807,6 +842,7 @@ interface PanState {
 
 export function PdfViewer({
   isActive = true,
+  readOnly = false,
   pdfBytes,
   drawingId,
   drawingFilename: _drawingFilename,
@@ -849,9 +885,16 @@ export function PdfViewer({
   onMoveMarker,
   onBatchMoveMarkers,
   reviewCount = 0,
+  autoReviewCount = 0,
   reviewRunning = false,
   onRunReview,
-  onClearReview,
+  onAddManualReview,
+  onClearAutoReview,
+  compareReviewOptions = [],
+  onStartCompare,
+  externalViewportSync = null,
+  restoreViewportState,
+  onViewportChange,
   onCancelPlacing,
 }: PdfViewerProps) {
   const containerRef = useRef<HTMLDivElement | null>(null);
@@ -875,6 +918,19 @@ export function PdfViewer({
     marker: { x: number; y: number; width: number; height: number };
     expectedZoom: number;
   } | null>(null);
+  const appliedRestoreViewportKeyRef = useRef<number>(0);
+  const appliedExternalSyncKeyRef = useRef<number>(0);
+  const suppressViewportEmitUntilRef = useRef<number>(0);
+  const pendingRestoreScrollRef = useRef<{
+    left: number;
+    top: number;
+    expectedZoom: number;
+    suppressEmit?: boolean;
+  } | null>(null);
+  const [compareMenuPos, setCompareMenuPos] = useState<{
+    x: number;
+    y: number;
+  } | null>(null);
 
   // Active viewer tool: Hand (pan) vs Text Selection
   const [viewerTool, setViewerTool] = useState<ViewerTool>("hand");
@@ -889,6 +945,22 @@ export function PdfViewer({
   const [reviewSession, setReviewSession] = useState<{
     selectedIds: string[];
   } | null>(null);
+  const [manualReviewOpen, setManualReviewOpen] = useState<boolean>(false);
+  const [manualReviewDraft, setManualReviewDraft] = useState<string>("");
+  const manualReviewInputRef = useRef<HTMLInputElement | null>(null);
+
+  useEffect(() => {
+    if (!reviewSession) {
+      setManualReviewOpen(false);
+      setManualReviewDraft("");
+    }
+  }, [reviewSession]);
+
+  useEffect(() => {
+    if (manualReviewOpen) {
+      manualReviewInputRef.current?.focus();
+    }
+  }, [manualReviewOpen]);
   const [displaySettings, setDisplaySettings] = useState<PdfDisplaySettings>(
     DEFAULT_PDF_DISPLAY_SETTINGS,
   );
@@ -935,6 +1007,20 @@ export function PdfViewer({
   }, [displayMenuPos]);
 
   useEffect(() => {
+    if (!compareMenuPos) return;
+    const close = () => setCompareMenuPos(null);
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === "Escape") close();
+    };
+    window.addEventListener("pointerdown", close);
+    window.addEventListener("keydown", onKeyDown);
+    return () => {
+      window.removeEventListener("pointerdown", close);
+      window.removeEventListener("keydown", onKeyDown);
+    };
+  }, [compareMenuPos]);
+
+  useEffect(() => {
     setBatchMoveSession(null);
     setReviewSession(null);
   }, [drawingId]);
@@ -970,18 +1056,14 @@ export function PdfViewer({
   const eligibleReviewIdsSet = new Set(
     dimensions.filter(isReviewEligibleDimension).map((d) => d.id),
   );
-  const eligibleReviewIdsRef = useRef<Set<string>>(eligibleReviewIdsSet);
-  eligibleReviewIdsRef.current = eligibleReviewIdsSet;
 
   const handleToggleBatchMoveIds = useCallback(
     (ids: string[], mode: "toggle" | "add" | "remove") => {
       if (reviewSession) {
-        const eligible = eligibleReviewIdsRef.current;
         setReviewSession((prev) => {
           if (!prev) return prev;
           const set = new Set(prev.selectedIds);
           for (const id of ids) {
-            if (!eligible.has(id)) continue;
             if (mode === "add") {
               set.add(id);
             } else if (mode === "remove") {
@@ -1312,6 +1394,7 @@ export function PdfViewer({
       if (!action) return;
 
       if (action.type === "tool") {
+        if (readOnly) return;
         e.preventDefault();
         switchViewerTool(action.tool);
         return;
@@ -1398,6 +1481,7 @@ export function PdfViewer({
     };
   }, [
     isActive,
+    readOnly,
     switchViewerTool,
     onTogglePointEntry,
     onBatchMoveMarkers,
@@ -1427,6 +1511,32 @@ export function PdfViewer({
     committedDisplayZoomRef.current = displayZoom;
     const container = containerRef.current;
     if (!container) return;
+
+    const pendingRestore = pendingRestoreScrollRef.current;
+    if (
+      pendingRestore &&
+      pageSizes.length > 0 &&
+      Math.abs(displayZoom - pendingRestore.expectedZoom) < 0.001
+    ) {
+      pendingRestoreScrollRef.current = null;
+      pendingCenterRegionRef.current = null;
+      pendingAnchorScrollRef.current = null;
+      container.scrollLeft = pendingRestore.left;
+      container.scrollTop = pendingRestore.top;
+      savedScrollRef.current = {
+        left: container.scrollLeft,
+        top: container.scrollTop,
+      };
+      if (!pendingRestore.suppressEmit) {
+        onViewportChange?.({
+          zoom: displayZoom,
+          scrollLeft: container.scrollLeft,
+          scrollTop: container.scrollTop,
+          page: currentPageRef.current,
+        });
+      }
+      return;
+    }
 
     const pendingCenter = pendingCenterRegionRef.current;
     if (
@@ -1593,6 +1703,140 @@ export function PdfViewer({
   }, [pdfDoc]);
 
   const firstPageSize = pageSizes[0] ?? null;
+
+  // Restore persisted PDF zoom and scroll position once page sizes are loaded
+  useEffect(() => {
+    if (
+      !restoreViewportState ||
+      pageSizes.length === 0 ||
+      restoreViewportState.key === appliedRestoreViewportKeyRef.current
+    ) {
+      return;
+    }
+    appliedRestoreViewportKeyRef.current = restoreViewportState.key;
+    appliedFitKeyRef.current = fitRequestKey;
+
+    const nextZoom = Math.min(5, Math.max(0.25, restoreViewportState.zoom));
+    const left = Math.max(0, restoreViewportState.scrollLeft);
+    const top = Math.max(0, restoreViewportState.scrollTop);
+
+    if (zoomRafRef.current !== null) {
+      window.cancelAnimationFrame(zoomRafRef.current);
+      zoomRafRef.current = null;
+    }
+    if (panRafRef.current !== null) {
+      window.cancelAnimationFrame(panRafRef.current);
+      panRafRef.current = null;
+    }
+    pendingAnchorScrollRef.current = null;
+    zoomAnchorRef.current = null;
+    pendingCenterRegionRef.current = null;
+
+    if (Math.abs(nextZoom - committedDisplayZoomRef.current) > 0.001) {
+      pendingRestoreScrollRef.current = {
+        left,
+        top,
+        expectedZoom: nextZoom,
+      };
+      targetZoomRef.current = nextZoom;
+      displayZoomRef.current = nextZoom;
+      setDisplayZoom(nextZoom);
+      setRenderZoom(nextZoom);
+      onZoomChange(nextZoom);
+      return;
+    }
+
+    const container = containerRef.current;
+    if (container) {
+      const rafId = window.requestAnimationFrame(() => {
+        container.scrollLeft = left;
+        container.scrollTop = top;
+        savedScrollRef.current = {
+          left: container.scrollLeft,
+          top: container.scrollTop,
+        };
+        onViewportChange?.({
+          zoom: nextZoom,
+          scrollLeft: container.scrollLeft,
+          scrollTop: container.scrollTop,
+          page: restoreViewportState.page ?? currentPageRef.current,
+        });
+      });
+      return () => window.cancelAnimationFrame(rafId);
+    }
+  }, [restoreViewportState, pageSizes, fitRequestKey, onZoomChange, onViewportChange]);
+
+  // Apply external synchronized viewport (used by Compare mode when Sync PDF is locked)
+  useEffect(() => {
+    if (
+      !externalViewportSync ||
+      pageSizes.length === 0 ||
+      externalViewportSync.key === appliedExternalSyncKeyRef.current
+    ) {
+      return;
+    }
+    appliedExternalSyncKeyRef.current = externalViewportSync.key;
+    suppressViewportEmitUntilRef.current = performance.now() + 120;
+
+    const nextZoom = Math.min(5, Math.max(0.25, externalViewportSync.zoom));
+    const left = Math.max(0, externalViewportSync.scrollLeft);
+    const top = Math.max(0, externalViewportSync.scrollTop);
+
+    if (zoomRafRef.current !== null) {
+      window.cancelAnimationFrame(zoomRafRef.current);
+      zoomRafRef.current = null;
+    }
+    if (panRafRef.current !== null) {
+      window.cancelAnimationFrame(panRafRef.current);
+      panRafRef.current = null;
+    }
+    pendingAnchorScrollRef.current = null;
+    zoomAnchorRef.current = null;
+    pendingCenterRegionRef.current = null;
+
+    if (Math.abs(nextZoom - committedDisplayZoomRef.current) > 0.001) {
+      pendingRestoreScrollRef.current = {
+        left,
+        top,
+        expectedZoom: nextZoom,
+        suppressEmit: true,
+      };
+      targetZoomRef.current = nextZoom;
+      displayZoomRef.current = nextZoom;
+      setDisplayZoom(nextZoom);
+      onZoomChange(nextZoom);
+      return;
+    }
+
+    const container = containerRef.current;
+    if (container) {
+      container.scrollLeft = left;
+      container.scrollTop = top;
+      savedScrollRef.current = {
+        left: container.scrollLeft,
+        top: container.scrollTop,
+      };
+    }
+  }, [externalViewportSync, pageSizes.length, onZoomChange]);
+
+  // Report zoom/scroll changes to parent snapshot ref (zero re-render cost)
+  useEffect(() => {
+    const container = containerRef.current;
+    if (!container || pageSizes.length === 0) return;
+    const report = () => {
+      if (container.clientHeight <= 0) return;
+      if (performance.now() < suppressViewportEmitUntilRef.current) return;
+      onViewportChange?.({
+        zoom: displayZoomRef.current,
+        scrollLeft: container.scrollLeft,
+        scrollTop: container.scrollTop,
+        page: currentPageRef.current,
+      });
+    };
+    report();
+    container.addEventListener("scroll", report, { passive: true });
+    return () => container.removeEventListener("scroll", report);
+  }, [displayZoom, pageSizes.length, onViewportChange]);
 
   // Fit-to-viewport: runs once per fitRequestKey increment after page sizes are ready,
   // keeping the active page centered instead of letting scrollTop clamp to the last page.
@@ -2023,34 +2267,36 @@ export function PdfViewer({
   return (
     <div className="relative flex flex-1 flex-col overflow-hidden bg-neutral-900">
       <div className="flex h-10 shrink-0 items-center justify-between gap-2 border-b border-neutral-800 bg-neutral-950/90 px-3 text-xs text-neutral-300">
-        <button
-          type="button"
-          onPointerDown={(e) => e.stopPropagation()}
-          onClick={(e) => {
-            if (displayMenuPos) {
-              setDisplayMenuPos(null);
-              return;
-            }
-            const rect = e.currentTarget.getBoundingClientRect();
-            setDisplayMenuPos({ x: rect.left, y: rect.bottom + 6 });
-          }}
-          aria-label="PDF display settings"
-          aria-expanded={Boolean(displayMenuPos)}
-          title="Display Settings — Theme, line weight, high contrast"
-          className={`relative inline-flex items-center gap-1.5 rounded border px-2 py-1 text-[11px] font-medium transition-colors ${
-            displayMenuPos || hasCustomPdfDisplaySettings(displaySettings)
-              ? "border-neutral-600 bg-neutral-800 text-neutral-100"
-              : "border-neutral-800 bg-neutral-900 text-neutral-300 hover:border-neutral-700 hover:bg-neutral-800 hover:text-white"
-          }`}
-        >
-          <SlidersHorizontal className="h-3.5 w-3.5" />
-          <span>Display</span>
-          {hasCustomPdfDisplaySettings(displaySettings) && (
-            <span className="h-1.5 w-1.5 rounded-full bg-blue-400" />
-          )}
-        </button>
+        {!readOnly && (
+          <button
+            type="button"
+            onPointerDown={(e) => e.stopPropagation()}
+            onClick={(e) => {
+              if (displayMenuPos) {
+                setDisplayMenuPos(null);
+                return;
+              }
+              const rect = e.currentTarget.getBoundingClientRect();
+              setDisplayMenuPos({ x: rect.left, y: rect.bottom + 6 });
+            }}
+            aria-label="PDF display settings"
+            aria-expanded={Boolean(displayMenuPos)}
+            title="Display Settings — Theme, line weight, high contrast"
+            className={`relative inline-flex items-center gap-1.5 rounded border px-2 py-1 text-[11px] font-medium transition-colors ${
+              displayMenuPos || hasCustomPdfDisplaySettings(displaySettings)
+                ? "border-neutral-600 bg-neutral-800 text-neutral-100"
+                : "border-neutral-800 bg-neutral-900 text-neutral-300 hover:border-neutral-700 hover:bg-neutral-800 hover:text-white"
+            }`}
+          >
+            <SlidersHorizontal className="h-3.5 w-3.5" />
+            <span>Display</span>
+            {hasCustomPdfDisplaySettings(displaySettings) && (
+              <span className="h-1.5 w-1.5 rounded-full bg-blue-400" />
+            )}
+          </button>
+        )}
 
-        {displayMenuPos && (
+        {!readOnly && displayMenuPos && (
           <FloatingMenu
             x={displayMenuPos.x}
             y={displayMenuPos.y}
@@ -2229,6 +2475,7 @@ export function PdfViewer({
           </FloatingMenu>
         )}
 
+        {!readOnly && (
         <div
           role="group"
           aria-label="Viewer tools"
@@ -2340,10 +2587,95 @@ export function PdfViewer({
               )}
             </button>
           )}
+          {onStartCompare && (
+            <button
+              type="button"
+              onClick={(e) => {
+                e.stopPropagation();
+                if (compareMenuPos) {
+                  setCompareMenuPos(null);
+                } else {
+                  const rect = e.currentTarget.getBoundingClientRect();
+                  setCompareMenuPos({ x: rect.left, y: rect.bottom + 6 });
+                }
+              }}
+              aria-label="Compare with another review"
+              aria-expanded={Boolean(compareMenuPos)}
+              title="Compare — Side-by-side Git-style diff against another Review"
+              className={`inline-flex items-center gap-1 rounded px-2 py-1 text-[11px] transition-colors ${
+                compareMenuPos
+                  ? "bg-blue-600/25 text-blue-200 ring-1 ring-blue-400/60"
+                  : "text-neutral-400 hover:bg-neutral-800 hover:text-neutral-200"
+              }`}
+            >
+              <GitCompareArrows className="h-3.5 w-3.5" />
+              <span className="font-medium">Compare</span>
+            </button>
+          )}
         </div>
+        )}
 
-        <div className="flex items-center gap-2">
-          <div className="flex items-center gap-1 rounded bg-neutral-900 px-1 py-0.5 ring-1 ring-neutral-800">
+        {!readOnly && compareMenuPos && onStartCompare && (
+          <FloatingMenu
+            x={compareMenuPos.x}
+            y={compareMenuPos.y}
+            role="menu"
+            aria-label="Select Review to Compare"
+            onPointerDown={(e) => e.stopPropagation()}
+            className="w-72 rounded-md border border-neutral-700 bg-neutral-950/95 p-1.5 text-xs text-neutral-200 shadow-2xl backdrop-blur-md"
+          >
+            <div className="mb-1 flex items-center justify-between border-b border-neutral-800 px-2 py-1.5">
+              <span className="text-[10px] font-semibold uppercase tracking-wider text-neutral-400">
+                Compare Against Review
+              </span>
+              <span className="font-mono text-[10px] text-neutral-500">
+                {compareReviewOptions.length}
+              </span>
+            </div>
+            {compareReviewOptions.length === 0 ? (
+              <div className="px-2.5 py-3 text-[11px] leading-relaxed text-neutral-500">
+                No other reviews available. Create another review or upload a
+                different drawing version to compare.
+              </div>
+            ) : (
+              <div className="flex max-h-64 flex-col gap-0.5 overflow-y-auto">
+                {compareReviewOptions.map((opt) => (
+                  <button
+                    key={`${opt.drawingId}:${opt.revisionId}`}
+                    type="button"
+                    onClick={() => {
+                      setCompareMenuPos(null);
+                      onStartCompare(opt.drawingId, opt.revisionId);
+                    }}
+                    className="flex w-full items-center justify-between gap-2 rounded px-2 py-1.5 text-left transition-colors hover:bg-neutral-800"
+                  >
+                    <div className="min-w-0 flex-1">
+                      <div className="flex items-center gap-1.5">
+                        <span className="truncate font-mono text-[11px] font-medium text-neutral-100">
+                          {opt.drawingLabel}
+                        </span>
+                        <span className="text-neutral-600">·</span>
+                        <span className="truncate text-[11px] text-neutral-300">
+                          {opt.revisionLabel}
+                        </span>
+                      </div>
+                    </div>
+                    <span className="shrink-0 rounded bg-neutral-900 px-1.5 py-0.5 font-mono text-[10px] text-neutral-400 ring-1 ring-neutral-800">
+                      {opt.annotationCount}
+                    </span>
+                  </button>
+                ))}
+              </div>
+            )}
+          </FloatingMenu>
+        )}
+
+        <div
+          className={`flex items-center gap-2 ${
+            readOnly ? "w-full justify-between" : ""
+          }`}
+        >
+          <div className="flex shrink-0 items-center gap-1 rounded bg-neutral-900 px-1 py-0.5 ring-1 ring-neutral-800">
             <button
               type="button"
               disabled={currentPage <= 1}
@@ -2353,7 +2685,7 @@ export function PdfViewer({
             >
               <ChevronLeft className="h-3.5 w-3.5" />
             </button>
-            <span className="min-w-[72px] text-center font-mono text-[11px] text-neutral-300">
+            <span className="min-w-[68px] whitespace-nowrap text-center font-mono text-[11px] text-neutral-300">
               Page {currentPage} / {pageCount}
             </span>
             <button
@@ -2824,63 +3156,128 @@ export function PdfViewer({
       })()}
 
       {reviewSession && onRunReview && (
-        <div className="pointer-events-auto absolute left-1/2 top-12 z-30 flex w-max max-w-[calc(100%-24px)] -translate-x-1/2 items-center gap-2.5 rounded-lg border border-neutral-700/90 bg-neutral-950/95 px-3 py-1.5 text-xs shadow-2xl backdrop-blur-md">
-          <span className="rounded bg-amber-500/20 px-1.5 py-0.5 font-mono text-[10px] font-semibold text-amber-300 ring-1 ring-amber-500/40">
-            REVIEW
-          </span>
-          <span className="font-mono text-[11px] text-neutral-200">
-            {reviewSession.selectedIds.length} / {eligibleReviewIdsSet.size}{" "}
-            selected
-          </span>
-          <span className="text-[11px] text-neutral-400">
-            Click or drag box to select · Alt+drag remove · Points &amp; Datums skipped
-          </span>
-          <div className="flex items-center gap-1.5">
-            <button
-              type="button"
-              disabled={reviewRunning || reviewSession.selectedIds.length === 0}
-              onClick={() => {
-                const ids = [...reviewSession.selectedIds];
-                setReviewSession({ selectedIds: [] });
-                void onRunReview(ids);
-              }}
-              className="inline-flex items-center gap-1 rounded bg-blue-600 px-2 py-0.5 text-[11px] font-medium text-white transition-colors hover:bg-blue-500 disabled:cursor-not-allowed disabled:opacity-40"
-            >
-              <ScanSearch className="h-3 w-3" />
-              {reviewRunning ? "Reviewing…" : "Review Selected"}
-            </button>
-            <button
-              type="button"
-              disabled={reviewRunning || eligibleReviewIdsSet.size === 0}
-              onClick={() => {
-                setReviewSession({ selectedIds: [] });
-                void onRunReview("all");
-              }}
-              className="inline-flex items-center gap-1 rounded border border-neutral-700 bg-neutral-900 px-2 py-0.5 text-[11px] font-medium text-neutral-100 transition-colors hover:bg-neutral-800 disabled:cursor-not-allowed disabled:opacity-40"
-            >
-              Review All ({eligibleReviewIdsSet.size})
-            </button>
-            {reviewCount > 0 && onClearReview && (
+        <div className="pointer-events-auto absolute left-1/2 top-12 z-30 flex w-max max-w-[calc(100%-24px)] -translate-x-1/2 flex-col gap-1.5 rounded-lg border border-neutral-700/90 bg-neutral-950/95 px-3 py-1.5 text-xs shadow-2xl backdrop-blur-md">
+          <div className="flex items-center gap-2">
+            <span className="rounded bg-amber-500/20 px-1.5 py-0.5 font-mono text-[10px] font-semibold text-amber-300 ring-1 ring-amber-500/40">
+              REVIEW
+            </span>
+            <span className="font-mono text-[11px] text-neutral-200">
+              {reviewSession.selectedIds.length} selected
+            </span>
+            <div className="flex items-center gap-1.5">
               <button
                 type="button"
-                disabled={reviewRunning}
-                onClick={() => onClearReview()}
-                title="Clear all review banners on this drawing"
-                className="inline-flex items-center gap-1 rounded border border-neutral-700 bg-neutral-900 px-2 py-0.5 text-[11px] font-medium text-neutral-300 transition-colors hover:border-rose-500/50 hover:bg-rose-950/60 hover:text-rose-300 disabled:cursor-not-allowed disabled:opacity-40"
+                disabled={reviewRunning || reviewSession.selectedIds.length === 0}
+                onClick={() => {
+                  const ids = [...reviewSession.selectedIds];
+                  setReviewSession({ selectedIds: [] });
+                  setManualReviewOpen(false);
+                  void onRunReview(ids);
+                }}
+                className="inline-flex items-center gap-1 rounded bg-blue-600 px-2 py-0.5 text-[11px] font-medium text-white transition-colors hover:bg-blue-500 disabled:cursor-not-allowed disabled:opacity-40"
               >
-                <Trash2 className="h-3 w-3" />
-                Clear ({reviewCount})
+                <ScanSearch className="h-3 w-3" />
+                {reviewRunning ? "Reviewing…" : "Auto Review"}
               </button>
-            )}
-            <button
-              type="button"
-              onClick={() => setReviewSession(null)}
-              className="inline-flex items-center gap-1 rounded bg-neutral-100 px-2 py-0.5 text-[11px] font-medium text-neutral-950 transition-colors hover:bg-white"
-            >
-              <Check className="h-3 w-3" />
-              Done
-            </button>
+              <button
+                type="button"
+                disabled={reviewRunning || eligibleReviewIdsSet.size === 0}
+                onClick={() => {
+                  setReviewSession({ selectedIds: [] });
+                  setManualReviewOpen(false);
+                  void onRunReview("all");
+                }}
+                className="inline-flex items-center gap-1 rounded border border-neutral-700 bg-neutral-900 px-2 py-0.5 text-[11px] font-medium text-neutral-100 transition-colors hover:bg-neutral-800 disabled:cursor-not-allowed disabled:opacity-40"
+              >
+                Auto Review All ({eligibleReviewIdsSet.size})
+              </button>
+              {onAddManualReview && (
+                <button
+                  type="button"
+                  disabled={reviewSession.selectedIds.length === 0}
+                  onClick={() => setManualReviewOpen((open) => !open)}
+                  title="Add a manual review note banner to the selected annotation(s)"
+                  className={`inline-flex items-center gap-1 rounded border px-2 py-0.5 text-[11px] font-medium transition-colors disabled:cursor-not-allowed disabled:opacity-40 ${
+                    manualReviewOpen
+                      ? "border-blue-500/70 bg-blue-500/20 text-blue-200"
+                      : "border-neutral-700 bg-neutral-900 text-neutral-100 hover:bg-neutral-800"
+                  }`}
+                >
+                  <MessageSquarePlus className="h-3 w-3" />
+                  Manual Review
+                </button>
+              )}
+              {autoReviewCount > 0 && onClearAutoReview && (
+                <button
+                  type="button"
+                  disabled={reviewRunning}
+                  onClick={() => onClearAutoReview()}
+                  title="Clear auto-review banners only (keeps manual reviews)"
+                  className="inline-flex items-center gap-1 rounded border border-neutral-700 bg-neutral-900 px-2 py-0.5 text-[11px] font-medium text-neutral-300 transition-colors hover:border-rose-500/50 hover:bg-rose-950/60 hover:text-rose-300 disabled:cursor-not-allowed disabled:opacity-40"
+                >
+                  <Trash2 className="h-3 w-3" />
+                  Clear Auto ({autoReviewCount})
+                </button>
+              )}
+              <button
+                type="button"
+                onClick={() => setReviewSession(null)}
+                className="inline-flex items-center gap-1 rounded bg-neutral-100 px-2 py-0.5 text-[11px] font-medium text-neutral-950 transition-colors hover:bg-white"
+              >
+                <Check className="h-3 w-3" />
+                Done
+              </button>
+            </div>
           </div>
+
+          {manualReviewOpen && onAddManualReview && (
+            <form
+              onSubmit={(e) => {
+                e.preventDefault();
+                const text = manualReviewDraft.trim();
+                if (!text || reviewSession.selectedIds.length === 0) return;
+                onAddManualReview(reviewSession.selectedIds, text);
+                setManualReviewDraft("");
+                setManualReviewOpen(false);
+                setReviewSession({ selectedIds: [] });
+              }}
+              className="flex items-center gap-1.5 border-t border-neutral-800 pt-1.5"
+            >
+              <input
+                ref={manualReviewInputRef}
+                type="text"
+                value={manualReviewDraft}
+                onChange={(e) => setManualReviewDraft(e.target.value)}
+                onKeyDown={(e) => {
+                  if (e.nativeEvent.isComposing) return;
+                  if (e.key === "Escape") {
+                    e.preventDefault();
+                    e.stopPropagation();
+                    setManualReviewOpen(false);
+                  }
+                }}
+                placeholder="Enter manual review note…"
+                className="min-w-[260px] flex-1 rounded border border-neutral-700 bg-neutral-900 px-2 py-1 text-[11px] text-neutral-100 placeholder:text-neutral-500 focus:border-blue-500 focus:outline-none"
+              />
+              <button
+                type="submit"
+                disabled={
+                  !manualReviewDraft.trim() ||
+                  reviewSession.selectedIds.length === 0
+                }
+                className="rounded bg-neutral-100 px-2.5 py-1 text-[11px] font-medium text-neutral-950 transition-colors hover:bg-white disabled:cursor-not-allowed disabled:opacity-40"
+              >
+                Apply
+              </button>
+              <button
+                type="button"
+                onClick={() => setManualReviewOpen(false)}
+                className="rounded border border-neutral-700 bg-neutral-900 px-2 py-1 text-[11px] text-neutral-300 transition-colors hover:bg-neutral-800"
+              >
+                Cancel
+              </button>
+            </form>
+          )}
         </div>
       )}
 

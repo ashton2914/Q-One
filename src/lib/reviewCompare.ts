@@ -1,0 +1,325 @@
+import type { Dimension, GdtDatumRef } from "../types/project";
+import { getAnnotationKind } from "./annotations";
+import { getAnnotationPage, sortDrawingAnnotations } from "./dimensions";
+
+export type CompareDiffStatus = "same" | "modified" | "added" | "removed";
+
+export interface CompareDiffRow {
+  rowKey: string;
+  /** 0 for Datums, 1..N for pages, -1 for unassigned */
+  sectionPage: number;
+  status: CompareDiffStatus;
+  base: Dimension | null;
+  current: Dimension | null;
+  changedFields: string[];
+}
+
+export interface CompareDiffSummary {
+  total: number;
+  same: number;
+  modified: number;
+  added: number;
+  removed: number;
+}
+
+export interface ReviewCompareResult {
+  rows: CompareDiffRow[];
+  summary: CompareDiffSummary;
+}
+
+function normId(val?: string | null): string {
+  return (val ?? "")
+    .replace(/[–—−]/g, "-")
+    .replace(/\s+/g, "")
+    .trim()
+    .toUpperCase();
+}
+
+function normText(val?: string | null): string {
+  return (val ?? "")
+    .replace(/[–—−]/g, "-")
+    .replace(/\s+/g, " ")
+    .trim()
+    .toLowerCase();
+}
+
+function normNum(val?: string | null): string {
+  const cleaned = (val ?? "")
+    .replace(/[–—−]/g, "-")
+    .replace(/^\+/, "")
+    .trim();
+  if (!cleaned) return "";
+  const parsed = Number(cleaned);
+  return Number.isFinite(parsed) ? String(parsed) : cleaned.toLowerCase();
+}
+
+function normDatums(datums?: readonly GdtDatumRef[]): string {
+  if (!datums || datums.length === 0) return "";
+  return datums
+    .map((d) => {
+      const l = normId(d.datum);
+      const mc = (d.materialCondition ?? "").trim().toUpperCase();
+      return mc ? `${l}(${mc})` : l;
+    })
+    .filter(Boolean)
+    .join("|");
+}
+
+function getSectionPage(dim: Dimension): number {
+  if (getAnnotationKind(dim) === "datum") return 0;
+  return getAnnotationPage(dim) ?? -1;
+}
+
+function buildPrimaryKey(dim: Dimension): string {
+  const kind = getAnnotationKind(dim);
+  const id = normId(dim.name) || `__anon_${dim.id}`;
+  if (kind === "datum") return `datum::${id}`;
+  const page = getAnnotationPage(dim) ?? -1;
+  if (kind === "note") return `note::p${page}::${id}`;
+  if (kind === "point") return `point::p${page}::${id}`;
+  // Group linear / gdt / non_dimensional together so a kind change on the same ID/page registers as modified
+  return `dim::p${page}::${id}`;
+}
+
+function resolveLinkedNames(
+  ids: readonly string[] | undefined,
+  byId?: ReadonlyMap<string, Dimension>,
+): string {
+  if (!ids || ids.length === 0) return "";
+  const names = new Set<string>();
+  for (const id of ids) {
+    const dim = byId?.get(id);
+    const label = normId(dim ? dim.name : byId ? "" : id);
+    if (label) names.add(label);
+  }
+  return [...names]
+    .sort((a, b) => a.localeCompare(b, undefined, { numeric: true }))
+    .join("|");
+}
+
+export function diffDimensionPair(
+  base: Dimension,
+  current: Dimension,
+  baseById?: ReadonlyMap<string, Dimension>,
+  currentById?: ReadonlyMap<string, Dimension>,
+): string[] {
+  const changes: string[] = [];
+  const baseKind = getAnnotationKind(base);
+  const curKind = getAnnotationKind(current);
+  if (baseKind !== curKind) {
+    changes.push("Kind");
+  }
+  if (normId(base.dimensionType) !== normId(current.dimensionType)) {
+    changes.push("Type");
+  }
+  if (normId(base.name) !== normId(current.name)) {
+    changes.push("ID");
+  }
+  if ((getAnnotationPage(base) ?? null) !== (getAnnotationPage(current) ?? null)) {
+    changes.push("Page");
+  }
+
+  if (baseKind === "linear" && curKind === "linear") {
+    if ((base.quantity || 1) !== (current.quantity || 1)) {
+      changes.push("Qty");
+    }
+    if (normNum(base.nominal) !== normNum(current.nominal)) {
+      changes.push("Nominal");
+    }
+    if (
+      normNum(base.upperTol) !== normNum(current.upperTol) ||
+      normNum(base.lowerTol) !== normNum(current.lowerTol)
+    ) {
+      changes.push("Tol");
+    }
+    if ((base.unit ?? "") !== (current.unit ?? "")) {
+      changes.push("Unit");
+    }
+    if (normText(base.notes) !== normText(current.notes)) {
+      changes.push("Desc");
+    }
+  } else if (baseKind === "gdt" && curKind === "gdt") {
+    if ((base.quantity || 1) !== (current.quantity || 1)) {
+      changes.push("Qty");
+    }
+    const bg = base.gdt;
+    const cg = current.gdt;
+    if (
+      !bg ||
+      !cg ||
+      bg.symbol !== cg.symbol ||
+      Boolean(bg.diameterZone) !== Boolean(cg.diameterZone) ||
+      normNum(bg.tolerance) !== normNum(cg.tolerance) ||
+      (bg.materialCondition ?? "") !== (cg.materialCondition ?? "") ||
+      normDatums(bg.datums) !== normDatums(cg.datums)
+    ) {
+      changes.push("GD&T");
+    }
+    if (normText(base.notes) !== normText(current.notes)) {
+      changes.push("Desc");
+    }
+  } else if (
+    (baseKind === "note" && curKind === "note") ||
+    (baseKind === "non_dimensional" && curKind === "non_dimensional")
+  ) {
+    if (normText(base.notes) !== normText(current.notes)) {
+      changes.push("Text");
+    }
+  } else if (baseKind === "point" && curKind === "point") {
+    const bp = base.point;
+    const cp = current.point;
+    if (
+      normNum(bp?.x) !== normNum(cp?.x) ||
+      normNum(bp?.y) !== normNum(cp?.y) ||
+      normNum(bp?.z) !== normNum(cp?.z) ||
+      (bp?.datums ?? []).map(normId).join("|") !==
+        (cp?.datums ?? []).map(normId).join("|")
+    ) {
+      changes.push("Coords");
+    }
+    if (normText(base.notes) !== normText(current.notes)) {
+      changes.push("Desc");
+    }
+  } else if (baseKind === "datum" && curKind === "datum") {
+    if (normText(base.notes) !== normText(current.notes)) {
+      changes.push("Desc");
+    }
+  }
+
+  if (
+    resolveLinkedNames(base.linkedPointIds, baseById) !==
+    resolveLinkedNames(current.linkedPointIds, currentById)
+  ) {
+    changes.push("Points");
+  }
+  if (
+    resolveLinkedNames(base.linkedNoteIds, baseById) !==
+    resolveLinkedNames(current.linkedNoteIds, currentById)
+  ) {
+    changes.push("Notes");
+  }
+
+  return changes;
+}
+
+/**
+ * Sorts both base and current annotation lists canonically (flattening all point groups)
+ * and aligns them 1-to-1 into Git-style diff rows: same, modified, added, removed.
+ */
+export function buildReviewComparison(
+  baseDimensions: readonly Dimension[],
+  currentDimensions: readonly Dimension[],
+): ReviewCompareResult {
+  const sortedBase = sortDrawingAnnotations(baseDimensions);
+  const sortedCurrent = sortDrawingAnnotations(currentDimensions);
+
+  // Build unique occurrence-indexed keys for each side
+  const indexWithKeys = (list: readonly Dimension[]) => {
+    const counts = new Map<string, number>();
+    return list.map((dim) => {
+      const baseKey = buildPrimaryKey(dim);
+      const occ = (counts.get(baseKey) ?? 0) + 1;
+      counts.set(baseKey, occ);
+      const uniqueKey = occ === 1 ? baseKey : `${baseKey}#${occ}`;
+      return { dim, key: uniqueKey };
+    });
+  };
+
+  const indexedBase = indexWithKeys(sortedBase);
+  const indexedCurrent = indexWithKeys(sortedCurrent);
+
+  const baseById = new Map(baseDimensions.map((d) => [d.id, d]));
+  const currentById = new Map(currentDimensions.map((d) => [d.id, d]));
+  const baseByKey = new Map(indexedBase.map((e) => [e.key, e.dim]));
+  const matchedBaseKeys = new Set<string>();
+
+  interface RawAlignedRow {
+    rowKey: string;
+    sortAnchor: Dimension;
+    sectionPage: number;
+    status: CompareDiffStatus;
+    base: Dimension | null;
+    current: Dimension | null;
+    changedFields: string[];
+  }
+
+  const rawRows: RawAlignedRow[] = [];
+
+  for (const { dim: curDim, key } of indexedCurrent) {
+    const matchedBase = baseByKey.get(key) ?? null;
+    if (matchedBase) {
+      matchedBaseKeys.add(key);
+      const changedFields = diffDimensionPair(
+        matchedBase,
+        curDim,
+        baseById,
+        currentById,
+      );
+      rawRows.push({
+        rowKey: key,
+        sortAnchor: curDim,
+        sectionPage: getSectionPage(curDim),
+        status: changedFields.length > 0 ? "modified" : "same",
+        base: matchedBase,
+        current: curDim,
+        changedFields,
+      });
+    } else {
+      rawRows.push({
+        rowKey: `add::${key}`,
+        sortAnchor: curDim,
+        sectionPage: getSectionPage(curDim),
+        status: "added",
+        base: null,
+        current: curDim,
+        changedFields: [],
+      });
+    }
+  }
+
+  for (const { dim: baseDim, key } of indexedBase) {
+    if (matchedBaseKeys.has(key)) continue;
+    rawRows.push({
+      rowKey: `rem::${key}`,
+      sortAnchor: baseDim,
+      sectionPage: getSectionPage(baseDim),
+      status: "removed",
+      base: baseDim,
+      current: null,
+      changedFields: [],
+    });
+  }
+
+  // Re-sort all aligned rows canonically using sortDrawingAnnotations on their sortAnchor
+  const sortedAnchors = sortDrawingAnnotations(rawRows.map((r) => r.sortAnchor));
+  const rowByAnchor = new Map<Dimension, RawAlignedRow>();
+  for (const row of rawRows) {
+    rowByAnchor.set(row.sortAnchor, row);
+  }
+
+  const rows: CompareDiffRow[] = [];
+  const summary: CompareDiffSummary = {
+    total: 0,
+    same: 0,
+    modified: 0,
+    added: 0,
+    removed: 0,
+  };
+
+  for (const anchor of sortedAnchors) {
+    const r = rowByAnchor.get(anchor);
+    if (!r) continue;
+    rows.push({
+      rowKey: r.rowKey,
+      sectionPage: r.sectionPage,
+      status: r.status,
+      base: r.base,
+      current: r.current,
+      changedFields: r.changedFields,
+    });
+    summary.total += 1;
+    summary[r.status] += 1;
+  }
+
+  return { rows, summary };
+}

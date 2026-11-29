@@ -22,10 +22,35 @@ impl Default for PdfDisplaySettings {
     }
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Default)]
+fn default_drawing_sort_mode() -> String {
+    "custom".to_string()
+}
+
+fn default_auto_save_delay_seconds() -> u32 {
+    5
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 #[serde(rename_all = "camelCase", default)]
 pub struct AppSettings {
     pub pdf_display: PdfDisplaySettings,
+    #[serde(default = "default_drawing_sort_mode")]
+    pub drawing_sort_mode: String,
+    #[serde(default)]
+    pub auto_save_enabled: bool,
+    #[serde(default = "default_auto_save_delay_seconds")]
+    pub auto_save_delay_seconds: u32,
+}
+
+impl Default for AppSettings {
+    fn default() -> Self {
+        Self {
+            pdf_display: PdfDisplaySettings::default(),
+            drawing_sort_mode: default_drawing_sort_mode(),
+            auto_save_enabled: false,
+            auto_save_delay_seconds: default_auto_save_delay_seconds(),
+        }
+    }
 }
 
 pub fn resolve_settings_path() -> Result<PathBuf, String> {
@@ -109,6 +134,9 @@ mod tests {
                 custom_line_width: 2.25,
                 high_contrast: true,
             },
+            drawing_sort_mode: "alpha_desc".to_string(),
+            auto_save_enabled: true,
+            auto_save_delay_seconds: 10,
         };
         save_settings_to_path(&path, &custom).unwrap();
         let loaded = load_settings_from_path(&path).unwrap();

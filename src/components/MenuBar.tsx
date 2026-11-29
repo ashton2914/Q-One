@@ -5,6 +5,7 @@ import {
   FolderPlus,
   Save,
   SaveAll,
+  Settings,
   XCircle,
 } from "lucide-react";
 import { QOneLogo } from "./QOneLogo";
@@ -19,6 +20,7 @@ export interface MenuBarProps {
   onSave: () => void;
   onSaveAs: () => void;
   onCloseProject: () => void;
+  onOpenPreferences: () => void;
 }
 
 export function MenuBar({
@@ -31,6 +33,7 @@ export function MenuBar({
   onSave,
   onSaveAs,
   onCloseProject,
+  onOpenPreferences,
 }: MenuBarProps) {
   const [openMenu, setOpenMenu] = useState<"file" | null>(null);
   const menuRef = useRef<HTMLDivElement | null>(null);
@@ -169,6 +172,23 @@ export function MenuBar({
                 <span className="inline-flex items-center gap-2">
                   <XCircle className="h-3.5 w-3.5 text-neutral-400" />
                   Close Project
+                </span>
+              </button>
+
+              <div className="my-1 border-t border-neutral-800" />
+
+              <button
+                type="button"
+                role="menuitem"
+                onClick={() => runAction(onOpenPreferences)}
+                className="flex w-full items-center justify-between px-3 py-1.5 text-left text-xs text-neutral-200 hover:bg-neutral-800 hover:text-white"
+              >
+                <span className="inline-flex items-center gap-2">
+                  <Settings className="h-3.5 w-3.5 text-neutral-400" />
+                  Preferences…
+                </span>
+                <span className="font-mono text-[10px] text-neutral-500">
+                  ⌘/Ctrl+,
                 </span>
               </button>
             </div>

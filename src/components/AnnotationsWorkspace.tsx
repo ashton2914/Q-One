@@ -61,6 +61,17 @@ export interface AnnotationsWorkspaceProps {
   onDeleteRows: (ids: string[]) => void;
   onLocateOnDrawing: (dimensionId: string) => void;
   onNotify: (kind: "info" | "error", text: string) => void;
+  restoreState?: {
+    key: number;
+    mode?: "view" | "edit";
+    category?: string;
+    scrollTop?: number;
+  } | null;
+  onStateChange?: (state: {
+    mode: "view" | "edit";
+    category: string;
+    scrollTop: number;
+  }) => void;
 }
 
 type CategoryTab = "all" | AnnotationKind;
@@ -126,9 +137,12 @@ export function AnnotationsWorkspace({
   onDeleteRows,
   onLocateOnDrawing,
   onNotify,
+  restoreState,
+  onStateChange,
 }: AnnotationsWorkspaceProps) {
   const [mode, setMode] = useState<DisplayMode>("view");
   const [activeTab, setActiveTab] = useState<CategoryTab>("all");
+  const appliedRestoreKeyRef = useRef<number>(0);
   const [searchQuery, setSearchQuery] = useState<string>("");
   const [selectionSummary, setSelectionSummary] = useState<{
     selectedRowIds: string[];
@@ -145,6 +159,34 @@ export function AnnotationsWorkspace({
     if (!el) return;
     el.scrollTop = savedViewScrollTopRef.current;
   }, [isActive, mode]);
+
+  useEffect(() => {
+    if (!restoreState || restoreState.key === appliedRestoreKeyRef.current) {
+      return;
+    }
+    appliedRestoreKeyRef.current = restoreState.key;
+    if (restoreState.mode === "view" || restoreState.mode === "edit") {
+      setMode(restoreState.mode);
+    }
+    if (restoreState.category) {
+      setActiveTab(restoreState.category as CategoryTab);
+    }
+    if (typeof restoreState.scrollTop === "number") {
+      savedViewScrollTopRef.current = Math.max(0, restoreState.scrollTop);
+      const el = viewScrollRef.current;
+      if (el) {
+        el.scrollTop = savedViewScrollTopRef.current;
+      }
+    }
+  }, [restoreState]);
+
+  useEffect(() => {
+    onStateChange?.({
+      mode,
+      category: activeTab,
+      scrollTop: savedViewScrollTopRef.current,
+    });
+  }, [mode, activeTab, onStateChange]);
 
   // Undo / Redo snapshot stacks scoped to the active drawing
   const [undoStack, setUndoStack] = useState<
@@ -959,6 +1001,11 @@ export function AnnotationsWorkspace({
             const el = e.currentTarget;
             if (el.clientHeight > 0) {
               savedViewScrollTopRef.current = el.scrollTop;
+              onStateChange?.({
+                mode,
+                category: activeTab,
+                scrollTop: el.scrollTop,
+              });
             }
           }}
           className="min-h-0 flex-1 overflow-auto p-4"
