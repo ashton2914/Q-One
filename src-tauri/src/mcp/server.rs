@@ -77,12 +77,22 @@ pub fn format_endpoint_url(host: &str, port: u16) -> String {
 pub struct RunningMcpServer {
     pub local_addr: std::net::SocketAddr,
     pub shutdown_tx: Option<tokio::sync::oneshot::Sender<()>>,
+    pub join_handle: Option<tokio::task::JoinHandle<()>>,
 }
 
 impl RunningMcpServer {
-    pub fn shutdown(&mut self) {
+    pub async fn shutdown(&mut self) {
         if let Some(tx) = self.shutdown_tx.take() {
             let _ = tx.send(());
+        }
+        if let Some(mut handle) = self.join_handle.take() {
+            if tokio::time::timeout(std::time::Duration::from_secs(2), &mut handle)
+                .await
+                .is_err()
+            {
+                handle.abort();
+                let _ = handle.await;
+            }
         }
     }
 }
@@ -128,7 +138,9 @@ fn attach_cors_headers(resp: &mut Response, origin: Option<&str>) {
             );
             resp.headers_mut().insert(
                 header::ACCESS_CONTROL_ALLOW_HEADERS,
-                HeaderValue::from_static("Content-Type, Authorization, X-API-Key, Mcp-Session-Id"),
+                HeaderValue::from_static(
+                    "Content-Type, Accept, Authorization, X-API-Key, Mcp-Session-Id, Mcp-Protocol-Version",
+                ),
             );
             resp.headers_mut()
                 .insert(header::VARY, HeaderValue::from_static("Origin"));
@@ -285,7 +297,7 @@ pub async fn start_mcp_http_server(
         .with_state(handler_state);
 
     let (shutdown_tx, shutdown_rx) = tokio::sync::oneshot::channel::<()>();
-    tokio::spawn(async move {
+    let join_handle = tokio::spawn(async move {
         let _ = axum::serve(listener, app)
             .with_graceful_shutdown(async {
                 let _ = shutdown_rx.await;
@@ -296,6 +308,7 @@ pub async fn start_mcp_http_server(
     Ok(RunningMcpServer {
         local_addr,
         shutdown_tx: Some(shutdown_tx),
+        join_handle: Some(join_handle),
     })
 }
 
@@ -473,7 +486,7 @@ mod tests {
         assert_eq!(parsed["result"]["isError"], false);
         assert_eq!(callback_hits.load(Ordering::SeqCst), 1);
 
-        server.shutdown();
+        server.shutdown().await;
     }
 
     #[tokio::test]
@@ -494,5 +507,79 @@ mod tests {
         .await;
         assert!(res.is_err());
         drop(occupied);
+    }
+
+    #[tokio::test]
+    async fn hot_restart_on_same_port_succeeds_with_updated_api_key() {
+        let shared = Arc::new(RwLock::new(None));
+        let initial = McpSettings {
+            enabled: true,
+            host: "127.0.0.1".to_string(),
+            port: 0,
+            api_key: "key-v1".to_string(),
+        };
+        let mut s1 = start_mcp_http_server(&initial, shared.clone(), Arc::new(|_| {}))
+            .await
+            .unwrap();
+        let port = s1.local_addr.port();
+
+        s1.shutdown().await;
+
+        let restarted = McpSettings {
+            enabled: true,
+            host: "127.0.0.1".to_string(),
+            port,
+            api_key: "key-v2".to_string(),
+        };
+        let mut s2 = start_mcp_http_server(&restarted, shared, Arc::new(|_| {}))
+            .await
+            .expect("rebind on same port after shutdown must succeed");
+
+        let ping = json!({"jsonrpc": "2.0", "id": 1, "method": "ping"}).to_string();
+        let (st_old, _) = raw_http(
+            s2.local_addr,
+            "POST",
+            &[("Authorization", "Bearer key-v1"), ("Content-Type", "application/json")],
+            &ping,
+        )
+        .await;
+        assert_eq!(st_old, 401);
+
+        let (st_new, _) = raw_http(
+            s2.local_addr,
+            "POST",
+            &[("Authorization", "Bearer key-v2"), ("Content-Type", "application/json")],
+            &ping,
+        )
+        .await;
+        assert_eq!(st_new, 200);
+
+        s2.shutdown().await;
+    }
+
+    #[tokio::test]
+    async fn cors_preflight_allows_mcp_protocol_version_and_accept_headers() {
+        let settings = McpSettings {
+            enabled: true,
+            host: "127.0.0.1".to_string(),
+            port: 0,
+            api_key: String::new(),
+        };
+        let mut server = start_mcp_http_server(&settings, Arc::new(RwLock::new(None)), Arc::new(|_| {}))
+            .await
+            .unwrap();
+        let mut stream = TcpStream::connect(server.local_addr).await.unwrap();
+        stream
+            .write_all(
+                b"OPTIONS /mcp HTTP/1.1\r\nHost: 127.0.0.1\r\nOrigin: http://localhost:5173\r\nConnection: close\r\n\r\n",
+            )
+            .await
+            .unwrap();
+        let mut buf = Vec::new();
+        stream.read_to_end(&mut buf).await.unwrap();
+        let raw_resp = String::from_utf8_lossy(&buf).to_lowercase();
+        assert!(raw_resp.contains("mcp-protocol-version"));
+        assert!(raw_resp.contains("accept"));
+        server.shutdown().await;
     }
 }

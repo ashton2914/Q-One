@@ -417,12 +417,21 @@ pub fn build_validated_review(
 
         let mut linked_point_sets = Vec::new();
         for (s_idx, set_in) in dim.linked_point_sets.iter().enumerate() {
+            if set_in.point_refs.is_empty() {
+                errors.push(format!(
+                    "{prefix}.linkedPointSets[{s_idx}].pointRefs: must contain at least one point tempId"
+                ));
+                continue;
+            }
             let mut set_point_ids = Vec::new();
             for (r_idx, pref) in set_in.point_refs.iter().enumerate() {
                 match temp_id_meta.get(pref) {
                     Some((ref_kind, _)) if ref_kind == "point" => {
                         if let Some(real_id) = temp_id_map.get(pref) {
                             set_point_ids.push(real_id.clone());
+                            if !linked_point_ids.contains(real_id) {
+                                linked_point_ids.push(real_id.clone());
+                            }
                         }
                     }
                     Some((ref_kind, _)) => errors.push(format!(
@@ -941,5 +950,102 @@ mod tests {
         assert!(errs.iter().any(|e| e.contains("dimensions[1].nominal")));
         assert!(errs.iter().any(|e| e.contains("dimensions[1].unit")));
         assert!(errs.iter().any(|e| e.contains("pointGroups[0].pointRefs[0]")));
+    }
+
+    #[test]
+    fn linked_point_sets_propagate_into_linked_point_ids_and_reject_empty_sets() {
+        let project = sample_project();
+        let valid_input = CreateReviewInput {
+            drawing_id: "drw-1".to_string(),
+            title: "Point Set Pass".to_string(),
+            dimensions: vec![
+                CreateDimensionInput {
+                    temp_id: Some("p1".to_string()),
+                    kind: "point".to_string(),
+                    name: "P1".to_string(),
+                    page: Some(1),
+                    balloon_number: None,
+                    dimension_type: String::new(),
+                    quantity: None,
+                    nominal: String::new(),
+                    upper_tol: String::new(),
+                    lower_tol: String::new(),
+                    unit: None,
+                    notes: String::new(),
+                    gdt: None,
+                    point: Some(PointSpec {
+                        x: "1".to_string(),
+                        y: "2".to_string(),
+                        z: String::new(),
+                        datums: vec![],
+                    }),
+                    linked_point_refs: vec![],
+                    linked_point_sets: vec![],
+                    linked_note_refs: vec![],
+                    marker: None,
+                },
+                CreateDimensionInput {
+                    temp_id: None,
+                    kind: "linear".to_string(),
+                    name: "101".to_string(),
+                    page: Some(1),
+                    balloon_number: None,
+                    dimension_type: String::new(),
+                    quantity: None,
+                    nominal: "10.0".to_string(),
+                    upper_tol: String::new(),
+                    lower_tol: String::new(),
+                    unit: None,
+                    notes: String::new(),
+                    gdt: None,
+                    point: None,
+                    linked_point_refs: vec![], // intentionally omitted; provided only via linked_point_sets
+                    linked_point_sets: vec![CreateLinkedPointSetInput {
+                        name: Some("Set A".to_string()),
+                        point_refs: vec!["p1".to_string()],
+                    }],
+                    linked_note_refs: vec![],
+                    marker: None,
+                },
+            ],
+            point_groups: vec![],
+        };
+        let (payload, id_map) = build_validated_review(&project, valid_input).unwrap();
+        let p1_id = id_map.get("p1").unwrap();
+        let lin = payload.dimensions.iter().find(|d| d.name == "101").unwrap();
+        assert_eq!(lin.linked_point_ids, vec![p1_id.clone()]);
+
+        let empty_set_input = CreateReviewInput {
+            drawing_id: "drw-1".to_string(),
+            title: "Empty Set".to_string(),
+            dimensions: vec![CreateDimensionInput {
+                temp_id: None,
+                kind: "linear".to_string(),
+                name: "101".to_string(),
+                page: Some(1),
+                balloon_number: None,
+                dimension_type: String::new(),
+                quantity: None,
+                nominal: "10.0".to_string(),
+                upper_tol: String::new(),
+                lower_tol: String::new(),
+                unit: None,
+                notes: String::new(),
+                gdt: None,
+                point: None,
+                linked_point_refs: vec![],
+                linked_point_sets: vec![CreateLinkedPointSetInput {
+                    name: Some("Empty".to_string()),
+                    point_refs: vec![],
+                }],
+                linked_note_refs: vec![],
+                marker: None,
+            }],
+            point_groups: vec![],
+        };
+        let errs = build_validated_review(&project, empty_set_input).unwrap_err();
+        assert!(errs
+            .iter()
+            .any(|e| e.contains("dimensions[0].linkedPointSets[0].pointRefs")));
     }
 }

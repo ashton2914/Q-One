@@ -100,6 +100,14 @@ export function buildMcpClientConfigSnippet(
   );
 }
 
+export function isTauriRuntime(
+  globalObj: Record<string, unknown> | undefined = typeof window !== "undefined"
+    ? (window as unknown as Record<string, unknown>)
+    : undefined,
+): boolean {
+  return Boolean(globalObj && "__TAURI_INTERNALS__" in globalObj);
+}
+
 export function generateMcpApiKey(): string {
   const bytes = new Uint8Array(16);
   if (typeof crypto !== "undefined" && typeof crypto.getRandomValues === "function") {

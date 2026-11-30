@@ -8,6 +8,7 @@ import {
 import {
   DEFAULT_MCP_SETTINGS,
   buildMcpEndpointUrl,
+  isTauriRuntime,
   normalizeMcpSettings,
   type McpServerStatus,
   type McpSettings,
@@ -250,11 +251,7 @@ export async function applyMcpSettings(
   settings: McpSettings,
 ): Promise<McpServerStatus> {
   const normalized = normalizeMcpSettings(settings);
-  try {
-    return await invoke<McpServerStatus>("apply_mcp_settings", {
-      settings: normalized,
-    });
-  } catch {
+  if (!isTauriRuntime()) {
     await saveAppSettings({ mcp: normalized });
     return {
       running: false,
@@ -264,6 +261,21 @@ export async function applyMcpSettings(
       url: buildMcpEndpointUrl(normalized.host, normalized.port),
       authEnabled: normalized.apiKey.length > 0,
       lastError: null,
+    };
+  }
+  try {
+    return await invoke<McpServerStatus>("apply_mcp_settings", {
+      settings: normalized,
+    });
+  } catch (err) {
+    return {
+      running: false,
+      enabled: normalized.enabled,
+      host: normalized.host,
+      port: normalized.port,
+      url: buildMcpEndpointUrl(normalized.host, normalized.port),
+      authEnabled: normalized.apiKey.length > 0,
+      lastError: err instanceof Error ? err.message : String(err),
     };
   }
 }

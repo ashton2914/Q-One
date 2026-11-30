@@ -190,4 +190,10 @@ describe("MCP frontend helpers", () => {
       mergeMcpCreatedReview(base, { ...payload, drawingId: "missing" }),
     ).toBeNull();
   });
+
+  it("detects Tauri runtime accurately", async () => {
+    const { isTauriRuntime } = await import("../mcp");
+    expect(isTauriRuntime({})).toBe(false);
+    expect(isTauriRuntime({ __TAURI_INTERNALS__: {} })).toBe(true);
+  });
 });

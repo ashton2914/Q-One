@@ -1,6 +1,7 @@
 use crate::mcp::validation::{
     build_validated_review, current_iso_timestamp, CreateReviewInput, McpCreatedReviewPayload,
-    VALID_ANNOTATION_KINDS, VALID_GDT_SYMBOLS, VALID_MATERIAL_CONDITIONS, VALID_UNITS,
+    AI_REVIEW_PREFIX, VALID_ANNOTATION_KINDS, VALID_GDT_SYMBOLS, VALID_MATERIAL_CONDITIONS,
+    VALID_UNITS,
 };
 use crate::project::{Dimension, DrawingEntry, ProjectData};
 use serde::Deserialize;
@@ -299,12 +300,14 @@ fn dim_belongs_to_review(dim: &Dimension, drawing: &DrawingEntry, review_id: &st
     match dim.annotation_revision_id.as_deref() {
         Some(rid) => rid == review_id,
         None => {
-            drawing.latest_annotation_revision_id.as_deref() == Some(review_id)
-                || drawing
+            let fallback_rev_id = drawing.latest_annotation_revision_id.as_deref().or_else(|| {
+                drawing
                     .annotation_revisions
-                    .first()
+                    .iter()
+                    .find(|r| !r.name.starts_with(AI_REVIEW_PREFIX))
                     .map(|r| r.id.as_str())
-                    == Some(review_id)
+            });
+            fallback_rev_id == Some(review_id)
         }
     }
 }
@@ -833,5 +836,96 @@ mod tests {
         );
         assert_eq!(p.dimensions[0], original_dim);
         assert_eq!(p.dimensions.len(), 2);
+    }
+
+    #[test]
+    fn legacy_none_revision_dims_do_not_double_count_or_leak_into_ai_reviews() {
+        let mut project = sample_project();
+        // Add a second revision to drw-1 and make rev-2 the latest, plus a legacy None-revision dim
+        project.drawings[0].annotation_revisions.push(AnnotationRevision {
+            id: "rev-2".to_string(),
+            name: "Review 2".to_string(),
+            created_at: "2026-11-30T01:00:00Z".to_string(),
+            updated_at: None,
+            review_results: HashMap::new(),
+        });
+        project.drawings[0].latest_annotation_revision_id = Some("rev-2".to_string());
+        project.dimensions.push(Dimension {
+            id: "dim-none-rev".to_string(),
+            drawing_id: Some("drw-1".to_string()),
+            annotation_revision_id: None,
+            page: Some(1),
+            kind: "datum".to_string(),
+            balloon_number: 2,
+            dimension_type: String::new(),
+            name: "A".to_string(),
+            quantity: 1,
+            nominal: String::new(),
+            upper_tol: String::new(),
+            lower_tol: String::new(),
+            unit: String::new(),
+            notes: String::new(),
+            gdt: None,
+            point: None,
+            linked_point_ids: vec![],
+            linked_point_sets: vec![],
+            linked_note_ids: vec![],
+            marker: None,
+        });
+        // Add a legacy None-revision dim on drw-legacy (which has empty annotation_revisions)
+        project.dimensions.push(Dimension {
+            id: "dim-legacy-unassigned".to_string(),
+            drawing_id: Some("drw-legacy".to_string()),
+            annotation_revision_id: None,
+            page: Some(1),
+            kind: "datum".to_string(),
+            balloon_number: 1,
+            dimension_type: String::new(),
+            name: "B".to_string(),
+            quantity: 1,
+            nominal: String::new(),
+            upper_tol: String::new(),
+            lower_tol: String::new(),
+            unit: String::new(),
+            notes: String::new(),
+            gdt: None,
+            point: None,
+            linked_point_ids: vec![],
+            linked_point_sets: vec![],
+            linked_note_ids: vec![],
+            marker: None,
+        });
+
+        let mut opt = Some(project);
+
+        // rev-1 should have 1 dim (dim-1), rev-2 should have 1 dim (dim-none-rev) — NOT double-counted!
+        let r1 = execute_tool(&mut opt, "get_review", json!({ "drawingId": "drw-1", "reviewId": "rev-1" }));
+        let r1_val: Value = serde_json::from_str(&r1.text).unwrap();
+        assert_eq!(r1_val["dimensions"].as_array().unwrap().len(), 1);
+
+        let r2 = execute_tool(&mut opt, "get_review", json!({ "drawingId": "drw-1", "reviewId": "rev-2" }));
+        let r2_val: Value = serde_json::from_str(&r2.text).unwrap();
+        assert_eq!(r2_val["dimensions"].as_array().unwrap().len(), 1);
+
+        // Creating an AI review on drw-legacy must NOT attribute dim-legacy-unassigned to the new AI review
+        let created = execute_tool(
+            &mut opt,
+            "create_review",
+            json!({
+                "drawingId": "drw-legacy",
+                "title": "Legacy AI Pass",
+                "dimensions": [{ "kind": "datum", "name": "C" }]
+            }),
+        );
+        assert!(!created.is_error);
+        let ai_rev_id = created.created_review.unwrap().revision.id;
+        let ai_got = execute_tool(
+            &mut opt,
+            "get_review",
+            json!({ "drawingId": "drw-legacy", "reviewId": ai_rev_id }),
+        );
+        let ai_val: Value = serde_json::from_str(&ai_got.text).unwrap();
+        assert_eq!(ai_val["dimensions"].as_array().unwrap().len(), 1);
+        assert_eq!(ai_val["dimensions"][0]["name"], "C");
     }
 }
