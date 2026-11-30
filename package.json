@@ -10,6 +10,7 @@
     "preview": "vite preview",
     "test": "vitest run",
     "tauri": "tauri",
+    "accept": "node scripts/launch-acceptance.mjs",
     "release:validate": "node scripts/release-validate.mjs",
     "release:mac": "node scripts/build-release.mjs --target macos-arm64",
     "release:win": "node scripts/build-release.mjs --target windows-x64"
