@@ -46,7 +46,7 @@ This feature adds a built-in **Model Context Protocol (MCP)** server inside Q-On
   - Pure frontend state-merge/formatting logic lives in `src/lib/*.ts` with Vitest coverage in `src/lib/__tests__/`.
   - Rust backend logic lives in `src-tauri/src/` with `cargo test` coverage.
 - **Security Defaults**:
-  - MCP server is **disabled by default** (`enabled: false`).
+  - MCP server is **enabled by default** (`enabled: true`).
   - Default bind address is `127.0.0.1` (loopback only), default port `47891`.
   - When `apiKey` is non-empty, every `/mcp` request MUST present a matching key via `Authorization: Bearer <key>` or `X-API-Key: <key>`, compared in constant time; otherwise respond HTTP `401 Unauthorized`.
   - If the user binds to a non-loopback address (e.g. `0.0.0.0`) with an empty API key, display an inline amber warning in Preferences recommending setting a key.
@@ -74,14 +74,14 @@ Extend `AppSettings` in `src-tauri/src/settings.rs` and `src/lib/tauriApi.ts`:
 
 ```ts
 export interface McpSettings {
-  enabled: boolean;
-  host: string;   // default "127.0.0.1"
-  port: number;   // default 47891 (valid 1..=65535)
-  apiKey: string; // default "" (empty = auth disabled)
+  enabled: boolean; // default true
+  host: string;     // default "127.0.0.1"
+  port: number;     // default 47891 (valid 1..=65535)
+  apiKey: string;   // default "" (empty = auth disabled)
 }
 ```
 
-- Backward compatible: `#[serde(default)]` in Rust and normalizers in `tauriApi.ts` ensure existing `~/.config/qone/settings.json` files load cleanly with defaults (`enabled: false, host: "127.0.0.1", port: 47891, apiKey: ""`).
+- Backward compatible: `#[serde(default)]` in Rust and normalizers in `tauriApi.ts` ensure existing `~/.config/qone/settings.json` files load cleanly with defaults (`enabled: true, host: "127.0.0.1", port: 47891, apiKey: ""`).
 - Note: `apiKey` is persisted in `~/.config/qone/settings.json` alongside other user settings; on Unix platforms, `save_settings_to_path` sets file mode `0600` when writing the settings file to protect the key from other local users.
 
 ### 5.2 Server Lifecycle & Tauri Commands
