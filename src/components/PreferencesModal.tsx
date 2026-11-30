@@ -1,14 +1,38 @@
-import { useState } from "react";
-import { Download, Save, Settings, SlidersHorizontal } from "lucide-react";
+import { useEffect, useState } from "react";
+import {
+  AlertTriangle,
+  Check,
+  Copy,
+  Download,
+  Eye,
+  EyeOff,
+  KeyRound,
+  Plug,
+  RefreshCw,
+  Save,
+  Settings,
+  SlidersHorizontal,
+} from "lucide-react";
 import type { AppSettings } from "../lib/tauriApi";
-import { Modal, Switch } from "./ui";
+import {
+  buildMcpClientConfigSnippet,
+  buildMcpEndpointUrl,
+  generateMcpApiKey,
+  isLoopbackHost,
+  normalizeMcpSettings,
+  type McpServerStatus,
+  type McpSettings,
+} from "../lib/mcp";
+import { Badge, Button, Input, Modal, Switch } from "./ui";
 
-export type PreferenceSectionId = "saving" | "display" | "updates";
+export type PreferenceSectionId = "saving" | "display" | "mcp" | "updates";
 
 export interface PreferencesModalProps {
   open: boolean;
   settings: AppSettings;
   onUpdateSettings: (patch: Partial<AppSettings>) => void;
+  mcpStatus?: McpServerStatus | null;
+  onApplyMcpSettings?: (mcp: McpSettings) => Promise<void>;
   onClose: () => void;
 }
 
@@ -38,6 +62,12 @@ const PREFERENCE_SECTIONS: Array<{
     icon: SlidersHorizontal,
   },
   {
+    id: "mcp",
+    label: "MCP",
+    description: "AI bridge & server",
+    icon: Plug,
+  },
+  {
     id: "updates",
     label: "Updates",
     description: "Release channel & beta",
@@ -49,10 +79,71 @@ export function PreferencesModal({
   open,
   settings,
   onUpdateSettings,
+  mcpStatus,
+  onApplyMcpSettings,
   onClose,
 }: PreferencesModalProps) {
   const [activeSection, setActiveSection] =
     useState<PreferenceSectionId>("saving");
+  const [mcpHostDraft, setMcpHostDraft] = useState(settings.mcp.host);
+  const [mcpPortDraft, setMcpPortDraft] = useState(String(settings.mcp.port));
+  const [mcpKeyDraft, setMcpKeyDraft] = useState(settings.mcp.apiKey);
+  const [showApiKey, setShowApiKey] = useState(false);
+  const [applyingMcp, setApplyingMcp] = useState(false);
+  const [copiedTarget, setCopiedTarget] = useState<"url" | "config" | null>(
+    null,
+  );
+
+  useEffect(() => {
+    setMcpHostDraft(settings.mcp.host);
+    setMcpPortDraft(String(settings.mcp.port));
+    setMcpKeyDraft(settings.mcp.apiKey);
+  }, [settings.mcp.host, settings.mcp.port, settings.mcp.apiKey, open]);
+
+  const parsedDraftPort = Number.parseInt(mcpPortDraft.trim(), 10);
+  const isDraftPortValid =
+    Number.isInteger(parsedDraftPort) &&
+    parsedDraftPort >= 1 &&
+    parsedDraftPort <= 65535;
+  const normalizedDraftHost = mcpHostDraft.trim() || "127.0.0.1";
+  const hasMcpDraftChanges =
+    normalizedDraftHost !== settings.mcp.host ||
+    (isDraftPortValid && parsedDraftPort !== settings.mcp.port) ||
+    mcpKeyDraft !== settings.mcp.apiKey;
+
+  const commitMcpSettings = async (next: McpSettings) => {
+    const normalized = normalizeMcpSettings(next);
+    setApplyingMcp(true);
+    try {
+      if (onApplyMcpSettings) {
+        await onApplyMcpSettings(normalized);
+      } else {
+        onUpdateSettings({ mcp: normalized });
+      }
+    } finally {
+      setApplyingMcp(false);
+    }
+  };
+
+  const handleCopyText = async (target: "url" | "config", text: string) => {
+    try {
+      await navigator.clipboard.writeText(text);
+      setCopiedTarget(target);
+      window.setTimeout(() => {
+        setCopiedTarget((curr) => (curr === target ? null : curr));
+      }, 1800);
+    } catch {
+      // Ignore clipboard failures
+    }
+  };
+
+  const activeEndpointUrl =
+    mcpStatus?.url || buildMcpEndpointUrl(settings.mcp.host, settings.mcp.port);
+  const clientConfigSnippet = buildMcpClientConfigSnippet({
+    host: settings.mcp.host,
+    port: mcpStatus?.port ?? settings.mcp.port,
+    apiKey: settings.mcp.apiKey,
+  });
 
   return (
     <Modal
@@ -243,6 +334,266 @@ export function PreferencesModal({
                   <span className="font-medium text-neutral-200">Display</span>{" "}
                   popover in the Drawing toolbar and are automatically persisted
                   to the same configuration file.
+                </div>
+              </div>
+            )}
+
+            {activeSection === "mcp" && (
+              <div className="space-y-4">
+                <div className="flex items-start justify-between gap-3">
+                  <div>
+                    <h3 className="text-xs font-semibold uppercase tracking-wider text-ink-secondary">
+                      MCP Server
+                    </h3>
+                    <p className="mt-1 text-xs text-ink-subtle">
+                      Expose a local Streamable HTTP Model Context Protocol
+                      bridge for AI-assisted review creation.
+                    </p>
+                  </div>
+                  <Badge
+                    tone={
+                      mcpStatus?.lastError
+                        ? "danger"
+                        : mcpStatus?.running
+                          ? "active"
+                          : "neutral"
+                    }
+                    dot
+                    className="shrink-0 font-mono"
+                  >
+                    {mcpStatus?.lastError
+                      ? "Error"
+                      : mcpStatus?.running
+                        ? "Running"
+                        : "Stopped"}
+                  </Badge>
+                </div>
+
+                {mcpStatus?.lastError && (
+                  <div className="rounded-lg border border-rose-500/40 bg-rose-500/10 p-2.5 text-[11px] text-rose-300">
+                    <span className="font-mono">{mcpStatus.lastError}</span>
+                  </div>
+                )}
+
+                <div className="rounded-lg border border-border-subtle bg-surface-canvas/50 p-3.5">
+                  <div className="flex items-start justify-between gap-4">
+                    <div className="min-w-0">
+                      <div className="text-xs font-medium text-ink-primary">
+                        Enable MCP Server
+                      </div>
+                      <p className="mt-1 text-[11px] leading-relaxed text-ink-muted">
+                        Allows external AI clients to read existing reviews and
+                        create new{" "}
+                        <span className="font-mono text-ink-secondary">
+                          AI Generate -{" "}
+                        </span>{" "}
+                        reviews in the currently open project. Existing reviews
+                        can never be modified or deleted via MCP.
+                      </p>
+                    </div>
+                    <Switch
+                      checked={settings.mcp.enabled}
+                      disabled={applyingMcp}
+                      onCheckedChange={(checked) => {
+                        void commitMcpSettings({
+                          ...settings.mcp,
+                          enabled: checked,
+                        });
+                      }}
+                      aria-label="Enable MCP Server"
+                      className="mt-0.5"
+                    />
+                  </div>
+                </div>
+
+                <div className="space-y-3 rounded-lg border border-border-subtle bg-surface-canvas/50 p-3.5">
+                  <div className="grid grid-cols-3 gap-2.5">
+                    <label className="col-span-2 block">
+                      <span className="block text-[11px] font-medium text-ink-secondary">
+                        Listen Host
+                      </span>
+                      <Input
+                        surface="on-canvas"
+                        mono
+                        value={mcpHostDraft}
+                        onChange={(e) => setMcpHostDraft(e.target.value)}
+                        placeholder="127.0.0.1"
+                        className="mt-1"
+                      />
+                    </label>
+                    <label className="block">
+                      <span className="block text-[11px] font-medium text-ink-secondary">
+                        Port
+                      </span>
+                      <Input
+                        surface="on-canvas"
+                        mono
+                        inputMode="numeric"
+                        value={mcpPortDraft}
+                        onChange={(e) => setMcpPortDraft(e.target.value)}
+                        placeholder="47891"
+                        className={`mt-1 ${
+                          !isDraftPortValid
+                            ? "border-rose-500 focus:border-rose-400"
+                            : ""
+                        }`}
+                      />
+                    </label>
+                  </div>
+
+                  <div>
+                    <div className="flex items-center justify-between">
+                      <span className="text-[11px] font-medium text-ink-secondary">
+                        Access Key (Optional)
+                      </span>
+                      <div className="flex items-center gap-1.5">
+                        <Button
+                          variant="ghost"
+                          size="xs"
+                          onClick={() => {
+                            setMcpKeyDraft(generateMcpApiKey());
+                            setShowApiKey(true);
+                          }}
+                        >
+                          <KeyRound className="h-3 w-3" />
+                          Generate
+                        </Button>
+                        {mcpKeyDraft.length > 0 && (
+                          <Button
+                            variant="ghost"
+                            size="xs"
+                            onClick={() => setMcpKeyDraft("")}
+                          >
+                            Clear
+                          </Button>
+                        )}
+                      </div>
+                    </div>
+                    <div className="mt-1 flex items-center gap-1.5">
+                      <Input
+                        surface="on-canvas"
+                        mono
+                        type={showApiKey ? "text" : "password"}
+                        value={mcpKeyDraft}
+                        onChange={(e) => setMcpKeyDraft(e.target.value)}
+                        placeholder="Leave empty to allow unauthenticated local access"
+                      />
+                      <Button
+                        variant="secondary"
+                        size="xs"
+                        aria-label={showApiKey ? "Hide API key" : "Show API key"}
+                        onClick={() => setShowApiKey((v) => !v)}
+                        className="h-[26px] shrink-0 px-2"
+                      >
+                        {showApiKey ? (
+                          <EyeOff className="h-3 w-3" />
+                        ) : (
+                          <Eye className="h-3 w-3" />
+                        )}
+                      </Button>
+                    </div>
+                    <p className="mt-1 text-[10px] text-ink-subtle">
+                      When set, clients must send{" "}
+                      <span className="font-mono text-ink-muted">
+                        Authorization: Bearer &lt;key&gt;
+                      </span>{" "}
+                      or{" "}
+                      <span className="font-mono text-ink-muted">
+                        X-API-Key
+                      </span>
+                      .
+                    </p>
+                  </div>
+
+                  {!isLoopbackHost(normalizedDraftHost) &&
+                    mcpKeyDraft.trim().length === 0 && (
+                      <div className="flex items-start gap-2 rounded border border-amber-500/40 bg-amber-500/10 p-2 text-[11px] text-amber-300">
+                        <AlertTriangle className="mt-0.5 h-3.5 w-3.5 shrink-0" />
+                        <span>
+                          Listening on a non-loopback host without an Access Key
+                          exposes Q-One to your local network. Set an Access Key
+                          before applying.
+                        </span>
+                      </div>
+                    )}
+
+                  <div className="flex items-center justify-between border-t border-border-subtle pt-2.5">
+                    <span className="text-[10px] text-ink-subtle">
+                      Changes restart the MCP listener immediately.
+                    </span>
+                    <Button
+                      variant={hasMcpDraftChanges ? "primary" : "secondary"}
+                      size="xs"
+                      disabled={
+                        applyingMcp || !isDraftPortValid || !hasMcpDraftChanges
+                      }
+                      onClick={() => {
+                        void commitMcpSettings({
+                          enabled: settings.mcp.enabled,
+                          host: normalizedDraftHost,
+                          port: parsedDraftPort,
+                          apiKey: mcpKeyDraft,
+                        });
+                      }}
+                    >
+                      <RefreshCw
+                        className={`h-3 w-3 ${applyingMcp ? "animate-spin" : ""}`}
+                      />
+                      Apply &amp; Restart
+                    </Button>
+                  </div>
+                </div>
+
+                <div className="space-y-2.5 rounded-lg border border-border-subtle bg-surface-canvas/50 p-3.5">
+                  <div className="flex items-center justify-between gap-2">
+                    <div className="min-w-0">
+                      <div className="text-[11px] font-medium text-ink-secondary">
+                        Endpoint URL
+                      </div>
+                      <div className="truncate font-mono text-[11px] text-ink-primary">
+                        {activeEndpointUrl}
+                      </div>
+                    </div>
+                    <Button
+                      variant="secondary"
+                      size="xs"
+                      onClick={() =>
+                        void handleCopyText("url", activeEndpointUrl)
+                      }
+                    >
+                      {copiedTarget === "url" ? (
+                        <Check className="h-3 w-3 text-emerald-400" />
+                      ) : (
+                        <Copy className="h-3 w-3" />
+                      )}
+                      {copiedTarget === "url" ? "Copied" : "Copy URL"}
+                    </Button>
+                  </div>
+
+                  <div className="border-t border-border-subtle pt-2.5">
+                    <div className="mb-1.5 flex items-center justify-between">
+                      <span className="text-[11px] font-medium text-ink-secondary">
+                        MCP Client Config
+                      </span>
+                      <Button
+                        variant="secondary"
+                        size="xs"
+                        onClick={() =>
+                          void handleCopyText("config", clientConfigSnippet)
+                        }
+                      >
+                        {copiedTarget === "config" ? (
+                          <Check className="h-3 w-3 text-emerald-400" />
+                        ) : (
+                          <Copy className="h-3 w-3" />
+                        )}
+                        {copiedTarget === "config" ? "Copied" : "Copy Config"}
+                      </Button>
+                    </div>
+                    <pre className="max-h-32 overflow-auto rounded border border-border-subtle bg-surface-chrome p-2 font-mono text-[10px] leading-relaxed text-ink-secondary">
+                      {clientConfigSnippet}
+                    </pre>
+                  </div>
                 </div>
               </div>
             )}

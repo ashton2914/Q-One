@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { listen } from "@tauri-apps/api/event";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import {
   FilePlus2,
@@ -98,8 +99,17 @@ import {
 } from "./lib/partTree";
 import { DEFAULT_PDF_DISPLAY_SETTINGS } from "./lib/pdfDisplay";
 import {
+  DEFAULT_MCP_SETTINGS,
+  mergeMcpCreatedReview,
+  type McpCreatedReviewPayload,
+  type McpServerStatus,
+  type McpSettings,
+} from "./lib/mcp";
+import {
+  applyMcpSettings,
   clearDrawings,
   getDrawingBytes,
+  getMcpStatus,
   importPdf,
   loadAppSettings,
   openProject,
@@ -109,6 +119,7 @@ import {
   removeDrawingBytes,
   saveAppSettings,
   saveProject,
+  syncMcpProjectState,
   type AppSettings,
 } from "./lib/tauriApi";
 import {
@@ -164,7 +175,9 @@ export default function App() {
     autoSaveEnabled: false,
     autoSaveDelaySeconds: 5,
     receivePreReleases: false,
+    mcp: { ...DEFAULT_MCP_SETTINGS },
   });
+  const [mcpStatus, setMcpStatus] = useState<McpServerStatus | null>(null);
   const [projectDrawingSortMode, setProjectDrawingSortMode] =
     useState<DrawingSortMode>("custom");
   const [expandedDrawingIds, setExpandedDrawingIds] = useState<string[]>([]);
@@ -285,6 +298,45 @@ export default function App() {
     }));
     void saveAppSettings(patch);
   }, []);
+
+  useEffect(() => {
+    let cancelled = false;
+    void getMcpStatus().then((st) => {
+      if (!cancelled) setMcpStatus(st);
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [preferencesOpen]);
+
+  const handleApplyMcpSettings = useCallback(async (nextMcp: McpSettings) => {
+    setAppSettings((prev) => ({
+      ...prev,
+      mcp: nextMcp,
+    }));
+    const status = await applyMcpSettings(nextMcp);
+    setMcpStatus(status);
+    if (status.lastError) {
+      setStatus({ kind: "error", text: status.lastError });
+    }
+  }, []);
+
+  const lastSyncedMcpProjectIdRef = useRef<string | null>(null);
+  const mcpProjectRef = useRef<ProjectData | null>(project);
+  mcpProjectRef.current = project;
+
+  useEffect(() => {
+    const currentId = project?.projectId ?? null;
+    if (!project || currentId !== lastSyncedMcpProjectIdRef.current) {
+      lastSyncedMcpProjectIdRef.current = currentId;
+      void syncMcpProjectState(project);
+      return;
+    }
+    const timer = window.setTimeout(() => {
+      void syncMcpProjectState(project);
+    }, 150);
+    return () => window.clearTimeout(timer);
+  }, [project]);
   const [pdfBytes, setPdfBytes] = useState<Uint8Array | null>(null);
   const [currentPage, setCurrentPage] = useState<number>(1);
   const [zoom, setZoom] = useState<number>(1);
@@ -373,6 +425,43 @@ export default function App() {
     editRevisionRef.current += 1;
     setIsDirty(true);
   }, []);
+
+  useEffect(() => {
+    let unlisten: (() => void) | null = null;
+    let disposed = false;
+
+    void listen<McpCreatedReviewPayload>("mcp://review-created", (event) => {
+      const payload = event.payload;
+      if (!payload) return;
+      const preview = mergeMcpCreatedReview(mcpProjectRef.current, payload);
+      if (!preview || !preview.merged) return;
+      setProject((prev) => {
+        const res = mergeMcpCreatedReview(prev, payload);
+        return res && res.merged ? res.project : prev;
+      });
+      markDirty();
+      const count = payload.dimensions.length;
+      setStatus({
+        kind: "info",
+        text: `AI created review "${payload.revision.name}" (${count} ${count === 1 ? "annotation" : "annotations"})`,
+      });
+    })
+      .then((fn) => {
+        if (disposed) {
+          fn();
+        } else {
+          unlisten = fn;
+        }
+      })
+      .catch(() => {
+        // Ignore outside Tauri runtime
+      });
+
+    return () => {
+      disposed = true;
+      if (unlisten) unlisten();
+    };
+  }, [markDirty]);
 
   const activePart = useMemo(
     () => project?.parts.find((p) => p.id === activePartId) ?? null,
@@ -4568,6 +4657,8 @@ export default function App() {
         open={preferencesOpen}
         settings={appSettings}
         onUpdateSettings={handleUpdateAppSettings}
+        mcpStatus={mcpStatus}
+        onApplyMcpSettings={handleApplyMcpSettings}
         onClose={() => setPreferencesOpen(false)}
       />
 
