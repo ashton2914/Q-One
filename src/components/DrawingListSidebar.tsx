@@ -29,6 +29,10 @@ import {
   sortDrawings,
   type DrawingSortMode,
 } from "../lib/partTree";
+import {
+  resolveAutoEditDrawingVersion,
+  type AutoEditDrawingVersionRequest,
+} from "../lib/drawingVersionEdit";
 import { loadAppSettings, saveAppSettings } from "../lib/tauriApi";
 import { FloatingMenu } from "./ui/FloatingMenu";
 
@@ -67,6 +71,8 @@ export interface DrawingListSidebarProps {
   onSortModeChange?: (mode: DrawingSortMode) => void;
   expandedDrawingIds?: string[];
   onExpandedDrawingIdsChange?: (ids: string[]) => void;
+  isVisible?: boolean;
+  autoEditVersionRequest?: AutoEditDrawingVersionRequest | null;
   onGoToProject: () => void;
 }
 
@@ -95,9 +101,11 @@ export function DrawingListSidebar({
   onSortModeChange,
   expandedDrawingIds: controlledExpandedIds,
   onExpandedDrawingIdsChange,
+  isVisible = true,
+  autoEditVersionRequest = null,
   onGoToProject,
 }: DrawingListSidebarProps) {
-  const prevCountRef = useRef<number>(drawings.length);
+  const lastAutoEditTokenRef = useRef<number | null>(null);
   const inputRefs = useRef<Map<string, HTMLInputElement>>(new Map());
   const revInputRefs = useRef<Map<string, HTMLInputElement>>(new Map());
   const itemElsRef = useRef<Map<string, HTMLLIElement>>(new Map());
@@ -271,15 +279,35 @@ export function DrawingListSidebar({
     }
   }, [editingRevision]);
 
-  // Auto-edit the version of a newly uploaded drawing
+  // Auto-edit the version only for an explicit newly uploaded drawing request while visible
   useEffect(() => {
-    if (drawings.length > prevCountRef.current && drawings.length > 0) {
-      const newest = drawings[drawings.length - 1];
-      setEditingDrawingId(newest.id);
-      setDraftVersion(newest.version ?? "");
+    const resolved = resolveAutoEditDrawingVersion(
+      autoEditVersionRequest,
+      lastAutoEditTokenRef.current,
+      drawings,
+      isVisible,
+    );
+    if (!resolved) return;
+    lastAutoEditTokenRef.current = resolved.handledToken;
+    setEditingDrawingId(resolved.drawingId);
+    setDraftVersion(resolved.draftVersion);
+  }, [autoEditVersionRequest, drawings, isVisible]);
+
+  // Clear transient inline edit state when switching parts or hiding the sidebar
+  const activePartId = activePart?.id ?? null;
+  useEffect(() => {
+    setEditingDrawingId(null);
+    setEditingRevision(null);
+    setContextMenu(null);
+  }, [activePartId]);
+
+  useEffect(() => {
+    if (!isVisible) {
+      setEditingDrawingId(null);
+      setEditingRevision(null);
+      setContextMenu(null);
     }
-    prevCountRef.current = drawings.length;
-  }, [drawings]);
+  }, [isVisible]);
 
   // Focus & select inline version input whenever edit mode activates
   useEffect(() => {
