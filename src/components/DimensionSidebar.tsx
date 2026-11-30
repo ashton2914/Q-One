@@ -46,12 +46,16 @@ import {
   sanitizeGdtSpec,
 } from "../lib/annotations";
 import {
+  assignPointsToLinkedSet,
   compareAnnotationId,
+  countEffectiveLinkedPoints,
   findTypeCompletion,
   formatScopedAnnotationLabel,
   formatTolerance,
   getAnnotationPage,
   getAnnotationSectionKey,
+  getLinkedPointCountMismatch,
+  removePointsFromLinkedSets,
   validateDimensionId,
 } from "../lib/dimensions";
 import { evaluateFormulaInput } from "../lib/mathEval";
@@ -67,6 +71,7 @@ import type {
   GdtDatumRef,
   GdtSpec,
   GdtSymbol,
+  LinkedPointSet,
   MaterialCondition,
   PointGroup,
   PointSpec,
@@ -266,12 +271,35 @@ function InlineEditCard({
   const gdtRules = getGdtRules(gdt.symbol);
   const point = normalizePointSpec(dimension.point);
 
+  const linkedPointSets = dimension.linkedPointSets ?? [];
+  const [pointSetDrag, setPointSetDrag] = useState<{
+    pointIds: string[];
+    label: string;
+    fromSetId?: string;
+    pointerId: number;
+    startX: number;
+    startY: number;
+    clientX: number;
+    clientY: number;
+    active: boolean;
+    hoverSetId: string | null;
+  } | null>(null);
+  const pointSetDragRef = useRef(pointSetDrag);
+  pointSetDragRef.current = pointSetDrag;
+  const justDraggedPointRef = useRef(false);
+
   const toggleLinkedPoint = (pointId: string) => {
     const exists = linkedPointIds.includes(pointId);
     const next = exists
       ? linkedPointIds.filter((id) => id !== pointId)
       : [...linkedPointIds, pointId];
-    onUpdate(dimension.id, { linkedPointIds: next });
+    const nextSets = exists
+      ? removePointsFromLinkedSets(linkedPointSets, [pointId])
+      : linkedPointSets;
+    onUpdate(dimension.id, {
+      linkedPointIds: next,
+      linkedPointSets: nextSets,
+    });
   };
 
   const toggleLinkedPointGroup = (memberIds: string[]) => {
@@ -285,8 +313,123 @@ function InlineEditCard({
           ...linkedPointIds,
           ...memberIds.filter((id) => !linkedPointIds.includes(id)),
         ];
-    onUpdate(dimension.id, { linkedPointIds: next });
+    const nextSets = allSelected
+      ? removePointsFromLinkedSets(linkedPointSets, memberIds)
+      : linkedPointSets;
+    onUpdate(dimension.id, {
+      linkedPointIds: next,
+      linkedPointSets: nextSets,
+    });
   };
+
+  const handleCreateJointSet = () => {
+    const id =
+      typeof crypto !== "undefined" && typeof crypto.randomUUID === "function"
+        ? crypto.randomUUID()
+        : `lps-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 7)}`;
+    const nextSet: LinkedPointSet = { id, pointIds: [] };
+    onUpdate(dimension.id, {
+      linkedPointSets: [...linkedPointSets, nextSet],
+    });
+  };
+
+  const handleDeleteJointSet = (setId: string) => {
+    onUpdate(dimension.id, {
+      linkedPointSets: linkedPointSets.filter((s) => s.id !== setId),
+    });
+  };
+
+  const handleRemovePointFromJointSet = (pointId: string) => {
+    onUpdate(dimension.id, {
+      linkedPointSets: removePointsFromLinkedSets(linkedPointSets, [pointId]),
+    });
+  };
+
+  const handleAddPointsToJointSet = useCallback(
+    (targetSetId: string, pointIds: readonly string[]) => {
+      const result = assignPointsToLinkedSet(
+        dimension.linkedPointIds ?? [],
+        dimension.linkedPointSets ?? [],
+        targetSetId,
+        pointIds,
+      );
+      onUpdate(dimension.id, result);
+    },
+    [dimension.id, dimension.linkedPointIds, dimension.linkedPointSets, onUpdate],
+  );
+
+  // Pointer-based drag-and-drop for dragging points/point-groups into Joint Definition Sets (Tauri-safe)
+  useEffect(() => {
+    if (!pointSetDrag) return;
+
+    const findTargetSetId = (x: number, y: number): string | null => {
+      const els = document.elementsFromPoint(x, y);
+      for (const el of els) {
+        const zone = (el as HTMLElement).closest?.(
+          "[data-joint-set-id]",
+        ) as HTMLElement | null;
+        if (zone?.dataset.jointSetId) {
+          return zone.dataset.jointSetId;
+        }
+      }
+      return null;
+    };
+
+    const onPointerMove = (e: PointerEvent) => {
+      const cur = pointSetDragRef.current;
+      if (!cur || e.pointerId !== cur.pointerId) return;
+      const dist = Math.hypot(e.clientX - cur.startX, e.clientY - cur.startY);
+      const active = cur.active || dist >= 5;
+      const hoverSetId = active ? findTargetSetId(e.clientX, e.clientY) : null;
+      setPointSetDrag({
+        ...cur,
+        clientX: e.clientX,
+        clientY: e.clientY,
+        active,
+        hoverSetId,
+      });
+    };
+
+    const onPointerUp = (e: PointerEvent) => {
+      const cur = pointSetDragRef.current;
+      if (!cur || e.pointerId !== cur.pointerId) return;
+      setPointSetDrag(null);
+      if (!cur.active) return;
+
+      justDraggedPointRef.current = true;
+      window.requestAnimationFrame(() => {
+        justDraggedPointRef.current = false;
+      });
+
+      const targetSetId = findTargetSetId(e.clientX, e.clientY);
+      if (targetSetId) {
+        handleAddPointsToJointSet(targetSetId, cur.pointIds);
+      } else if (cur.fromSetId) {
+        // Dropped outside any joint set -> return point(s) to standalone
+        onUpdate(dimension.id, {
+          linkedPointSets: removePointsFromLinkedSets(
+            dimension.linkedPointSets ?? [],
+            cur.pointIds,
+          ),
+        });
+      }
+    };
+
+    window.addEventListener("pointermove", onPointerMove);
+    window.addEventListener("pointerup", onPointerUp);
+    window.addEventListener("pointercancel", onPointerUp);
+    return () => {
+      window.removeEventListener("pointermove", onPointerMove);
+      window.removeEventListener("pointerup", onPointerUp);
+      window.removeEventListener("pointercancel", onPointerUp);
+    };
+  }, [
+    Boolean(pointSetDrag),
+    dimension.id,
+    dimension.linkedPointSets,
+    handleAddPointsToJointSet,
+    onUpdate,
+  ]);
 
   const availablePointIdSet = new Set(availablePoints.map((p) => p.id));
   const availablePointGroups = pointGroups
@@ -574,21 +717,27 @@ function InlineEditCard({
       className="rounded-lg border border-neutral-600 bg-neutral-900 p-3 shadow-lg"
     >
       {/* Card Header: Annotation Kind Selector (custom menu avoids WKWebView native <select> pointer-swallow) */}
-      <div className="mb-2.5 flex items-center justify-between gap-2">
-        <div ref={kindMenuRef} className="relative">
+      <div className="mb-2.5 flex items-center justify-between gap-1.5">
+        <div ref={kindMenuRef} className="relative min-w-0">
           <button
             type="button"
             aria-label="Annotation kind"
             aria-haspopup="listbox"
             aria-expanded={kindMenuOpen}
+            title={
+              ANNOTATION_KIND_OPTIONS.find((o) => o.value === kind)?.label ??
+              "Linear"
+            }
             onClick={() => setKindMenuOpen((open) => !open)}
-            className="inline-flex items-center gap-1.5 rounded border border-neutral-700 bg-neutral-950 px-2 py-1 text-xs font-semibold text-neutral-100 transition-colors hover:border-neutral-500 focus:border-neutral-400 focus:outline-none"
+            className="inline-flex max-w-full items-center gap-1 whitespace-nowrap rounded border border-neutral-700 bg-neutral-950 px-2 py-1 text-xs font-semibold text-neutral-100 transition-colors hover:border-neutral-500 focus:border-neutral-400 focus:outline-none"
           >
-            <span>
-              {ANNOTATION_KIND_OPTIONS.find((o) => o.value === kind)?.label ??
-                "Linear"}
+            <span className="truncate">
+              {kind === "non_dimensional"
+                ? "Non-Dim"
+                : (ANNOTATION_KIND_OPTIONS.find((o) => o.value === kind)
+                    ?.label ?? "Linear")}
             </span>
-            <ChevronDown className="h-3 w-3 text-neutral-400" />
+            <ChevronDown className="h-3 w-3 shrink-0 text-neutral-400" />
           </button>
 
           {kindMenuOpen && (
@@ -626,7 +775,7 @@ function InlineEditCard({
           )}
         </div>
 
-        <div className="flex items-center gap-1">
+        <div className="flex shrink-0 items-center gap-1">
           <button
             type="button"
             tabIndex={-1}
@@ -636,7 +785,7 @@ function InlineEditCard({
                 ? "Click on drawing to place or relocate point"
                 : "Drag on drawing to select or redraw region"
             }
-            className={`inline-flex items-center gap-1 rounded px-2 py-1 text-[11px] font-medium transition-colors ${
+            className={`inline-flex items-center gap-1 whitespace-nowrap rounded px-1.5 py-1 text-[11px] font-medium transition-colors ${
               isPlacing
                 ? "bg-blue-600 text-white"
                 : "bg-neutral-800 text-neutral-200 hover:bg-neutral-700"
@@ -669,7 +818,7 @@ function InlineEditCard({
                     : "Recognize text in the marked area and auto-fill fields (G)"
               }
               onClick={() => void triggerAutoRecognize()}
-              className={`inline-flex items-center gap-1 rounded px-2 py-1 text-[11px] font-medium transition-colors disabled:cursor-not-allowed disabled:opacity-40 ${
+              className={`inline-flex items-center gap-1 whitespace-nowrap rounded px-1.5 py-1 text-[11px] font-medium transition-colors disabled:cursor-not-allowed disabled:opacity-40 ${
                 isCapturingPoint
                   ? "bg-purple-600 text-white hover:bg-purple-500"
                   : "bg-neutral-800 text-neutral-200 hover:bg-neutral-700 hover:text-white"
@@ -1120,6 +1269,34 @@ function InlineEditCard({
           <>
             {idError && <p className="text-[11px] text-rose-400">{idError}</p>}
 
+            <div className="w-[68px]">
+              <label className="mb-1 block text-[11px] text-neutral-400">
+                Qty
+              </label>
+              <div className="flex items-center gap-0.5">
+                <input
+                  type="text"
+                  inputMode="numeric"
+                  value={qtyText}
+                  placeholder="1"
+                  onChange={(e) => {
+                    const digits = e.target.value
+                      .replace(/\D/g, "")
+                      .slice(0, 3);
+                    setQtyText(digits);
+                    const parsed = digits
+                      ? Math.max(1, parseInt(digits, 10))
+                      : 1;
+                    onUpdate(dimension.id, { quantity: parsed });
+                  }}
+                  className="w-full min-w-0 rounded border border-neutral-700 bg-neutral-950 px-1.5 py-1 text-center font-mono text-xs text-neutral-100 placeholder:text-neutral-600 focus:border-neutral-400 focus:outline-none"
+                />
+                <span className="shrink-0 font-mono text-[11px] font-semibold text-neutral-400">
+                  X
+                </span>
+              </div>
+            </div>
+
             <div>
               <label className="mb-1 block text-[11px] text-neutral-400">
                 Requirement
@@ -1141,16 +1318,54 @@ function InlineEditCard({
         {(kind === "linear" || kind === "gdt" || kind === "non_dimensional") && (
           <div className="space-y-2 border-t border-neutral-800/90 pt-2">
             <div>
-              <div className="mb-1 flex items-center justify-between">
-                <label className="text-[11px] text-neutral-400">
-                  Linked Points{dimPage !== null ? ` (P${dimPage})` : ""}
-                </label>
-                {linkedPointIds.length > 0 && (
-                  <span className="font-mono text-[10px] text-purple-300">
-                    {linkedPointIds.length} selected
-                  </span>
-                )}
-              </div>
+              {(() => {
+                const countSummary = countEffectiveLinkedPoints(
+                  dimension,
+                  availablePointIdSet,
+                );
+                const pointMismatch = getLinkedPointCountMismatch(
+                  dimension,
+                  availablePointIdSet,
+                );
+                return (
+                  <>
+                    <div className="mb-1 flex items-center justify-between">
+                      <label className="text-[11px] text-neutral-400">
+                        Linked Points{dimPage !== null ? ` (P${dimPage})` : ""}
+                      </label>
+                      {pointMismatch ? (
+                        <span className="inline-flex items-center gap-1 font-mono text-[10px] font-medium text-amber-300">
+                          <AlertTriangle className="h-3 w-3 shrink-0 text-amber-400" />
+                          {pointMismatch.linkedCount} /{" "}
+                          {pointMismatch.expectedQty} selected
+                        </span>
+                      ) : (
+                        countSummary.effectiveCount > 0 && (
+                          <span className="font-mono text-[10px] text-purple-300">
+                            {countSummary.effectiveCount} selected
+                            {countSummary.jointSetCount > 0
+                              ? ` (${countSummary.totalRawPoints} pts)`
+                              : ""}
+                          </span>
+                        )
+                      )}
+                    </div>
+                    {pointMismatch && (
+                      <div
+                        role="alert"
+                        className="mb-1.5 flex items-center gap-1.5 rounded border border-amber-500/40 bg-amber-500/10 px-2 py-1 text-[10px] text-amber-200"
+                      >
+                        <AlertTriangle className="h-3 w-3 shrink-0 text-amber-400" />
+                        <span>
+                          {pointMismatch.direction === "fewer"
+                            ? `Selected ${pointMismatch.linkedCount} of ${pointMismatch.expectedQty} (fewer than Qty ${pointMismatch.expectedQty}X)`
+                            : `Selected ${pointMismatch.linkedCount}, exceeds Qty ${pointMismatch.expectedQty}X`}
+                        </span>
+                      </div>
+                    )}
+                  </>
+                );
+              })()}
               {availablePoints.length === 0 ? (
                 <div className="text-[10px] italic text-neutral-500">
                   {dimPage === null
@@ -1158,68 +1373,310 @@ function InlineEditCard({
                     : `No Point annotations on P${dimPage} yet`}
                 </div>
               ) : (
-                <div className="space-y-1.5">
-                  {availablePointGroups.length > 0 && (
+                <div className="space-y-2">
+                  <div className="space-y-1.5">
+                    {availablePointGroups.length > 0 && (
+                      <div className="flex flex-wrap gap-1">
+                        {availablePointGroups.map(({ group, memberIds }) => {
+                          const allSelected = memberIds.every((id) =>
+                            linkedPointIds.includes(id),
+                          );
+                          const someSelected =
+                            !allSelected &&
+                            memberIds.some((id) => linkedPointIds.includes(id));
+                          return (
+                            <button
+                              key={group.id}
+                              type="button"
+                              tabIndex={-1}
+                              title={`Click to toggle all ${memberIds.length} points, or drag into a Joint Set`}
+                              onPointerDown={(e) => {
+                                if (
+                                  e.button !== 0 ||
+                                  linkedPointSets.length === 0
+                                ) {
+                                  return;
+                                }
+                                setPointSetDrag({
+                                  pointIds: memberIds,
+                                  label: `${group.name} (${memberIds.length})`,
+                                  pointerId: e.pointerId,
+                                  startX: e.clientX,
+                                  startY: e.clientY,
+                                  clientX: e.clientX,
+                                  clientY: e.clientY,
+                                  active: false,
+                                  hoverSetId: null,
+                                });
+                              }}
+                              onClick={() => {
+                                if (justDraggedPointRef.current) return;
+                                toggleLinkedPointGroup(memberIds);
+                              }}
+                              className={`inline-flex items-center gap-1 rounded px-1.5 py-0.5 font-mono text-[10px] font-medium transition-colors ${
+                                allSelected
+                                  ? "bg-purple-500/25 text-purple-100 ring-1 ring-purple-400/80"
+                                  : someSelected
+                                    ? "bg-purple-500/10 text-purple-200 ring-1 ring-purple-400/40"
+                                    : "bg-neutral-950 text-purple-300/80 ring-1 ring-purple-500/30 hover:bg-purple-950/40 hover:text-purple-100"
+                              }`}
+                            >
+                              <span>{group.name}</span>
+                              <span className="text-[9px] opacity-75">
+                                ({memberIds.length})
+                              </span>
+                            </button>
+                          );
+                        })}
+                      </div>
+                    )}
                     <div className="flex flex-wrap gap-1">
-                      {availablePointGroups.map(({ group, memberIds }) => {
-                        const allSelected = memberIds.every((id) =>
-                          linkedPointIds.includes(id),
-                        );
-                        const someSelected =
-                          !allSelected &&
-                          memberIds.some((id) => linkedPointIds.includes(id));
-                        return (
-                          <button
-                            key={group.id}
-                            type="button"
-                            tabIndex={-1}
-                            title={`Toggle all ${memberIds.length} points in group ${group.name}`}
-                            onClick={() => toggleLinkedPointGroup(memberIds)}
-                            className={`inline-flex items-center gap-1 rounded px-1.5 py-0.5 font-mono text-[10px] font-medium transition-colors ${
-                              allSelected
-                                ? "bg-purple-500/25 text-purple-100 ring-1 ring-purple-400/80"
-                                : someSelected
-                                  ? "bg-purple-500/10 text-purple-200 ring-1 ring-purple-400/40"
-                                  : "bg-neutral-950 text-purple-300/80 ring-1 ring-purple-500/30 hover:bg-purple-950/40 hover:text-purple-100"
-                            }`}
-                          >
-                            <span>{group.name}</span>
-                            <span className="text-[9px] opacity-75">
-                              ({memberIds.length})
-                            </span>
-                          </button>
-                        );
-                      })}
+                      {(() => {
+                        const setIndexByPointId = new Map<string, number>();
+                        linkedPointSets.forEach((s, idx) => {
+                          for (const pid of s.pointIds) {
+                            if (!setIndexByPointId.has(pid)) {
+                              setIndexByPointId.set(pid, idx + 1);
+                            }
+                          }
+                        });
+                        return availablePoints.map((pt) => {
+                          const selected = linkedPointIds.includes(pt.id);
+                          const setNum = setIndexByPointId.get(pt.id);
+                          const ptLabel = formatScopedAnnotationLabel(
+                            pt,
+                            allDimensions,
+                          );
+                          const ptTip = pt.point
+                            ? `${ptLabel} (${pt.point.x || "—"}, ${pt.point.y || "—"}, ${pt.point.z || "—"})${pt.notes ? ` — ${pt.notes}` : ""}`
+                            : ptLabel;
+                          return (
+                            <button
+                              key={pt.id}
+                              type="button"
+                              tabIndex={-1}
+                              title={
+                                linkedPointSets.length > 0
+                                  ? `${ptTip} — Click to toggle, drag into a Joint Set`
+                                  : ptTip
+                              }
+                              onPointerDown={(e) => {
+                                if (
+                                  e.button !== 0 ||
+                                  linkedPointSets.length === 0
+                                ) {
+                                  return;
+                                }
+                                setPointSetDrag({
+                                  pointIds: [pt.id],
+                                  label: ptLabel,
+                                  pointerId: e.pointerId,
+                                  startX: e.clientX,
+                                  startY: e.clientY,
+                                  clientX: e.clientX,
+                                  clientY: e.clientY,
+                                  active: false,
+                                  hoverSetId: null,
+                                });
+                              }}
+                              onClick={() => {
+                                if (justDraggedPointRef.current) return;
+                                toggleLinkedPoint(pt.id);
+                              }}
+                              className={`inline-flex items-center gap-1 rounded px-1.5 py-0.5 font-mono text-[10px] font-medium transition-colors ${
+                                selected
+                                  ? setNum !== undefined
+                                    ? "bg-purple-500/10 text-purple-300/90 ring-1 ring-purple-500/40"
+                                    : "bg-purple-500/20 text-purple-200 ring-1 ring-purple-400/70"
+                                  : "bg-neutral-950 text-neutral-400 ring-1 ring-neutral-800 hover:text-neutral-200 hover:ring-neutral-600"
+                              }`}
+                            >
+                              <span>{ptLabel}</span>
+                              {selected && setNum !== undefined && (
+                                <span className="rounded bg-purple-500/30 px-1 text-[8px] text-purple-100">
+                                  S{setNum}
+                                </span>
+                              )}
+                            </button>
+                          );
+                        });
+                      })()}
+                    </div>
+                  </div>
+
+                  {/* Joint Definition Sets (points that jointly define 1 feature, e.g. Flatness) */}
+                  <div className="space-y-1.5 border-t border-neutral-800/70 pt-1.5">
+                    <div className="flex items-center justify-between gap-2">
+                      <div className="flex items-center gap-1.5">
+                        <span className="text-[10px] font-medium text-neutral-400">
+                          Joint Definition Sets
+                        </span>
+                        <span className="font-mono text-[9px] text-neutral-500">
+                          1 / set
+                        </span>
+                      </div>
+                      <button
+                        type="button"
+                        tabIndex={-1}
+                        onClick={handleCreateJointSet}
+                        title="Create a joint definition set — points inside count together as 1"
+                        className="inline-flex items-center gap-0.5 rounded border border-neutral-700 bg-neutral-900 px-1.5 py-0.5 text-[10px] font-medium text-neutral-300 transition-colors hover:border-neutral-600 hover:bg-neutral-800 hover:text-white"
+                      >
+                        <Plus className="h-2.5 w-2.5" />
+                        <span>New Set</span>
+                      </button>
+                    </div>
+
+                    {linkedPointSets.length > 0 && (() => {
+                      const availablePointById = new Map(
+                        availablePoints.map((p) => [p.id, p]),
+                      );
+                      const groupedIds = new Set(
+                        linkedPointSets.flatMap((s) => s.pointIds),
+                      );
+                      const standaloneSelectedIds = linkedPointIds.filter(
+                        (id) =>
+                          availablePointById.has(id) && !groupedIds.has(id),
+                      );
+                      return (
+                        <div className="space-y-1.5">
+                          {linkedPointSets.map((set, idx) => {
+                            const members = set.pointIds
+                              .map((pid) => availablePointById.get(pid))
+                              .filter((p): p is Dimension => Boolean(p));
+                            const isDropTarget =
+                              pointSetDrag?.active &&
+                              pointSetDrag.hoverSetId === set.id;
+                            return (
+                              <div
+                                key={set.id}
+                                data-joint-set-id={set.id}
+                                className={`rounded border p-1.5 transition-colors ${
+                                  isDropTarget
+                                    ? "border-blue-400 bg-blue-500/15"
+                                    : "border-neutral-800 bg-neutral-950/70"
+                                }`}
+                              >
+                                <div className="mb-1 flex items-center justify-between gap-1.5">
+                                  <div className="flex items-center gap-1.5">
+                                    <span className="font-mono text-[10px] font-semibold text-purple-300">
+                                      Set {idx + 1}
+                                    </span>
+                                    <span className="font-mono text-[9px] text-neutral-500">
+                                      {members.length > 0
+                                        ? `${members.length} pts = 1`
+                                        : "Empty"}
+                                    </span>
+                                  </div>
+                                  <div className="flex items-center gap-1">
+                                    {standaloneSelectedIds.length > 0 && (
+                                      <button
+                                        type="button"
+                                        tabIndex={-1}
+                                        onClick={() =>
+                                          handleAddPointsToJointSet(
+                                            set.id,
+                                            standaloneSelectedIds,
+                                          )
+                                        }
+                                        title={`Move all ${standaloneSelectedIds.length} standalone selected points into Set ${idx + 1}`}
+                                        className="rounded px-1 py-0.5 font-mono text-[9px] text-neutral-400 hover:bg-neutral-800 hover:text-neutral-100"
+                                      >
+                                        + All ({standaloneSelectedIds.length})
+                                      </button>
+                                    )}
+                                    <button
+                                      type="button"
+                                      tabIndex={-1}
+                                      onClick={() =>
+                                        handleDeleteJointSet(set.id)
+                                      }
+                                      aria-label={`Remove Set ${idx + 1}`}
+                                      title="Remove set (points return to standalone)"
+                                      className="rounded p-0.5 text-neutral-500 hover:bg-rose-950 hover:text-rose-400"
+                                    >
+                                      <Trash2 className="h-3 w-3" />
+                                    </button>
+                                  </div>
+                                </div>
+                                {members.length === 0 ? (
+                                  <div className="rounded border border-dashed border-neutral-800 px-2 py-1.5 text-center text-[10px] text-neutral-500">
+                                    Drag points or point group here
+                                  </div>
+                                ) : (
+                                  <div className="flex flex-wrap gap-1">
+                                    {members.map((pt) => {
+                                      const ptLabel =
+                                        formatScopedAnnotationLabel(
+                                          pt,
+                                          allDimensions,
+                                        );
+                                      return (
+                                        <span
+                                          key={pt.id}
+                                          onPointerDown={(e) => {
+                                            if (
+                                              e.button !== 0 ||
+                                              (e.target as HTMLElement).closest(
+                                                "button",
+                                              )
+                                            ) {
+                                              return;
+                                            }
+                                            setPointSetDrag({
+                                              pointIds: [pt.id],
+                                              label: ptLabel,
+                                              fromSetId: set.id,
+                                              pointerId: e.pointerId,
+                                              startX: e.clientX,
+                                              startY: e.clientY,
+                                              clientX: e.clientX,
+                                              clientY: e.clientY,
+                                              active: false,
+                                              hoverSetId: null,
+                                            });
+                                          }}
+                                          className="inline-flex cursor-grab items-center gap-0.5 rounded bg-purple-500/20 px-1.5 py-0.5 font-mono text-[10px] font-medium text-purple-200 ring-1 ring-purple-400/60"
+                                        >
+                                          <span>{ptLabel}</span>
+                                          <button
+                                            type="button"
+                                            tabIndex={-1}
+                                            onClick={() =>
+                                              handleRemovePointFromJointSet(
+                                                pt.id,
+                                              )
+                                            }
+                                            aria-label={`Remove ${ptLabel} from Set ${idx + 1}`}
+                                            title="Return to standalone"
+                                            className="ml-0.5 rounded text-purple-300/70 hover:text-white"
+                                          >
+                                            <X className="h-2.5 w-2.5" />
+                                          </button>
+                                        </span>
+                                      );
+                                    })}
+                                  </div>
+                                )}
+                              </div>
+                            );
+                          })}
+                        </div>
+                      );
+                    })()}
+                  </div>
+
+                  {pointSetDrag?.active && (
+                    <div
+                      style={{
+                        left: pointSetDrag.clientX + 12,
+                        top: pointSetDrag.clientY - 12,
+                      }}
+                      className="pointer-events-none fixed z-50 rounded border border-purple-400/80 bg-neutral-950/95 px-2 py-0.5 font-mono text-[10px] font-medium text-purple-100 shadow-lg"
+                    >
+                      {pointSetDrag.label}
                     </div>
                   )}
-                  <div className="flex flex-wrap gap-1">
-                    {availablePoints.map((pt) => {
-                      const selected = linkedPointIds.includes(pt.id);
-                      const ptLabel = formatScopedAnnotationLabel(
-                        pt,
-                        allDimensions,
-                      );
-                      const ptTip = pt.point
-                        ? `${ptLabel} (${pt.point.x || "—"}, ${pt.point.y || "—"}, ${pt.point.z || "—"})${pt.notes ? ` — ${pt.notes}` : ""}`
-                        : ptLabel;
-                      return (
-                        <button
-                          key={pt.id}
-                          type="button"
-                          tabIndex={-1}
-                          title={ptTip}
-                          onClick={() => toggleLinkedPoint(pt.id)}
-                          className={`rounded px-1.5 py-0.5 font-mono text-[10px] font-medium transition-colors ${
-                            selected
-                              ? "bg-purple-500/20 text-purple-200 ring-1 ring-purple-400/70"
-                              : "bg-neutral-950 text-neutral-400 ring-1 ring-neutral-800 hover:text-neutral-200 hover:ring-neutral-600"
-                          }`}
-                        >
-                          {ptLabel}
-                        </button>
-                      );
-                    })}
-                  </div>
                 </div>
               )}
             </div>
@@ -2697,6 +3154,11 @@ export function DimensionSidebar({
                                 </div>
                               )}
                               <div className="flex items-center gap-2">
+                                {dim.quantity > 1 && (
+                                  <span className="font-mono font-semibold text-neutral-300">
+                                    {dim.quantity}X
+                                  </span>
+                                )}
                                 {markerStatus}
                               </div>
                             </div>
@@ -2826,21 +3288,47 @@ export function DimensionSidebar({
                                       nt,
                                       dimensions,
                                     );
-                                    return (
-                                      <span
-                                        key={nt.id}
-                                        title={
-                                          nt.notes.trim()
-                                            ? `Note ${ntLabel}: ${nt.notes.trim()}`
-                                            : `Note ${ntLabel}`
-                                        }
-                                        className="rounded bg-sky-500/15 px-1.5 py-[1px] font-mono text-[10px] font-medium text-sky-300 ring-1 ring-sky-500/35"
-                                      >
-                                        {ntLabel}
-                                      </span>
-                                    );
-                                  })}
-                                </div>
+                                      return (
+                                        <span
+                                          key={nt.id}
+                                          title={
+                                            nt.notes.trim()
+                                              ? `Note ${ntLabel}: ${nt.notes.trim()}`
+                                              : `Note ${ntLabel}`
+                                          }
+                                          className="rounded bg-sky-500/15 px-1.5 py-[1px] font-mono text-[10px] font-medium text-sky-300 ring-1 ring-sky-500/35"
+                                        >
+                                          {ntLabel}
+                                        </span>
+                                      );
+                                    })}
+                                    {(() => {
+                                      const mismatch =
+                                        getLinkedPointCountMismatch(
+                                          dim,
+                                          new Set(
+                                            (dim.linkedPointIds ?? []).filter(
+                                              (id) => dimensionsById.has(id),
+                                            ),
+                                          ),
+                                        );
+                                      if (!mismatch) return null;
+                                      return (
+                                        <span
+                                          title={
+                                            mismatch.direction === "fewer"
+                                              ? `Linked ${mismatch.linkedCount} points, fewer than Qty ${mismatch.expectedQty}X`
+                                              : `Linked ${mismatch.linkedCount} points, exceeds Qty ${mismatch.expectedQty}X`
+                                          }
+                                          className="inline-flex items-center gap-1 rounded bg-amber-500/15 px-1.5 py-[1px] font-mono text-[10px] font-medium text-amber-300 ring-1 ring-amber-500/45"
+                                        >
+                                          <AlertTriangle className="h-2.5 w-2.5 shrink-0" />
+                                          {mismatch.linkedCount}/
+                                          {mismatch.expectedQty}
+                                        </span>
+                                      );
+                                    })()}
+                                  </div>
                               );
                             })()}
                         </div>

@@ -7,6 +7,7 @@ import {
   Network,
   X,
 } from "lucide-react";
+import { AboutModal, type AboutModalMode } from "./components/AboutModal";
 import { ActivityBar } from "./components/ActivityBar";
 import { AnnotationsWorkspace } from "./components/AnnotationsWorkspace";
 import { DimensionSidebar } from "./components/DimensionSidebar";
@@ -23,11 +24,11 @@ import { ReviewCompareView } from "./components/ReviewCompareView";
 import { ProjectWorkspace } from "./components/ProjectWorkspace";
 import { PreferencesModal } from "./components/PreferencesModal";
 import { QOneLogo } from "./components/QOneLogo";
+import { WelcomeBlueprintBackdrop } from "./components/WelcomeBlueprintBackdrop";
 import { Button, EmptyState } from "./components/ui";
 import { confirmAction } from "./lib/confirm";
 import {
   createDimension,
-  createProjectFromPdf,
   duplicateDimension,
   duplicateDimensionsBatch,
   getAnnotationPage,
@@ -154,11 +155,15 @@ export default function App() {
   } | null>(null);
   const [reviewRunning, setReviewRunning] = useState<boolean>(false);
   const [preferencesOpen, setPreferencesOpen] = useState<boolean>(false);
+  const [aboutModalMode, setAboutModalMode] = useState<AboutModalMode | null>(
+    null,
+  );
   const [appSettings, setAppSettings] = useState<AppSettings>({
     pdfDisplay: { ...DEFAULT_PDF_DISPLAY_SETTINGS },
     drawingSortMode: "custom",
     autoSaveEnabled: false,
     autoSaveDelaySeconds: 5,
+    receivePreReleases: false,
   });
   const [projectDrawingSortMode, setProjectDrawingSortMode] =
     useState<DrawingSortMode>("custom");
@@ -692,49 +697,6 @@ export default function App() {
     showStatus("info", "Created new project");
   }, [confirmDiscardIfDirty, showStatus]);
 
-  const handleOpenPdf = useCallback(async () => {
-    if (!(await confirmDiscardIfDirty())) return;
-    try {
-      const path = await pickPdfFile();
-      if (!path) return;
-      const previousDrawingIds = project?.drawings.map((d) => d.id) ?? [];
-      const imported = await importPdf(path);
-      for (const oldId of previousDrawingIds) {
-        if (oldId !== imported.drawingId) {
-          try {
-            await removeDrawingBytes(oldId);
-          } catch {
-            // ignore
-          }
-        }
-      }
-      const nextProject = createProjectFromPdf(
-        imported.drawingId,
-        imported.filename,
-        1,
-      );
-      drawingLoadSeqRef.current += 1;
-      setProject(nextProject);
-      setProjectFilePath(null);
-      const firstPartId = nextProject.parts[0]?.id ?? null;
-      setSelectedPartId(firstPartId);
-      setActivePartId(firstPartId);
-      setDrawingSidebarView("dimensions");
-      setActiveDrawingId(imported.drawingId);
-      setPdfBytes(imported.pdfBytes);
-      setCurrentPage(1);
-      setSelectedDimensionId(null);
-      setEditingDimensionId(null);
-      setPlacingDimensionId(null);
-      setIsDirty(true);
-      setActiveModule("drawing");
-      setFitRequestKey((k) => k + 1);
-      showStatus("info", `Loaded drawing "${imported.filename}"`);
-    } catch (err) {
-      showStatus("error", err instanceof Error ? err.message : String(err));
-    }
-  }, [project, confirmDiscardIfDirty, showStatus]);
-
   const handleOpenProject = useCallback(async () => {
     if (!(await confirmDiscardIfDirty())) return;
     try {
@@ -948,6 +910,25 @@ export default function App() {
         }
         const revisionAtSaveStart = editRevisionRef.current;
         const savedAt = new Date().toISOString();
+        const fileStem = targetPath
+          .split(/[/\\]/)
+          .pop()
+          ?.replace(/\.qone$/i, "")
+          .trim();
+        const drawingStems = new Set(
+          project.drawings.map((d) =>
+            d.filename.replace(/\.pdf$/i, "").trim().toLowerCase(),
+          ),
+        );
+        const currentNameTrimmed = project.name.trim();
+        const shouldSyncNameFromFile =
+          Boolean(fileStem) &&
+          (!currentNameTrimmed ||
+            currentNameTrimmed === "Untitled Project" ||
+            drawingStems.has(currentNameTrimmed.toLowerCase()));
+        const resolvedProjectName = shouldSyncNameFromFile
+          ? fileStem!
+          : project.name;
         const vp = viewportSnapshotRef.current;
         const workspaceState: ProjectWorkspaceState = {
           activeModule,
@@ -971,12 +952,20 @@ export default function App() {
         };
         const snapshot: ProjectData = {
           ...project,
+          name: resolvedProjectName,
           updatedAt: savedAt,
           workspaceState,
         };
         await saveProject(targetPath, snapshot);
         setProject((prev) =>
-          prev ? { ...prev, updatedAt: savedAt, workspaceState } : prev,
+          prev
+            ? {
+                ...prev,
+                name: resolvedProjectName,
+                updatedAt: savedAt,
+                workspaceState,
+              }
+            : prev,
         );
         setProjectFilePath(targetPath);
         if (
@@ -3981,19 +3970,56 @@ export default function App() {
     [handleSelectFromSidebar],
   );
 
+  const displayedProjectName = useMemo(() => {
+    if (!project) return null;
+    const rawName = project.name.trim();
+    const fileStem = projectFilePath
+      ?.split(/[/\\]/)
+      .pop()
+      ?.replace(/\.qone$/i, "")
+      .trim();
+    if (fileStem) {
+      const drawingStems = new Set(
+        project.drawings.map((d) =>
+          d.filename.replace(/\.pdf$/i, "").trim().toLowerCase(),
+        ),
+      );
+      if (
+        !rawName ||
+        rawName === "Untitled Project" ||
+        drawingStems.has(rawName.toLowerCase())
+      ) {
+        return fileStem;
+      }
+    }
+    return rawName || "Untitled Project";
+  }, [project, projectFilePath]);
+
   return (
     <div className="flex h-full flex-col bg-neutral-950 text-neutral-100">
       <MenuBar
-        projectName={project?.name ?? null}
+        projectName={displayedProjectName}
+        partName={activePart ? activePart.name.trim() || "Untitled Part" : null}
+        drawingLabel={
+          activeDrawing
+            ? activeDrawing.version?.trim()
+              ? `Version ${activeDrawing.version.trim()}`
+              : activeDrawing.filename
+            : null
+        }
+        reviewLabel={
+          activeDrawing ? (activeAnnotationRevision?.name ?? "Review 1") : null
+        }
         isDirty={isDirty}
         hasProject={project !== null}
         onNewProject={() => void handleNewProject()}
-        onOpenPdf={() => void handleOpenPdf()}
         onOpenProject={() => void handleOpenProject()}
         onSave={handleSave}
         onSaveAs={handleSaveAs}
         onCloseProject={() => void handleCloseProject()}
         onOpenPreferences={() => setPreferencesOpen(true)}
+        onOpenAbout={() => setAboutModalMode("about")}
+        onCheckUpdates={() => setAboutModalMode("update")}
       />
 
       {status && (
@@ -4034,19 +4060,13 @@ export default function App() {
         />
 
         {!project ? (
-          <main className="flex flex-1 items-center justify-center bg-surface-canvas p-8">
+          <main className="relative flex flex-1 items-center justify-center overflow-hidden bg-surface-canvas p-8">
+            <WelcomeBlueprintBackdrop />
             <EmptyState
               size="lg"
+              className="relative z-10 bg-surface-chrome/95 backdrop-blur-[2px]"
               icon={<QOneLogo className="h-7 w-7 text-ink-primary" />}
-              title="Q-One Quality Manager"
-              description={
-                <>
-                  Create a new quality management project, open a PDF
-                  engineering drawing directly, or resume an existing{" "}
-                  <span className="font-mono text-ink-secondary">.qone</span>{" "}
-                  project.
-                </>
-              }
+              title="Q-One"
               actions={
                 <>
                   <Button
@@ -4056,14 +4076,6 @@ export default function App() {
                   >
                     <FolderPlus className="h-4 w-4" />
                     New Project
-                  </Button>
-                  <Button
-                    variant="secondary"
-                    size="md"
-                    onClick={() => void handleOpenPdf()}
-                  >
-                    <FilePlus2 className="h-4 w-4" />
-                    Open PDF Drawing
                   </Button>
                   <Button
                     variant="secondary"
@@ -4557,6 +4569,14 @@ export default function App() {
         settings={appSettings}
         onUpdateSettings={handleUpdateAppSettings}
         onClose={() => setPreferencesOpen(false)}
+      />
+
+      <AboutModal
+        open={aboutModalMode !== null}
+        initialMode={aboutModalMode ?? "about"}
+        receivePreReleases={appSettings.receivePreReleases}
+        onOpenPreferences={() => setPreferencesOpen(true)}
+        onClose={() => setAboutModalMode(null)}
       />
     </div>
   );

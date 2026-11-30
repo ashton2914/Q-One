@@ -1,5 +1,7 @@
 import { describe, expect, it } from "vitest";
 import {
+  assignPointsToLinkedSet,
+  countEffectiveLinkedPoints,
   createDimension,
   createProjectFromPdf,
   duplicateDimension,
@@ -9,6 +11,7 @@ import {
   formatTolerance,
   getAnnotationPage,
   getAnnotationScopedKey,
+  getLinkedPointCountMismatch,
   insertDimensionAtSlot,
   insertDimensionsAtSlot,
   nextBalloonNumber,
@@ -555,5 +558,127 @@ describe("dimensions", () => {
     expect(
       reorderWithinSection(list, "P2-B", 0).map((d) => d.id),
     ).toEqual(["P1-A", "P1-B", "P2-B", "P2-A"]);
+  });
+
+  it("detects linked point count mismatches against dimension quantity", () => {
+    const valid = new Set(["p1", "p2", "p3", "p4", "p5"]);
+
+    // No linked points -> no warning
+    expect(
+      getLinkedPointCountMismatch(
+        { kind: "linear", quantity: 3, linkedPointIds: [] },
+        valid,
+      ),
+    ).toBeNull();
+
+    // Matching count -> no warning
+    expect(
+      getLinkedPointCountMismatch(
+        { kind: "linear", quantity: 3, linkedPointIds: ["p1", "p2", "p3"] },
+        valid,
+      ),
+    ).toBeNull();
+
+    // Fewer linked points than Qty -> warning ("fewer")
+    expect(
+      getLinkedPointCountMismatch(
+        { kind: "linear", quantity: 3, linkedPointIds: ["p1", "p2"] },
+        valid,
+      ),
+    ).toEqual({ linkedCount: 2, expectedQty: 3, direction: "fewer" });
+
+    // More linked points than Qty -> warning ("more")
+    expect(
+      getLinkedPointCountMismatch(
+        {
+          kind: "gdt",
+          quantity: 3,
+          linkedPointIds: ["p1", "p2", "p3", "p4", "p5"],
+        },
+        valid,
+      ),
+    ).toEqual({ linkedCount: 5, expectedQty: 3, direction: "more" });
+
+    // Ignores stale/deleted point IDs when validPointIds is provided
+    expect(
+      getLinkedPointCountMismatch(
+        {
+          kind: "linear",
+          quantity: 2,
+          linkedPointIds: ["p1", "p2", "deleted-pt"],
+        },
+        valid,
+      ),
+    ).toBeNull();
+
+    // Non-dimensional kind also validates Qty against linked point count
+    expect(
+      getLinkedPointCountMismatch(
+        { kind: "non_dimensional", quantity: 1, linkedPointIds: ["p1", "p2"] },
+        valid,
+      ),
+    ).toEqual({ linkedCount: 2, expectedQty: 1, direction: "more" });
+    expect(
+      getLinkedPointCountMismatch(
+        { kind: "non_dimensional", quantity: 2, linkedPointIds: ["p1", "p2"] },
+        valid,
+      ),
+    ).toBeNull();
+
+    // Joint definition set: 5 points in 1 set counts as 1 -> matches Qty 1X Flatness!
+    expect(
+      countEffectiveLinkedPoints(
+        {
+          linkedPointIds: ["p1", "p2", "p3", "p4", "p5"],
+          linkedPointSets: [{ id: "s1", pointIds: ["p1", "p2", "p3", "p4", "p5"] }],
+        },
+        valid,
+      ),
+    ).toEqual({
+      effectiveCount: 1,
+      standaloneCount: 0,
+      jointSetCount: 1,
+      totalRawPoints: 5,
+    });
+    expect(
+      getLinkedPointCountMismatch(
+        {
+          kind: "gdt",
+          quantity: 1,
+          linkedPointIds: ["p1", "p2", "p3", "p4", "p5"],
+          linkedPointSets: [{ id: "s1", pointIds: ["p1", "p2", "p3", "p4", "p5"] }],
+        },
+        valid,
+      ),
+    ).toBeNull();
+
+    // Mixed: 1 joint set (p1, p2) + 1 standalone (p3) = effective 2 -> matches Qty 2X
+    expect(
+      getLinkedPointCountMismatch(
+        {
+          kind: "linear",
+          quantity: 2,
+          linkedPointIds: ["p1", "p2", "p3"],
+          linkedPointSets: [{ id: "s1", pointIds: ["p1", "p2"] }],
+        },
+        valid,
+      ),
+    ).toBeNull();
+
+    // Moving a point from set s1 to set s2 removes it from s1 and ensures linkedPointIds includes it
+    const moved = assignPointsToLinkedSet(
+      ["p1", "p2"],
+      [
+        { id: "s1", pointIds: ["p1", "p2"] },
+        { id: "s2", pointIds: [] },
+      ],
+      "s2",
+      ["p2", "p3"],
+    );
+    expect(moved.linkedPointIds).toEqual(["p1", "p2", "p3"]);
+    expect(moved.linkedPointSets).toEqual([
+      { id: "s1", pointIds: ["p1"] },
+      { id: "s2", pointIds: ["p2", "p3"] },
+    ]);
   });
 });

@@ -40,6 +40,8 @@ pub struct AppSettings {
     pub auto_save_enabled: bool,
     #[serde(default = "default_auto_save_delay_seconds")]
     pub auto_save_delay_seconds: u32,
+    #[serde(default)]
+    pub receive_pre_releases: bool,
 }
 
 impl Default for AppSettings {
@@ -49,6 +51,7 @@ impl Default for AppSettings {
             drawing_sort_mode: default_drawing_sort_mode(),
             auto_save_enabled: false,
             auto_save_delay_seconds: default_auto_save_delay_seconds(),
+            receive_pre_releases: false,
         }
     }
 }
@@ -137,6 +140,7 @@ mod tests {
             drawing_sort_mode: "alpha_desc".to_string(),
             auto_save_enabled: true,
             auto_save_delay_seconds: 10,
+            receive_pre_releases: true,
         };
         save_settings_to_path(&path, &custom).unwrap();
         let loaded = load_settings_from_path(&path).unwrap();

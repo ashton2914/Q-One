@@ -308,6 +308,12 @@ function DiffCard({
         </div>
       )}
 
+      {kind === "non_dimensional" && dim.quantity && dim.quantity > 1 && (
+        <div className="font-mono text-[10px] font-semibold text-neutral-300">
+          {dim.quantity}X
+        </div>
+      )}
+
       {dim.notes && (
         <p
           className={`text-[10px] leading-snug text-neutral-400 ${
@@ -529,10 +535,12 @@ export function ReviewCompareView({
     setSelectedRowKey(null);
   }, [baseDrawingId, baseRevisionId, basePageCount]);
 
-  // Escape exits compare mode when not typing in a form element
+  // Escape or L exits compare mode when not typing in a form element
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
-      if (e.isComposing || e.key !== "Escape") return;
+      if (e.isComposing || e.metaKey || e.ctrlKey || e.altKey) return;
+      const isExitKey = e.key === "Escape" || e.key.toLowerCase() === "l";
+      if (!isExitKey) return;
       const target = e.target as HTMLElement | null;
       const tag = target?.tagName?.toUpperCase() ?? "";
       if (

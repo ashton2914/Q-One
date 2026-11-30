@@ -266,6 +266,18 @@ export function duplicateAnnotationRevisionData(params: {
     linkedPointIds: (dim.linkedPointIds ?? [])
       .map((pid) => dimIdMap.get(pid))
       .filter((pid): pid is string => Boolean(pid)),
+    linkedPointSets:
+      dim.linkedPointSets && dim.linkedPointSets.length > 0
+        ? dim.linkedPointSets
+            .map((set) => ({
+              ...set,
+              id: nextId("lps"),
+              pointIds: set.pointIds
+                .map((pid) => dimIdMap.get(pid))
+                .filter((pid): pid is string => Boolean(pid)),
+            }))
+            .filter((set) => set.pointIds.length > 0)
+        : undefined,
     linkedNoteIds: (dim.linkedNoteIds ?? [])
       .map((nid) => dimIdMap.get(nid))
       .filter((nid): nid is string => Boolean(nid)),

@@ -4,7 +4,7 @@ import { cn } from "./cn";
 export interface EmptyStateProps {
   icon?: ReactNode;
   title: string;
-  description: ReactNode;
+  description?: ReactNode;
   actions?: ReactNode;
   size?: "sm" | "lg";
   className?: string;
@@ -45,14 +45,16 @@ export function EmptyState({
       >
         {title}
       </h2>
-      <p
-        className={cn(
-          "text-xs leading-relaxed text-ink-muted",
-          isLarge ? "mt-2" : "mt-1.5",
-        )}
-      >
-        {description}
-      </p>
+      {description && (
+        <p
+          className={cn(
+            "text-xs leading-relaxed text-ink-muted",
+            isLarge ? "mt-2" : "mt-1.5",
+          )}
+        >
+          {description}
+        </p>
+      )}
       {actions && (
         <div
           className={cn(

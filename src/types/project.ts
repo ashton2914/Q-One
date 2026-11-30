@@ -77,8 +77,20 @@ export interface Dimension {
   gdt?: GdtSpec | null;
   point?: PointSpec | null;
   linkedPointIds?: string[];
+  /**
+   * Subsets of `linkedPointIds` that jointly define a single measurement feature
+   * (e.g. 15 points defining 1 Flatness plane). Each non-empty set counts as 1
+   * toward `quantity`, whereas ungrouped linked points each count as 1.
+   */
+  linkedPointSets?: LinkedPointSet[];
   linkedNoteIds?: string[];
   marker: MarkerPosition | null;
+}
+
+export interface LinkedPointSet {
+  id: string;
+  name?: string;
+  pointIds: string[];
 }
 
 export interface Part {

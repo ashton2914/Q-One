@@ -72,11 +72,24 @@ export function reconstructTextLines(
           const outTrimmed = out.trimEnd();
           // CAD exporters (e.g. Creo/ProE) often draw the ± symbol as vector strokes rather than text,
           // leaving a ~1.5x–6x character-width gap between a numeric value and its tolerance number.
+          // Guard against bare integer pairs like balloon ID + revision delta ("527   5") by requiring
+          // either a decimal on at least one side, a "%" unit, or a preceding "=" (e.g. "C3 = 165 ± 40").
+          const leftNumMatch = outTrimmed.match(
+            /(?:^|[\s=(])(\d+(?:\.\d+)?%?)$/,
+          );
+          const rightNumMatch = curTrimmed.match(/^(\d+(?:\.\d+)?)\b/);
+          const hasDecimalOrUnitOrEq =
+            Boolean(leftNumMatch?.[1].includes(".")) ||
+            Boolean(rightNumMatch?.[1].includes(".")) ||
+            Boolean(leftNumMatch?.[1].endsWith("%")) ||
+            /=\s*\d+(?:\.\d+)?%?$/.test(outTrimmed);
           const isVectorPlusMinusGap =
             gap > Math.max(charWidth * 1.45, 0.003) &&
             gap < Math.max(charWidth * 6.5, 0.06) &&
-            /(?:^|[\s=(])\d+(?:\.\d+)?%?$/.test(outTrimmed) &&
-            /^\d+(?:\.\d+)?\b/.test(curTrimmed);
+            !/±/.test(outTrimmed) &&
+            Boolean(leftNumMatch) &&
+            Boolean(rightNumMatch) &&
+            hasDecimalOrUnitOrEq;
           if (isVectorPlusMinusGap) {
             out = `${outTrimmed} ± `;
           } else {
@@ -260,6 +273,7 @@ function parseLinearFromLines(lines: readonly string[]): Partial<Dimension> {
     .join(" ")
     .replace(/−/g, "-")
     .replace(/\uF0B1|\+\/-|\+-/g, "±")
+    .replace(/(?:±\s*)+/g, "± ")
     .replace(/\s+/g, " ")
     .trim();
   if (!fullText) return {};
@@ -292,18 +306,30 @@ function parseLinearFromLines(lines: readonly string[]): Partial<Dimension> {
   }
 
   // 1) Try symmetric tolerance: "<nominal> ± <tol>"
-  const symMatch = working.match(
-    /(?:[⌀ØøR]\s*)?(\d+(?:\.\d+)?)\s*±\s*(\d*\.\d+|\d+)/,
+  // Prefer a decimal nominal directly before ±; if only an integer sits before ±
+  // while another decimal nominal exists elsewhere (e.g. "2.25 518 ± 0.15" where 518 is the balloon ID),
+  // defer to detachedSymMatch so 2.25 becomes nominal and 518 becomes ID.
+  const decimalSymMatch = working.match(
+    /(?:[⌀ØøR]\s*)?(\d+\.\d+)\s*±\s*(\d*\.\d+|\d+)/,
   );
+  const intSymMatch = !decimalSymMatch
+    ? working.match(/(?:[⌀ØøR]\s*)?(\d+)\s*±\s*(\d*\.\d+|\d+)/)
+    : null;
+  const intSymShadowedByDecimal =
+    intSymMatch !== null &&
+    /\b\d+\.\d+\b/.test(working.replace(intSymMatch[0], " "));
+  const symMatch =
+    decimalSymMatch ?? (intSymShadowedByDecimal ? null : intSymMatch);
   if (symMatch) {
     patch.nominal = symMatch[1];
     patch.upperTol = normalizeParsedTolerance(symMatch[2], "upper");
     patch.lowerTol = normalizeParsedTolerance(symMatch[2], "lower");
     working = working.replace(symMatch[0], " ").replace(/\s+/g, " ").trim();
   } else {
-    // 2) Try contiguous asymmetric / bilateral tolerance: "<nominal> +0.10 -0.05" or "<nominal> +0.10/-0.05"
+    // 2) Try contiguous asymmetric / bilateral tolerance:
+    //    "<nominal> +0.10 -0.05", "<nominal> +0.10/-0.05", or "<nominal>+0.15-0.20" (no space between signs)
     const asymMatch = working.match(
-      /(?:[⌀ØøR]\s*)?(\d+(?:\.\d+)?)\s*([+-]\s*\d*\.\d+|[+-]\s*\d+)\s*[/\s]\s*([+-]\s*\d*\.\d+|[+-]\s*\d+)/,
+      /(?:[⌀ØøR]\s*)?(\d+(?:\.\d+)?)\s*([+-]\s*\d*\.\d+|[+-]\s*\d+)\s*[/\s]?\s*([+-]\s*\d*\.\d+|[+-]\s*\d+)/,
     );
     if (asymMatch) {
       patch.nominal = asymMatch[1];
@@ -335,20 +361,16 @@ function parseLinearFromLines(lines: readonly string[]): Partial<Dimension> {
           working = working.replace(nomMatch[0], " ").replace(/\s+/g, " ").trim();
         }
       } else {
-        // 4) CAD vector-drawn "±" (not present in PDF text layer): "<decimal> <decimal>"
-        const implicitSymMatch = working.match(
-          /(?:[⌀ØøR]\s*)?(\d+\.\d+)\s+(\d*\.\d+)/,
-        );
-        if (implicitSymMatch) {
-          patch.nominal = implicitSymMatch[1];
-          patch.upperTol = normalizeParsedTolerance(implicitSymMatch[2], "upper");
-          patch.lowerTol = normalizeParsedTolerance(implicitSymMatch[2], "lower");
+        // 3b) Non-contiguous symmetric tolerance (e.g. PDF y-order split "2.25 518" and "±0.15" across lines)
+        const detachedSymMatch = working.match(/±\s*(\d*\.\d+|\d+)/);
+        if (detachedSymMatch) {
+          patch.upperTol = normalizeParsedTolerance(detachedSymMatch[1], "upper");
+          patch.lowerTol = normalizeParsedTolerance(detachedSymMatch[1], "lower");
           working = working
-            .replace(implicitSymMatch[0], " ")
+            .replace(detachedSymMatch[0], " ")
             .replace(/\s+/g, " ")
             .trim();
-        } else {
-          // 5) Fallback: strongly prefer a decimal value over a bare integer (which is often the balloon ID)
+
           const decimalNomMatch = working.match(/(?:[⌀ØøR]\s*)?(\d+\.\d+)/);
           const nomMatch =
             decimalNomMatch ?? working.match(/(?:[⌀ØøR]\s*)?(\d+)/);
@@ -358,6 +380,38 @@ function parseLinearFromLines(lines: readonly string[]): Partial<Dimension> {
               .replace(nomMatch[0], " ")
               .replace(/\s+/g, " ")
               .trim();
+          }
+        } else {
+          // 4) CAD vector-drawn "±" (not present in PDF text layer): "<decimal> <decimal>"
+          const implicitSymMatch = working.match(
+            /(?:[⌀ØøR]\s*)?(\d+\.\d+)\s+(\d*\.\d+)/,
+          );
+          if (implicitSymMatch) {
+            patch.nominal = implicitSymMatch[1];
+            patch.upperTol = normalizeParsedTolerance(
+              implicitSymMatch[2],
+              "upper",
+            );
+            patch.lowerTol = normalizeParsedTolerance(
+              implicitSymMatch[2],
+              "lower",
+            );
+            working = working
+              .replace(implicitSymMatch[0], " ")
+              .replace(/\s+/g, " ")
+              .trim();
+          } else {
+            // 5) Fallback: strongly prefer a decimal value over a bare integer (which is often the balloon ID)
+            const decimalNomMatch = working.match(/(?:[⌀ØøR]\s*)?(\d+\.\d+)/);
+            const nomMatch =
+              decimalNomMatch ?? working.match(/(?:[⌀ØøR]\s*)?(\d+)/);
+            if (nomMatch) {
+              patch.nominal = nomMatch[1];
+              working = working
+                .replace(nomMatch[0], " ")
+                .replace(/\s+/g, " ")
+                .trim();
+            }
           }
         }
       }

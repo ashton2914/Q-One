@@ -931,6 +931,7 @@ export function PdfViewer({
     x: number;
     y: number;
   } | null>(null);
+  const compareButtonRef = useRef<HTMLButtonElement | null>(null);
 
   // Active viewer tool: Hand (pan) vs Text Selection
   const [viewerTool, setViewerTool] = useState<ViewerTool>("hand");
@@ -1406,9 +1407,27 @@ export function PdfViewer({
         return;
       }
       if (action.type === "move") {
-        if (!onBatchMoveMarkers) return;
+        if (readOnly || !onBatchMoveMarkers) return;
         e.preventDefault();
         handleToggleBatchMoveTool();
+        return;
+      }
+      if (action.type === "review") {
+        if (readOnly || !onRunReview) return;
+        e.preventDefault();
+        handleToggleReviewTool();
+        return;
+      }
+      if (action.type === "compare") {
+        if (readOnly || !onStartCompare) return;
+        e.preventDefault();
+        setCompareMenuPos((prev) => {
+          if (prev) return null;
+          const rect = compareButtonRef.current?.getBoundingClientRect();
+          return rect
+            ? { x: rect.left, y: rect.bottom + 6 }
+            : { x: 240, y: 80 };
+        });
         return;
       }
       if (action.type === "zoom") {
@@ -1486,6 +1505,9 @@ export function PdfViewer({
     onTogglePointEntry,
     onBatchMoveMarkers,
     handleToggleBatchMoveTool,
+    onRunReview,
+    handleToggleReviewTool,
+    onStartCompare,
     captureZoomAnchor,
     startSmoothZoomAnimation,
     onFitToView,
@@ -2569,9 +2591,9 @@ export function PdfViewer({
             <button
               type="button"
               onClick={handleToggleReviewTool}
-              aria-label="Review annotations tool"
+              aria-label="Review annotations tool (K)"
               aria-pressed={Boolean(reviewSession)}
-              title="Review — Compare annotations against current PDF text to spot revision changes"
+              title="Review — Compare annotations against current PDF text to spot revision changes (K)"
               className={`inline-flex items-center gap-1 rounded px-2 py-1 text-[11px] transition-colors ${
                 reviewSession
                   ? "bg-amber-500/20 text-amber-200 ring-1 ring-amber-400/60"
@@ -2585,10 +2607,12 @@ export function PdfViewer({
                   {reviewCount}
                 </span>
               )}
+              <span className="font-mono text-[10px] opacity-65">K</span>
             </button>
           )}
           {onStartCompare && (
             <button
+              ref={compareButtonRef}
               type="button"
               onClick={(e) => {
                 e.stopPropagation();
@@ -2599,9 +2623,9 @@ export function PdfViewer({
                   setCompareMenuPos({ x: rect.left, y: rect.bottom + 6 });
                 }
               }}
-              aria-label="Compare with another review"
+              aria-label="Compare with another review (L)"
               aria-expanded={Boolean(compareMenuPos)}
-              title="Compare — Side-by-side Git-style diff against another Review"
+              title="Compare — Side-by-side Git-style diff against another Review (L)"
               className={`inline-flex items-center gap-1 rounded px-2 py-1 text-[11px] transition-colors ${
                 compareMenuPos
                   ? "bg-blue-600/25 text-blue-200 ring-1 ring-blue-400/60"
@@ -2610,6 +2634,7 @@ export function PdfViewer({
             >
               <GitCompareArrows className="h-3.5 w-3.5" />
               <span className="font-medium">Compare</span>
+              <span className="font-mono text-[10px] opacity-65">L</span>
             </button>
           )}
         </div>

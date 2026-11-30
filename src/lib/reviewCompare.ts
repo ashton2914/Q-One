@@ -97,6 +97,19 @@ function resolveLinkedNames(
     .join("|");
 }
 
+function resolveLinkedPointSetsSignature(
+  dim: Dimension,
+  byId?: ReadonlyMap<string, Dimension>,
+): string {
+  const sets = dim.linkedPointSets ?? [];
+  if (sets.length === 0) return "";
+  return sets
+    .map((s) => resolveLinkedNames(s.pointIds, byId))
+    .filter(Boolean)
+    .sort()
+    .join(";");
+}
+
 export function diffDimensionPair(
   base: Dimension,
   current: Dimension,
@@ -162,6 +175,12 @@ export function diffDimensionPair(
     (baseKind === "note" && curKind === "note") ||
     (baseKind === "non_dimensional" && curKind === "non_dimensional")
   ) {
+    if (
+      baseKind === "non_dimensional" &&
+      (base.quantity || 1) !== (current.quantity || 1)
+    ) {
+      changes.push("Qty");
+    }
     if (normText(base.notes) !== normText(current.notes)) {
       changes.push("Text");
     }
@@ -188,7 +207,9 @@ export function diffDimensionPair(
 
   if (
     resolveLinkedNames(base.linkedPointIds, baseById) !==
-    resolveLinkedNames(current.linkedPointIds, currentById)
+      resolveLinkedNames(current.linkedPointIds, currentById) ||
+    resolveLinkedPointSetsSignature(base, baseById) !==
+      resolveLinkedPointSetsSignature(current, currentById)
   ) {
     changes.push("Points");
   }

@@ -261,4 +261,55 @@ describe("annotationRecognize", () => {
     // All skipped returns null
     expect(parsePointFromFieldCaptures({})).toBeNull();
   });
+
+  it("parses double-struck ±± and detached ± tolerance without leaking spec into description", () => {
+    const doublePm = parseAnnotationFromRegionText("linear", [
+      "3X 2.25±±0.15 518",
+      "P4,P5,P6",
+      "A-COVER INSIDE TO STIFNESS BAR",
+    ]);
+    expect(doublePm).toMatchObject({
+      quantity: 3,
+      nominal: "2.25",
+      upperTol: "0.15",
+      lowerTol: "0.15",
+      name: "518",
+      notes: "P4,P5,P6 A-COVER INSIDE TO STIFNESS BAR",
+    });
+
+    const detachedPm = parseAnnotationFromRegionText("linear", [
+      "3X 2.25 518",
+      "±±0.15",
+      "P4,P5,P6",
+    ]);
+    expect(detachedPm).toMatchObject({
+      quantity: 3,
+      nominal: "2.25",
+      upperTol: "0.15",
+      lowerTol: "0.15",
+      name: "518",
+      notes: "P4,P5,P6",
+    });
+  });
+
+  it("does not insert ± between bare integer balloon ID and revision delta, and parses tight bilateral tolerances like 2.4+0.15-0.20", () => {
+    const lines = reconstructTextLines([
+      { str: "527", x: 0.2, y: 0.1, width: 0.045, height: 0.02 },
+      { str: "5", x: 0.3, y: 0.1, width: 0.015, height: 0.02 },
+      { str: "2X 2.4+0.15-0.20", x: 0.1, y: 0.2, width: 0.2, height: 0.02 },
+      { str: "TOP SURFACE OF BKT TO A-COVER SURFACE", x: 0.1, y: 0.3, width: 0.4, height: 0.02 },
+    ]);
+    expect(lines[0]).toBe("527 5");
+
+    const parsed = parseAnnotationFromRegionText("linear", lines);
+    expect(parsed).toMatchObject({
+      name: "527",
+      quantity: 2,
+      nominal: "2.4",
+      upperTol: "0.15",
+      lowerTol: "0.20",
+    });
+    expect(parsed?.notes).toContain("TOP SURFACE OF BKT TO A-COVER SURFACE");
+    expect(parsed?.notes).not.toContain("2.4+0.15-0.20");
+  });
 });

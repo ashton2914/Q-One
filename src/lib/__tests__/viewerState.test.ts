@@ -377,4 +377,33 @@ describe("viewerState review fixes", () => {
     });
     expect(kept).toBe(0.75);
   });
+
+  it("maps K to Review and L to Compare in resolveViewerKeyAction while respecting input/IME guards", () => {
+    const base = {
+      metaKey: false,
+      ctrlKey: false,
+      altKey: false,
+      isComposing: false,
+      targetTagName: "DIV",
+      targetIsContentEditable: false,
+    };
+    expect(resolveViewerKeyAction({ ...base, key: "k" })).toEqual({
+      type: "review",
+    });
+    expect(resolveViewerKeyAction({ ...base, key: "K" })).toEqual({
+      type: "review",
+    });
+    expect(resolveViewerKeyAction({ ...base, key: "l" })).toEqual({
+      type: "compare",
+    });
+    expect(resolveViewerKeyAction({ ...base, key: "L" })).toEqual({
+      type: "compare",
+    });
+    expect(
+      resolveViewerKeyAction({ ...base, key: "k", targetTagName: "INPUT" }),
+    ).toBeNull();
+    expect(
+      resolveViewerKeyAction({ ...base, key: "l", isComposing: true }),
+    ).toBeNull();
+  });
 });

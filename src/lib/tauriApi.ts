@@ -17,6 +17,7 @@ export interface AppSettings {
   drawingSortMode: DrawingSortMode;
   autoSaveEnabled: boolean;
   autoSaveDelaySeconds: number;
+  receivePreReleases: boolean;
 }
 
 function normalizeDrawingSortMode(value: unknown): DrawingSortMode {
@@ -132,6 +133,7 @@ export async function loadAppSettings(): Promise<AppSettings> {
       autoSaveDelaySeconds: normalizeAutoSaveDelaySeconds(
         raw?.autoSaveDelaySeconds,
       ),
+      receivePreReleases: Boolean(raw?.receivePreReleases),
     };
   } catch {
     try {
@@ -145,6 +147,7 @@ export async function loadAppSettings(): Promise<AppSettings> {
           autoSaveDelaySeconds: normalizeAutoSaveDelaySeconds(
             parsed?.autoSaveDelaySeconds,
           ),
+          receivePreReleases: Boolean(parsed?.receivePreReleases),
         };
       }
     } catch {
@@ -155,6 +158,7 @@ export async function loadAppSettings(): Promise<AppSettings> {
       drawingSortMode: "custom",
       autoSaveEnabled: false,
       autoSaveDelaySeconds: 5,
+      receivePreReleases: false,
     };
   }
 }
@@ -179,6 +183,10 @@ export async function saveAppSettings(
       patch.autoSaveDelaySeconds !== undefined
         ? normalizeAutoSaveDelaySeconds(patch.autoSaveDelaySeconds)
         : existing.autoSaveDelaySeconds,
+    receivePreReleases:
+      patch.receivePreReleases !== undefined
+        ? Boolean(patch.receivePreReleases)
+        : existing.receivePreReleases,
   };
   try {
     await invoke<void>("save_app_settings", { settings: normalized });

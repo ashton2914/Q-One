@@ -20,6 +20,7 @@ import type {
   Dimension,
   DimensionUnit,
   GdtSymbol,
+  LinkedPointSet,
   MarkerPosition,
   MaterialCondition,
   PointGroup,
@@ -191,6 +192,120 @@ function resolveLinkedLabels(
     .map((id) => byId.get(id)?.name.trim() || "")
     .filter(Boolean)
     .join(", ");
+}
+
+/**
+ * Formats a dimension's Linked Points for the Annotations spreadsheet:
+ * - Joint Definition Sets are wrapped in square brackets: `[D1, D2, D3]`
+ * - Standalone linked points appear unbracketed: `F1, F2`
+ * Example: `[A1, A2, A3], [B1, B2], C1`
+ */
+function formatLinkedPointsCell(
+  dim: Dimension,
+  allDims: readonly Dimension[],
+): string {
+  const ids = dim.linkedPointIds ?? [];
+  if (ids.length === 0) return "";
+  const byId = new Map(allDims.map((d) => [d.id, d]));
+  const validLinked = new Set(ids.filter((id) => Boolean(byId.get(id)?.name.trim())));
+  if (validLinked.size === 0) return "";
+
+  const sets = dim.linkedPointSets ?? [];
+  if (sets.length === 0) {
+    return ids
+      .map((id) => byId.get(id)?.name.trim() || "")
+      .filter(Boolean)
+      .join(", ");
+  }
+
+  const claimed = new Set<string>();
+  const parts: string[] = [];
+
+  for (const set of sets) {
+    const labels: string[] = [];
+    for (const pid of set.pointIds) {
+      if (!validLinked.has(pid) || claimed.has(pid)) continue;
+      claimed.add(pid);
+      const name = byId.get(pid)?.name.trim();
+      if (name) labels.push(name);
+    }
+    if (labels.length > 0) {
+      parts.push(`[${labels.join(", ")}]`);
+    }
+  }
+
+  for (const id of ids) {
+    if (!validLinked.has(id) || claimed.has(id)) continue;
+    const name = byId.get(id)?.name.trim();
+    if (name) parts.push(name);
+  }
+
+  return parts.join(", ");
+}
+
+function parseLinkedPointsCell(
+  raw: string,
+  dim: Dimension,
+  ctx: AnnotationTableContext,
+): { linkedPointIds: string[]; linkedPointSets: LinkedPointSet[] } | null {
+  const trimmed = raw.trim();
+  if (!trimmed || trimmed === "—") {
+    return { linkedPointIds: [], linkedPointSets: [] };
+  }
+
+  if (!trimmed.includes("[")) {
+    const flat = resolveExistingLinkedPointIds(trimmed, dim, ctx);
+    if (flat === null) return null;
+    return { linkedPointIds: flat, linkedPointSets: [] };
+  }
+
+  const linkedIds: string[] = [];
+  const seen = new Set<string>();
+  const sets: LinkedPointSet[] = [];
+  let setCounter = 1;
+
+  // Split into bracketed `[...]` joint sets and unbracketed standalone segments
+  const segmentRegex = /\[([^\]]*)\]|([^\[\]]+)/g;
+  let match: RegExpExecArray | null;
+  while ((match = segmentRegex.exec(trimmed)) !== null) {
+    const bracketContent = match[1];
+    const plainContent = match[2];
+    if (bracketContent !== undefined) {
+      const ids = resolveExistingLinkedPointIds(bracketContent, dim, ctx);
+      if (ids && ids.length > 0) {
+        const setPointIds: string[] = [];
+        for (const id of ids) {
+          if (!seen.has(id)) {
+            seen.add(id);
+            linkedIds.push(id);
+            setPointIds.push(id);
+          }
+        }
+        if (setPointIds.length > 0) {
+          sets.push({
+            id: `lps-${Date.now().toString(36)}-${setCounter++}`,
+            pointIds: setPointIds,
+          });
+        }
+      }
+    } else if (plainContent !== undefined) {
+      const cleaned = plainContent.replace(/^[\s,;]+|[\s,;]+$/g, "");
+      if (!cleaned) continue;
+      const ids = resolveExistingLinkedPointIds(cleaned, dim, ctx);
+      if (ids && ids.length > 0) {
+        for (const id of ids) {
+          if (!seen.has(id)) {
+            seen.add(id);
+            linkedIds.push(id);
+          }
+        }
+      }
+    }
+  }
+
+  return linkedIds.length > 0
+    ? { linkedPointIds: linkedIds, linkedPointSets: sets }
+    : null;
 }
 
 function resolvePointGroupName(
@@ -557,11 +672,15 @@ const LINKED_POINTS_COL: AnnotationColumnDef = {
   pasteable: true,
   editorType: "readonly",
   getValue: (dim, ctx) =>
-    resolveLinkedLabels(dim.linkedPointIds, ctx.allDrawingDimensions),
+    formatLinkedPointsCell(dim, ctx.allDrawingDimensions),
   applyValue: (dim, raw, ctx) => {
-    const nextIds = resolveExistingLinkedPointIds(raw, dim, ctx);
-    if (nextIds === null) return dim;
-    return { ...dim, linkedPointIds: nextIds };
+    const parsed = parseLinkedPointsCell(raw, dim, ctx);
+    if (parsed === null) return dim;
+    return {
+      ...dim,
+      linkedPointIds: parsed.linkedPointIds,
+      linkedPointSets: parsed.linkedPointSets,
+    };
   },
 };
 

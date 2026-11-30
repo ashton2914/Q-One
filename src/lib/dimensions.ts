@@ -1,4 +1,9 @@
-import type { AnnotationKind, Dimension, ProjectData } from "../types/project";
+import type {
+  AnnotationKind,
+  Dimension,
+  LinkedPointSet,
+  ProjectData,
+} from "../types/project";
 import { getAnnotationKind } from "./annotations";
 
 export const CURRENT_SCHEMA_VERSION = 1;
@@ -685,4 +690,141 @@ export function createProjectFromPdf(
     ],
     dimensions: [],
   };
+}
+
+export interface LinkedPointCountSummary {
+  /** Effective count toward Qty: standalone points + non-empty joint definition sets */
+  effectiveCount: number;
+  /** Number of linked points not inside any joint set */
+  standaloneCount: number;
+  /** Number of non-empty joint definition sets (each counts as 1) */
+  jointSetCount: number;
+  /** Total raw linked points */
+  totalRawPoints: number;
+}
+
+export interface LinkedPointCountMismatch {
+  linkedCount: number;
+  expectedQty: number;
+  direction: "fewer" | "more";
+}
+
+/**
+ * Counts effective linked points for Qty comparison:
+ * - Each non-empty `linkedPointSets` group jointly defines 1 feature and counts as 1.
+ * - Each remaining standalone linked point counts as 1.
+ */
+export function countEffectiveLinkedPoints(
+  dim: Pick<Dimension, "linkedPointIds" | "linkedPointSets">,
+  validPointIds?: ReadonlySet<string>,
+): LinkedPointCountSummary {
+  const validLinked = new Set<string>();
+  for (const id of dim.linkedPointIds ?? []) {
+    if (!validPointIds || validPointIds.has(id)) {
+      validLinked.add(id);
+    }
+  }
+
+  const claimed = new Set<string>();
+  let jointSetCount = 0;
+  for (const set of dim.linkedPointSets ?? []) {
+    let hasMember = false;
+    for (const pid of set.pointIds) {
+      if (validLinked.has(pid) && !claimed.has(pid)) {
+        claimed.add(pid);
+        hasMember = true;
+      }
+    }
+    if (hasMember) {
+      jointSetCount += 1;
+    }
+  }
+
+  const standaloneCount = validLinked.size - claimed.size;
+  return {
+    effectiveCount: standaloneCount + jointSetCount,
+    standaloneCount,
+    jointSetCount,
+    totalRawPoints: validLinked.size,
+  };
+}
+
+/**
+ * Checks whether a dimension that has linked Points selects fewer or more effective
+ * points/sets than its declared Quantity (e.g. Qty 3X with 2 or 5 standalone points,
+ * or Qty 1X Flatness with 1 joint set of 15 points -> matches 1/1).
+ * Returns null if no points are linked, if the kind has no quantity, or if counts match.
+ */
+export function getLinkedPointCountMismatch(
+  dim: Pick<Dimension, "kind" | "quantity" | "linkedPointIds" | "linkedPointSets">,
+  validPointIds?: ReadonlySet<string>,
+): LinkedPointCountMismatch | null {
+  const kind = getAnnotationKind(dim);
+  if (kind !== "linear" && kind !== "gdt" && kind !== "non_dimensional") {
+    return null;
+  }
+
+  const { effectiveCount } = countEffectiveLinkedPoints(dim, validPointIds);
+  if (effectiveCount === 0) return null;
+
+  const expectedQty = Math.max(1, dim.quantity || 1);
+  if (effectiveCount === expectedQty) return null;
+
+  return {
+    linkedCount: effectiveCount,
+    expectedQty,
+    direction: effectiveCount < expectedQty ? "fewer" : "more",
+  };
+}
+
+/**
+ * Moves one or more point IDs into a target joint definition set (removing them
+ * from any other set so each point belongs to at most one joint set), and ensures
+ * those point IDs are also present in `linkedPointIds`.
+ */
+export function assignPointsToLinkedSet(
+  linkedPointIds: readonly string[],
+  linkedPointSets: readonly LinkedPointSet[],
+  targetSetId: string,
+  pointIdsToAdd: readonly string[],
+): { linkedPointIds: string[]; linkedPointSets: LinkedPointSet[] } {
+  const addSet = new Set(pointIdsToAdd);
+  if (addSet.size === 0) {
+    return {
+      linkedPointIds: [...linkedPointIds],
+      linkedPointSets: [...linkedPointSets],
+    };
+  }
+  const nextLinkedIds = [...linkedPointIds];
+  for (const pid of pointIdsToAdd) {
+    if (!nextLinkedIds.includes(pid)) {
+      nextLinkedIds.push(pid);
+    }
+  }
+  const nextSets = linkedPointSets.map((set) => {
+    if (set.id === targetSetId) {
+      const merged = [...set.pointIds];
+      for (const pid of pointIdsToAdd) {
+        if (!merged.includes(pid)) merged.push(pid);
+      }
+      return { ...set, pointIds: merged };
+    }
+    return {
+      ...set,
+      pointIds: set.pointIds.filter((pid) => !addSet.has(pid)),
+    };
+  });
+  return { linkedPointIds: nextLinkedIds, linkedPointSets: nextSets };
+}
+
+/** Removes a point ID from all joint definition sets (returning it to standalone). */
+export function removePointsFromLinkedSets(
+  linkedPointSets: readonly LinkedPointSet[],
+  pointIdsToRemove: readonly string[],
+): LinkedPointSet[] {
+  const rem = new Set(pointIdsToRemove);
+  return linkedPointSets.map((set) => ({
+    ...set,
+    pointIds: set.pointIds.filter((pid) => !rem.has(pid)),
+  }));
 }

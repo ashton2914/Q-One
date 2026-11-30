@@ -3,6 +3,7 @@ name = "q-one"
 version = "0.1.0"
 description = "Q-One — Cross-platform Quality Management Desktop Application"
 authors = ["Q-One"]
+license = "MIT"
 edition = "2021"
 
 [lib]

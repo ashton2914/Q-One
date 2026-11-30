@@ -79,6 +79,16 @@ pub struct MarkerPosition {
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 #[serde(rename_all = "camelCase")]
+pub struct LinkedPointSet {
+    pub id: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub name: Option<String>,
+    #[serde(default)]
+    pub point_ids: Vec<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
 pub struct Dimension {
     pub id: String,
     #[serde(default)]
@@ -107,6 +117,8 @@ pub struct Dimension {
     pub point: Option<PointSpec>,
     #[serde(default)]
     pub linked_point_ids: Vec<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub linked_point_sets: Vec<LinkedPointSet>,
     #[serde(default)]
     pub linked_note_ids: Vec<String>,
     pub marker: Option<MarkerPosition>,
@@ -631,6 +643,7 @@ mod tests {
                     gdt: None,
                     point: None,
                     linked_point_ids: vec![],
+                    linked_point_sets: vec![],
                     linked_note_ids: vec![],
                     marker: Some(MarkerPosition {
                         drawing_id: "drw-1".to_string(),
@@ -674,6 +687,7 @@ mod tests {
                     }),
                     point: None,
                     linked_point_ids: vec!["pt-1".to_string()],
+                    linked_point_sets: vec![],
                     linked_note_ids: vec!["note-1".to_string()],
                     marker: None,
                 },

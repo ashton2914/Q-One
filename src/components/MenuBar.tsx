@@ -1,8 +1,9 @@
 import { useEffect, useRef, useState } from "react";
 import {
-  FilePlus2,
+  Download,
   FolderOpen,
   FolderPlus,
+  Info,
   Save,
   SaveAll,
   Settings,
@@ -12,30 +13,47 @@ import { QOneLogo } from "./QOneLogo";
 
 export interface MenuBarProps {
   projectName: string | null;
+  partName?: string | null;
+  drawingLabel?: string | null;
+  reviewLabel?: string | null;
   isDirty: boolean;
   hasProject: boolean;
   onNewProject: () => void;
-  onOpenPdf: () => void;
   onOpenProject: () => void;
   onSave: () => void;
   onSaveAs: () => void;
   onCloseProject: () => void;
   onOpenPreferences: () => void;
+  onOpenAbout: () => void;
+  onCheckUpdates: () => void;
+}
+
+function truncateMiddle(text: string, maxLength = 22): string {
+  const trimmed = text.trim();
+  if (trimmed.length <= maxLength) return trimmed;
+  const keep = maxLength - 1;
+  const head = Math.ceil(keep * 0.55);
+  const tail = Math.floor(keep * 0.45);
+  return `${trimmed.slice(0, head)}…${trimmed.slice(trimmed.length - tail)}`;
 }
 
 export function MenuBar({
   projectName,
+  partName,
+  drawingLabel,
+  reviewLabel,
   isDirty,
   hasProject,
   onNewProject,
-  onOpenPdf,
   onOpenProject,
   onSave,
   onSaveAs,
   onCloseProject,
   onOpenPreferences,
+  onOpenAbout,
+  onCheckUpdates,
 }: MenuBarProps) {
-  const [openMenu, setOpenMenu] = useState<"file" | null>(null);
+  const [openMenu, setOpenMenu] = useState<"file" | "about" | null>(null);
   const menuRef = useRef<HTMLDivElement | null>(null);
 
   useEffect(() => {
@@ -102,18 +120,6 @@ export function MenuBar({
                 <span className="inline-flex items-center gap-2">
                   <FolderPlus className="h-3.5 w-3.5 text-neutral-400" />
                   New Project
-                </span>
-              </button>
-
-              <button
-                type="button"
-                role="menuitem"
-                onClick={() => runAction(onOpenPdf)}
-                className="flex w-full items-center justify-between px-3 py-1.5 text-left text-xs text-neutral-200 hover:bg-neutral-800 hover:text-white"
-              >
-                <span className="inline-flex items-center gap-2">
-                  <FilePlus2 className="h-3.5 w-3.5 text-neutral-400" />
-                  Open PDF Drawing…
                 </span>
               </button>
 
@@ -194,21 +200,110 @@ export function MenuBar({
             </div>
           )}
         </div>
+
+        <div className="relative">
+          <button
+            type="button"
+            aria-haspopup="menu"
+            aria-expanded={openMenu === "about"}
+            onClick={() =>
+              setOpenMenu((m) => (m === "about" ? null : "about"))
+            }
+            className={`rounded px-2.5 py-1 text-xs font-medium transition-colors ${
+              openMenu === "about"
+                ? "bg-neutral-800 text-white"
+                : "text-neutral-300 hover:bg-neutral-800/80 hover:text-white"
+            }`}
+          >
+            About
+          </button>
+
+          {openMenu === "about" && (
+            <div
+              role="menu"
+              className="absolute left-0 top-full mt-1 w-52 rounded-md border border-neutral-700/90 bg-neutral-900 py-1 shadow-2xl"
+            >
+              <button
+                type="button"
+                role="menuitem"
+                onClick={() => runAction(onOpenAbout)}
+                className="flex w-full items-center gap-2 px-3 py-1.5 text-left text-xs text-neutral-200 hover:bg-neutral-800 hover:text-white"
+              >
+                <Info className="h-3.5 w-3.5 text-neutral-400" />
+                About Q-One
+              </button>
+
+              <button
+                type="button"
+                role="menuitem"
+                onClick={() => runAction(onCheckUpdates)}
+                className="flex w-full items-center gap-2 px-3 py-1.5 text-left text-xs text-neutral-200 hover:bg-neutral-800 hover:text-white"
+              >
+                <Download className="h-3.5 w-3.5 text-neutral-400" />
+                Check Update…
+              </button>
+            </div>
+          )}
+        </div>
       </div>
 
-      <div className="max-w-sm truncate text-xs text-neutral-400">
+      <div className="flex min-w-0 max-w-[65vw] items-center justify-end text-xs text-neutral-400">
         {projectName ? (
-          <span className="inline-flex items-center gap-1.5">
-            <span className="truncate font-medium text-neutral-200">
-              {projectName}
-            </span>
-            {isDirty && (
+          (() => {
+            const rawSegments = [
+              projectName,
+              partName,
+              drawingLabel,
+              reviewLabel,
+            ].filter((s): s is string => Boolean(s && s.trim()));
+            const fullPathTitle = rawSegments.join(" / ");
+            const perSegMax =
+              rawSegments.length >= 4
+                ? 18
+                : rawSegments.length === 3
+                  ? 22
+                  : 28;
+            return (
               <span
-                title="Unsaved changes"
-                className="h-2 w-2 rounded-full bg-amber-400"
-              />
-            )}
-          </span>
+                title={fullPathTitle}
+                className="inline-flex min-w-0 items-center gap-1.5"
+              >
+                <span className="inline-flex min-w-0 items-center gap-1.5 whitespace-nowrap">
+                  {rawSegments.map((seg, idx) => {
+                    const isLast = idx === rawSegments.length - 1;
+                    const isTechnical = idx >= 2;
+                    return (
+                      <span
+                        key={`${idx}-${seg}`}
+                        className="inline-flex items-center gap-1.5"
+                      >
+                        {idx > 0 && (
+                          <span className="text-neutral-600">/</span>
+                        )}
+                        <span
+                          className={`${
+                            isTechnical ? "font-mono text-[11px]" : ""
+                          } ${
+                            isLast
+                              ? "font-medium text-neutral-200"
+                              : "text-neutral-400"
+                          }`}
+                        >
+                          {truncateMiddle(seg, perSegMax)}
+                        </span>
+                      </span>
+                    );
+                  })}
+                </span>
+                {isDirty && (
+                  <span
+                    title="Unsaved changes"
+                    className="h-2 w-2 shrink-0 rounded-full bg-amber-400"
+                  />
+                )}
+              </span>
+            );
+          })()
         ) : (
           <span>No project open</span>
         )}

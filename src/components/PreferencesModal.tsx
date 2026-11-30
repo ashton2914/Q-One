@@ -1,5 +1,6 @@
 import { useEffect, useState } from "react";
 import {
+  Download,
   Save,
   Settings,
   SlidersHorizontal,
@@ -7,7 +8,7 @@ import {
 } from "lucide-react";
 import type { AppSettings } from "../lib/tauriApi";
 
-export type PreferenceSectionId = "saving" | "display";
+export type PreferenceSectionId = "saving" | "display" | "updates";
 
 export interface PreferencesModalProps {
   open: boolean;
@@ -40,6 +41,12 @@ const PREFERENCE_SECTIONS: Array<{
     label: "Display & Lists",
     description: "Sorting & viewer defaults",
     icon: SlidersHorizontal,
+  },
+  {
+    id: "updates",
+    label: "Updates",
+    description: "Release channel & beta",
+    icon: Download,
   },
 ];
 
@@ -298,6 +305,77 @@ export function PreferencesModal({
                   <span className="font-medium text-neutral-200">Display</span>{" "}
                   popover in the Drawing toolbar and are automatically persisted
                   to the same configuration file.
+                </div>
+              </div>
+            )}
+
+            {activeSection === "updates" && (
+              <div className="space-y-5">
+                <div>
+                  <h3 className="text-xs font-semibold uppercase tracking-wider text-neutral-300">
+                    Updates
+                  </h3>
+                  <p className="mt-1 text-xs text-neutral-500">
+                    Choose which GitHub release channels are checked when
+                    running{" "}
+                    <span className="font-medium text-neutral-400">
+                      About &gt; Check for Updates
+                    </span>
+                    .
+                  </p>
+                </div>
+
+                <div className="rounded-lg border border-neutral-800 bg-neutral-900/50 p-3.5">
+                  <div className="flex items-start justify-between gap-4">
+                    <div className="min-w-0">
+                      <div className="flex items-center gap-2">
+                        <span className="text-xs font-medium text-neutral-100">
+                          Receive Pre-release Builds
+                        </span>
+                        <span className="rounded border border-amber-500/40 bg-amber-500/10 px-1.5 py-0.5 font-mono text-[9px] font-medium text-amber-300">
+                          dev
+                        </span>
+                      </div>
+                      <p className="mt-1 text-[11px] leading-relaxed text-neutral-400">
+                        Include{" "}
+                        <span className="font-mono text-neutral-300">
+                          alpha
+                        </span>{" "}
+                        and{" "}
+                        <span className="font-mono text-neutral-300">beta</span>{" "}
+                        pre-release builds published from the{" "}
+                        <span className="font-mono text-neutral-300">dev</span>{" "}
+                        branch when checking for updates. Leave off to receive
+                        only stable{" "}
+                        <span className="font-mono text-neutral-300">main</span>{" "}
+                        releases.
+                      </p>
+                    </div>
+                    <button
+                      type="button"
+                      role="switch"
+                      aria-checked={settings.receivePreReleases}
+                      aria-label="Receive Pre-release Builds"
+                      onClick={() =>
+                        onUpdateSettings({
+                          receivePreReleases: !settings.receivePreReleases,
+                        })
+                      }
+                      className={`relative mt-0.5 h-5 w-9 shrink-0 rounded-full transition-colors ${
+                        settings.receivePreReleases
+                          ? "bg-amber-500"
+                          : "bg-neutral-700"
+                      }`}
+                    >
+                      <span
+                        className={`absolute left-0.5 top-0.5 h-4 w-4 rounded-full bg-white transition-transform ${
+                          settings.receivePreReleases
+                            ? "translate-x-4"
+                            : "translate-x-0"
+                        }`}
+                      />
+                    </button>
+                  </div>
                 </div>
               </div>
             )}

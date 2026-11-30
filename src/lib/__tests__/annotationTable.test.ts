@@ -281,4 +281,49 @@ describe("annotationTable", () => {
     );
     expect(cleared.updatedDimensions[1].marker).toBeNull();
   });
+
+  it("formats joint definition sets with brackets in Linked Points and round-trips paste", () => {
+    const p1 = makeDim({ id: "p1", kind: "point", name: "D1", page: 2 });
+    const p2 = makeDim({ id: "p2", kind: "point", name: "D2", page: 2 });
+    const p3 = makeDim({ id: "p3", kind: "point", name: "F1", page: 2 });
+    const src = makeDim({
+      id: "g1",
+      kind: "gdt",
+      name: "210",
+      page: 2,
+      linkedPointIds: ["p1", "p2", "p3"],
+      linkedPointSets: [{ id: "s1", pointIds: ["p1", "p2"] }],
+    });
+    const dst = makeDim({
+      id: "g2",
+      kind: "gdt",
+      name: "211",
+      page: 2,
+      linkedPointIds: [],
+    });
+
+    const all = [p1, p2, p3, src, dst];
+    const cols = getColumnsForKind("gdt");
+    const lpCol = cols.findIndex((c) => c.key === "linkedPoints");
+    const formatted = cols[lpCol].getValue(src, {
+      allDrawingDimensions: all,
+      pointGroups: [],
+      pageCount: 5,
+    });
+    expect(formatted).toBe("[D1, D2], F1");
+
+    const pasted = applyTableCellEdits(
+      all,
+      [src, dst],
+      cols,
+      [{ row: 1, col: lpCol, value: formatted }],
+      [],
+      5,
+    );
+    const updatedDst = pasted.updatedDimensions.find((d) => d.id === "g2")!;
+    expect(updatedDst.linkedPointIds).toEqual(["p1", "p2", "p3"]);
+    expect(updatedDst.linkedPointSets?.map((s) => s.pointIds)).toEqual([
+      ["p1", "p2"],
+    ]);
+  });
 });
