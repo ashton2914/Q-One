@@ -3,7 +3,7 @@ use std::collections::HashMap;
 use std::fs::{self, File};
 use std::io::{Read, Write};
 use std::path::Path;
-use std::sync::Mutex;
+use std::sync::{Arc, Mutex};
 use tempfile::NamedTempFile;
 use uuid::Uuid;
 use zip::write::SimpleFileOptions;
@@ -259,7 +259,7 @@ pub struct ProjectData {
 
 #[derive(Default)]
 pub struct AppState {
-    pub drawings: Mutex<HashMap<String, Vec<u8>>>,
+    pub drawings: Arc<Mutex<HashMap<String, Vec<u8>>>>,
 }
 
 #[derive(Debug, Serialize)]

@@ -30,6 +30,42 @@ fn default_auto_save_delay_seconds() -> u32 {
     5
 }
 
+fn default_mcp_enabled() -> bool {
+    true
+}
+
+fn default_mcp_host() -> String {
+    "127.0.0.1".to_string()
+}
+
+fn default_mcp_port() -> u16 {
+    47891
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[serde(rename_all = "camelCase", default)]
+pub struct McpSettings {
+    #[serde(default = "default_mcp_enabled")]
+    pub enabled: bool,
+    #[serde(default = "default_mcp_host")]
+    pub host: String,
+    #[serde(default = "default_mcp_port")]
+    pub port: u16,
+    #[serde(default)]
+    pub api_key: String,
+}
+
+impl Default for McpSettings {
+    fn default() -> Self {
+        Self {
+            enabled: default_mcp_enabled(),
+            host: default_mcp_host(),
+            port: default_mcp_port(),
+            api_key: String::new(),
+        }
+    }
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 #[serde(rename_all = "camelCase", default)]
 pub struct AppSettings {
@@ -42,6 +78,8 @@ pub struct AppSettings {
     pub auto_save_delay_seconds: u32,
     #[serde(default)]
     pub receive_pre_releases: bool,
+    #[serde(default)]
+    pub mcp: McpSettings,
 }
 
 impl Default for AppSettings {
@@ -52,6 +90,7 @@ impl Default for AppSettings {
             auto_save_enabled: false,
             auto_save_delay_seconds: default_auto_save_delay_seconds(),
             receive_pre_releases: false,
+            mcp: McpSettings::default(),
         }
     }
 }
@@ -86,6 +125,13 @@ pub fn save_settings_to_path(path: &Path, settings: &AppSettings) -> Result<(), 
     let tmp_path = path.with_extension("json.tmp");
     fs::write(&tmp_path, payload.as_bytes())
         .map_err(|e| format!("Failed to write temporary settings file: {e}"))?;
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        let perms = fs::Permissions::from_mode(0o600);
+        fs::set_permissions(&tmp_path, perms)
+            .map_err(|e| format!("Failed to set permissions on settings file: {e}"))?;
+    }
     fs::rename(&tmp_path, path)
         .map_err(|e| format!("Failed to finalize settings file: {e}"))?;
     Ok(())
@@ -141,10 +187,74 @@ mod tests {
             auto_save_enabled: true,
             auto_save_delay_seconds: 10,
             receive_pre_releases: true,
+            mcp: McpSettings::default(),
         };
         save_settings_to_path(&path, &custom).unwrap();
         let loaded = load_settings_from_path(&path).unwrap();
         assert_eq!(loaded, custom);
+        let _ = fs::remove_dir_all(path.parent().unwrap().parent().unwrap().parent().unwrap());
+    }
+
+    #[test]
+    fn default_mcp_settings_are_enabled_on_loopback_47891() {
+        let defaults = AppSettings::default();
+        assert_eq!(
+            defaults.mcp,
+            McpSettings {
+                enabled: true,
+                host: "127.0.0.1".to_string(),
+                port: 47891,
+                api_key: String::new(),
+            }
+        );
+    }
+
+    #[test]
+    fn loads_legacy_settings_json_without_mcp_field_using_defaults() {
+        let path = unique_temp_settings_path();
+        if let Some(parent) = path.parent() {
+            fs::create_dir_all(parent).unwrap();
+        }
+        let legacy_json = r#"{
+            "pdfDisplay": {
+                "theme": "dark",
+                "lineWeightMode": "original",
+                "customLineWidth": 1.5,
+                "highContrast": false
+            },
+            "drawingSortMode": "alpha_asc",
+            "autoSaveEnabled": true,
+            "autoSaveDelaySeconds": 10,
+            "receivePreReleases": false
+        }"#;
+        fs::write(&path, legacy_json).unwrap();
+        let loaded = load_settings_from_path(&path).unwrap();
+        assert_eq!(loaded.mcp, McpSettings::default());
+        assert_eq!(loaded.drawing_sort_mode, "alpha_asc");
+        let _ = fs::remove_dir_all(path.parent().unwrap().parent().unwrap().parent().unwrap());
+    }
+
+    #[test]
+    fn saves_and_loads_mcp_settings_round_trip_with_private_permissions() {
+        let path = unique_temp_settings_path();
+        let mut custom = AppSettings::default();
+        custom.mcp = McpSettings {
+            enabled: false,
+            host: "0.0.0.0".to_string(),
+            port: 48000,
+            api_key: "secret-test-key-123".to_string(),
+        };
+        save_settings_to_path(&path, &custom).unwrap();
+        let loaded = load_settings_from_path(&path).unwrap();
+        assert_eq!(loaded.mcp, custom.mcp);
+
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            let mode = fs::metadata(&path).unwrap().permissions().mode() & 0o777;
+            assert_eq!(mode, 0o600);
+        }
+
         let _ = fs::remove_dir_all(path.parent().unwrap().parent().unwrap().parent().unwrap());
     }
 }

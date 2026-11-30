@@ -1,5 +1,6 @@
 use tauri::Manager;
 
+pub mod mcp;
 pub mod project;
 pub mod settings;
 
@@ -14,9 +15,13 @@ pub fn resolve_window_title(raw: Option<&str>) -> Option<String> {
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
+    let project_state = project::AppState::default();
+    let mcp_state = mcp::McpState::new(project_state.drawings.clone());
+
     tauri::Builder::default()
         .plugin(tauri_plugin_dialog::init())
-        .manage(project::AppState::default())
+        .manage(project_state)
+        .manage(mcp_state)
         .setup(|app| {
             if let Some(title) =
                 resolve_window_title(std::env::var(WINDOW_TITLE_ENV).ok().as_deref())
@@ -25,6 +30,14 @@ pub fn run() {
                     let _ = window.set_title(&title);
                 }
             }
+            let app_handle = app.handle().clone();
+            let initial_mcp = settings::load_app_settings()
+                .map(|s| s.mcp)
+                .unwrap_or_default();
+            tauri::async_runtime::spawn(async move {
+                let state = app_handle.state::<mcp::McpState>();
+                let _ = state.reconfigure(app_handle.clone(), initial_mcp).await;
+            });
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![
@@ -35,7 +48,11 @@ pub fn run() {
             project::save_project,
             project::open_project,
             settings::load_app_settings,
-            settings::save_app_settings
+            settings::save_app_settings,
+            mcp::sync_mcp_project_state,
+            mcp::get_mcp_status,
+            mcp::apply_mcp_settings,
+            mcp::complete_mcp_render_request
         ])
         .run(tauri::generate_context!())
         .expect("error while running Q-One application");
