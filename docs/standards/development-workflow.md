@@ -8,9 +8,10 @@ This workflow applies to **all AI coding clients** (Codex, GitHub Copilot, Antig
 
 All development work follows a strict **Issue → Worktree → PR to `dev` → Release PR to `main`** lifecycle:
 
-1. **Require a GitHub Issue First**:
+1. **Require & Read the GitHub Issue First**:
    - Every feature, bug fix, or refactor task MUST be backed by a GitHub Issue (`#<id>`).
    - If the user has not provided an Issue number, ask for it or confirm creating one before writing code.
+   - Before starting or resuming work, read the Issue body and all existing comments (`gh issue view #<id> --comments`) so prior decisions, constraints, and plans are respected.
 2. **Create an Isolated Linked Worktree from `origin/dev`**:
    - Never develop directly on `main` or `dev`.
    - Always cut a dedicated branch from `origin/dev` inside the sibling worktree container:
@@ -29,7 +30,36 @@ All development work follows a strict **Issue → Worktree → PR to `dev` → R
 
 ---
 
-## 2. Standard Feature & UI Development Flow
+## 2. Issue Traceability & Real-Time Decision/Plan Logging (Mandatory)
+
+To ensure every Issue's development lifecycle is auditable at any point in time, AI coding clients MUST keep the corresponding GitHub Issue (`#<id>`) synchronized in real time via append-only structured comments (`gh issue comment #<id>`):
+
+1. **Read Issue History First**:
+   - Before proposing solutions or writing code, inspect the Issue body and all existing comments (`gh issue view #<id> --comments`) so prior decisions, constraints, and plan updates are honored across sessions or clients.
+2. **Log Decision Options & User Choices (`[Decision]`)**:
+   - Whenever the AI presents design, architecture, scope, or trade-off options to help the user decide, promptly post a `[Decision]` comment once the user chooses:
+     - **Context / Question**: What decision was required.
+     - **Options Considered**: Concise summary of each option and key trade-offs.
+     - **Final Choice**: The option selected by the user (and any stated rationale or constraints).
+3. **Log Development Plan Summary (`[Plan]`)**:
+   - Once the implementation plan is agreed upon (before or as implementation begins), promptly post a `[Plan]` comment summarizing:
+     - **Goal & Scope**: What is in scope and out of scope.
+     - **Planned Changes**: Target branch/worktree and key files/modules to modify or add.
+     - **Verification Criteria**: Tests, builds, and acceptance checks required.
+   - If scope or architecture materially changes mid-task, append a follow-up `[Decision]` or `[Plan]` update comment rather than silently diverging.
+4. **Log Final Acceptance & Verification Results (`[Acceptance]`)**:
+   - Upon completing implementation and opening the PR to `dev`, post an `[Acceptance]` comment containing:
+     - **PR Link & Summary**: Link to the PR targeting `dev` and concise summary of actual changes.
+     - **Verification Results**: Exact commands run (`npm test`, `npm run build`, and `cargo test` if applicable) with pass/fail outcomes.
+     - **Self-Review & Caveats**: UI/UX self-review checklist status (when applicable) and any residual risks or follow-up items.
+5. **Timeliness, Append-Only History & Offline Fallback**:
+   - Write each milestone comment **as it happens** — never defer all logging to the end of a long session where interruptions could lose history.
+   - Prefer appending new comments over editing/overwriting previous milestone comments so the chronological decision trail remains intact.
+   - If `gh` CLI is unavailable, offline, or unauthenticated, do **not** silently skip traceability: inform the user and output the exact formatted markdown block ready to paste into the Issue.
+
+---
+
+## 3. Standard Feature & UI Development Flow
 
 1. **Read Standards First**: Review `AGENTS.md` and the relevant files in `docs/standards/` before designing or editing.
 2. **Reuse-First Audit**:
@@ -42,11 +72,11 @@ All development work follows a strict **Issue → Worktree → PR to `dev` → R
    - Run `npm test` (Vitest) — 0 failures.
    - Run `npm run build` (`tsc && vite build`) — exit 0 with zero TypeScript errors.
    - If `src-tauri/` was modified, run `cargo test --manifest-path src-tauri/Cargo.toml` — 0 failures.
-5. **UI/UX Self-Review Checklist**: Verify every item in Section 3 before opening a PR.
+5. **UI/UX Self-Review Checklist**: Verify every item in Section 4 before opening a PR.
 
 ---
 
-## 3. UI/UX Consistency Self-Review Checklist
+## 4. UI/UX Consistency Self-Review Checklist
 
 Before completing any UI or interaction change, verify all 10 gates:
 - [ ] **Tokens & Primitives**: New UI uses `@theme` tokens (`surface-*`, `border-*`, `ink-*`, `accent-*`) and `src/components/ui/` primitives (`Modal`, `Switch`, `FloatingMenu`, `Button`, `Input`, etc.) where applicable.
@@ -62,14 +92,14 @@ Before completing any UI or interaction change, verify all 10 gates:
 
 ---
 
-## 4. Progressive Migration Policy
+## 5. Progressive Migration Policy
 
 - **New code**: 100% compliant with `docs/standards/ui-design-system.md`, `docs/standards/ux-interaction-patterns.md`, `@theme` tokens, and `src/components/ui/`.
 - **Existing large components**: Migrate touched sections opportunistically when modifying them; do **not** perform unrequested big-bang rewrites.
 
 ---
 
-## 5. Cross-Client Rule Sync Discipline
+## 6. Cross-Client Rule Sync Discipline
 
 - `docs/standards/*.md` and root `AGENTS.md` are the **single source of truth**.
 - Client-specific files (`.github/copilot-instructions.md`, `.github/instructions/ui.instructions.md`, `src/components/AGENTS.md`) must remain **thin pointers** — never copy full design specs into them.
