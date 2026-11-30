@@ -6,10 +6,13 @@ use tauri::Manager;
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
+    let project_state = project::AppState::default();
+    let mcp_state = mcp::McpState::new(project_state.drawings.clone());
+
     tauri::Builder::default()
         .plugin(tauri_plugin_dialog::init())
-        .manage(project::AppState::default())
-        .manage(mcp::McpState::default())
+        .manage(project_state)
+        .manage(mcp_state)
         .setup(|app| {
             let app_handle = app.handle().clone();
             let initial_mcp = settings::load_app_settings()
@@ -32,7 +35,8 @@ pub fn run() {
             settings::save_app_settings,
             mcp::sync_mcp_project_state,
             mcp::get_mcp_status,
-            mcp::apply_mcp_settings
+            mcp::apply_mcp_settings,
+            mcp::complete_mcp_render_request
         ])
         .run(tauri::generate_context!())
         .expect("error while running Q-One application");

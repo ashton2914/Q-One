@@ -196,4 +196,58 @@ describe("MCP frontend helpers", () => {
     expect(isTauriRuntime({})).toBe(false);
     expect(isTauriRuntime({ __TAURI_INTERNALS__: {} })).toBe(true);
   });
+
+  it("computes pixel overlay specs for placed review markers and skips unplaced ones", async () => {
+    const { computeRenderedMarkers } = await import("../mcp");
+    const base = makeSampleProject();
+    const placedDims = [
+      {
+        ...base.dimensions[0],
+        marker: {
+          drawingId: "drw-1",
+          page: 1,
+          x: 0.25,
+          y: 0.5,
+          width: 0.1,
+          height: 0.05,
+        },
+      },
+      {
+        ...base.dimensions[0],
+        id: "dim-unplaced",
+        name: "102",
+        marker: null,
+      },
+      {
+        ...base.dimensions[0],
+        id: "dim-pt",
+        kind: "point" as const,
+        name: "P1",
+        marker: {
+          drawingId: "drw-1",
+          page: 1,
+          x: 0.5,
+          y: 0.5,
+          width: 0.02,
+          height: 0.02,
+        },
+      },
+    ];
+    const specs = computeRenderedMarkers(placedDims, 1000, 800);
+    expect(specs).toHaveLength(2);
+    expect(specs[0]).toMatchObject({
+      id: "dim-existing",
+      label: "101",
+      isPoint: false,
+      x: 250,
+      y: 400,
+      width: 100,
+      height: 40,
+    });
+    expect(specs[1]).toMatchObject({
+      id: "dim-pt",
+      label: "P1",
+      isPoint: true,
+    });
+  });
 });

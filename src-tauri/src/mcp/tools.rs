@@ -4,9 +4,77 @@ use crate::mcp::validation::{
     VALID_UNITS,
 };
 use crate::project::{Dimension, DrawingEntry, ProjectData};
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use std::collections::HashMap;
+use std::fs;
+use uuid::Uuid;
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct RenderPageRequest {
+    pub request_id: String,
+    pub drawing_id: String,
+    pub page: u32,
+    pub scale: f64,
+    pub review_id: Option<String>,
+    pub review_name: Option<String>,
+    pub dimensions: Vec<Dimension>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct RenderPageResult {
+    pub png_base64: String,
+    pub width: u32,
+    pub height: u32,
+    pub rendered_marker_count: usize,
+}
+
+pub fn encode_base64(input: &[u8]) -> String {
+    const TABLE: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+    let mut out = String::with_capacity(input.len().div_ceil(3) * 4);
+    for chunk in input.chunks(3) {
+        let b0 = chunk[0] as u32;
+        let b1 = if chunk.len() > 1 { chunk[1] as u32 } else { 0 };
+        let b2 = if chunk.len() > 2 { chunk[2] as u32 } else { 0 };
+        let triple = (b0 << 16) | (b1 << 8) | b2;
+        out.push(TABLE[((triple >> 18) & 0x3F) as usize] as char);
+        out.push(TABLE[((triple >> 12) & 0x3F) as usize] as char);
+        if chunk.len() > 1 {
+            out.push(TABLE[((triple >> 6) & 0x3F) as usize] as char);
+        } else {
+            out.push('=');
+        }
+        if chunk.len() > 2 {
+            out.push(TABLE[(triple & 0x3F) as usize] as char);
+        } else {
+            out.push('=');
+        }
+    }
+    out
+}
+
+fn sanitize_export_filename(filename: &str) -> String {
+    let cleaned: String = filename
+        .chars()
+        .map(|c| {
+            if c.is_ascii_alphanumeric() || c == '.' || c == '-' || c == '_' {
+                c
+            } else {
+                '_'
+            }
+        })
+        .collect();
+    let trimmed = cleaned.trim_matches('.');
+    if trimmed.is_empty() {
+        "drawing.pdf".to_string()
+    } else if trimmed.to_lowercase().ends_with(".pdf") {
+        trimmed.to_string()
+    } else {
+        format!("{trimmed}.pdf")
+    }
+}
 
 #[derive(Debug, Clone)]
 pub struct ToolExecutionOutcome {
@@ -242,6 +310,73 @@ pub fn list_tool_definitions() -> Vec<Value> {
             }
         }),
         json!({
+            "name": "get_drawing_pdf",
+            "description": "Export the original raw PDF of a drawing from the currently open Q-One project to a local temporary file path (for local PDF/OCR tools) and optionally include base64-encoded PDF bytes.",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "drawingId": {
+                        "type": "string",
+                        "description": "The drawing ID from get_project_overview."
+                    },
+                    "includeBase64": {
+                        "type": "boolean",
+                        "default": false,
+                        "description": "Set true to also include base64-encoded PDF bytes in the response (useful for remote/sandboxed clients)."
+                    }
+                },
+                "required": ["drawingId"],
+                "additionalProperties": false
+            },
+            "annotations": {
+                "readOnlyHint": true,
+                "destructiveHint": false,
+                "idempotentHint": true,
+                "openWorldHint": false
+            }
+        }),
+        json!({
+            "name": "render_drawing_page",
+            "description": "Render a specific page of a drawing as a native MCP PNG image. When reviewId or reviewName is omitted, returns the clean original drawing page; when provided, overlays all markers, balloon numbers, and point labels from that Review onto the rendered page.",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "drawingId": {
+                        "type": "string",
+                        "description": "The drawing ID from get_project_overview."
+                    },
+                    "page": {
+                        "type": "integer",
+                        "minimum": 1,
+                        "description": "1-based page number to render (1..=pageCount)."
+                    },
+                    "reviewId": {
+                        "type": "string",
+                        "description": "Optional Review ID whose markers/balloons should be overlaid onto the rendered page."
+                    },
+                    "reviewName": {
+                        "type": "string",
+                        "description": "Optional case-insensitive Review name whose markers/balloons should be overlaid (ignored if reviewId is provided)."
+                    },
+                    "scale": {
+                        "type": "number",
+                        "minimum": 0.5,
+                        "maximum": 4.0,
+                        "default": 2.0,
+                        "description": "Render scale factor (0.5 to 4.0, default 2.0 for crisp CAD dimension legibility)."
+                    }
+                },
+                "required": ["drawingId", "page"],
+                "additionalProperties": false
+            },
+            "annotations": {
+                "readOnlyHint": true,
+                "destructiveHint": false,
+                "idempotentHint": true,
+                "openWorldHint": false
+            }
+        }),
+        json!({
             "name": "create_review",
             "description": "Atomically create a brand-new Review with its complete set of annotations and optional point groups on a target drawing. Append-only: NEVER modifies or deletes any existing review (including prior AI-generated reviews) and never changes the drawing's Selected review. The review title is automatically prefixed with 'AI Generate - ' and deduplicated if needed.",
             "inputSchema": {
@@ -367,6 +502,157 @@ struct SearchReviewsArgs {
     kind: Option<String>,
     page: Option<u32>,
     limit: Option<usize>,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct GetDrawingPdfArgs {
+    drawing_id: String,
+    #[serde(default)]
+    include_base64: bool,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct RenderDrawingPageArgs {
+    drawing_id: String,
+    page: u32,
+    review_id: Option<String>,
+    review_name: Option<String>,
+    scale: Option<f64>,
+}
+
+pub fn execute_get_drawing_pdf(
+    project_opt: Option<&ProjectData>,
+    drawings_bytes: &HashMap<String, Vec<u8>>,
+    args: Value,
+) -> ToolExecutionOutcome {
+    let Some(project) = project_opt else {
+        return ToolExecutionOutcome::err(
+            "No project is currently open in Q-One. Open a .qone project in Q-One first.",
+        );
+    };
+    let parsed: GetDrawingPdfArgs = match serde_json::from_value(args) {
+        Ok(v) => v,
+        Err(e) => return ToolExecutionOutcome::err(format!("Invalid arguments: {e}")),
+    };
+    let Some(drawing) = project.drawings.iter().find(|d| d.id == parsed.drawing_id) else {
+        return ToolExecutionOutcome::err(format!(
+            "Drawing '{}' not found in the currently open project.",
+            parsed.drawing_id
+        ));
+    };
+    let Some(bytes) = drawings_bytes.get(&drawing.id) else {
+        return ToolExecutionOutcome::err(format!(
+            "PDF bytes for drawing '{}' ({}) are not currently loaded in memory.",
+            drawing.filename, drawing.id
+        ));
+    };
+
+    let export_dir = std::env::temp_dir().join("q-one-mcp-exports");
+    if let Err(e) = fs::create_dir_all(&export_dir) {
+        return ToolExecutionOutcome::err(format!(
+            "Failed to create MCP export directory: {e}"
+        ));
+    }
+    let safe_name = sanitize_export_filename(&drawing.filename);
+    let file_path = export_dir.join(format!("{}-{safe_name}", drawing.id));
+    if let Err(e) = fs::write(&file_path, bytes) {
+        return ToolExecutionOutcome::err(format!("Failed to export drawing PDF: {e}"));
+    }
+
+    let mut payload = json!({
+        "drawingId": drawing.id,
+        "filename": drawing.filename,
+        "version": drawing.version,
+        "pageCount": drawing.page_count,
+        "sizeBytes": bytes.len(),
+        "filePath": file_path.to_string_lossy(),
+        "mimeType": "application/pdf"
+    });
+    if parsed.include_base64 {
+        payload["pdfBase64"] = Value::String(encode_base64(bytes));
+    }
+    ToolExecutionOutcome::ok_json(payload)
+}
+
+pub fn prepare_render_page_request(
+    project_opt: Option<&ProjectData>,
+    args: Value,
+) -> Result<RenderPageRequest, String> {
+    let Some(project) = project_opt else {
+        return Err(
+            "No project is currently open in Q-One. Open a .qone project in Q-One first."
+                .to_string(),
+        );
+    };
+    let parsed: RenderDrawingPageArgs =
+        serde_json::from_value(args).map_err(|e| format!("Invalid arguments: {e}"))?;
+    let Some(drawing) = project.drawings.iter().find(|d| d.id == parsed.drawing_id) else {
+        return Err(format!(
+            "Drawing '{}' not found in the currently open project.",
+            parsed.drawing_id
+        ));
+    };
+    let max_page = drawing.page_count.max(1);
+    if parsed.page < 1 || parsed.page > max_page {
+        return Err(format!(
+            "Page {} is out of range for drawing '{}' (1..={max_page}).",
+            parsed.page, drawing.id
+        ));
+    }
+
+    let scale = parsed
+        .scale
+        .filter(|s| s.is_finite())
+        .unwrap_or(2.0)
+        .clamp(0.5, 4.0);
+
+    let (review_id, review_name, dimensions) =
+        if parsed.review_id.is_some() || parsed.review_name.is_some() {
+            let target_rev = if let Some(ref rid) = parsed.review_id {
+                drawing.annotation_revisions.iter().find(|r| r.id == *rid)
+            } else if let Some(ref rname) = parsed.review_name {
+                let needle = rname.trim().to_lowercase();
+                drawing
+                    .annotation_revisions
+                    .iter()
+                    .find(|r| r.name.trim().to_lowercase() == needle)
+            } else {
+                None
+            };
+            let Some(rev) = target_rev else {
+                return Err(format!(
+                    "Review not found on drawing '{}'.",
+                    drawing.id
+                ));
+            };
+            let dims: Vec<Dimension> = project
+                .dimensions
+                .iter()
+                .filter(|dim| {
+                    if !dim_belongs_to_review(dim, drawing, &rev.id) {
+                        return false;
+                    }
+                    let dim_page = dim.marker.as_ref().map(|m| m.page).or(dim.page);
+                    dim_page == Some(parsed.page)
+                })
+                .cloned()
+                .collect();
+            (Some(rev.id.clone()), Some(rev.name.clone()), dims)
+        } else {
+            (None, None, Vec::new())
+        };
+
+    Ok(RenderPageRequest {
+        request_id: Uuid::new_v4().to_string(),
+        drawing_id: drawing.id.clone(),
+        page: parsed.page,
+        scale,
+        review_id,
+        review_name,
+        dimensions,
+    })
 }
 
 pub fn execute_tool(
@@ -754,9 +1040,84 @@ mod tests {
                 "list_reviews",
                 "get_review",
                 "search_reviews",
+                "get_drawing_pdf",
+                "render_drawing_page",
                 "create_review"
             ]
         );
+    }
+
+    #[test]
+    fn get_drawing_pdf_exports_file_and_optional_base64() {
+        let proj = Some(sample_project());
+        let mut pdf_map = HashMap::new();
+        let sample_bytes = b"%PDF-1.7\n% sample\n%%EOF\n".to_vec();
+        pdf_map.insert("drw-1".to_string(), sample_bytes.clone());
+
+        let out = execute_get_drawing_pdf(
+            proj.as_ref(),
+            &pdf_map,
+            json!({ "drawingId": "drw-1" }),
+        );
+        assert!(!out.is_error, "unexpected error: {}", out.text);
+        let v: Value = serde_json::from_str(&out.text).unwrap();
+        assert_eq!(v["drawingId"], "drw-1");
+        assert_eq!(v["sizeBytes"], sample_bytes.len());
+        assert!(v.get("pdfBase64").is_none());
+        let path = v["filePath"].as_str().unwrap();
+        assert_eq!(std::fs::read(path).unwrap(), sample_bytes);
+
+        let out_b64 = execute_get_drawing_pdf(
+            proj.as_ref(),
+            &pdf_map,
+            json!({ "drawingId": "drw-1", "includeBase64": true }),
+        );
+        assert!(!out_b64.is_error);
+        let v2: Value = serde_json::from_str(&out_b64.text).unwrap();
+        assert_eq!(
+            v2["pdfBase64"].as_str().unwrap(),
+            encode_base64(&sample_bytes)
+        );
+
+        let _ = std::fs::remove_file(path);
+    }
+
+    #[test]
+    fn prepare_render_page_request_filters_review_dimensions_for_page() {
+        let proj = sample_project();
+        let req = prepare_render_page_request(
+            Some(&proj),
+            json!({
+                "drawingId": "drw-1",
+                "page": 1,
+                "reviewName": "Review 1",
+                "scale": 2.5
+            }),
+        )
+        .unwrap();
+        assert_eq!(req.drawing_id, "drw-1");
+        assert_eq!(req.page, 1);
+        assert_eq!(req.review_id.as_deref(), Some("rev-1"));
+        assert_eq!(req.review_name.as_deref(), Some("Review 1"));
+        assert_eq!(req.scale, 2.5);
+        assert_eq!(req.dimensions.len(), 1);
+        assert_eq!(req.dimensions[0].id, "dim-1");
+
+        // Clean page without review returns empty dimensions
+        let clean = prepare_render_page_request(
+            Some(&proj),
+            json!({ "drawingId": "drw-1", "page": 2 }),
+        )
+        .unwrap();
+        assert!(clean.review_id.is_none());
+        assert!(clean.dimensions.is_empty());
+
+        // Out-of-range page rejected
+        assert!(prepare_render_page_request(
+            Some(&proj),
+            json!({ "drawingId": "drw-1", "page": 99 })
+        )
+        .is_err());
     }
 
     #[test]

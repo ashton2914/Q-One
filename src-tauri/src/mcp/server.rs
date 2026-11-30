@@ -1,4 +1,7 @@
 use crate::mcp::protocol::{handle_jsonrpc_message, JsonRpcOutcome};
+use crate::mcp::tools::{
+    execute_get_drawing_pdf, prepare_render_page_request, RenderPageRequest, RenderPageResult,
+};
 use crate::mcp::validation::McpCreatedReviewPayload;
 use crate::project::ProjectData;
 use crate::settings::McpSettings;
@@ -9,8 +12,11 @@ use axum::response::{IntoResponse, Response};
 use axum::routing::post;
 use axum::Router;
 use serde::Serialize;
-use serde_json::json;
-use std::sync::{Arc, RwLock};
+use serde_json::{json, Value};
+use std::collections::HashMap;
+use std::future::Future;
+use std::pin::Pin;
+use std::sync::{Arc, Mutex, RwLock};
 use tokio::net::TcpListener;
 
 #[derive(Debug, Clone, Serialize, PartialEq)]
@@ -26,6 +32,9 @@ pub struct McpServerStatus {
 }
 
 pub type ReviewCreatedHook = Arc<dyn Fn(McpCreatedReviewPayload) + Send + Sync>;
+
+pub type PageRenderFuture = Pin<Box<dyn Future<Output = Result<RenderPageResult, String>> + Send>>;
+pub type PageRenderHook = Arc<dyn Fn(RenderPageRequest) -> PageRenderFuture + Send + Sync>;
 
 pub fn ct_eq(a: &[u8], b: &[u8]) -> bool {
     if a.len() != b.len() {
@@ -100,8 +109,10 @@ impl RunningMcpServer {
 #[derive(Clone)]
 struct HttpHandlerState {
     project: Arc<RwLock<Option<ProjectData>>>,
+    drawings_bytes: Arc<Mutex<HashMap<String, Vec<u8>>>>,
     api_key: String,
     on_review_created: ReviewCreatedHook,
+    on_render_page: PageRenderHook,
 }
 
 fn check_origin(headers: &HeaderMap) -> Result<Option<String>, Response> {
@@ -189,6 +200,138 @@ async fn handle_post_mcp(
         return resp;
     }
 
+    // Intercept drawing PDF export & async page rendering tools before falling back to sync JSON-RPC handler
+    if let Ok(req_val) = serde_json::from_slice::<Value>(&body) {
+        if let (Some(id), Some("tools/call"), Some(params)) = (
+            req_val.get("id").cloned(),
+            req_val.get("method").and_then(|m| m.as_str()),
+            req_val.get("params"),
+        ) {
+            let tool_name = params.get("name").and_then(|n| n.as_str()).unwrap_or("");
+            let args = params
+                .get("arguments")
+                .cloned()
+                .filter(|v| !v.is_null())
+                .unwrap_or_else(|| json!({}));
+
+            if tool_name == "get_drawing_pdf" {
+                let outcome = {
+                    let proj_guard = match state.project.read() {
+                        Ok(g) => g,
+                        Err(_) => {
+                            let mut resp = (
+                                StatusCode::INTERNAL_SERVER_ERROR,
+                                axum::Json(json!({ "error": "Internal state lock poisoned" })),
+                            )
+                                .into_response();
+                            attach_cors_headers(&mut resp, origin.as_deref());
+                            return resp;
+                        }
+                    };
+                    let bytes_guard = match state.drawings_bytes.lock() {
+                        Ok(g) => g,
+                        Err(_) => {
+                            let mut resp = (
+                                StatusCode::INTERNAL_SERVER_ERROR,
+                                axum::Json(json!({ "error": "Drawing cache lock poisoned" })),
+                            )
+                                .into_response();
+                            attach_cors_headers(&mut resp, origin.as_deref());
+                            return resp;
+                        }
+                    };
+                    execute_get_drawing_pdf(proj_guard.as_ref(), &bytes_guard, args)
+                };
+                let mut resp = (
+                    StatusCode::OK,
+                    axum::Json(json!({
+                        "jsonrpc": "2.0",
+                        "id": id,
+                        "result": {
+                            "content": [{ "type": "text", "text": outcome.text }],
+                            "isError": outcome.is_error
+                        }
+                    })),
+                )
+                    .into_response();
+                attach_cors_headers(&mut resp, origin.as_deref());
+                return resp;
+            }
+
+            if tool_name == "render_drawing_page" {
+                let prepared = {
+                    let proj_guard = match state.project.read() {
+                        Ok(g) => g,
+                        Err(_) => {
+                            let mut resp = (
+                                StatusCode::INTERNAL_SERVER_ERROR,
+                                axum::Json(json!({ "error": "Internal state lock poisoned" })),
+                            )
+                                .into_response();
+                            attach_cors_headers(&mut resp, origin.as_deref());
+                            return resp;
+                        }
+                    };
+                    prepare_render_page_request(proj_guard.as_ref(), args)
+                };
+
+                let result_val = match prepared {
+                    Err(msg) => json!({
+                        "content": [{ "type": "text", "text": msg }],
+                        "isError": true
+                    }),
+                    Ok(render_req) => {
+                        let meta_drawing_id = render_req.drawing_id.clone();
+                        let meta_page = render_req.page;
+                        let meta_review_id = render_req.review_id.clone();
+                        let meta_review_name = render_req.review_name.clone();
+                        match (state.on_render_page)(render_req).await {
+                            Ok(rendered) => {
+                                let meta_text = serde_json::to_string_pretty(&json!({
+                                    "drawingId": meta_drawing_id,
+                                    "page": meta_page,
+                                    "width": rendered.width,
+                                    "height": rendered.height,
+                                    "reviewId": meta_review_id,
+                                    "reviewName": meta_review_name,
+                                    "renderedMarkerCount": rendered.rendered_marker_count
+                                }))
+                                .unwrap_or_else(|_| "{}".to_string());
+                                json!({
+                                    "content": [
+                                        { "type": "text", "text": meta_text },
+                                        {
+                                            "type": "image",
+                                            "data": rendered.png_base64,
+                                            "mimeType": "image/png"
+                                        }
+                                    ],
+                                    "isError": false
+                                })
+                            }
+                            Err(err) => json!({
+                                "content": [{ "type": "text", "text": err }],
+                                "isError": true
+                            }),
+                        }
+                    }
+                };
+
+                let mut resp = (
+                    StatusCode::OK,
+                    axum::Json(json!({
+                        "jsonrpc": "2.0",
+                        "id": id,
+                        "result": result_val
+                    })),
+                )
+                    .into_response();
+                attach_cors_headers(&mut resp, origin.as_deref());
+                return resp;
+            }
+        }
+    }
+
     let (outcome, created_payload) = {
         let mut guard = match state.project.write() {
             Ok(g) => g,
@@ -263,7 +406,9 @@ async fn handle_options_mcp(headers: HeaderMap) -> Response {
 pub async fn start_mcp_http_server(
     settings: &McpSettings,
     project: Arc<RwLock<Option<ProjectData>>>,
+    drawings_bytes: Arc<Mutex<HashMap<String, Vec<u8>>>>,
     on_review_created: ReviewCreatedHook,
+    on_render_page: PageRenderHook,
 ) -> Result<RunningMcpServer, String> {
     let host = settings.host.trim();
     let effective_host = if host.is_empty() { "127.0.0.1" } else { host };
@@ -282,8 +427,10 @@ pub async fn start_mcp_http_server(
 
     let handler_state = HttpHandlerState {
         project,
+        drawings_bytes,
         api_key: settings.api_key.clone(),
         on_review_created,
+        on_render_page,
     };
 
     let app = Router::new()
@@ -373,6 +520,19 @@ mod tests {
         assert!(!ct_eq(b"secret123", b"secret12"));
     }
 
+    fn noop_renderer() -> PageRenderHook {
+        Arc::new(|req| {
+            Box::pin(async move {
+                Ok(RenderPageResult {
+                    png_base64: "iVBORw0KGgo=".to_string(),
+                    width: 800,
+                    height: 600,
+                    rendered_marker_count: req.dimensions.len(),
+                })
+            })
+        })
+    }
+
     #[tokio::test]
     async fn live_http_server_enforces_auth_origin_and_creates_review() {
         let project = ProjectData {
@@ -411,12 +571,18 @@ mod tests {
             api_key: "top-secret".to_string(),
         };
 
+        let drawings_bytes = Arc::new(Mutex::new(HashMap::from([(
+            "drw-1".to_string(),
+            b"%PDF-1.7\n% test\n%%EOF\n".to_vec(),
+        )])));
         let mut server = start_mcp_http_server(
             &settings,
             shared.clone(),
+            drawings_bytes,
             Arc::new(move |_| {
                 cb_clone.fetch_add(1, Ordering::SeqCst);
             }),
+            noop_renderer(),
         )
         .await
         .unwrap();
@@ -486,6 +652,58 @@ mod tests {
         assert_eq!(parsed["result"]["isError"], false);
         assert_eq!(callback_hits.load(Ordering::SeqCst), 1);
 
+        // 6. get_drawing_pdf exports PDF
+        let pdf_body = json!({
+            "jsonrpc": "2.0",
+            "id": 3,
+            "method": "tools/call",
+            "params": {
+                "name": "get_drawing_pdf",
+                "arguments": { "drawingId": "drw-1", "includeBase64": true }
+            }
+        })
+        .to_string();
+        let (st, resp_pdf) = raw_http(
+            addr,
+            "POST",
+            &[("X-API-Key", "top-secret"), ("Content-Type", "application/json")],
+            &pdf_body,
+        )
+        .await;
+        assert_eq!(st, 200);
+        let pdf_parsed: serde_json::Value = serde_json::from_str(&resp_pdf).unwrap();
+        assert_eq!(pdf_parsed["result"]["isError"], false);
+        let pdf_meta: serde_json::Value =
+            serde_json::from_str(pdf_parsed["result"]["content"][0]["text"].as_str().unwrap())
+                .unwrap();
+        assert!(pdf_meta["pdfBase64"].as_str().unwrap().len() > 10);
+        let _ = std::fs::remove_file(pdf_meta["filePath"].as_str().unwrap());
+
+        // 7. render_drawing_page returns text metadata + native MCP image/png block
+        let render_body = json!({
+            "jsonrpc": "2.0",
+            "id": 4,
+            "method": "tools/call",
+            "params": {
+                "name": "render_drawing_page",
+                "arguments": { "drawingId": "drw-1", "page": 1, "reviewName": "Review 1" }
+            }
+        })
+        .to_string();
+        let (st, resp_render) = raw_http(
+            addr,
+            "POST",
+            &[("X-API-Key", "top-secret"), ("Content-Type", "application/json")],
+            &render_body,
+        )
+        .await;
+        assert_eq!(st, 200);
+        let render_parsed: serde_json::Value = serde_json::from_str(&resp_render).unwrap();
+        assert_eq!(render_parsed["result"]["isError"], false);
+        assert_eq!(render_parsed["result"]["content"][1]["type"], "image");
+        assert_eq!(render_parsed["result"]["content"][1]["mimeType"], "image/png");
+        assert_eq!(render_parsed["result"]["content"][1]["data"], "iVBORw0KGgo=");
+
         server.shutdown().await;
     }
 
@@ -502,7 +720,9 @@ mod tests {
         let res = start_mcp_http_server(
             &settings,
             Arc::new(RwLock::new(None)),
+            Arc::new(Mutex::new(HashMap::new())),
             Arc::new(|_| {}),
+            noop_renderer(),
         )
         .await;
         assert!(res.is_err());
@@ -512,15 +732,22 @@ mod tests {
     #[tokio::test]
     async fn hot_restart_on_same_port_succeeds_with_updated_api_key() {
         let shared = Arc::new(RwLock::new(None));
+        let bytes = Arc::new(Mutex::new(HashMap::new()));
         let initial = McpSettings {
             enabled: true,
             host: "127.0.0.1".to_string(),
             port: 0,
             api_key: "key-v1".to_string(),
         };
-        let mut s1 = start_mcp_http_server(&initial, shared.clone(), Arc::new(|_| {}))
-            .await
-            .unwrap();
+        let mut s1 = start_mcp_http_server(
+            &initial,
+            shared.clone(),
+            bytes.clone(),
+            Arc::new(|_| {}),
+            noop_renderer(),
+        )
+        .await
+        .unwrap();
         let port = s1.local_addr.port();
 
         s1.shutdown().await;
@@ -531,9 +758,15 @@ mod tests {
             port,
             api_key: "key-v2".to_string(),
         };
-        let mut s2 = start_mcp_http_server(&restarted, shared, Arc::new(|_| {}))
-            .await
-            .expect("rebind on same port after shutdown must succeed");
+        let mut s2 = start_mcp_http_server(
+            &restarted,
+            shared,
+            bytes,
+            Arc::new(|_| {}),
+            noop_renderer(),
+        )
+        .await
+        .expect("rebind on same port after shutdown must succeed");
 
         let ping = json!({"jsonrpc": "2.0", "id": 1, "method": "ping"}).to_string();
         let (st_old, _) = raw_http(
@@ -565,9 +798,15 @@ mod tests {
             port: 0,
             api_key: String::new(),
         };
-        let mut server = start_mcp_http_server(&settings, Arc::new(RwLock::new(None)), Arc::new(|_| {}))
-            .await
-            .unwrap();
+        let mut server = start_mcp_http_server(
+            &settings,
+            Arc::new(RwLock::new(None)),
+            Arc::new(Mutex::new(HashMap::new())),
+            Arc::new(|_| {}),
+            noop_renderer(),
+        )
+        .await
+        .unwrap();
         let mut stream = TcpStream::connect(server.local_addr).await.unwrap();
         stream
             .write_all(

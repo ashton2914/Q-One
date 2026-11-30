@@ -4,16 +4,19 @@ pub mod tools;
 pub mod validation;
 
 use crate::mcp::server::{
-    format_endpoint_url, start_mcp_http_server, McpServerStatus, RunningMcpServer,
+    format_endpoint_url, start_mcp_http_server, McpServerStatus, PageRenderHook, RunningMcpServer,
 };
+use crate::mcp::tools::{RenderPageRequest, RenderPageResult};
 use crate::mcp::validation::McpCreatedReviewPayload;
 use crate::project::ProjectData;
 use crate::settings::{load_app_settings, save_app_settings, McpSettings};
-use std::collections::HashSet;
+use serde::Deserialize;
+use std::collections::{HashMap, HashSet};
 use std::sync::{Arc, Mutex, RwLock};
 use tauri::{AppHandle, Emitter};
 
 pub const MCP_REVIEW_CREATED_EVENT: &str = "mcp://review-created";
+pub const MCP_RENDER_PAGE_REQUEST_EVENT: &str = "mcp://render-page-request";
 
 struct McpRuntime {
     settings: McpSettings,
@@ -21,18 +24,31 @@ struct McpRuntime {
     last_error: Option<String>,
 }
 
+type PendingRenderMap =
+    Arc<Mutex<HashMap<String, tokio::sync::oneshot::Sender<Result<RenderPageResult, String>>>>>;
+
 pub struct McpState {
     project: Arc<RwLock<Option<ProjectData>>>,
+    drawings_bytes: Arc<Mutex<HashMap<String, Vec<u8>>>>,
     pending_created: Arc<Mutex<Vec<(String, McpCreatedReviewPayload)>>>,
+    pending_renders: PendingRenderMap,
     runtime: Mutex<McpRuntime>,
     reconfigure_lock: tokio::sync::Mutex<()>,
 }
 
 impl Default for McpState {
     fn default() -> Self {
+        Self::new(Arc::new(Mutex::new(HashMap::new())))
+    }
+}
+
+impl McpState {
+    pub fn new(drawings_bytes: Arc<Mutex<HashMap<String, Vec<u8>>>>) -> Self {
         Self {
             project: Arc::new(RwLock::new(None)),
+            drawings_bytes,
             pending_created: Arc::new(Mutex::new(Vec::new())),
+            pending_renders: Arc::new(Mutex::new(HashMap::new())),
             runtime: Mutex::new(McpRuntime {
                 settings: McpSettings::default(),
                 running: None,
@@ -41,9 +57,6 @@ impl Default for McpState {
             reconfigure_lock: tokio::sync::Mutex::new(()),
         }
     }
-}
-
-impl McpState {
     pub fn record_pending_created_review(
         &self,
         project_id: &str,
@@ -183,7 +196,49 @@ impl McpState {
                 }
                 let _ = app_clone.emit(MCP_REVIEW_CREATED_EVENT, payload);
             });
-            match start_mcp_http_server(&normalized, self.project.clone(), hook).await {
+
+            let render_app = app.clone();
+            let pending_renders_ref = self.pending_renders.clone();
+            let render_hook: PageRenderHook = Arc::new(move |req: RenderPageRequest| {
+                let app_for_req = render_app.clone();
+                let pending_map = pending_renders_ref.clone();
+                Box::pin(async move {
+                    let req_id = req.request_id.clone();
+                    let (tx, rx) = tokio::sync::oneshot::channel();
+                    {
+                        let mut guard = pending_map
+                            .lock()
+                            .map_err(|_| "Render queue lock poisoned".to_string())?;
+                        guard.insert(req_id.clone(), tx);
+                    }
+                    if let Err(e) = app_for_req.emit(MCP_RENDER_PAGE_REQUEST_EVENT, req) {
+                        if let Ok(mut guard) = pending_map.lock() {
+                            guard.remove(&req_id);
+                        }
+                        return Err(format!("Failed to dispatch page render request: {e}"));
+                    }
+                    match tokio::time::timeout(std::time::Duration::from_secs(30), rx).await {
+                        Ok(Ok(result)) => result,
+                        Ok(Err(_)) => Err("Page render request was cancelled.".to_string()),
+                        Err(_) => {
+                            if let Ok(mut guard) = pending_map.lock() {
+                                guard.remove(&req_id);
+                            }
+                            Err("Timed out waiting for Q-One UI to render drawing page (30s). Ensure Q-One window is open.".to_string())
+                        }
+                    }
+                })
+            });
+
+            match start_mcp_http_server(
+                &normalized,
+                self.project.clone(),
+                self.drawings_bytes.clone(),
+                hook,
+                render_hook,
+            )
+            .await
+            {
                 Ok(running) => {
                     let mut guard = match self.runtime.lock() {
                         Ok(g) => g,
@@ -218,6 +273,47 @@ pub fn sync_mcp_project_state(
 #[tauri::command]
 pub fn get_mcp_status(state: tauri::State<'_, McpState>) -> McpServerStatus {
     state.status()
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct CompleteRenderRequestPayload {
+    pub request_id: String,
+    pub png_base64: Option<String>,
+    pub width: Option<u32>,
+    pub height: Option<u32>,
+    pub rendered_marker_count: Option<usize>,
+    pub error: Option<String>,
+}
+
+#[tauri::command]
+pub fn complete_mcp_render_request(
+    payload: CompleteRenderRequestPayload,
+    state: tauri::State<'_, McpState>,
+) -> Result<(), String> {
+    let tx = {
+        let mut guard = state
+            .pending_renders
+            .lock()
+            .map_err(|_| "Render queue lock poisoned.".to_string())?;
+        guard.remove(&payload.request_id)
+    };
+    if let Some(sender) = tx {
+        let res = if let Some(err) = payload.error {
+            Err(err)
+        } else if let Some(png_base64) = payload.png_base64 {
+            Ok(RenderPageResult {
+                png_base64,
+                width: payload.width.unwrap_or(0),
+                height: payload.height.unwrap_or(0),
+                rendered_marker_count: payload.rendered_marker_count.unwrap_or(0),
+            })
+        } else {
+            Err("Frontend render completed without PNG data.".to_string())
+        };
+        let _ = sender.send(res);
+    }
+    Ok(())
 }
 
 #[tauri::command]

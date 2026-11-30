@@ -14,8 +14,9 @@ Data Model:
 
 Recommended Workflow:
 1. Call 'get_project_overview' to inspect the open project and obtain valid drawingId and pageCount values.
-2. Call 'list_reviews', 'get_review', or 'search_reviews' to inspect existing reviews and annotations.
-3. Call 'create_review' once with the complete list of annotations to create a new Review.
+2. Call 'get_drawing_pdf' to export the original PDF file (or base64) for local analysis, or 'render_drawing_page' to view a drawing page as a PNG image (optionally overlaid with all markers/balloons from a specific Review).
+3. Call 'list_reviews', 'get_review', or 'search_reviews' to inspect existing reviews and annotations.
+4. Call 'create_review' once with the complete list of annotations to create a new Review.
 
 Strict Rules:
 - Append-only: You CANNOT modify, rename, or delete any existing review (including reviews previously created by AI), nor change the drawing's Selected review.

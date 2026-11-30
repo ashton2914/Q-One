@@ -24,7 +24,7 @@ This feature adds a built-in **Model Context Protocol (MCP)** server inside Q-On
 5. **Strict Immutability Guardrail**: Guarantee at the protocol and backend level that MCP clients **cannot** modify, rename, overwrite, or delete any existing review (including reviews previously created by AI), nor change which review is marked `Selected` (`latestAnnotationRevisionId`).
 
 ### Non-Goals
-- Reading or exporting raw PDF bytes, rendered page images, or PDF text extraction via MCP (decided: Option A — metadata + review read/create only; PDF vision/parsing stays on the external AI/tool side).
+- Generating multi-page annotated PDF files (annotated drawing views are delivered per-page as native MCP `image/png` blocks via `render_drawing_page`, while raw drawings are delivered via `get_drawing_pdf`).
 - Operating on arbitrary closed `.qone` files on disk (MCP operates solely on the project currently open in Q-One).
 - Modifying Parts, BOM hierarchy, Drawings, PDF display settings, or application settings via MCP.
 - TLS/HTTPS termination inside Q-One (local/LAN HTTP; users exposing beyond localhost can place a reverse proxy in front).

@@ -106,8 +106,13 @@ import {
   type McpSettings,
 } from "./lib/mcp";
 import {
+  renderDrawingPageToPng,
+  type McpRenderPageRequest,
+} from "./lib/mcpPageRender";
+import {
   applyMcpSettings,
   clearDrawings,
+  completeMcpRenderRequest,
   getDrawingBytes,
   getMcpStatus,
   importPdf,
@@ -462,6 +467,50 @@ export default function App() {
       if (unlisten) unlisten();
     };
   }, [markDirty]);
+
+  useEffect(() => {
+    let unlisten: (() => void) | null = null;
+    let disposed = false;
+
+    void listen<McpRenderPageRequest>(
+      "mcp://render-page-request",
+      (event) => {
+        const req = event.payload;
+        if (!req?.requestId) return;
+        void renderDrawingPageToPng(req)
+          .then((result) =>
+            completeMcpRenderRequest({
+              requestId: req.requestId,
+              pngBase64: result.pngBase64,
+              width: result.width,
+              height: result.height,
+              renderedMarkerCount: result.renderedMarkerCount,
+            }),
+          )
+          .catch((err) =>
+            completeMcpRenderRequest({
+              requestId: req.requestId,
+              error: err instanceof Error ? err.message : String(err),
+            }),
+          );
+      },
+    )
+      .then((fn) => {
+        if (disposed) {
+          fn();
+        } else {
+          unlisten = fn;
+        }
+      })
+      .catch(() => {
+        // Ignore outside Tauri runtime
+      });
+
+    return () => {
+      disposed = true;
+      if (unlisten) unlisten();
+    };
+  }, []);
 
   const activePart = useMemo(
     () => project?.parts.find((p) => p.id === activePartId) ?? null,

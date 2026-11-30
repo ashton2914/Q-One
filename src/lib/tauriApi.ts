@@ -279,3 +279,18 @@ export async function applyMcpSettings(
     };
   }
 }
+
+export async function completeMcpRenderRequest(payload: {
+  requestId: string;
+  pngBase64?: string;
+  width?: number;
+  height?: number;
+  renderedMarkerCount?: number;
+  error?: string;
+}): Promise<void> {
+  try {
+    await invoke<void>("complete_mcp_render_request", { payload });
+  } catch {
+    // Ignore outside Tauri runtime
+  }
+}

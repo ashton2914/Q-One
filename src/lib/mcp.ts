@@ -1,9 +1,34 @@
 import type {
+  AnnotationKind,
   AnnotationRevision,
   Dimension,
   PointGroup,
   ProjectData,
 } from "../types/project";
+import { getAnnotationKind } from "./annotations";
+
+export interface McpRenderPageRequest {
+  requestId: string;
+  drawingId: string;
+  page: number;
+  scale: number;
+  reviewId: string | null;
+  reviewName: string | null;
+  dimensions: Dimension[];
+}
+
+export interface RenderedMarkerSpec {
+  id: string;
+  kind: AnnotationKind;
+  label: string;
+  color: string;
+  fillColor: string;
+  isPoint: boolean;
+  x: number;
+  y: number;
+  width: number;
+  height: number;
+}
 
 export interface McpSettings {
   enabled: boolean;
@@ -161,4 +186,49 @@ export function mergeMcpCreatedReview(
       pointGroups: [...existingGroups, ...addedGroups],
     },
   };
+}
+
+function markerStyleForKind(kind: AnnotationKind): {
+  color: string;
+  fillColor: string;
+} {
+  switch (kind) {
+    case "point":
+      return { color: "#9333ea", fillColor: "rgba(147, 51, 234, 0.16)" };
+    case "note":
+      return { color: "#0284c7", fillColor: "rgba(2, 132, 199, 0.12)" };
+    case "datum":
+      return { color: "#d97706", fillColor: "rgba(217, 119, 6, 0.14)" };
+    case "gdt":
+      return { color: "#0891b2", fillColor: "rgba(8, 145, 178, 0.12)" };
+    default:
+      return { color: "#e11d48", fillColor: "rgba(225, 29, 72, 0.10)" };
+  }
+}
+
+export function computeRenderedMarkers(
+  dimensions: readonly Dimension[],
+  canvasWidth: number,
+  canvasHeight: number,
+): RenderedMarkerSpec[] {
+  const specs: RenderedMarkerSpec[] = [];
+  for (const dim of dimensions) {
+    if (!dim.marker) continue;
+    const kind = getAnnotationKind(dim);
+    const { color, fillColor } = markerStyleForKind(kind);
+    const label = dim.name.trim() || `#${dim.balloonNumber}`;
+    specs.push({
+      id: dim.id,
+      kind,
+      label,
+      color,
+      fillColor,
+      isPoint: kind === "point",
+      x: dim.marker.x * canvasWidth,
+      y: dim.marker.y * canvasHeight,
+      width: dim.marker.width * canvasWidth,
+      height: dim.marker.height * canvasHeight,
+    });
+  }
+  return specs;
 }
