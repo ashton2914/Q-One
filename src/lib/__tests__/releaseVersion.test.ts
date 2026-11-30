@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import {
   compareReleaseVersions,
+  computeWixVersion,
   parseReleaseTag,
   selectLatestGithubRelease,
   validateReleaseTag,
@@ -114,5 +115,24 @@ describe("releaseVersion", () => {
     expect(withPre.latestTag).toBe("v0.3.0-beta.1");
     expect(withPre.isPrerelease).toBe(true);
     expect(withPre.hasUpdate).toBe(true);
+  });
+
+  it("computes strictly numeric WiX MSI versions for pre-releases and returns null for stable releases", () => {
+    const stable = parseReleaseTag("v0.2.0")!;
+    const alpha1 = parseReleaseTag("v0.2.0-alpha.1")!;
+    const alpha2 = parseReleaseTag("v0.2.0-alpha.2")!;
+    const beta1 = parseReleaseTag("v0.2.0-beta.1")!;
+
+    expect(computeWixVersion(stable)).toBeNull();
+    expect(computeWixVersion(alpha1)).toBe("0.2.0.1");
+    expect(computeWixVersion(alpha2)).toBe("0.2.0.2");
+    expect(computeWixVersion(beta1)).toBe("0.2.0.10001");
+
+    // Rejects components exceeding Windows MSI ProductVersion limits
+    expect(() => computeWixVersion(parseReleaseTag("v256.0.0-alpha.1")!)).toThrow();
+    expect(() => computeWixVersion(parseReleaseTag("v0.256.0-alpha.1")!)).toThrow();
+    expect(() => computeWixVersion(parseReleaseTag("v0.2.65536-alpha.1")!)).toThrow();
+    expect(() => computeWixVersion(parseReleaseTag("v0.2.0-alpha.10000")!)).toThrow();
+    expect(() => computeWixVersion(parseReleaseTag("v0.2.0-beta.55536")!)).toThrow();
   });
 });

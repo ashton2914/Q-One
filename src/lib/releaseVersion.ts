@@ -87,6 +87,56 @@ export function compareReleaseVersions(
   return (a.preNumber ?? 0) - (b.preNumber ?? 0);
 }
 
+const WIX_BETA_OFFSET = 10000;
+
+/**
+ * Computes a Windows Installer (WiX MSI) compatible numeric version for a parsed release tag.
+ *
+ * MSI `ProductVersion` requires `major.minor.patch[.build]` with:
+ * - `major <= 255`, `minor <= 255`, `patch <= 65535`, `build <= 65535`
+ * - No non-numeric pre-release identifiers (e.g. `-alpha.1` is rejected by WiX).
+ *
+ * Returns `null` for stable releases (WiX derives `major.minor.patch` from `tauri.conf.json` `version`),
+ * and `"major.minor.patch.build"` for pre-releases (`alpha.N -> N`, `beta.N -> 10000 + N`).
+ */
+export function computeWixVersion(parsed: ParsedReleaseVersion): string | null {
+  if (parsed.major < 0 || parsed.major > 255) {
+    throw new Error(`MSI major version must be between 0 and 255 (got ${parsed.major}).`);
+  }
+  if (parsed.minor < 0 || parsed.minor > 255) {
+    throw new Error(`MSI minor version must be between 0 and 255 (got ${parsed.minor}).`);
+  }
+  if (parsed.patch < 0 || parsed.patch > 65535) {
+    throw new Error(`MSI patch version must be between 0 and 65535 (got ${parsed.patch}).`);
+  }
+
+  if (!parsed.isPrerelease) {
+    return null;
+  }
+
+  const preNum = parsed.preNumber ?? 0;
+  let build: number;
+  if (parsed.preChannel === "alpha") {
+    if (preNum < 0 || preNum >= WIX_BETA_OFFSET) {
+      throw new Error(
+        `MSI alpha pre-release number must be between 0 and ${WIX_BETA_OFFSET - 1} (got ${preNum}).`,
+      );
+    }
+    build = preNum;
+  } else if (parsed.preChannel === "beta") {
+    build = WIX_BETA_OFFSET + preNum;
+    if (preNum < 0 || build > 65535) {
+      throw new Error(
+        `MSI beta pre-release number must be between 0 and ${65535 - WIX_BETA_OFFSET} (got ${preNum}).`,
+      );
+    }
+  } else {
+    throw new Error(`Unsupported pre-release channel "${String(parsed.preChannel)}" for MSI.`);
+  }
+
+  return `${parsed.major}.${parsed.minor}.${parsed.patch}.${build}`;
+}
+
 export interface TagValidationResult {
   valid: boolean;
   error?: string;
