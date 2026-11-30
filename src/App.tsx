@@ -98,6 +98,7 @@ import {
   type DrawingSortMode,
 } from "./lib/partTree";
 import { DEFAULT_PDF_DISPLAY_SETTINGS } from "./lib/pdfDisplay";
+import type { AutoEditDrawingVersionRequest } from "./lib/drawingVersionEdit";
 import {
   DEFAULT_MCP_SETTINGS,
   mergeMcpCreatedReview,
@@ -159,6 +160,9 @@ export default function App() {
   const [drawingSidebarView, setDrawingSidebarView] = useState<
     "drawings" | "dimensions"
   >("drawings");
+  const autoEditVersionTokenRef = useRef<number>(0);
+  const [autoEditDrawingVersionRequest, setAutoEditDrawingVersionRequest] =
+    useState<AutoEditDrawingVersionRequest | null>(null);
 
   const [activeDrawingId, setActiveDrawingId] = useState<string | null>(null);
   const [activeAnnotationRevisionId, setActiveAnnotationRevisionId] = useState<
@@ -830,6 +834,7 @@ export default function App() {
     setSelectedDimensionId(null);
     setEditingDimensionId(null);
     setPlacingDimensionId(null);
+    setAutoEditDrawingVersionRequest(null);
     setIsDirty(false);
     setActiveModule("project");
     showStatus("info", "Created new project");
@@ -934,6 +939,7 @@ export default function App() {
       setSelectedDimensionId(firstDrwDim?.id ?? null);
       setEditingDimensionId(null);
       setPlacingDimensionId(null);
+      setAutoEditDrawingVersionRequest(null);
       setIsDirty(false);
       setActiveModule(restoredModule);
 
@@ -1221,6 +1227,7 @@ export default function App() {
     setSelectedDimensionId(null);
     setEditingDimensionId(null);
     setPlacingDimensionId(null);
+    setAutoEditDrawingVersionRequest(null);
     setIsDirty(false);
     showStatus("info", "Project closed");
   }, [project, confirmDiscardIfDirty, showStatus]);
@@ -1344,7 +1351,7 @@ export default function App() {
   );
 
   const handleAttachPdf = useCallback(
-    async (partId: string) => {
+    async (partId: string, options?: { autoEditVersion?: boolean }) => {
       if (!project) return;
       try {
         const path = await pickPdfFile();
@@ -1385,6 +1392,13 @@ export default function App() {
           setSelectedDimensionId(null);
           setPlacingDimensionId(null);
           setFitRequestKey((k) => k + 1);
+          if (options?.autoEditVersion) {
+            autoEditVersionTokenRef.current += 1;
+            setAutoEditDrawingVersionRequest({
+              drawingId: imported.drawingId,
+              token: autoEditVersionTokenRef.current,
+            });
+          }
         }
         markDirty();
         showStatus("info", `Attached "${imported.filename}"`);
@@ -1880,6 +1894,7 @@ export default function App() {
       setSelectedPartId(partId);
       if (isSwitchingPart) {
         setDrawingSidebarView("drawings");
+        setAutoEditDrawingVersionRequest(null);
       }
 
       const partLabel = part.name.trim() || "Untitled Part";
@@ -4499,7 +4514,11 @@ export default function App() {
                           latestDrawingId={activePartLatestDrawingId}
                           dimCountByRevision={dimCountByRevision}
                           onUploadPdf={() => {
-                            if (activePart) void handleAttachPdf(activePart.id);
+                            if (activePart) {
+                              void handleAttachPdf(activePart.id, {
+                                autoEditVersion: true,
+                              });
+                            }
                           }}
                           onSelectDrawing={(drwId, revId) =>
                             void handleOpenDrawing(drwId, revId)
@@ -4547,6 +4566,12 @@ export default function App() {
                           }}
                           expandedDrawingIds={expandedDrawingIds}
                           onExpandedDrawingIdsChange={setExpandedDrawingIds}
+                          isVisible={
+                            activeModule === "drawing" &&
+                            !isComparing &&
+                            !isShowingDimensions
+                          }
+                          autoEditVersionRequest={autoEditDrawingVersionRequest}
                           onGoToProject={() => setActiveModule("project")}
                         />
                       </div>
