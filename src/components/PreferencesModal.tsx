@@ -1,12 +1,7 @@
-import { useEffect, useState } from "react";
-import {
-  Download,
-  Save,
-  Settings,
-  SlidersHorizontal,
-  X,
-} from "lucide-react";
+import { useState } from "react";
+import { Download, Save, Settings, SlidersHorizontal } from "lucide-react";
 import type { AppSettings } from "../lib/tauriApi";
+import { Modal, Switch } from "./ui";
 
 export type PreferenceSectionId = "saving" | "display" | "updates";
 
@@ -59,58 +54,17 @@ export function PreferencesModal({
   const [activeSection, setActiveSection] =
     useState<PreferenceSectionId>("saving");
 
-  useEffect(() => {
-    if (!open) return;
-    const onKeyDown = (e: KeyboardEvent) => {
-      if (e.isComposing) return;
-      if (e.key === "Escape") {
-        e.preventDefault();
-        onClose();
-      }
-    };
-    window.addEventListener("keydown", onKeyDown);
-    return () => window.removeEventListener("keydown", onKeyDown);
-  }, [open, onClose]);
-
-  if (!open) return null;
-
   return (
-    <div
-      role="dialog"
-      aria-modal="true"
-      aria-labelledby="qone-preferences-title"
-      onMouseDown={(e) => {
-        if (e.target === e.currentTarget) {
-          onClose();
-        }
-      }}
-      className="fixed inset-0 z-50 flex items-center justify-center bg-black/65 p-4 backdrop-blur-[2px]"
+    <Modal
+      open={open}
+      onClose={onClose}
+      title="Preferences"
+      icon={<Settings className="h-4 w-4" />}
+      size="lg"
+      closeLabel="Close preferences"
     >
-      <div className="flex h-[440px] max-h-[calc(100vh-48px)] w-[660px] max-w-[calc(100vw-32px)] flex-col overflow-hidden rounded-xl border border-neutral-700/90 bg-neutral-950 text-neutral-100 shadow-2xl">
-        {/* Header */}
-        <div className="flex shrink-0 items-center justify-between border-b border-neutral-800 bg-neutral-950 px-4 py-3">
-          <div className="flex items-center gap-2">
-            <Settings className="h-4 w-4 text-neutral-400" />
-            <h2
-              id="qone-preferences-title"
-              className="text-sm font-semibold tracking-tight text-neutral-100"
-            >
-              Preferences
-            </h2>
-          </div>
-          <button
-            type="button"
-            aria-label="Close preferences"
-            onClick={onClose}
-            className="inline-flex items-center gap-1 rounded px-1.5 py-1 text-xs text-neutral-400 transition-colors hover:bg-neutral-800 hover:text-neutral-100"
-          >
-            <span className="font-mono text-[10px] text-neutral-500">Esc</span>
-            <X className="h-3.5 w-3.5" />
-          </button>
-        </div>
-
-        {/* Two-column body: extensible category rail + scrollable settings pane */}
-        <div className="flex min-h-0 flex-1">
+      {/* Two-column body: extensible category rail + scrollable settings pane */}
+      <div className="flex min-h-0 flex-1">
           <nav
             aria-label="Preference categories"
             className="flex w-48 shrink-0 flex-col gap-1 border-r border-neutral-800/90 bg-neutral-950/90 p-2"
@@ -176,30 +130,14 @@ export function PreferencesModal({
                         require an initial Save.
                       </p>
                     </div>
-                    <button
-                      type="button"
-                      role="switch"
-                      aria-checked={settings.autoSaveEnabled}
-                      aria-label="Toggle auto-save"
-                      onClick={() =>
-                        onUpdateSettings({
-                          autoSaveEnabled: !settings.autoSaveEnabled,
-                        })
+                    <Switch
+                      checked={settings.autoSaveEnabled}
+                      onCheckedChange={(checked) =>
+                        onUpdateSettings({ autoSaveEnabled: checked })
                       }
-                      className={`relative mt-0.5 inline-flex h-5 w-9 shrink-0 cursor-pointer items-center rounded-full transition-colors ${
-                        settings.autoSaveEnabled
-                          ? "bg-blue-600"
-                          : "bg-neutral-700"
-                      }`}
-                    >
-                      <span
-                        className={`inline-block h-3.5 w-3.5 transform rounded-full bg-white transition-transform ${
-                          settings.autoSaveEnabled
-                            ? "translate-x-4.5"
-                            : "translate-x-1"
-                        }`}
-                      />
-                    </button>
+                      aria-label="Toggle auto-save"
+                      className="mt-0.5"
+                    />
                   </div>
 
                   {settings.autoSaveEnabled && (
@@ -351,30 +289,15 @@ export function PreferencesModal({
                         releases.
                       </p>
                     </div>
-                    <button
-                      type="button"
-                      role="switch"
-                      aria-checked={settings.receivePreReleases}
-                      aria-label="Receive Pre-release Builds"
-                      onClick={() =>
-                        onUpdateSettings({
-                          receivePreReleases: !settings.receivePreReleases,
-                        })
+                    <Switch
+                      checked={settings.receivePreReleases}
+                      onCheckedChange={(checked) =>
+                        onUpdateSettings({ receivePreReleases: checked })
                       }
-                      className={`relative mt-0.5 h-5 w-9 shrink-0 rounded-full transition-colors ${
-                        settings.receivePreReleases
-                          ? "bg-amber-500"
-                          : "bg-neutral-700"
-                      }`}
-                    >
-                      <span
-                        className={`absolute left-0.5 top-0.5 h-4 w-4 rounded-full bg-white transition-transform ${
-                          settings.receivePreReleases
-                            ? "translate-x-4"
-                            : "translate-x-0"
-                        }`}
-                      />
-                    </button>
+                      aria-label="Receive Pre-release Builds"
+                      tone="warning"
+                      className="mt-0.5"
+                    />
                   </div>
                 </div>
               </div>
@@ -390,7 +313,6 @@ export function PreferencesModal({
             </div>
           </div>
         </div>
-      </div>
-    </div>
+      </Modal>
   );
 }

@@ -7,9 +7,9 @@ Follow the canonical project standards in [AGENTS.md](../AGENTS.md) and `docs/st
 
 ## Key Guardrails
 - Keep UI copy, code comments, and docs in **English**.
-- Reuse `src/components/ui/` primitives and `src/index.css` `@theme` tokens (`surface-*`, `border-*`, `ink-*`, `accent-*`); do not add third-party UI libraries.
+- Reuse `src/components/ui/` primitives (`Button`, `IconButton`, `Input`, `Badge`, `Switch`, `Modal`, `FloatingMenu`, `ToolbarGroup`, `PanelHeader`, `EmptyState`, `cn`) and `src/index.css` `@theme` tokens; do not add third-party UI libraries.
 - Use pointer events (never HTML5 DnD), guard keyboard handlers for IME (`isComposing`) and form inputs, and use `confirmAction()` from `src/lib/confirm.ts` for destructive/discard prompts.
-- Separate pure logic into `src/lib/*.ts` with Vitest tests in `src/lib/__tests__/`.
+- Separate user preferences (`~/.config/qone/settings.json`) from `.qone` project data, and keep pure logic in `src/lib/*.ts` with Vitest tests in `src/lib/__tests__/`.
 - Migrate legacy components opportunistically when touched; avoid unrequested big-bang rewrites.
 
 ## Verification

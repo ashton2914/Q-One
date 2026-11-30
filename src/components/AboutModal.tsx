@@ -7,10 +7,10 @@ import {
   Loader2,
   RefreshCw,
   Scale,
-  X,
 } from "lucide-react";
 import pkg from "../../package.json";
 import { QOneLogo } from "./QOneLogo";
+import { Modal } from "./ui";
 import {
   selectLatestGithubRelease,
   type GithubReleaseItem,
@@ -90,59 +90,21 @@ export function AboutModal({
     }
   }, [open, initialMode, runUpdateCheck]);
 
-  useEffect(() => {
-    if (!open) return;
-    const onKeyDown = (e: KeyboardEvent) => {
-      if (e.isComposing) return;
-      if (e.key === "Escape") {
-        e.preventDefault();
-        onClose();
-      }
-    };
-    window.addEventListener("keydown", onKeyDown);
-    return () => window.removeEventListener("keydown", onKeyDown);
-  }, [open, onClose]);
-
-  if (!open) return null;
-
   return (
-    <div
-      role="dialog"
-      aria-modal="true"
-      aria-labelledby="qone-about-title"
-      onMouseDown={(e) => {
-        if (e.target === e.currentTarget) onClose();
-      }}
-      className="fixed inset-0 z-50 flex items-center justify-center bg-black/65 p-4 backdrop-blur-[2px]"
+    <Modal
+      open={open}
+      onClose={onClose}
+      title={mode === "about" ? "About Q-One" : "Check for Updates"}
+      icon={
+        mode === "about" ? (
+          <Info className="h-4 w-4" />
+        ) : (
+          <Download className="h-4 w-4" />
+        )
+      }
+      size="sm"
     >
-      <div className="flex w-[480px] max-w-[calc(100vw-32px)] flex-col overflow-hidden rounded-xl border border-neutral-700/90 bg-neutral-950 text-neutral-100 shadow-2xl">
-        {/* Header */}
-        <div className="flex shrink-0 items-center justify-between border-b border-neutral-800 px-4 py-3">
-          <div className="flex items-center gap-2">
-            {mode === "about" ? (
-              <Info className="h-4 w-4 text-neutral-400" />
-            ) : (
-              <Download className="h-4 w-4 text-neutral-400" />
-            )}
-            <h2
-              id="qone-about-title"
-              className="text-sm font-semibold tracking-tight text-neutral-100"
-            >
-              {mode === "about" ? "About Q-One" : "Check for Updates"}
-            </h2>
-          </div>
-          <button
-            type="button"
-            aria-label="Close"
-            onClick={onClose}
-            className="inline-flex items-center gap-1 rounded px-1.5 py-1 text-xs text-neutral-400 transition-colors hover:bg-neutral-800 hover:text-neutral-100"
-          >
-            <span className="font-mono text-[10px] text-neutral-500">Esc</span>
-            <X className="h-3.5 w-3.5" />
-          </button>
-        </div>
-
-        {/* Body */}
+      {/* Body */}
         {mode === "about" ? (
           <div className="space-y-4 p-5">
             <div className="flex items-center gap-4">
@@ -359,7 +321,6 @@ export function AboutModal({
             </div>
           </div>
         )}
-      </div>
-    </div>
+    </Modal>
   );
 }
