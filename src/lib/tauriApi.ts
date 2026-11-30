@@ -5,6 +5,13 @@ import {
   normalizePdfDisplaySettings,
   type PdfDisplaySettings,
 } from "./pdfDisplay";
+import {
+  DEFAULT_MCP_SETTINGS,
+  buildMcpEndpointUrl,
+  normalizeMcpSettings,
+  type McpServerStatus,
+  type McpSettings,
+} from "./mcp";
 import type { DrawingSortMode } from "./partTree";
 import type {
   ImportedPdfPayload,
@@ -18,6 +25,7 @@ export interface AppSettings {
   autoSaveEnabled: boolean;
   autoSaveDelaySeconds: number;
   receivePreReleases: boolean;
+  mcp: McpSettings;
 }
 
 function normalizeDrawingSortMode(value: unknown): DrawingSortMode {
@@ -134,6 +142,7 @@ export async function loadAppSettings(): Promise<AppSettings> {
         raw?.autoSaveDelaySeconds,
       ),
       receivePreReleases: Boolean(raw?.receivePreReleases),
+      mcp: normalizeMcpSettings(raw?.mcp),
     };
   } catch {
     try {
@@ -148,6 +157,7 @@ export async function loadAppSettings(): Promise<AppSettings> {
             parsed?.autoSaveDelaySeconds,
           ),
           receivePreReleases: Boolean(parsed?.receivePreReleases),
+          mcp: normalizeMcpSettings(parsed?.mcp),
         };
       }
     } catch {
@@ -159,6 +169,7 @@ export async function loadAppSettings(): Promise<AppSettings> {
       autoSaveEnabled: false,
       autoSaveDelaySeconds: 5,
       receivePreReleases: false,
+      mcp: { ...DEFAULT_MCP_SETTINGS },
     };
   }
 }
@@ -187,6 +198,10 @@ export async function saveAppSettings(
       patch.receivePreReleases !== undefined
         ? Boolean(patch.receivePreReleases)
         : existing.receivePreReleases,
+    mcp:
+      patch.mcp !== undefined
+        ? normalizeMcpSettings(patch.mcp)
+        : existing.mcp,
   };
   try {
     await invoke<void>("save_app_settings", { settings: normalized });
@@ -199,5 +214,56 @@ export async function saveAppSettings(
     } catch {
       // Ignore storage failures outside Tauri
     }
+  }
+}
+
+export async function syncMcpProjectState(
+  project: ProjectData | null,
+): Promise<void> {
+  try {
+    await invoke<void>("sync_mcp_project_state", { project });
+  } catch {
+    // Ignore outside Tauri runtime
+  }
+}
+
+export async function getMcpStatus(): Promise<McpServerStatus> {
+  try {
+    return await invoke<McpServerStatus>("get_mcp_status");
+  } catch {
+    return {
+      running: false,
+      enabled: DEFAULT_MCP_SETTINGS.enabled,
+      host: DEFAULT_MCP_SETTINGS.host,
+      port: DEFAULT_MCP_SETTINGS.port,
+      url: buildMcpEndpointUrl(
+        DEFAULT_MCP_SETTINGS.host,
+        DEFAULT_MCP_SETTINGS.port,
+      ),
+      authEnabled: false,
+      lastError: null,
+    };
+  }
+}
+
+export async function applyMcpSettings(
+  settings: McpSettings,
+): Promise<McpServerStatus> {
+  const normalized = normalizeMcpSettings(settings);
+  try {
+    return await invoke<McpServerStatus>("apply_mcp_settings", {
+      settings: normalized,
+    });
+  } catch {
+    await saveAppSettings({ mcp: normalized });
+    return {
+      running: false,
+      enabled: normalized.enabled,
+      host: normalized.host,
+      port: normalized.port,
+      url: buildMcpEndpointUrl(normalized.host, normalized.port),
+      authEnabled: normalized.apiKey.length > 0,
+      lastError: null,
+    };
   }
 }
