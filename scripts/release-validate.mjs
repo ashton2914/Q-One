@@ -22,6 +22,7 @@ const ROOT = path.resolve(__dirname, "..");
 
 const STABLE_RE = /^v(\d+)\.(\d+)\.(\d+)$/;
 const PRE_RE = /^v(\d+)\.(\d+)\.(\d+)-(alpha|beta)\.(\d+)$/;
+const WIX_BETA_OFFSET = 10000;
 
 export function parseReleaseTag(tag) {
   const trimmed = String(tag ?? "").trim();
@@ -64,6 +65,51 @@ export function compareVersions(a, b) {
   return (a.preNumber ?? 0) - (b.preNumber ?? 0);
 }
 
+/**
+ * Computes a Windows Installer (WiX MSI) compatible numeric version (`major.minor.patch.build`)
+ * for pre-release tags so `tauri build` can bundle `.msi` installers while keeping full SemVer
+ * pre-release strings (`0.2.0-alpha.1`) in `package.json`, `Cargo.toml`, and `tauri.conf.json`.
+ *
+ * Returns `null` for stable tags (WiX derives `major.minor.patch` from `tauri.conf.json` `version`).
+ */
+export function computeWixVersion(parsed) {
+  if (parsed.major < 0 || parsed.major > 255) {
+    throw new Error(`MSI major version must be between 0 and 255 (got ${parsed.major}).`);
+  }
+  if (parsed.minor < 0 || parsed.minor > 255) {
+    throw new Error(`MSI minor version must be between 0 and 255 (got ${parsed.minor}).`);
+  }
+  if (parsed.patch < 0 || parsed.patch > 65535) {
+    throw new Error(`MSI patch version must be between 0 and 65535 (got ${parsed.patch}).`);
+  }
+
+  if (!parsed.isPrerelease) {
+    return null;
+  }
+
+  const preNum = parsed.preNumber ?? 0;
+  let build;
+  if (parsed.preChannel === "alpha") {
+    if (preNum < 0 || preNum >= WIX_BETA_OFFSET) {
+      throw new Error(
+        `MSI alpha pre-release number must be between 0 and ${WIX_BETA_OFFSET - 1} (got ${preNum}).`,
+      );
+    }
+    build = preNum;
+  } else if (parsed.preChannel === "beta") {
+    build = WIX_BETA_OFFSET + preNum;
+    if (preNum < 0 || build > 65535) {
+      throw new Error(
+        `MSI beta pre-release number must be between 0 and ${65535 - WIX_BETA_OFFSET} (got ${preNum}).`,
+      );
+    }
+  } else {
+    throw new Error(`Unsupported pre-release channel "${String(parsed.preChannel)}" for MSI.`);
+  }
+
+  return `${parsed.major}.${parsed.minor}.${parsed.patch}.${build}`;
+}
+
 function runGit(cmd) {
   return execSync(cmd, { cwd: ROOT, encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] }).trim();
 }
@@ -86,10 +132,10 @@ export function getExistingTags() {
   }
 }
 
-export function readManifestVersions() {
-  const pkgPath = path.join(ROOT, "package.json");
-  const tauriPath = path.join(ROOT, "src-tauri", "tauri.conf.json");
-  const cargoPath = path.join(ROOT, "src-tauri", "Cargo.toml");
+export function readManifestVersions({ root = ROOT } = {}) {
+  const pkgPath = path.join(root, "package.json");
+  const tauriPath = path.join(root, "src-tauri", "tauri.conf.json");
+  const cargoPath = path.join(root, "src-tauri", "Cargo.toml");
 
   const pkg = JSON.parse(fs.readFileSync(pkgPath, "utf8"));
   const tauri = JSON.parse(fs.readFileSync(tauriPath, "utf8"));
@@ -100,13 +146,17 @@ export function readManifestVersions() {
     packageJson: pkg.version ?? "",
     tauriConf: tauri.version ?? "",
     cargoToml: cargoMatch ? cargoMatch[1] : "",
+    wixVersion: tauri.bundle?.windows?.wix?.version ?? null,
   };
 }
 
-export function syncManifestVersions(version) {
-  const pkgPath = path.join(ROOT, "package.json");
-  const tauriPath = path.join(ROOT, "src-tauri", "tauri.conf.json");
-  const cargoPath = path.join(ROOT, "src-tauri", "Cargo.toml");
+export function syncManifestVersions(version, { root = ROOT } = {}) {
+  const pkgPath = path.join(root, "package.json");
+  const tauriPath = path.join(root, "src-tauri", "tauri.conf.json");
+  const cargoPath = path.join(root, "src-tauri", "Cargo.toml");
+
+  const parsed = parseReleaseTag(version.startsWith("v") ? version : `v${version}`);
+  const wixVersion = parsed ? computeWixVersion(parsed) : null;
 
   const pkg = JSON.parse(fs.readFileSync(pkgPath, "utf8"));
   pkg.version = version;
@@ -114,6 +164,20 @@ export function syncManifestVersions(version) {
 
   const tauri = JSON.parse(fs.readFileSync(tauriPath, "utf8"));
   tauri.version = version;
+  if (wixVersion) {
+    tauri.bundle = tauri.bundle ?? {};
+    tauri.bundle.windows = tauri.bundle.windows ?? {};
+    tauri.bundle.windows.wix = tauri.bundle.windows.wix ?? {};
+    tauri.bundle.windows.wix.version = wixVersion;
+  } else if (tauri.bundle?.windows?.wix && "version" in tauri.bundle.windows.wix) {
+    delete tauri.bundle.windows.wix.version;
+    if (Object.keys(tauri.bundle.windows.wix).length === 0) {
+      delete tauri.bundle.windows.wix;
+    }
+    if (Object.keys(tauri.bundle.windows).length === 0) {
+      delete tauri.bundle.windows;
+    }
+  }
   fs.writeFileSync(tauriPath, `${JSON.stringify(tauri, null, 2)}\n`, "utf8");
 
   const cargoRaw = fs.readFileSync(cargoPath, "utf8");
@@ -136,6 +200,9 @@ export function validateRelease({
       `Invalid tag "${tag}". Expected "vX.Y.Z" (for main) or "vX.Y.Z-alpha.N" / "vX.Y.Z-beta.N" (for dev).`,
     );
   }
+
+  // Validate MSI numeric bounds early (fails fast in validate job before platform builds)
+  const expectedWixVersion = computeWixVersion(parsed);
 
   const branches = getBranchesContainingRef(ref);
   const branchSet = new Set(branches);
@@ -196,6 +263,16 @@ export function validateRelease({
     if (versions.cargoToml !== parsed.version) {
       mismatches.push(`src-tauri/Cargo.toml (${versions.cargoToml})`);
     }
+    if (expectedWixVersion && versions.wixVersion !== expectedWixVersion) {
+      mismatches.push(
+        `src-tauri/tauri.conf.json bundle.windows.wix.version (${versions.wixVersion ?? "unset"}, expected "${expectedWixVersion}")`,
+      );
+    }
+    if (!expectedWixVersion && versions.wixVersion) {
+      mismatches.push(
+        `src-tauri/tauri.conf.json bundle.windows.wix.version (${versions.wixVersion}, expected unset for stable release)`,
+      );
+    }
     if (mismatches.length > 0) {
       throw new Error(
         `Version mismatch against tag "${parsed.raw}" (expected "${parsed.version}"): ${mismatches.join(", ")}. Run with --sync-version to align manifests.`,
@@ -206,6 +283,7 @@ export function validateRelease({
   return {
     tag: parsed.raw,
     version: parsed.version,
+    wixVersion: expectedWixVersion,
     isPrerelease: parsed.isPrerelease,
     channel: parsed.isPrerelease ? "dev" : "main",
   };
