@@ -1,11 +1,32 @@
+use tauri::Manager;
+
 pub mod project;
 pub mod settings;
+
+pub const WINDOW_TITLE_ENV: &str = "QONE_WINDOW_TITLE";
+
+/// Resolves an optional custom window title from a raw environment variable value.
+pub fn resolve_window_title(raw: Option<&str>) -> Option<String> {
+    raw.map(str::trim)
+        .filter(|value| !value.is_empty())
+        .map(str::to_string)
+}
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     tauri::Builder::default()
         .plugin(tauri_plugin_dialog::init())
         .manage(project::AppState::default())
+        .setup(|app| {
+            if let Some(title) =
+                resolve_window_title(std::env::var(WINDOW_TITLE_ENV).ok().as_deref())
+            {
+                if let Some(window) = app.get_webview_window("main") {
+                    let _ = window.set_title(&title);
+                }
+            }
+            Ok(())
+        })
         .invoke_handler(tauri::generate_handler![
             project::import_pdf,
             project::get_drawing_bytes,
@@ -18,4 +39,24 @@ pub fn run() {
         ])
         .run(tauri::generate_context!())
         .expect("error while running Q-One application");
+}
+
+#[cfg(test)]
+mod tests {
+    use super::resolve_window_title;
+
+    #[test]
+    fn resolve_window_title_trims_non_empty_values() {
+        assert_eq!(
+            resolve_window_title(Some("  Q-One [Issue #8]  ")),
+            Some("Q-One [Issue #8]".to_string())
+        );
+    }
+
+    #[test]
+    fn resolve_window_title_ignores_missing_or_blank_values() {
+        assert_eq!(resolve_window_title(None), None);
+        assert_eq!(resolve_window_title(Some("")), None);
+        assert_eq!(resolve_window_title(Some("   \t\n  ")), None);
+    }
 }

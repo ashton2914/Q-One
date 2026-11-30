@@ -20,11 +20,20 @@ All development work follows a strict **Issue → Worktree → PR to `dev` → R
      ```
    - Branch naming: `feat/<issue>-<slug>`, `fix/<issue>-<slug>`, or `chore/<issue>-<slug>` (e.g., `feat/12-export-csv` in `../Q-One.worktrees/12-export-csv`).
    - Verify the worktree path, checked-out branch, base SHA (`origin/dev`), and that the primary checkout remains untouched.
-3. **All Development PRs Target `dev`**:
+3. **Auto-Launch Full Desktop App for Manual User Acceptance (Mandatory)**:
+   - Once branch implementation and all automated verification gates (`npm test`, `npm run build`, and `cargo test` if `src-tauri/` changed) pass, AI coding clients MUST automatically launch the **complete Q-One Tauri desktop application** locally from the active worktree so the user can perform manual acceptance:
+     ```bash
+     npm run accept -- --issue <id>
+     ```
+   - Run the launcher as a long-running background/daemon process so the desktop window remains open for the user.
+   - **Full-App Requirement**: Always launch the complete Q-One desktop application (Rust backend + webview shell) — NEVER a standalone Vite browser page, partial sub-view, or isolated component harness.
+   - **Issue Titlebar Marker & Port Isolation**: `scripts/launch-acceptance.mjs` automatically resolves the Issue ID (from `--issue <id>`, `QONE_ACCEPTANCE_ISSUE`, or the branch name), allocates an available localhost port (preventing port `1420` collisions across concurrent worktrees), and sets `QONE_WINDOW_TITLE="Q-One [Issue #<id>]"` so the native window titlebar clearly identifies which Issue is under acceptance.
+   - Notify the user that the full application is running with `Q-One [Issue #<id>]` in the titlebar and wait for manual acceptance feedback before declaring the Issue fully accepted.
+4. **All Development PRs Target `dev`**:
    - Once implementation and all verification gates pass, push the feature branch and open a Pull Request targeting **`dev`** (never `main`).
    - Reference the originating Issue in the PR body (e.g., `Closes #<id>` or `Fixes #<id>`).
    - After the PR is merged into `dev`, clean up the temporary worktree and local branch when requested.
-4. **Promote `dev` → `main` Only When Stable**:
+5. **Promote `dev` → `main` Only When Stable**:
    - `main` is the stable release branch. Feature/fix PRs must NEVER target `main` directly.
    - When `dev` has been validated as stable, open a consolidated release PR from **`dev` → `main`**.
 
@@ -72,7 +81,9 @@ To ensure every Issue's development lifecycle is auditable at any point in time,
    - Run `npm test` (Vitest) — 0 failures.
    - Run `npm run build` (`tsc && vite build`) — exit 0 with zero TypeScript errors.
    - If `src-tauri/` was modified, run `cargo test --manifest-path src-tauri/Cargo.toml` — 0 failures.
-5. **UI/UX Self-Review Checklist**: Verify every item in Section 4 before opening a PR.
+5. **Manual Acceptance Launch (Mandatory When Development Completes)**:
+   - Launch the full Q-One desktop app locally with the Issue titlebar tag via `npm run accept -- --issue <id>` (background/daemon) and report the running instance (`Q-One [Issue #<id>]`) for manual user acceptance.
+6. **UI/UX Self-Review Checklist**: Verify every item in Section 4 before opening a PR.
 
 ---
 
