@@ -21,16 +21,17 @@ Q-One is a desktop Quality Management workstation built with **Tauri v2**, **Rea
 ## Non-Negotiable Guardrails
 
 1. **Issue → Worktree → PR to `dev` → Release PR to `main`**: Every development task requires a GitHub Issue (`#<id>`). Never code directly on `main` or `dev`; create an isolated linked worktree at `../Q-One.worktrees/<slug>` on a branch cut from `origin/dev`, open all development PRs to `dev` (linking the Issue), and promote `dev` → `main` via PR only when stable.
-2. **Monochrome Precision Aesthetic**: Use semantic `@theme` tokens (`surface-*`, `border-*`, `ink-*`, `accent-*`) in `src/index.css` and shared primitives from `src/components/ui/`. Primary CTAs are monochrome (`<Button variant="primary" />`); decorative backdrops stay monochrome and ultra-low-contrast.
-3. **Strict Semantic Accents**: `blue` = selection/focus/placement/default switch, `emerald` = active entity/success/`LINEAR`/diff `+`, `amber` = dirty dot/`Latest`/`DATUM`/pre-release switch/diff `~`, `rose` = destructive/error/default box/diff `-`, `purple` = `POINT`, `cyan` = `GD&T`, `sky` = `NOTE`.
-4. **Monospace Technical Data**: Always use `font-mono` for IDs, part numbers, revisions, tolerances, coordinates, filenames, version tags, counts, percentages, diff counters, and shortcut hints.
-5. **Modals, Switches & Portal Menus**: Use `<Modal />` for dialogs (`Esc` + backdrop close + ARIA), `<Switch />` for boolean toggles, and `<FloatingMenu />` (`z-[100]` portal) for context menus/popovers so they never clip inside sidebars.
-6. **Zero New UI Libraries**: Stay on React + Tailwind v4 + `lucide-react`. Do not install external UI component kits without an approved spec.
-7. **Tauri Pointer Drag-and-Drop**: Never use HTML5 `draggable`/`onDragStart` for in-app reordering, canvas dragging, or column resizing; use pointer events with a 4–6px threshold.
-8. **Keyboard & IME Safety**: Always guard `keydown` handlers against `isComposing`, modifier keys, and `INPUT`/`TEXTAREA`/`SELECT`/`contentEditable` targets. Inline editors confirm on `⌘/Ctrl+Enter` and cancel on `Esc`.
-9. **Unified Confirmations & Persistence Boundaries**: Use `confirmAction()` from `src/lib/confirm.ts` for destructive/discard prompts. Store user preferences in `~/.config/qone/settings.json` (`loadAppSettings`/`saveAppSettings`) and project data in `.qone` (`markDirty()`).
-10. **Brand Mark**: Render `<QOneLogo />` for any Q-One brand surface (never a text `Q1` placeholder).
-11. **Pure Logic + TDD & Progressive Migration**: Keep pure logic in `src/lib/*.ts` with Vitest tests in `src/lib/__tests__/`. Keep UI copy, code comments, and docs in English. New UI follows all standards; migrate legacy components opportunistically when touched.
+2. **Issue Traceability & Real-Time Logging**: Read existing Issue comments (`gh issue view #<id> --comments`) before starting or resuming work, and promptly append structured milestone comments (`gh issue comment #<id>`) recording decision options & user choices (`[Decision]`), agreed implementation plan summaries (`[Plan]`), and final verification/acceptance results with PR links (`[Acceptance]`).
+3. **Monochrome Precision Aesthetic**: Use semantic `@theme` tokens (`surface-*`, `border-*`, `ink-*`, `accent-*`) in `src/index.css` and shared primitives from `src/components/ui/`. Primary CTAs are monochrome (`<Button variant="primary" />`); decorative backdrops stay monochrome and ultra-low-contrast.
+4. **Strict Semantic Accents**: `blue` = selection/focus/placement/default switch, `emerald` = active entity/success/`LINEAR`/diff `+`, `amber` = dirty dot/`Latest`/`DATUM`/pre-release switch/diff `~`, `rose` = destructive/error/default box/diff `-`, `purple` = `POINT`, `cyan` = `GD&T`, `sky` = `NOTE`.
+5. **Monospace Technical Data**: Always use `font-mono` for IDs, part numbers, revisions, tolerances, coordinates, filenames, version tags, counts, percentages, diff counters, and shortcut hints.
+6. **Modals, Switches & Portal Menus**: Use `<Modal />` for dialogs (`Esc` + backdrop close + ARIA), `<Switch />` for boolean toggles, and `<FloatingMenu />` (`z-[100]` portal) for context menus/popovers so they never clip inside sidebars.
+7. **Zero New UI Libraries**: Stay on React + Tailwind v4 + `lucide-react`. Do not install external UI component kits without an approved spec.
+8. **Tauri Pointer Drag-and-Drop**: Never use HTML5 `draggable`/`onDragStart` for in-app reordering, canvas dragging, or column resizing; use pointer events with a 4–6px threshold.
+9. **Keyboard & IME Safety**: Always guard `keydown` handlers against `isComposing`, modifier keys, and `INPUT`/`TEXTAREA`/`SELECT`/`contentEditable` targets. Inline editors confirm on `⌘/Ctrl+Enter` and cancel on `Esc`.
+10. **Unified Confirmations & Persistence Boundaries**: Use `confirmAction()` from `src/lib/confirm.ts` for destructive/discard prompts. Store user preferences in `~/.config/qone/settings.json` (`loadAppSettings`/`saveAppSettings`) and project data in `.qone` (`markDirty()`).
+11. **Brand Mark**: Render `<QOneLogo />` for any Q-One brand surface (never a text `Q1` placeholder).
+12. **Pure Logic + TDD & Progressive Migration**: Keep pure logic in `src/lib/*.ts` with Vitest tests in `src/lib/__tests__/`. Keep UI copy, code comments, and docs in English. New UI follows all standards; migrate legacy components opportunistically when touched.
 
 ## Mandatory Verification Commands
 
