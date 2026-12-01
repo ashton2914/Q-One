@@ -3,6 +3,7 @@ use tauri::Manager;
 
 pub mod mcp;
 pub mod project;
+pub mod releases;
 pub mod settings;
 
 pub const WINDOW_TITLE_ENV: &str = "QONE_WINDOW_TITLE";
@@ -84,6 +85,7 @@ pub fn run() {
             mcp::get_mcp_status,
             mcp::apply_mcp_settings,
             mcp::complete_mcp_render_request,
+            releases::fetch_github_releases,
             take_startup_project_path
         ])
         .run(tauri::generate_context!())

@@ -14,9 +14,9 @@ import { Modal } from "./ui";
 import { useI18n } from "../contexts/I18nContext";
 import {
   selectLatestGithubRelease,
-  type GithubReleaseItem,
   type UpdateCheckResult,
 } from "../lib/releaseVersion";
+import { fetchGithubReleases } from "../lib/tauriApi";
 
 export type AboutModalMode = "about" | "update";
 
@@ -30,7 +30,6 @@ export interface AboutModalProps {
 
 const GITHUB_REPO = "ashton2914/Q-One";
 const GITHUB_REPO_URL = `https://github.com/${GITHUB_REPO}`;
-const GITHUB_RELEASES_API = `https://api.github.com/repos/${GITHUB_REPO}/releases?per_page=25`;
 const APP_VERSION = pkg.version;
 
 function formatFileSize(bytes: number): string {
@@ -56,20 +55,7 @@ export function AboutModal({
     setChecking(true);
     setError(null);
     try {
-      const resp = await fetch(GITHUB_RELEASES_API, {
-        headers: { Accept: "application/vnd.github+json" },
-      });
-      if (!resp.ok) {
-        if (resp.status === 404) {
-          setResult(
-            selectLatestGithubRelease([], APP_VERSION, receivePreReleases),
-          );
-          return;
-        }
-        throw new Error(t("about.githubApiError", { status: resp.status }));
-      }
-      const data = (await resp.json()) as GithubReleaseItem[];
-      const list = Array.isArray(data) ? data : [];
+      const list = await fetchGithubReleases(receivePreReleases);
       setResult(
         selectLatestGithubRelease(list, APP_VERSION, receivePreReleases),
       );
@@ -77,7 +63,9 @@ export function AboutModal({
       setError(
         err instanceof Error
           ? err.message
-          : t("about.failedCheckReleases"),
+          : typeof err === "string" && err.trim()
+            ? err
+            : t("about.failedCheckReleases"),
       );
     } finally {
       setChecking(false);
