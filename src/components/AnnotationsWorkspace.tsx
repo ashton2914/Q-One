@@ -34,6 +34,7 @@ import type {
   DrawingEntry,
   PointGroup,
 } from "../types/project";
+import { useI18n } from "../contexts/I18nContext";
 import type { DrawingSwitchOption } from "./PdfViewer";
 import { SpreadsheetGrid } from "./SpreadsheetGrid";
 import { Badge, Button, EmptyState, IconButton, Input, ToolbarGroup } from "./ui";
@@ -140,7 +141,28 @@ export function AnnotationsWorkspace({
   restoreState,
   onStateChange,
 }: AnnotationsWorkspaceProps) {
+  const { t } = useI18n();
   const [mode, setMode] = useState<DisplayMode>("view");
+
+  const getKindLabel = useCallback(
+    (kind: AnnotationKind): string => {
+      switch (kind) {
+        case "linear":
+          return t("annotations.kindLinear");
+        case "gdt":
+          return "GD&T";
+        case "non_dimensional":
+          return t("annotations.kindNonDimensional");
+        case "note":
+          return t("annotations.kindNote");
+        case "point":
+          return t("annotations.kindPoint");
+        case "datum":
+          return t("annotations.kindDatum");
+      }
+    },
+    [t],
+  );
   const [activeTab, setActiveTab] = useState<CategoryTab>("all");
   const appliedRestoreKeyRef = useRef<number>(0);
   const [searchQuery, setSearchQuery] = useState<string>("");
@@ -297,7 +319,7 @@ export function AnnotationsWorkspace({
         const uniq = [...new Set(result.skippedDuplicatePointIds)].join(", ");
         onNotify(
           "error",
-          `Duplicate Point ID on the same page skipped: ${uniq}`,
+          t("annotations.duplicatePointIdSkipped", { ids: uniq }),
         );
       }
       if (result.changedCount > 0) {
@@ -320,6 +342,7 @@ export function AnnotationsWorkspace({
       activeDrawing?.pageCount,
       onReplaceDrawingDimensions,
       onNotify,
+      t,
     ],
   );
 
@@ -361,12 +384,12 @@ export function AnnotationsWorkspace({
         <EmptyState
           size="sm"
           icon={<Table2 className="h-5 w-5" />}
-          title="No Drawing Active"
-          description="Select or attach a PDF drawing in the Project or Drawing module to inspect and edit its annotations here."
+          title={t("annotations.noDrawingActiveTitle")}
+          description={t("annotations.noDrawingActiveDescription")}
           actions={
             <Button variant="primary" size="md" onClick={onGoToProject}>
               <FileText className="h-3.5 w-3.5" />
-              Go to Project
+              {t("annotations.goToProject")}
             </Button>
           }
         />
@@ -427,7 +450,6 @@ export function AnnotationsWorkspace({
     items: Dimension[],
     showSectionHeader: boolean,
   ) => {
-    const kindMeta = ANNOTATION_KIND_OPTIONS.find((o) => o.value === kind);
     return (
       <section
         key={kind}
@@ -437,7 +459,7 @@ export function AnnotationsWorkspace({
           <div className="flex items-center justify-between border-b border-border-subtle bg-surface-chrome px-3 py-2">
             <div className="flex items-center gap-2">
               <span className="text-xs font-semibold text-ink-primary">
-                {kindMeta?.label ?? kind}
+                {getKindLabel(kind)}
               </span>
               <span className="rounded bg-surface-raised px-1.5 py-0.5 font-mono text-[10px] text-ink-muted">
                 {items.length}
@@ -449,7 +471,7 @@ export function AnnotationsWorkspace({
               onClick={() => handleEditCategoryFromView(kind)}
             >
               <Table2 className="h-3 w-3" />
-              Edit Table
+              {t("annotations.editTable")}
             </Button>
           </div>
         )}
@@ -463,73 +485,106 @@ export function AnnotationsWorkspace({
                 {(kind === "linear" ||
                   kind === "gdt" ||
                   kind === "non_dimensional") && (
-                  <th className="w-20 px-2.5 py-1.5 text-left">Type</th>
+                  <th className="w-20 px-2.5 py-1.5 text-left">
+                    {t("annotations.colType")}
+                  </th>
                 )}
-                <th className="w-14 px-2 py-1.5 text-center">Page</th>
-                <th className="w-44 px-2.5 py-1.5 text-left">Position</th>
+                <th className="w-14 px-2 py-1.5 text-center">
+                  {t("annotations.colPage")}
+                </th>
+                <th className="w-44 px-2.5 py-1.5 text-left">
+                  {t("annotations.colPosition")}
+                </th>
                 {kind === "linear" && (
                   <>
-                    <th className="w-14 px-2 py-1.5 text-right">Qty</th>
+                    <th className="w-14 px-2 py-1.5 text-right">
+                      {t("annotations.colQty")}
+                    </th>
                     <th className="w-44 px-2.5 py-1.5 text-left">
-                      Nominal &amp; Tolerance
+                      {t("annotations.colNominalTolerance")}
                     </th>
                     <th className="w-36 px-2.5 py-1.5 text-left">
-                      Linked Points
+                      {t("annotations.colLinkedPoints")}
                     </th>
                     <th className="w-28 px-2.5 py-1.5 text-left">
-                      Linked Notes
+                      {t("annotations.colLinkedNotes")}
                     </th>
-                    <th className="px-2.5 py-1.5 text-left">Notes</th>
+                    <th className="px-2.5 py-1.5 text-left">
+                      {t("annotations.colNotes")}
+                    </th>
                   </>
                 )}
                 {kind === "gdt" && (
                   <>
-                    <th className="w-14 px-2 py-1.5 text-right">Qty</th>
-                    <th className="w-60 px-2.5 py-1.5 text-left">
-                      Feature Control Frame
+                    <th className="w-14 px-2 py-1.5 text-right">
+                      {t("annotations.colQty")}
                     </th>
-                    <th className="w-14 px-2 py-1.5 text-center">Unit</th>
+                    <th className="w-60 px-2.5 py-1.5 text-left">
+                      {t("annotations.colFeatureControlFrame")}
+                    </th>
+                    <th className="w-14 px-2 py-1.5 text-center">
+                      {t("annotations.colUnit")}
+                    </th>
                     <th className="w-36 px-2.5 py-1.5 text-left">
-                      Linked Points
+                      {t("annotations.colLinkedPoints")}
                     </th>
                     <th className="w-28 px-2.5 py-1.5 text-left">
-                      Linked Notes
+                      {t("annotations.colLinkedNotes")}
                     </th>
-                    <th className="px-2.5 py-1.5 text-left">Notes</th>
+                    <th className="px-2.5 py-1.5 text-left">
+                      {t("annotations.colNotes")}
+                    </th>
                   </>
                 )}
                 {kind === "non_dimensional" && (
                   <>
-                    <th className="w-14 px-2 py-1.5 text-right">Qty</th>
+                    <th className="w-14 px-2 py-1.5 text-right">
+                      {t("annotations.colQty")}
+                    </th>
                     <th className="w-64 px-2.5 py-1.5 text-left">
-                      Specification
+                      {t("annotations.colSpecification")}
                     </th>
                     <th className="w-36 px-2.5 py-1.5 text-left">
-                      Linked Points
+                      {t("annotations.colLinkedPoints")}
                     </th>
                     <th className="w-28 px-2.5 py-1.5 text-left">
-                      Linked Notes
+                      {t("annotations.colLinkedNotes")}
                     </th>
-                    <th className="px-2.5 py-1.5 text-left">Notes</th>
+                    <th className="px-2.5 py-1.5 text-left">
+                      {t("annotations.colNotes")}
+                    </th>
                   </>
                 )}
                 {kind === "note" && (
-                  <th className="px-2.5 py-1.5 text-left">Note Content</th>
+                  <th className="px-2.5 py-1.5 text-left">
+                    {t("annotations.colNoteContent")}
+                  </th>
                 )}
                 {kind === "datum" && (
-                  <th className="px-2.5 py-1.5 text-left">Description</th>
+                  <th className="px-2.5 py-1.5 text-left">
+                    {t("annotations.colDescription")}
+                  </th>
                 )}
                 {kind === "point" && (
                   <>
-                    <th className="w-28 px-2.5 py-1.5 text-left">Group</th>
+                    <th className="w-28 px-2.5 py-1.5 text-left">
+                      {t("annotations.colGroup")}
+                    </th>
                     <th className="w-24 px-2.5 py-1.5 text-right">X</th>
                     <th className="w-24 px-2.5 py-1.5 text-right">Y</th>
                     <th className="w-24 px-2.5 py-1.5 text-right">Z</th>
-                    <th className="w-32 px-2.5 py-1.5 text-left">Datums</th>
-                    <th className="px-2.5 py-1.5 text-left">Notes</th>
+                    <th className="w-32 px-2.5 py-1.5 text-left">
+                      {t("annotations.colDatums")}
+                    </th>
+                    <th className="px-2.5 py-1.5 text-left">
+                      {t("annotations.colNotes")}
+                    </th>
                   </>
                 )}
-                <th className="w-10 px-2 py-1.5 text-center" aria-label="Actions" />
+                <th
+                  className="w-10 px-2 py-1.5 text-center"
+                  aria-label={t("annotations.colActions")}
+                />
               </tr>
             </thead>
             <tbody className="divide-y divide-border-subtle/70">
@@ -775,8 +830,11 @@ export function AnnotationsWorkspace({
                       <IconButton
                         variant="ghost"
                         size="xs"
-                        aria-label={`Locate ${dim.name || "annotation"} on drawing`}
-                        title="Locate on Drawing"
+                        aria-label={t("annotations.locateOnDrawingAria", {
+                          name:
+                            dim.name || t("annotations.defaultAnnotationName"),
+                        })}
+                        title={t("annotations.locateOnDrawing")}
                         onClick={() => onLocateOnDrawing(dim.id)}
                       >
                         <Crosshair className="h-3.5 w-3.5" />
@@ -814,13 +872,13 @@ export function AnnotationsWorkspace({
               surface="on-chrome"
               value={searchQuery}
               onChange={(e) => setSearchQuery(e.target.value)}
-              placeholder="Filter ID, value, notes..."
+              placeholder={t("annotations.filterPlaceholder")}
               className="h-7 w-48 pl-7 pr-6 text-xs"
             />
             {searchQuery && (
               <button
                 type="button"
-                aria-label="Clear filter"
+                aria-label={t("annotations.clearFilterAria")}
                 onClick={() => setSearchQuery("")}
                 className="absolute right-1.5 text-ink-subtle hover:text-ink-primary"
               >
@@ -842,7 +900,7 @@ export function AnnotationsWorkspace({
               }`}
             >
               <Eye className="h-3.5 w-3.5" />
-              View
+              {t("annotations.modeView")}
             </button>
             <button
               type="button"
@@ -854,7 +912,7 @@ export function AnnotationsWorkspace({
               }`}
             >
               <Table2 className="h-3.5 w-3.5" />
-              Edit
+              {t("annotations.modeEdit")}
             </button>
           </ToolbarGroup>
         </div>
@@ -865,8 +923,8 @@ export function AnnotationsWorkspace({
               <IconButton
                 variant="ghost"
                 size="xs"
-                aria-label="Undo table edit"
-                title="Undo (⌘Z)"
+                aria-label={t("annotations.undoAria")}
+                title={t("annotations.undoTitle")}
                 disabled={undoStack.length === 0}
                 onClick={handleUndo}
               >
@@ -875,8 +933,8 @@ export function AnnotationsWorkspace({
               <IconButton
                 variant="ghost"
                 size="xs"
-                aria-label="Redo table edit"
-                title="Redo (⌘⇧Z)"
+                aria-label={t("annotations.redoAria")}
+                title={t("annotations.redoTitle")}
                 disabled={redoStack.length === 0}
                 onClick={handleRedo}
               >
@@ -889,12 +947,12 @@ export function AnnotationsWorkspace({
                 onClick={() => onAddAnnotationRow(effectiveEditKind)}
               >
                 <Plus className="h-3.5 w-3.5" />
-                Add Row
+                {t("annotations.addRow")}
               </Button>
               <Button
                 variant="secondary"
                 size="xs"
-                title="Insert row(s) below selection"
+                title={t("annotations.insertRowsTitle")}
                 disabled={selectionSummary.selectedRowIds.length === 0}
                 onClick={() => {
                   const ids = selectionSummary.selectedRowIds;
@@ -908,23 +966,25 @@ export function AnnotationsWorkspace({
                 }}
               >
                 <ListPlus className="h-3.5 w-3.5" />
-                Insert
                 {selectionSummary.selectedRowIds.length > 1
-                  ? ` (${selectionSummary.selectedRowIds.length})`
-                  : ""}
+                  ? t("annotations.insertCount", {
+                      count: selectionSummary.selectedRowIds.length,
+                    })
+                  : t("annotations.insert")}
               </Button>
               <Button
                 variant="secondary"
                 size="xs"
-                title="Duplicate selected row(s)"
+                title={t("annotations.duplicateRowsTitle")}
                 disabled={selectionSummary.selectedRowIds.length === 0}
                 onClick={() => onDuplicateRows(selectionSummary.selectedRowIds)}
               >
                 <Copy className="h-3.5 w-3.5" />
-                Duplicate
                 {selectionSummary.selectedRowIds.length > 1
-                  ? ` (${selectionSummary.selectedRowIds.length})`
-                  : ""}
+                  ? t("annotations.duplicateCount", {
+                      count: selectionSummary.selectedRowIds.length,
+                    })
+                  : t("annotations.duplicate")}
               </Button>
               <Button
                 variant="danger"
@@ -933,16 +993,22 @@ export function AnnotationsWorkspace({
                 onClick={() => onDeleteRows(selectionSummary.selectedRowIds)}
               >
                 <Trash2 className="h-3.5 w-3.5" />
-                Delete
                 {selectionSummary.selectedRowIds.length > 1
-                  ? ` (${selectionSummary.selectedRowIds.length})`
-                  : ""}
+                  ? t("annotations.deleteCount", {
+                      count: selectionSummary.selectedRowIds.length,
+                    })
+                  : t("annotations.delete")}
               </Button>
             </>
           ) : (
             <span className="font-mono text-[11px] text-ink-subtle">
-              {totalFilteredCount} annotation
-              {totalFilteredCount === 1 ? "" : "s"}
+              {totalFilteredCount === 1
+                ? t("annotations.annotationCountSingle", {
+                    count: totalFilteredCount,
+                  })
+                : t("annotations.annotationCountPlural", {
+                    count: totalFilteredCount,
+                  })}
             </span>
           )}
         </div>
@@ -960,7 +1026,7 @@ export function AnnotationsWorkspace({
                 : "text-ink-muted hover:bg-surface-raised/50 hover:text-ink-secondary"
             }`}
           >
-            <span>All</span>
+            <span>{t("annotations.tabAll")}</span>
             <span className="font-mono text-[10px] text-ink-subtle">
               {totalFilteredCount}
             </span>
@@ -983,7 +1049,7 @@ export function AnnotationsWorkspace({
                   : "text-ink-muted hover:bg-surface-raised/50 hover:text-ink-secondary"
               }`}
             >
-              <span>{opt.label}</span>
+              <span>{getKindLabel(opt.value)}</span>
               <span className="font-mono text-[10px] text-ink-subtle">
                 {count}
               </span>
@@ -1017,13 +1083,13 @@ export function AnnotationsWorkspace({
                 icon={<Table2 className="h-5 w-5" />}
                 title={
                   searchQuery.trim()
-                    ? "No Matching Annotations"
-                    : "No Annotations Yet"
+                    ? t("annotations.noMatchingTitle")
+                    : t("annotations.noAnnotationsTitle")
                 }
                 description={
                   searchQuery.trim()
-                    ? "Try clearing or adjusting your filter query."
-                    : "Add dimensions in the Drawing module or switch to Edit mode to create rows directly."
+                    ? t("annotations.noMatchingDescription")
+                    : t("annotations.noAnnotationsDescription")
                 }
                 actions={
                   searchQuery.trim() ? (
@@ -1032,7 +1098,7 @@ export function AnnotationsWorkspace({
                       size="sm"
                       onClick={() => setSearchQuery("")}
                     >
-                      Clear Filter
+                      {t("annotations.clearFilter")}
                     </Button>
                   ) : (
                     <Button
@@ -1041,7 +1107,7 @@ export function AnnotationsWorkspace({
                       onClick={() => handleSetMode("edit")}
                     >
                       <Table2 className="h-3.5 w-3.5" />
-                      Switch to Edit Mode
+                      {t("annotations.switchToEditMode")}
                     </Button>
                   )
                 }
@@ -1062,11 +1128,10 @@ export function AnnotationsWorkspace({
                   <EmptyState
                     size="sm"
                     icon={<Table2 className="h-5 w-5" />}
-                    title={`No ${
-                      ANNOTATION_KIND_OPTIONS.find((o) => o.value === activeTab)
-                        ?.label ?? activeTab
-                    } Annotations`}
-                    description="Switch to Edit mode to add rows for this category."
+                    title={t("annotations.noKindAnnotations", {
+                      kind: getKindLabel(activeTab),
+                    })}
+                    description={t("annotations.noKindAnnotationsDescription")}
                     actions={
                       <Button
                         variant="primary"
@@ -1074,7 +1139,7 @@ export function AnnotationsWorkspace({
                         onClick={() => handleSetMode("edit")}
                       >
                         <Plus className="h-3.5 w-3.5" />
-                        Edit Table
+                        {t("annotations.editTable")}
                       </Button>
                     }
                   />
@@ -1094,11 +1159,10 @@ export function AnnotationsWorkspace({
           <EmptyState
             size="sm"
             icon={<Table2 className="h-5 w-5" />}
-            title={`No ${
-              ANNOTATION_KIND_OPTIONS.find((o) => o.value === effectiveEditKind)
-                ?.label ?? effectiveEditKind
-            } Rows`}
-            description="Add a new row to start batch editing in spreadsheet mode."
+            title={t("annotations.noKindRows", {
+              kind: getKindLabel(effectiveEditKind),
+            })}
+            description={t("annotations.noKindRowsDescription")}
             actions={
               <Button
                 variant="primary"
@@ -1106,7 +1170,7 @@ export function AnnotationsWorkspace({
                 onClick={() => onAddAnnotationRow(effectiveEditKind)}
               >
                 <Plus className="h-3.5 w-3.5" />
-                Add Row
+                {t("annotations.addRow")}
               </Button>
             }
           />
@@ -1136,14 +1200,16 @@ export function AnnotationsWorkspace({
             onNotify={onNotify}
           />
           <div className="flex h-6 shrink-0 items-center justify-between border-t border-border-subtle bg-surface-chrome px-3 font-mono text-[10px] text-ink-subtle">
+            <span>{t("annotations.gridShortcutsHint")}</span>
             <span>
-              Enter/F2 Edit · ⌘C/X/V TSV · ⌘D Fill Down · ⌘Z/⌘⇧Z Undo/Redo ·
-              Drag corner to fill
-            </span>
-            <span>
-              {editRows.length} row{editRows.length === 1 ? "" : "s"}
+              {editRows.length === 1
+                ? t("annotations.rowCountSingle", { count: editRows.length })
+                : t("annotations.rowCountPlural", { count: editRows.length })}
               {selectionSummary.rowCount > 0 && selectionSummary.colCount > 0
-                ? ` · Selected ${selectionSummary.rowCount}×${selectionSummary.colCount}`
+                ? t("annotations.selectedDimensions", {
+                    rows: selectionSummary.rowCount,
+                    cols: selectionSummary.colCount,
+                  })
                 : ""}
             </span>
           </div>

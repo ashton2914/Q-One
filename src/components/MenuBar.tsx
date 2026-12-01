@@ -10,6 +10,7 @@ import {
   XCircle,
 } from "lucide-react";
 import { QOneLogo } from "./QOneLogo";
+import { useI18n } from "../contexts/I18nContext";
 
 export interface MenuBarProps {
   projectName: string | null;
@@ -53,6 +54,7 @@ export function MenuBar({
   onOpenAbout,
   onCheckUpdates,
 }: MenuBarProps) {
+  const { t } = useI18n();
   const [openMenu, setOpenMenu] = useState<"file" | "about" | null>(null);
   const menuRef = useRef<HTMLDivElement | null>(null);
 
@@ -103,7 +105,7 @@ export function MenuBar({
                 : "text-neutral-300 hover:bg-neutral-800/80 hover:text-white"
             }`}
           >
-            File
+            {t("menu.file")}
           </button>
 
           {openMenu === "file" && (
@@ -119,7 +121,7 @@ export function MenuBar({
               >
                 <span className="inline-flex items-center gap-2">
                   <FolderPlus className="h-3.5 w-3.5 text-neutral-400" />
-                  New Project
+                  {t("menu.newProject")}
                 </span>
               </button>
 
@@ -131,7 +133,7 @@ export function MenuBar({
               >
                 <span className="inline-flex items-center gap-2">
                   <FolderOpen className="h-3.5 w-3.5 text-neutral-400" />
-                  Open Project…
+                  {t("menu.openProject")}
                 </span>
               </button>
 
@@ -146,7 +148,7 @@ export function MenuBar({
               >
                 <span className="inline-flex items-center gap-2">
                   <Save className="h-3.5 w-3.5 text-neutral-400" />
-                  Save
+                  {t("menu.save")}
                 </span>
                 <span className="font-mono text-[10px] text-neutral-500">
                   ⌘/Ctrl+S
@@ -162,7 +164,7 @@ export function MenuBar({
               >
                 <span className="inline-flex items-center gap-2">
                   <SaveAll className="h-3.5 w-3.5 text-neutral-400" />
-                  Save As…
+                  {t("menu.saveAs")}
                 </span>
               </button>
 
@@ -177,7 +179,7 @@ export function MenuBar({
               >
                 <span className="inline-flex items-center gap-2">
                   <XCircle className="h-3.5 w-3.5 text-neutral-400" />
-                  Close Project
+                  {t("menu.closeProject")}
                 </span>
               </button>
 
@@ -191,7 +193,7 @@ export function MenuBar({
               >
                 <span className="inline-flex items-center gap-2">
                   <Settings className="h-3.5 w-3.5 text-neutral-400" />
-                  Preferences…
+                  {t("menu.preferences")}
                 </span>
                 <span className="font-mono text-[10px] text-neutral-500">
                   ⌘/Ctrl+,
@@ -215,7 +217,7 @@ export function MenuBar({
                 : "text-neutral-300 hover:bg-neutral-800/80 hover:text-white"
             }`}
           >
-            About
+            {t("menu.about")}
           </button>
 
           {openMenu === "about" && (
@@ -230,7 +232,7 @@ export function MenuBar({
                 className="flex w-full items-center gap-2 px-3 py-1.5 text-left text-xs text-neutral-200 hover:bg-neutral-800 hover:text-white"
               >
                 <Info className="h-3.5 w-3.5 text-neutral-400" />
-                About Q-One
+                {t("menu.aboutApp")}
               </button>
 
               <button
@@ -240,7 +242,7 @@ export function MenuBar({
                 className="flex w-full items-center gap-2 px-3 py-1.5 text-left text-xs text-neutral-200 hover:bg-neutral-800 hover:text-white"
               >
                 <Download className="h-3.5 w-3.5 text-neutral-400" />
-                Check Update…
+                {t("menu.checkUpdate")}
               </button>
             </div>
           )}
@@ -297,7 +299,7 @@ export function MenuBar({
                 </span>
                 {isDirty && (
                   <span
-                    title="Unsaved changes"
+                    title={t("menu.unsavedChanges")}
                     className="h-2 w-2 shrink-0 rounded-full bg-amber-400"
                   />
                 )}
@@ -305,7 +307,7 @@ export function MenuBar({
             );
           })()
         ) : (
-          <span>No project open</span>
+          <span>{t("menu.noProjectOpen")}</span>
         )}
       </div>
     </header>

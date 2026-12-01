@@ -1,5 +1,6 @@
 import { useEffect, useId, type ReactNode } from "react";
 import { X } from "lucide-react";
+import { useI18n } from "../../contexts/I18nContext";
 import { cn } from "./cn";
 
 export type ModalSize = "sm" | "md" | "lg";
@@ -27,11 +28,13 @@ export function Modal({
   title,
   icon,
   size = "sm",
-  closeLabel = "Close",
+  closeLabel,
   className,
   children,
 }: ModalProps) {
+  const { t } = useI18n();
   const titleId = useId();
+  const resolvedCloseLabel = closeLabel ?? t("common.close");
 
   useEffect(() => {
     if (!open) return;
@@ -83,7 +86,7 @@ export function Modal({
           </div>
           <button
             type="button"
-            aria-label={closeLabel}
+            aria-label={resolvedCloseLabel}
             onClick={onClose}
             className="inline-flex items-center gap-1 rounded px-1.5 py-1 text-xs text-ink-muted transition-colors hover:bg-surface-raised hover:text-ink-primary"
           >
