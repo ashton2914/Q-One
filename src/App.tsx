@@ -132,6 +132,7 @@ import {
   saveAppSettings,
   saveProject,
   syncMcpProjectState,
+  takeStartupProjectPath,
   type AppSettings,
 } from "./lib/tauriApi";
 import {
@@ -852,15 +853,10 @@ export default function App() {
     showStatus("info", t("app.statusCreatedProject"));
   }, [confirmDiscardIfDirty, showStatus, t]);
 
-  const handleOpenProject = useCallback(async () => {
-    if (!(await confirmDiscardIfDirty())) return;
-    try {
-      const path = await pickOpenProjectFile({
-        title: t("dialog.openProjectTitle"),
-        filterName: t("dialog.projectFilter"),
-      });
-      if (!path) return;
-      const opened = await openProject(path);
+  const openProjectFromPath = useCallback(
+    async (path: string) => {
+      try {
+        const opened = await openProject(path);
       const normalized = normalizeLoadedProject(opened.project);
       const ws = normalized.workspaceState ?? null;
 
@@ -1054,7 +1050,34 @@ export default function App() {
     } catch (err) {
       showStatus("error", err instanceof Error ? err.message : String(err));
     }
-  }, [confirmDiscardIfDirty, appSettings.drawingSortMode, showStatus]);
+    },
+    [appSettings.drawingSortMode, showStatus, t],
+  );
+
+  const handleOpenProject = useCallback(async () => {
+    if (!(await confirmDiscardIfDirty())) return;
+    try {
+      const path = await pickOpenProjectFile({
+        title: t("dialog.openProjectTitle"),
+        filterName: t("dialog.projectFilter"),
+      });
+      if (!path) return;
+      await openProjectFromPath(path);
+    } catch (err) {
+      showStatus("error", err instanceof Error ? err.message : String(err));
+    }
+  }, [confirmDiscardIfDirty, openProjectFromPath, showStatus, t]);
+
+  const startupProjectCheckedRef = useRef(false);
+  useEffect(() => {
+    if (startupProjectCheckedRef.current) return;
+    startupProjectCheckedRef.current = true;
+    void takeStartupProjectPath().then((startupPath) => {
+      if (startupPath) {
+        void openProjectFromPath(startupPath);
+      }
+    });
+  }, [openProjectFromPath]);
 
   const persistProject = useCallback(
     async (forcePrompt: boolean, silent = false) => {

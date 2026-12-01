@@ -1,3 +1,4 @@
+use std::sync::Mutex;
 use tauri::Manager;
 
 pub mod mcp;
@@ -6,6 +7,11 @@ pub mod settings;
 
 pub const WINDOW_TITLE_ENV: &str = "QONE_WINDOW_TITLE";
 
+/// Holds a `.qone` file path passed via CLI arguments (e.g. Windows file association open)
+/// until the frontend consumes it on initial mount.
+#[derive(Default)]
+pub struct StartupProjectPath(Mutex<Option<String>>);
+
 /// Resolves an optional custom window title from a raw environment variable value.
 pub fn resolve_window_title(raw: Option<&str>) -> Option<String> {
     raw.map(str::trim)
@@ -13,15 +19,40 @@ pub fn resolve_window_title(raw: Option<&str>) -> Option<String> {
         .map(str::to_string)
 }
 
+/// Extracts the first `.qone` file path from process arguments (skipping argv[0] and flags).
+pub fn resolve_startup_project_path<I, S>(args: I) -> Option<String>
+where
+    I: IntoIterator<Item = S>,
+    S: AsRef<str>,
+{
+    args.into_iter()
+        .skip(1)
+        .map(|arg| arg.as_ref().trim().trim_matches('"').to_string())
+        .find(|arg| {
+            !arg.is_empty()
+                && !arg.starts_with('-')
+                && arg.to_ascii_lowercase().ends_with(".qone")
+        })
+}
+
+#[tauri::command]
+fn take_startup_project_path(state: tauri::State<'_, StartupProjectPath>) -> Option<String> {
+    state.0.lock().ok().and_then(|mut guard| guard.take())
+}
+
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     let project_state = project::AppState::default();
     let mcp_state = mcp::McpState::new(project_state.drawings.clone());
+    let startup_project = StartupProjectPath(Mutex::new(resolve_startup_project_path(
+        std::env::args(),
+    )));
 
     tauri::Builder::default()
         .plugin(tauri_plugin_dialog::init())
         .manage(project_state)
         .manage(mcp_state)
+        .manage(startup_project)
         .setup(|app| {
             if let Some(title) =
                 resolve_window_title(std::env::var(WINDOW_TITLE_ENV).ok().as_deref())
@@ -52,7 +83,8 @@ pub fn run() {
             mcp::sync_mcp_project_state,
             mcp::get_mcp_status,
             mcp::apply_mcp_settings,
-            mcp::complete_mcp_render_request
+            mcp::complete_mcp_render_request,
+            take_startup_project_path
         ])
         .run(tauri::generate_context!())
         .expect("error while running Q-One application");
@@ -60,7 +92,7 @@ pub fn run() {
 
 #[cfg(test)]
 mod tests {
-    use super::resolve_window_title;
+    use super::{resolve_startup_project_path, resolve_window_title};
 
     #[test]
     fn resolve_window_title_trims_non_empty_values() {
@@ -75,5 +107,37 @@ mod tests {
         assert_eq!(resolve_window_title(None), None);
         assert_eq!(resolve_window_title(Some("")), None);
         assert_eq!(resolve_window_title(Some("   \t\n  ")), None);
+    }
+
+    #[test]
+    fn resolve_startup_project_path_extracts_qone_argument() {
+        assert_eq!(
+            resolve_startup_project_path([
+                "C:\\Users\\Alice\\AppData\\Local\\Programs\\Q-One\\q-one.exe",
+                "C:\\Projects\\My Inspection\\sample.qone",
+            ]),
+            Some("C:\\Projects\\My Inspection\\sample.qone".to_string())
+        );
+    }
+
+    #[test]
+    fn resolve_startup_project_path_matches_case_insensitively_and_skips_flags() {
+        assert_eq!(
+            resolve_startup_project_path([
+                "q-one.exe",
+                "--flag",
+                "\"D:\\Drawings\\REV_B.QONE\"",
+            ]),
+            Some("D:\\Drawings\\REV_B.QONE".to_string())
+        );
+    }
+
+    #[test]
+    fn resolve_startup_project_path_ignores_non_qone_arguments() {
+        assert_eq!(resolve_startup_project_path(["q-one.exe"]), None);
+        assert_eq!(
+            resolve_startup_project_path(["q-one.exe", "--devtools", "notes.pdf"]),
+            None
+        );
     }
 }
