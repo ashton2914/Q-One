@@ -1,5 +1,25 @@
 import { describe, expect, it } from "vitest";
-import { resolveEditModeShortcut } from "../annotations";
+import {
+  isEditableElementTarget,
+  resolveEditModeShortcut,
+} from "../annotations";
+
+describe("isEditableElementTarget", () => {
+  it("returns true for form input tags and contentEditable elements", () => {
+    expect(isEditableElementTarget("INPUT", false)).toBe(true);
+    expect(isEditableElementTarget("textarea", false)).toBe(true);
+    expect(isEditableElementTarget("Select", false)).toBe(true);
+    expect(isEditableElementTarget("DIV", true)).toBe(true);
+  });
+
+  it("returns false for non-editable elements and missing targets", () => {
+    expect(isEditableElementTarget("BODY", false)).toBe(false);
+    expect(isEditableElementTarget("DIV", false)).toBe(false);
+    expect(isEditableElementTarget("BUTTON", false)).toBe(false);
+    expect(isEditableElementTarget(undefined, false)).toBe(false);
+    expect(isEditableElementTarget(null, undefined)).toBe(false);
+  });
+});
 
 describe("resolveEditModeShortcut", () => {
   it("maps keys 1-6 to annotation kinds when focus is outside inputs", () => {
