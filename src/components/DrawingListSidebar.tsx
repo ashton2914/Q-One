@@ -904,15 +904,9 @@ export function DrawingListSidebar({
                                           })()
                                         ) : (
                                           <span
-                                            title={
-                                              rev.locked
-                                                ? t(
-                                                    "drawings.lockedReviewTooltip",
-                                                  )
-                                                : t(
-                                                    "drawings.renameReviewTooltip",
-                                                  )
-                                            }
+                                            title={t(
+                                              "drawings.renameReviewTooltip",
+                                            )}
                                             onClick={(e) => {
                                               e.stopPropagation();
                                               if (
@@ -935,7 +929,6 @@ export function DrawingListSidebar({
                                             }}
                                             onDoubleClick={(e) => {
                                               e.stopPropagation();
-                                              if (rev.locked) return;
                                               startEditingRevision(
                                                 drw.id,
                                                 rev.id,
@@ -1098,19 +1091,17 @@ export function DrawingListSidebar({
                   <CopyPlus className="h-3.5 w-3.5 text-neutral-400" />
                   {t("drawings.duplicateReview")}
                 </button>
-                {!rev.locked && (
-                  <button
-                    type="button"
-                    role="menuitem"
-                    onClick={() =>
-                      startEditingRevision(target.id, rev.id, rev.name)
-                    }
-                    className="flex w-full items-center gap-2 px-3 py-1.5 text-left text-neutral-200 hover:bg-neutral-800 hover:text-white"
-                  >
-                    <Pencil className="h-3.5 w-3.5 text-neutral-400" />
-                    {t("drawings.rename")}
-                  </button>
-                )}
+                <button
+                  type="button"
+                  role="menuitem"
+                  onClick={() =>
+                    startEditingRevision(target.id, rev.id, rev.name)
+                  }
+                  className="flex w-full items-center gap-2 px-3 py-1.5 text-left text-neutral-200 hover:bg-neutral-800 hover:text-white"
+                >
+                  <Pencil className="h-3.5 w-3.5 text-neutral-400" />
+                  {t("drawings.rename")}
+                </button>
                 {!rev.locked && (
                   <button
                     type="button"
