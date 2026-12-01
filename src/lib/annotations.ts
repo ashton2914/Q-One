@@ -26,6 +26,19 @@ export type EditShortcutAction =
   | { type: "focusFirstInput" }
   | null;
 
+export function isEditableElementTarget(
+  tagName?: string | null,
+  isContentEditable?: boolean,
+): boolean {
+  const tag = (tagName ?? "").toUpperCase();
+  return (
+    tag === "INPUT" ||
+    tag === "TEXTAREA" ||
+    tag === "SELECT" ||
+    Boolean(isContentEditable)
+  );
+}
+
 /**
  * Resolves single-key edit-mode shortcuts (1–6 to switch annotation kind, G to trigger Auto-Recognize,
  * Tab to focus the first text input).
@@ -48,13 +61,7 @@ export function resolveEditModeShortcut(
   if (event.isComposing || event.metaKey || event.ctrlKey || event.altKey) {
     return null;
   }
-  const tag = (event.targetTagName ?? "").toUpperCase();
-  if (
-    tag === "INPUT" ||
-    tag === "TEXTAREA" ||
-    tag === "SELECT" ||
-    event.isContentEditable
-  ) {
+  if (isEditableElementTarget(event.targetTagName, event.isContentEditable)) {
     return null;
   }
 

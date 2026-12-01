@@ -767,5 +767,20 @@
   "measurement.typeGeneral": "General",
   "measurement.statusCreated": "Created measurement dataset \"{name}\"",
   "measurement.statusDuplicated": "Duplicated measurement dataset \"{name}\"",
-  "measurement.statusDeleted": "Deleted measurement dataset \"{name}\""
+  "measurement.statusDeleted": "Deleted measurement dataset \"{name}\"",
+  "projectLock.conflictTitle": "Project File Is Locked",
+  "projectLock.conflictDescriptionLocal": "\"{name}\" is currently open in another Q-One process on this computer.",
+  "projectLock.conflictDescriptionRemote": "\"{name}\" appears to be open on another computer or synced folder.",
+  "projectLock.fieldFile": "Project File",
+  "projectLock.fieldUser": "User",
+  "projectLock.fieldHost": "Computer",
+  "projectLock.fieldPid": "Process ID",
+  "projectLock.fieldOpenedAt": "Opened At",
+  "projectLock.fieldHolder": "Lock Holder",
+  "projectLock.unknownHolder": "Unknown process",
+  "projectLock.forceUnlockWarning": "Force unlocking takes over the lock file. If the other process is still editing, its next save will be blocked to prevent silent overwrites, and unsaved edits there may be lost.",
+  "projectLock.forceUnlockAction": "Force Unlock & Open",
+  "projectLock.unlocking": "Unlocking...",
+  "projectLock.lockLostError": "Cannot save \"{name}\" because its lock was taken over by {holder}. Use Save As to preserve your changes.",
+  "projectLock.saveTargetLockedError": "Cannot overwrite \"{name}\" because it is currently open by {holder}. Choose a different filename."
 }

@@ -767,5 +767,20 @@
   "measurement.typeGeneral": "Général",
   "measurement.statusCreated": "Jeu de mesures « {name} » créé",
   "measurement.statusDuplicated": "Jeu de mesures « {name} » dupliqué",
-  "measurement.statusDeleted": "Jeu de mesures « {name} » supprimé"
+  "measurement.statusDeleted": "Jeu de mesures « {name} » supprimé",
+  "projectLock.conflictTitle": "Le fichier de projet est verrouillé",
+  "projectLock.conflictDescriptionLocal": "« {name} » est actuellement ouvert dans un autre processus Q-One sur cet ordinateur.",
+  "projectLock.conflictDescriptionRemote": "« {name} » semble être ouvert sur un autre ordinateur ou dans un dossier synchronisé.",
+  "projectLock.fieldFile": "Fichier projet",
+  "projectLock.fieldUser": "Utilisateur",
+  "projectLock.fieldHost": "Ordinateur",
+  "projectLock.fieldPid": "ID de processus",
+  "projectLock.fieldOpenedAt": "Ouvert le",
+  "projectLock.fieldHolder": "Titulaire du verrou",
+  "projectLock.unknownHolder": "Processus inconnu",
+  "projectLock.forceUnlockWarning": "Le déverrouillage forcé reprend le fichier de verrouillage. Si l’autre processus est encore en cours d’édition, sa prochaine sauvegarde sera bloquée pour éviter tout écrasement silencieux.",
+  "projectLock.forceUnlockAction": "Forcer le déverrouillage et ouvrir",
+  "projectLock.unlocking": "Déverrouillage...",
+  "projectLock.lockLostError": "Impossible d’enregistrer « {name} » car le verrou a été repris par {holder}. Utilisez Enregistrer sous pour conserver vos modifications.",
+  "projectLock.saveTargetLockedError": "Impossible d’écraser « {name} » car il est actuellement ouvert par {holder}. Choisissez un autre nom de fichier."
 }

@@ -25,6 +25,7 @@ import {
 import { ReviewCompareView } from "./components/ReviewCompareView";
 import { ProjectWorkspace } from "./components/ProjectWorkspace";
 import { PreferencesModal } from "./components/PreferencesModal";
+import { ProjectLockModal } from "./components/ProjectLockModal";
 import { I18nProvider } from "./contexts/I18nContext";
 import {
   DEFAULT_LANGUAGE_PREFERENCE,
@@ -66,10 +67,11 @@ import {
 import {
   createAnnotationRevision,
   duplicateAnnotationRevisionData,
-  hasAnnotationRevisionNameCollision,
   lockAnnotationRevision,
   makeDefaultAnnotationRevisionId,
   nextAnnotationRevisionName,
+  renameAnnotationRevision,
+  resolveAnnotationRevisionName,
   resolveLatestAnnotationRevisionId,
   resolveUniqueAnnotationRevisionName,
   touchAnnotationRevision,
@@ -129,6 +131,13 @@ import {
   type McpRenderPageRequest,
 } from "./lib/mcpPageRender";
 import {
+  extractProjectFilename,
+  formatLockHolderSummary,
+  parseProjectLockConflict,
+  parseProjectLockLost,
+  type ProjectLockConflict,
+} from "./lib/projectLock";
+import {
   applyMcpSettings,
   clearDrawings,
   completeMcpRenderRequest,
@@ -140,6 +149,7 @@ import {
   pickOpenProjectFile,
   pickPdfFile,
   pickSaveProjectFile,
+  releaseProjectLock,
   removeDrawingBytes,
   saveAppSettings,
   saveProject,
@@ -197,13 +207,15 @@ export default function App() {
   const [copiedReview, setCopiedReview] = useState<{
     drawingId: string;
     revisionId: string;
-    reviewName: string;
   } | null>(null);
   const [reviewRunning, setReviewRunning] = useState<boolean>(false);
   const [preferencesOpen, setPreferencesOpen] = useState<boolean>(false);
   const [aboutModalMode, setAboutModalMode] = useState<AboutModalMode | null>(
     null,
   );
+  const [pendingLockConflict, setPendingLockConflict] =
+    useState<ProjectLockConflict | null>(null);
+  const [isForceUnlocking, setIsForceUnlocking] = useState(false);
   const [appSettings, setAppSettings] = useState<AppSettings>({
     pdfDisplay: { ...DEFAULT_PDF_DISPLAY_SETTINGS },
     drawingSortMode: "custom",
@@ -859,6 +871,7 @@ export default function App() {
     if (!(await confirmDiscardIfDirty())) return;
     try {
       await clearDrawings();
+      await releaseProjectLock();
     } catch {
       // Ignore outside Tauri runtime
     }
@@ -882,9 +895,9 @@ export default function App() {
   }, [confirmDiscardIfDirty, showStatus, t]);
 
   const openProjectFromPath = useCallback(
-    async (path: string) => {
+    async (path: string, options?: { forceUnlock?: boolean }) => {
       try {
-        const opened = await openProject(path);
+        const opened = await openProject(path, options);
       const normalized = normalizeLoadedProject(opened.project);
       const ws = normalized.workspaceState ?? null;
 
@@ -1094,11 +1107,28 @@ export default function App() {
 
       showStatus("info", t("app.statusOpenedProject", { name: normalized.name }));
     } catch (err) {
+      const conflict = parseProjectLockConflict(err);
+      if (conflict) {
+        setPendingLockConflict(conflict);
+        return;
+      }
       showStatus("error", err instanceof Error ? err.message : String(err));
     }
     },
     [appSettings.drawingSortMode, showStatus, t],
   );
+
+  const handleForceUnlockOpen = useCallback(async () => {
+    if (!pendingLockConflict || isForceUnlocking) return;
+    const targetPath = pendingLockConflict.path;
+    setIsForceUnlocking(true);
+    try {
+      await openProjectFromPath(targetPath, { forceUnlock: true });
+      setPendingLockConflict(null);
+    } finally {
+      setIsForceUnlocking(false);
+    }
+  }, [isForceUnlocking, openProjectFromPath, pendingLockConflict]);
 
   const handleOpenProject = useCallback(async () => {
     if (!(await confirmDiscardIfDirty())) return;
@@ -1214,6 +1244,28 @@ export default function App() {
           showStatus("info", t("app.statusSavedProject", { name: displayName }));
         }
       } catch (err) {
+        const lockLost = parseProjectLockLost(err);
+        if (lockLost) {
+          showStatus(
+            "error",
+            t("projectLock.lockLostError", {
+              name: extractProjectFilename(lockLost.path),
+              holder: formatLockHolderSummary(lockLost.currentHolder),
+            }),
+          );
+          return;
+        }
+        const lockConflict = parseProjectLockConflict(err);
+        if (lockConflict) {
+          showStatus(
+            "error",
+            t("projectLock.saveTargetLockedError", {
+              name: extractProjectFilename(lockConflict.path),
+              holder: formatLockHolderSummary(lockConflict.holder),
+            }),
+          );
+          return;
+        }
         showStatus("error", err instanceof Error ? err.message : String(err));
       } finally {
         isSavingRef.current = false;
@@ -1301,6 +1353,7 @@ export default function App() {
     if (!(await confirmDiscardIfDirty())) return;
     try {
       await clearDrawings();
+      await releaseProjectLock();
     } catch {
       // ignore outside Tauri
     }
@@ -1612,7 +1665,6 @@ export default function App() {
       setCopiedReview({
         drawingId,
         revisionId,
-        reviewName: rev.name,
       });
       showStatus(
         "info",
@@ -1717,41 +1769,34 @@ export default function App() {
   const handleRenameAnnotationRevision = useCallback(
     (drawingId: string, revisionId: string, name: string) => {
       if (!project) return;
-      const trimmed = name.trim();
-      if (!trimmed) return;
-      const drawing = project.drawings.find((d) => d.id === drawingId);
-      if (!drawing) return;
-      const revisions = drawing.annotationRevisions ?? [];
-      if (hasAnnotationRevisionNameCollision(revisions, trimmed, revisionId)) {
+      const result = renameAnnotationRevision(
+        project.drawings,
+        drawingId,
+        revisionId,
+        name,
+      );
+      if (result.status === "collision") {
         showStatus(
           "error",
-          `Review name "${trimmed}" already exists on this drawing`,
+          `Review name "${result.name}" already exists on this drawing`,
         );
         return;
       }
-      const current = revisions.find((r) => r.id === revisionId);
-      if (current?.locked) {
-        showStatus("error", t("app.statusLockedReviewReadOnly"));
-        return;
-      }
-      if (current && current.name === trimmed) return;
+      if (result.status !== "renamed") return;
       const now = new Date().toISOString();
       setProject((prev) => {
         if (!prev) return prev;
+        const applied = renameAnnotationRevision(
+          prev.drawings,
+          drawingId,
+          revisionId,
+          result.name,
+          now,
+        );
+        if (applied.status !== "renamed") return prev;
         return {
           ...prev,
-          drawings: prev.drawings.map((d) =>
-            d.id === drawingId
-              ? {
-                  ...d,
-                  annotationRevisions: (d.annotationRevisions ?? []).map((r) =>
-                    r.id === revisionId
-                      ? { ...r, name: trimmed, updatedAt: now }
-                      : r,
-                  ),
-                }
-              : d,
-          ),
+          drawings: applied.drawings,
         };
       });
       markDirty();
@@ -2803,6 +2848,7 @@ export default function App() {
       project,
       activeDrawingId,
       activeDrawingDimensions,
+      isActiveRevisionLocked,
       selectedDimensionId,
       currentPage,
       markDirty,
@@ -3528,7 +3574,7 @@ export default function App() {
       setEditingDimensionId(id);
       setFocusNameKey((k) => k + 1);
     },
-    [isActiveRevisionLocked, project],
+    [project, isActiveRevisionLocked],
   );
 
   const handleFinishEditing = useCallback(() => {
@@ -3676,7 +3722,10 @@ export default function App() {
             isPointCapturing: pointCaptureState !== null,
             isPointEntryActive: pointEntrySession !== null,
             isComparing: compareTarget !== null,
-            hasOpenModal: preferencesOpen || aboutModalMode !== null,
+            hasOpenModal:
+              preferencesOpen ||
+              aboutModalMode !== null ||
+              pendingLockConflict !== null,
             selectedDimensionId,
             selectedDimensionIds,
             availableDimensionIds: activeDrawingDimensions.map((d) => d.id),
@@ -3762,6 +3811,7 @@ export default function App() {
     compareTarget,
     preferencesOpen,
     aboutModalMode,
+    pendingLockConflict,
     project,
     clearSelection,
     handleAddDimension,
@@ -4984,7 +5034,15 @@ export default function App() {
                             if (activePart)
                               void handleDetachPdf(activePart.id, drwId);
                           }}
-                          copiedReviewName={copiedReview?.reviewName ?? null}
+                          copiedReviewName={
+                            project && copiedReview
+                              ? resolveAnnotationRevisionName(
+                                  project.drawings,
+                                  copiedReview.drawingId,
+                                  copiedReview.revisionId,
+                                )
+                              : null
+                          }
                           onCopyAnnotationRevision={
                             handleCopyAnnotationRevision
                           }
@@ -5186,6 +5244,13 @@ export default function App() {
         receivePreReleases={appSettings.receivePreReleases}
         onOpenPreferences={() => setPreferencesOpen(true)}
         onClose={() => setAboutModalMode(null)}
+      />
+
+      <ProjectLockModal
+        conflict={pendingLockConflict}
+        busy={isForceUnlocking}
+        onCancel={() => setPendingLockConflict(null)}
+        onForceUnlock={() => void handleForceUnlockOpen()}
       />
       </div>
     </I18nProvider>

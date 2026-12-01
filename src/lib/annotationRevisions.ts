@@ -126,6 +126,70 @@ export function hasAnnotationRevisionNameCollision(
   );
 }
 
+export type RenameAnnotationRevisionResult =
+  | { status: "renamed"; drawings: DrawingEntry[]; name: string }
+  | { status: "unchanged" }
+  | { status: "empty" }
+  | { status: "not_found" }
+  | { status: "collision"; name: string };
+
+/**
+ * Renames a review (including locked reviews, whose annotation contents remain immutable)
+ * while enforcing case-insensitive uniqueness within the same drawing version.
+ */
+export function renameAnnotationRevision(
+  drawings: readonly DrawingEntry[],
+  drawingId: string,
+  revisionId: string,
+  nextName: string,
+  timestamp?: string,
+): RenameAnnotationRevisionResult {
+  const trimmed = nextName.trim();
+  if (!trimmed) return { status: "empty" };
+
+  const drawing = drawings.find((d) => d.id === drawingId);
+  if (!drawing) return { status: "not_found" };
+
+  const revisions = drawing.annotationRevisions ?? [];
+  const current = revisions.find((r) => r.id === revisionId);
+  if (!current) return { status: "not_found" };
+
+  if (hasAnnotationRevisionNameCollision(revisions, trimmed, revisionId)) {
+    return { status: "collision", name: trimmed };
+  }
+
+  if (current.name === trimmed) {
+    return { status: "unchanged" };
+  }
+
+  const now = timestamp ?? new Date().toISOString();
+  const nextDrawings = drawings.map((d) =>
+    d.id === drawingId
+      ? {
+          ...d,
+          annotationRevisions: (d.annotationRevisions ?? []).map((r) =>
+            r.id === revisionId ? { ...r, name: trimmed, updatedAt: now } : r,
+          ),
+        }
+      : d,
+  );
+  return { status: "renamed", drawings: nextDrawings, name: trimmed };
+}
+
+export function resolveAnnotationRevisionName(
+  drawings: readonly DrawingEntry[],
+  drawingId: string | null | undefined,
+  revisionId: string | null | undefined,
+): string | null {
+  if (!drawingId || !revisionId) return null;
+  const drawing = drawings.find((d) => d.id === drawingId);
+  if (!drawing) return null;
+  const revision = (drawing.annotationRevisions ?? []).find(
+    (r) => r.id === revisionId,
+  );
+  return revision ? revision.name : null;
+}
+
 /**
  * Ensures a DrawingEntry always has at least one annotation revision, unique revision names,
  * and a valid latestAnnotationRevisionId.

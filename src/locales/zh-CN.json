@@ -767,5 +767,20 @@
   "measurement.typeGeneral": "通用数据",
   "measurement.statusCreated": "已创建量测数据集 “{name}”",
   "measurement.statusDuplicated": "已复制量测数据集 “{name}”",
-  "measurement.statusDeleted": "已删除量测数据集 “{name}”"
+  "measurement.statusDeleted": "已删除量测数据集 “{name}”",
+  "projectLock.conflictTitle": "项目文件已被占用",
+  "projectLock.conflictDescriptionLocal": "“{name}”当前正在本机的另一个 Q-One 进程中打开。",
+  "projectLock.conflictDescriptionRemote": "“{name}”当前似乎正在另一台电脑或共享/同步目录中被打开。",
+  "projectLock.fieldFile": "项目文件",
+  "projectLock.fieldUser": "用户",
+  "projectLock.fieldHost": "计算机",
+  "projectLock.fieldPid": "进程 ID",
+  "projectLock.fieldOpenedAt": "打开时间",
+  "projectLock.fieldHolder": "占用者",
+  "projectLock.unknownHolder": "未知进程",
+  "projectLock.forceUnlockWarning": "强制解锁将接管锁文件。如果另一端仍在编辑，其下次保存会被阻止以防静默覆盖，对方未保存的更改可能会丢失。",
+  "projectLock.forceUnlockAction": "强制解锁并打开",
+  "projectLock.unlocking": "正在解锁...",
+  "projectLock.lockLostError": "无法保存“{name}”，项目锁已被 {holder} 接管。请使用“另存为”保留您的更改。",
+  "projectLock.saveTargetLockedError": "无法覆盖“{name}”，该文件正被 {holder} 打开。请选择其他文件名。"
 }

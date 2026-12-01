@@ -135,13 +135,23 @@ export async function saveProject(
   await invoke<void>("save_project", { path, project });
 }
 
-export async function openProject(path: string): Promise<OpenedProjectPayload> {
-  const raw = await invoke<RawOpenedProjectPayload>("open_project", { path });
+export async function openProject(
+  path: string,
+  options?: { forceUnlock?: boolean },
+): Promise<OpenedProjectPayload> {
+  const raw = await invoke<RawOpenedProjectPayload>("open_project", {
+    path,
+    forceUnlock: options?.forceUnlock ?? false,
+  });
   return {
     project: raw.project,
     activeDrawingId: raw.activeDrawingId,
     pdfBytes: raw.pdfBytes ? new Uint8Array(raw.pdfBytes) : null,
   };
+}
+
+export async function releaseProjectLock(): Promise<void> {
+  await invoke<void>("release_project_lock");
 }
 
 export async function takeStartupProjectPath(): Promise<string | null> {

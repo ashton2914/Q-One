@@ -1,3 +1,6 @@
+use crate::project_lock::{
+    acquire_project_lock, canonical_project_path, ActiveProjectLock,
+};
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
 use std::fs::{self, File};
@@ -309,6 +312,17 @@ pub struct ProjectData {
 #[derive(Default)]
 pub struct AppState {
     pub drawings: Arc<Mutex<HashMap<String, Vec<u8>>>>,
+    pub active_lock: Mutex<Option<ActiveProjectLock>>,
+}
+
+impl AppState {
+    pub fn release_active_lock(&self) {
+        if let Ok(mut guard) = self.active_lock.lock() {
+            if let Some(mut lock) = guard.take() {
+                lock.release();
+            }
+        }
+    }
 }
 
 #[derive(Debug, Serialize)]
@@ -542,11 +556,20 @@ pub fn clear_drawings(state: tauri::State<'_, AppState>) -> Result<(), String> {
 }
 
 #[tauri::command]
+pub fn release_project_lock(state: tauri::State<'_, AppState>) -> Result<(), String> {
+    state.release_active_lock();
+    Ok(())
+}
+
+#[tauri::command]
 pub fn save_project(
     path: String,
     project: ProjectData,
     state: tauri::State<'_, AppState>,
 ) -> Result<(), String> {
+    let target_path = Path::new(&path);
+    let target_canon = canonical_project_path(target_path);
+
     let snapshot = {
         let guard = state
             .drawings
@@ -555,15 +578,60 @@ pub fn save_project(
         guard.clone()
     };
 
-    write_qone_atomic(Path::new(&path), &project, &snapshot)
+    let mut lock_guard = state
+        .active_lock
+        .lock()
+        .map_err(|_| "Internal state lock poisoned.".to_string())?;
+
+    let already_holds_target = lock_guard
+        .as_ref()
+        .map(|lock| lock.project_path() == target_canon)
+        .unwrap_or(false);
+
+    if already_holds_target {
+        if let Some(ref existing) = *lock_guard {
+            existing.verify_ownership()?;
+        }
+        write_qone_atomic(target_path, &project, &snapshot)?;
+        Ok(())
+    } else {
+        // First Save of a new project or Save As to a different file:
+        // acquire lock on target first so we never overwrite a project open elsewhere.
+        let new_lock = acquire_project_lock(target_path, false)?;
+        write_qone_atomic(target_path, &project, &snapshot)?;
+        // Swap to the new lock (dropping and cleaning up the previous project's lock).
+        *lock_guard = Some(new_lock);
+        Ok(())
+    }
 }
 
 #[tauri::command]
 pub fn open_project(
     path: String,
+    force_unlock: Option<bool>,
     state: tauri::State<'_, AppState>,
 ) -> Result<OpenedProjectPayload, String> {
-    let (project, drawings_map) = read_qone(Path::new(&path))?;
+    let target_path = Path::new(&path);
+    let target_canon = canonical_project_path(target_path);
+    let force = force_unlock.unwrap_or(false);
+
+    let mut lock_guard = state
+        .active_lock
+        .lock()
+        .map_err(|_| "Internal state lock poisoned.".to_string())?;
+
+    let reuse_existing_lock = lock_guard
+        .as_ref()
+        .map(|lock| lock.project_path() == target_canon && lock.verify_ownership().is_ok())
+        .unwrap_or(false);
+
+    let acquired_new_lock = if reuse_existing_lock {
+        None
+    } else {
+        Some(acquire_project_lock(target_path, force)?)
+    };
+
+    let (project, drawings_map) = read_qone(target_path)?;
     let active_drawing_id = project.drawings.first().map(|d| d.id.clone());
     let pdf_bytes = active_drawing_id
         .as_ref()
@@ -575,6 +643,10 @@ pub fn open_project(
             .lock()
             .map_err(|_| "Internal state lock poisoned.".to_string())?;
         *guard = drawings_map;
+    }
+
+    if let Some(new_lock) = acquired_new_lock {
+        *lock_guard = Some(new_lock);
     }
 
     Ok(OpenedProjectPayload {

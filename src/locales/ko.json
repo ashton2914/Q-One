@@ -767,5 +767,20 @@
   "measurement.typeGeneral": "일반",
   "measurement.statusCreated": "측정 데이터셋 \"{name}\" 생성됨",
   "measurement.statusDuplicated": "측정 데이터셋 \"{name}\" 복제됨",
-  "measurement.statusDeleted": "측정 데이터셋 \"{name}\" 삭제됨"
+  "measurement.statusDeleted": "측정 데이터셋 \"{name}\" 삭제됨",
+  "projectLock.conflictTitle": "프로젝트 파일이 잠겨 있습니다",
+  "projectLock.conflictDescriptionLocal": "\"{name}\" 파일이 이 컴퓨터의 다른 Q-One 프로세스에서 열려 있습니다.",
+  "projectLock.conflictDescriptionRemote": "\"{name}\" 파일이 다른 컴퓨터 또는 공유/동기화 폴더에서 열려 있는 것 같습니다.",
+  "projectLock.fieldFile": "프로젝트 파일",
+  "projectLock.fieldUser": "사용자",
+  "projectLock.fieldHost": "컴퓨터",
+  "projectLock.fieldPid": "프로세스 ID",
+  "projectLock.fieldOpenedAt": "열린 시각",
+  "projectLock.fieldHolder": "잠금 소유자",
+  "projectLock.unknownHolder": "알 수 없는 프로세스",
+  "projectLock.forceUnlockWarning": "강제 잠금 해제는 잠금 파일의 소유권을 가져옵니다. 다른 프로세스가 아직 편집 중이라면 덮어쓰기 방지를 위해 다음 저장이 차단되며 저장되지 않은 변경 사항이 손실될 수 있습니다.",
+  "projectLock.forceUnlockAction": "강제 잠금 해제 및 열기",
+  "projectLock.unlocking": "잠금 해제 중...",
+  "projectLock.lockLostError": "잠금이 {holder}에 의해 인계되어 \"{name}\"을(를) 저장할 수 없습니다. 변경 사항을 유지하려면 다른 이름으로 저장을 사용하세요.",
+  "projectLock.saveTargetLockedError": "\"{name}\" 파일이 {holder}에서 열려 있어 덮어쓸 수 없습니다. 다른 파일 이름을 선택하세요."
 }
