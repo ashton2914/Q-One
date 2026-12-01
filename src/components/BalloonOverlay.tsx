@@ -13,6 +13,7 @@ import {
 import { getAnnotationKind } from "../lib/annotations";
 import { formatTolerance } from "../lib/dimensions";
 import { FloatingMenu } from "./ui";
+import { useI18n } from "../contexts/I18nContext";
 import type {
   Dimension,
   MarkerPosition,
@@ -128,6 +129,7 @@ export const BalloonOverlay = memo(function BalloonOverlay({
   onSelectDimension,
   onMoveMarker,
 }: BalloonOverlayProps) {
+  const { t } = useI18n();
   const overlayRef = useRef<HTMLDivElement | null>(null);
   const [drawState, setDrawState] = useState<DrawState | null>(null);
   const drawStateRef = useRef<DrawState | null>(null);
@@ -764,13 +766,13 @@ export const BalloonOverlay = memo(function BalloonOverlay({
             py,
             boxW: isPoint ? 0 : Math.max(12, mw * width),
             boxH: isPoint ? 0 : Math.max(10, mh * height),
-            label: entry.labelOverride ?? (dim.name.trim() || "New"),
+            label: entry.labelOverride ?? (dim.name.trim() || t("balloon.newFallback")),
           };
         }),
         width,
         height,
       ),
-    [renderedMarkers, boxDrag, width, height],
+    [renderedMarkers, boxDrag, width, height, t],
   );
 
   return (
@@ -828,13 +830,13 @@ export const BalloonOverlay = memo(function BalloonOverlay({
           ? isInBatchSelection
           : selectedIdSet.has(dim.id);
         const isEditing = dim.id === editingDimensionId;
-        const label = entry.labelOverride ?? (dim.name.trim() || "New");
+        const label = entry.labelOverride ?? (dim.name.trim() || t("balloon.newFallback"));
         const tol = formatTolerance(dim.upperTol, dim.lowerTol);
         const tooltip = entry.isCollapsed
-          ? `${entry.members.length} overlapping annotations — click to choose`
+          ? t("balloon.overlappingTooltip", { count: entry.members.length })
           : isPoint
           ? [
-              `Point ${label}`,
+              t("balloon.pointLabel", { label }),
               dim.point
                 ? `(${dim.point.x || "—"}, ${dim.point.y || "—"}, ${dim.point.z || "—"})`
                 : "",
@@ -843,7 +845,7 @@ export const BalloonOverlay = memo(function BalloonOverlay({
               .join(" ")
           : [
               dim.dimensionType?.trim(),
-              dim.name.trim() || "New Dimension",
+              dim.name.trim() || t("balloon.newDimensionFallback"),
               dim.nominal
                 ? `${dim.quantity > 1 ? `${dim.quantity}X ` : ""}${dim.nominal}${tol ? ` ${tol}` : ""} ${dim.unit}`
                 : "",
@@ -862,7 +864,7 @@ export const BalloonOverlay = memo(function BalloonOverlay({
             <div
               key={dim.id}
               title={tooltip}
-              aria-label={`Point marker ${label}`}
+              aria-label={t("balloon.pointMarkerAria", { label })}
               onMouseDown={(e) => e.preventDefault()}
               onPointerDown={(e) => startBoxDrag(e, dim, "move")}
               onPointerMove={handleBoxPointerMove}
@@ -948,7 +950,7 @@ export const BalloonOverlay = memo(function BalloonOverlay({
           <div
             key={dim.id}
             title={tooltip}
-            aria-label={`Dimension region ${label}`}
+            aria-label={t("balloon.dimensionRegionAria", { label })}
             onMouseDown={(e) => e.preventDefault()}
             onPointerDown={(e) => startBoxDrag(e, dim, "move")}
             onPointerMove={handleBoxPointerMove}
@@ -1012,7 +1014,7 @@ export const BalloonOverlay = memo(function BalloonOverlay({
                 onPointerMove={handleBoxPointerMove}
                 onPointerUp={handleBoxPointerUp}
                 onPointerCancel={handleBoxPointerCancel}
-                title="Drag to resize region"
+                title={t("balloon.dragToResize")}
                 className="absolute -bottom-1 -right-1 h-2.5 w-2.5 cursor-nwse-resize rounded-[1px] border border-white bg-blue-600 shadow"
               />
             )}
@@ -1055,8 +1057,10 @@ export const BalloonOverlay = memo(function BalloonOverlay({
                   <span className="h-1.5 w-1.5 rounded-full bg-amber-300" />
                 </div>
                 <span className="absolute left-6 top-1/2 -translate-y-1/2 whitespace-nowrap rounded bg-amber-600/95 px-1.5 py-[1px] font-mono text-[10px] font-semibold text-white shadow">
-                  Anchor ({pointEntryCalibration.anchorValX || "?"},{" "}
-                  {pointEntryCalibration.anchorValY || "?"})
+                  {t("balloon.anchorLabel", {
+                    x: pointEntryCalibration.anchorValX || "?",
+                    y: pointEntryCalibration.anchorValY || "?",
+                  })}
                 </span>
               </div>
             )}
@@ -1101,14 +1105,16 @@ export const BalloonOverlay = memo(function BalloonOverlay({
           x={overlapPicker.x}
           y={overlapPicker.y}
           role="menu"
-          aria-label="Select overlapping annotation"
+          aria-label={t("balloon.selectOverlappingAria")}
           onPointerDown={(e) => e.stopPropagation()}
           onMouseDown={(e) => e.stopPropagation()}
           onClick={(e) => e.stopPropagation()}
           className="pointer-events-auto flex w-56 flex-col overflow-hidden rounded-md border border-neutral-700 bg-neutral-900/95 text-xs shadow-2xl backdrop-blur-md"
         >
           <div className="shrink-0 border-b border-neutral-800 px-2.5 py-1.5 text-[10px] font-medium uppercase tracking-wider text-neutral-500">
-            Select Annotation ({overlapPicker.candidates.length})
+            {t("balloon.selectAnnotationHeader", {
+              count: overlapPicker.candidates.length,
+            })}
           </div>
           <div className="max-h-72 overflow-y-auto overscroll-contain py-1">
           {overlapPicker.candidates.map((cand) => {

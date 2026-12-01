@@ -26,6 +26,10 @@ fn default_drawing_sort_mode() -> String {
     "custom".to_string()
 }
 
+fn default_language() -> String {
+    "auto".to_string()
+}
+
 fn default_auto_save_delay_seconds() -> u32 {
     5
 }
@@ -78,6 +82,8 @@ pub struct AppSettings {
     pub auto_save_delay_seconds: u32,
     #[serde(default)]
     pub receive_pre_releases: bool,
+    #[serde(default = "default_language")]
+    pub language: String,
     #[serde(default)]
     pub mcp: McpSettings,
 }
@@ -90,6 +96,7 @@ impl Default for AppSettings {
             auto_save_enabled: false,
             auto_save_delay_seconds: default_auto_save_delay_seconds(),
             receive_pre_releases: false,
+            language: default_language(),
             mcp: McpSettings::default(),
         }
     }
@@ -187,6 +194,7 @@ mod tests {
             auto_save_enabled: true,
             auto_save_delay_seconds: 10,
             receive_pre_releases: true,
+            language: "zh-CN".to_string(),
             mcp: McpSettings::default(),
         };
         save_settings_to_path(&path, &custom).unwrap();
@@ -231,6 +239,7 @@ mod tests {
         let loaded = load_settings_from_path(&path).unwrap();
         assert_eq!(loaded.mcp, McpSettings::default());
         assert_eq!(loaded.drawing_sort_mode, "alpha_asc");
+        assert_eq!(loaded.language, "auto");
         let _ = fs::remove_dir_all(path.parent().unwrap().parent().unwrap().parent().unwrap());
     }
 

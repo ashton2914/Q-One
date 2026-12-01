@@ -24,6 +24,12 @@ import {
 import { ReviewCompareView } from "./components/ReviewCompareView";
 import { ProjectWorkspace } from "./components/ProjectWorkspace";
 import { PreferencesModal } from "./components/PreferencesModal";
+import { I18nProvider } from "./contexts/I18nContext";
+import {
+  DEFAULT_LANGUAGE_PREFERENCE,
+  createTranslator,
+  resolveLocale,
+} from "./lib/i18n";
 import { QOneLogo } from "./components/QOneLogo";
 import { WelcomeBlueprintBackdrop } from "./components/WelcomeBlueprintBackdrop";
 import { Button, EmptyState } from "./components/ui";
@@ -184,8 +190,14 @@ export default function App() {
     autoSaveEnabled: false,
     autoSaveDelaySeconds: 5,
     receivePreReleases: false,
+    language: DEFAULT_LANGUAGE_PREFERENCE,
     mcp: { ...DEFAULT_MCP_SETTINGS },
   });
+  const activeLocale = useMemo(
+    () => resolveLocale(appSettings.language),
+    [appSettings.language],
+  );
+  const t = useMemo(() => createTranslator(activeLocale), [activeLocale]);
   const [mcpStatus, setMcpStatus] = useState<McpServerStatus | null>(null);
   const [projectDrawingSortMode, setProjectDrawingSortMode] =
     useState<DrawingSortMode>("custom");
@@ -808,11 +820,11 @@ export default function App() {
 
   const confirmDiscardIfDirty = useCallback(async (): Promise<boolean> => {
     if (!isDirty) return true;
-    return confirmAction(
-      "You have unsaved changes. Discard them and continue?",
-      { title: "Unsaved Changes", kind: "warning" },
-    );
-  }, [isDirty]);
+    return confirmAction(t("app.confirmDiscardChanges"), {
+      title: t("app.unsavedChangesTitle"),
+      kind: "warning",
+    });
+  }, [isDirty, t]);
 
   const handleNewProject = useCallback(async () => {
     if (!(await confirmDiscardIfDirty())) return;
@@ -837,13 +849,16 @@ export default function App() {
     setAutoEditDrawingVersionRequest(null);
     setIsDirty(false);
     setActiveModule("project");
-    showStatus("info", "Created new project");
-  }, [confirmDiscardIfDirty, showStatus]);
+    showStatus("info", t("app.statusCreatedProject"));
+  }, [confirmDiscardIfDirty, showStatus, t]);
 
   const handleOpenProject = useCallback(async () => {
     if (!(await confirmDiscardIfDirty())) return;
     try {
-      const path = await pickOpenProjectFile();
+      const path = await pickOpenProjectFile({
+        title: t("dialog.openProjectTitle"),
+        filterName: t("dialog.projectFilter"),
+      });
       if (!path) return;
       const opened = await openProject(path);
       const normalized = normalizeLoadedProject(opened.project);
@@ -1035,7 +1050,7 @@ export default function App() {
         setAnnotationsRestoreState(null);
       }
 
-      showStatus("info", `Opened project "${normalized.name}"`);
+      showStatus("info", t("app.statusOpenedProject", { name: normalized.name }));
     } catch (err) {
       showStatus("error", err instanceof Error ? err.message : String(err));
     }
@@ -1049,7 +1064,10 @@ export default function App() {
         let targetPath = forcePrompt ? null : projectFilePath;
         if (!targetPath) {
           if (silent) return;
-          targetPath = await pickSaveProjectFile(project.name);
+          targetPath = await pickSaveProjectFile(project.name, {
+            title: t("dialog.saveProjectTitle"),
+            filterName: t("dialog.projectFilter"),
+          });
           if (!targetPath) return;
         }
         const revisionAtSaveStart = editRevisionRef.current;
@@ -1122,7 +1140,7 @@ export default function App() {
         }
         if (!silent) {
           const displayName = targetPath.split(/[\\/]/).pop() ?? targetPath;
-          showStatus("info", `Saved project to ${displayName}`);
+          showStatus("info", t("app.statusSavedProject", { name: displayName }));
         }
       } catch (err) {
         showStatus("error", err instanceof Error ? err.message : String(err));
@@ -1180,8 +1198,8 @@ export default function App() {
           if (!shouldBlockWindowClose(isDirtyRef.current)) return;
           event.preventDefault();
           const discard = await confirmAction(
-            "You have unsaved changes. Discard them and close Q-One?",
-            { title: "Unsaved Changes", kind: "warning" },
+            t("app.confirmDiscardClose"),
+            { title: t("app.unsavedChangesTitle"), kind: "warning" },
           );
           if (discard) {
             isDirtyRef.current = false;
@@ -1229,8 +1247,8 @@ export default function App() {
     setPlacingDimensionId(null);
     setAutoEditDrawingVersionRequest(null);
     setIsDirty(false);
-    showStatus("info", "Project closed");
-  }, [project, confirmDiscardIfDirty, showStatus]);
+    showStatus("info", t("app.statusProjectClosed"));
+  }, [project, confirmDiscardIfDirty, showStatus, t]);
 
   // Project / BOM handlers
   const handleRenameProject = useCallback(
@@ -1303,10 +1321,15 @@ export default function App() {
         preview.removedDrawingIds.length > 0 ||
         affectedDims > 0;
       const message = hasNestedImpact
-        ? `Delete "${partLabel}" along with ${preview.removedPartIds.length - 1} sub-part(s), ${preview.removedDrawingIds.length} drawing(s), and ${affectedDims} dimension(s)?`
-        : `Delete part "${partLabel}"?`;
+        ? t("app.confirmDeletePartNested", {
+            partLabel,
+            subParts: preview.removedPartIds.length - 1,
+            drawings: preview.removedDrawingIds.length,
+            dimensions: affectedDims,
+          })
+        : t("app.confirmDeletePart", { partLabel });
       const ok = await confirmAction(message, {
-        title: "Delete Part",
+        title: t("app.deletePartTitle"),
         kind: "warning",
       });
       if (!ok) return;
@@ -1354,7 +1377,10 @@ export default function App() {
     async (partId: string, options?: { autoEditVersion?: boolean }) => {
       if (!project) return;
       try {
-        const path = await pickPdfFile();
+        const path = await pickPdfFile({
+          title: t("dialog.openPdfTitle"),
+          filterName: t("dialog.openPdfFilter"),
+        });
         if (!path) return;
         const imported = await importPdf(path);
         const defaultRevId = makeDefaultAnnotationRevisionId(
@@ -1691,7 +1717,7 @@ export default function App() {
       if (!drawing) return;
       const revisions = drawing.annotationRevisions ?? [];
       if (revisions.length <= 1) {
-        showStatus("info", "Cannot delete the only review on a drawing");
+        showStatus("info", t("app.statusCannotDeleteOnlyReview"));
         return;
       }
       const targetRev = revisions.find((r) => r.id === revisionId);
@@ -1704,8 +1730,10 @@ export default function App() {
       ).length;
 
       const confirmed = await confirmAction(
-        `Delete review "${targetRev.name}"${count > 0 ? ` and its ${count} annotation(s)` : ""}?`,
-        { title: "Delete Review", kind: "warning" },
+        count > 0
+          ? t("app.confirmDeleteReviewWithCount", { name: targetRev.name, count })
+          : t("app.confirmDeleteReview", { name: targetRev.name }),
+        { title: t("app.deleteReviewTitle"), kind: "warning" },
       );
       if (!confirmed) return;
 
@@ -1779,10 +1807,10 @@ export default function App() {
       ).length;
       const message =
         dimCount > 0
-          ? `Delete ${drwLabel} and its ${dimCount} dimension(s)?`
-          : `Delete ${drwLabel}?`;
+          ? t("app.confirmDeleteDrawingWithCount", { drwLabel, count: dimCount })
+          : t("app.confirmDeleteDrawing", { drwLabel });
       const ok = await confirmAction(message, {
-        title: "Delete Drawing",
+        title: t("app.deleteDrawingTitle"),
         kind: "warning",
       });
       if (!ok) return;
@@ -3979,9 +4007,9 @@ export default function App() {
       if (!project || ids.length === 0) return;
       const ok = await confirmAction(
         ids.length === 1
-          ? "Delete this annotation?"
-          : `Delete ${ids.length} selected annotations?`,
-        { title: "Delete Annotations", kind: "warning" },
+          ? t("app.confirmDeleteAnnotationSingle")
+          : t("app.confirmDeleteAnnotationsMultiple", { count: ids.length }),
+        { title: t("app.deleteAnnotationsTitle"), kind: "warning" },
       );
       if (!ok) return;
       const removeSet = new Set(ids);
@@ -4149,7 +4177,8 @@ export default function App() {
   }, [project, projectFilePath]);
 
   return (
-    <div className="flex h-full flex-col bg-neutral-950 text-neutral-100">
+    <I18nProvider language={appSettings.language}>
+      <div className="flex h-full flex-col bg-neutral-950 text-neutral-100">
       <MenuBar
         projectName={displayedProjectName}
         partName={activePart ? activePart.name.trim() || "Untitled Part" : null}
@@ -4195,7 +4224,7 @@ export default function App() {
           </span>
           <button
             type="button"
-            aria-label="Dismiss notification"
+            aria-label={t("app.dismissNotification")}
             onClick={() => setStatus(null)}
             className="shrink-0 rounded p-0.5 text-neutral-400 transition-colors hover:bg-white/10 hover:text-white"
           >
@@ -4228,7 +4257,7 @@ export default function App() {
                     onClick={() => void handleNewProject()}
                   >
                     <FolderPlus className="h-4 w-4" />
-                    New Project
+                    {t("app.newProject")}
                   </Button>
                   <Button
                     variant="secondary"
@@ -4236,7 +4265,7 @@ export default function App() {
                     onClick={() => void handleOpenProject()}
                   >
                     <FolderOpen className="h-4 w-4 text-accent-warning" />
-                    Open Project (.qone)
+                    {t("app.openProjectFile")}
                   </Button>
                 </>
               }
@@ -4671,26 +4700,17 @@ export default function App() {
                   size="sm"
                   icon={<Network className="h-5 w-5" />}
                   title={
-                    activePart ? "No Drawing Attached" : "No Drawing Active"
+                    activePart
+                      ? t("app.noDrawingAttachedTitle")
+                      : t("app.noDrawingActiveTitle")
                   }
                   description={
-                    activePart ? (
-                      <>
-                        Active part{" "}
-                        <span className="font-medium text-ink-primary">
-                          {activePart.name.trim() || "Untitled Part"}
-                        </span>{" "}
-                        has no PDF drawing attached yet.
-                      </>
-                    ) : (
-                      <>
-                        Activate a part in the{" "}
-                        <span className="font-medium text-ink-primary">
-                          Project
-                        </span>{" "}
-                        module to display its PDF drawing here.
-                      </>
-                    )
+                    activePart
+                      ? t("app.noDrawingAttachedDesc", {
+                          partName:
+                            activePart.name.trim() || t("app.untitledPart"),
+                        })
+                      : t("app.noDrawingActiveDesc")
                   }
                   actions={
                     <>
@@ -4702,7 +4722,7 @@ export default function App() {
                           className="px-3.5"
                         >
                           <FilePlus2 className="h-3.5 w-3.5" />
-                          Attach PDF
+                          {t("app.attachPdf")}
                         </Button>
                       )}
                       <Button
@@ -4712,7 +4732,7 @@ export default function App() {
                         className="px-3.5"
                       >
                         <Network className="h-3.5 w-3.5" />
-                        Go to Project
+                        {t("app.goToProject")}
                       </Button>
                     </>
                   }
@@ -4743,6 +4763,7 @@ export default function App() {
         onOpenPreferences={() => setPreferencesOpen(true)}
         onClose={() => setAboutModalMode(null)}
       />
-    </div>
+      </div>
+    </I18nProvider>
   );
 }

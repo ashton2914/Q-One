@@ -11,6 +11,7 @@ import {
 import pkg from "../../package.json";
 import { QOneLogo } from "./QOneLogo";
 import { Modal } from "./ui";
+import { useI18n } from "../contexts/I18nContext";
 import {
   selectLatestGithubRelease,
   type GithubReleaseItem,
@@ -45,6 +46,7 @@ export function AboutModal({
   onOpenPreferences,
   onClose,
 }: AboutModalProps) {
+  const { t } = useI18n();
   const [mode, setMode] = useState<AboutModalMode>(initialMode);
   const [checking, setChecking] = useState<boolean>(false);
   const [error, setError] = useState<string | null>(null);
@@ -64,7 +66,7 @@ export function AboutModal({
           );
           return;
         }
-        throw new Error(`GitHub API returned HTTP ${resp.status}`);
+        throw new Error(t("about.githubApiError", { status: resp.status }));
       }
       const data = (await resp.json()) as GithubReleaseItem[];
       const list = Array.isArray(data) ? data : [];
@@ -75,12 +77,12 @@ export function AboutModal({
       setError(
         err instanceof Error
           ? err.message
-          : "Failed to check GitHub releases.",
+          : t("about.failedCheckReleases"),
       );
     } finally {
       setChecking(false);
     }
-  }, [receivePreReleases]);
+  }, [receivePreReleases, t]);
 
   useEffect(() => {
     if (!open) return;
@@ -94,7 +96,7 @@ export function AboutModal({
     <Modal
       open={open}
       onClose={onClose}
-      title={mode === "about" ? "About Q-One" : "Check for Updates"}
+      title={mode === "about" ? t("about.titleAbout") : t("about.titleUpdate")}
       icon={
         mode === "about" ? (
           <Info className="h-4 w-4" />
@@ -121,8 +123,7 @@ export function AboutModal({
                   </span>
                 </div>
                 <p className="mt-1 text-xs text-neutral-400">
-                  Cross-platform Quality Management &amp; Engineering Drawing
-                  Inspection Workstation.
+                  {t("about.tagline")}
                 </p>
               </div>
             </div>
@@ -131,12 +132,14 @@ export function AboutModal({
               <div className="flex items-center justify-between">
                 <span className="inline-flex items-center gap-1.5 text-neutral-400">
                   <Scale className="h-3.5 w-3.5 text-neutral-500" />
-                  License
+                  {t("about.license")}
                 </span>
-                <span className="font-mono text-neutral-200">MIT License</span>
+                <span className="font-mono text-neutral-200">
+                  {t("about.licenseValue")}
+                </span>
               </div>
               <div className="flex items-center justify-between">
-                <span className="text-neutral-400">Repository</span>
+                <span className="text-neutral-400">{t("about.repository")}</span>
                 <a
                   href={GITHUB_REPO_URL}
                   target="_blank"
@@ -148,16 +151,20 @@ export function AboutModal({
                 </a>
               </div>
               <div className="flex items-center justify-between">
-                <span className="text-neutral-400">Update Channel</span>
+                <span className="text-neutral-400">
+                  {t("about.updateChannel")}
+                </span>
                 <span className="font-mono text-neutral-300">
-                  {receivePreReleases ? "Pre-release (dev + main)" : "Stable (main)"}
+                  {receivePreReleases
+                    ? t("about.channelPrerelease")
+                    : t("about.channelStable")}
                 </span>
               </div>
             </div>
 
             <div className="flex items-center justify-between pt-1">
               <span className="text-[11px] text-neutral-500">
-                Copyright © 2026 Ashton (Q-One)
+                {t("about.copyright")}
               </span>
               <button
                 type="button"
@@ -168,7 +175,7 @@ export function AboutModal({
                 className="inline-flex items-center gap-1.5 rounded-md bg-neutral-100 px-3 py-1.5 text-xs font-medium text-neutral-950 transition-colors hover:bg-white"
               >
                 <RefreshCw className="h-3.5 w-3.5" />
-                Check for Updates
+                {t("about.checkForUpdates")}
               </button>
             </div>
           </div>
@@ -176,7 +183,7 @@ export function AboutModal({
           <div className="space-y-4 p-5">
             <div className="flex items-center justify-between rounded-lg border border-neutral-800 bg-neutral-900/50 px-3 py-2 text-xs">
               <div className="flex items-center gap-2">
-                <span className="text-neutral-400">Current</span>
+                <span className="text-neutral-400">{t("about.current")}</span>
                 <span className="font-mono font-medium text-neutral-100">
                   v{APP_VERSION}
                 </span>
@@ -189,7 +196,9 @@ export function AboutModal({
                       : "border-neutral-700 bg-neutral-900 text-neutral-300"
                   }`}
                 >
-                  {receivePreReleases ? "dev + main" : "main stable"}
+                  {receivePreReleases
+                    ? t("about.channelPrereleaseBadge")
+                    : t("about.channelStableBadge")}
                 </span>
                 <button
                   type="button"
@@ -199,7 +208,7 @@ export function AboutModal({
                   }}
                   className="text-[11px] text-neutral-400 underline-offset-2 hover:text-neutral-200 hover:underline"
                 >
-                  Channel
+                  {t("about.channelButton")}
                 </button>
               </div>
             </div>
@@ -207,28 +216,28 @@ export function AboutModal({
             {checking ? (
               <div className="flex flex-col items-center justify-center gap-2 py-8 text-xs text-neutral-400">
                 <Loader2 className="h-5 w-5 animate-spin text-neutral-300" />
-                <span>Checking GitHub Releases…</span>
+                <span>{t("about.checkingReleases")}</span>
               </div>
             ) : error ? (
               <div className="rounded-lg border border-rose-500/40 bg-rose-950/30 p-3 text-xs text-rose-200">
-                <div className="font-medium">Unable to check for updates</div>
+                <div className="font-medium">{t("about.unableToCheck")}</div>
                 <div className="mt-1 font-mono text-[11px] text-rose-300/80">
                   {error}
                 </div>
               </div>
             ) : result && !result.latestTag ? (
               <div className="rounded-lg border border-neutral-800 bg-neutral-900/40 p-4 text-center text-xs text-neutral-400">
-                No matching releases published on GitHub yet.
+                {t("about.noReleasesYet")}
               </div>
             ) : result && !result.hasUpdate ? (
               <div className="flex items-center gap-3 rounded-lg border border-emerald-500/35 bg-emerald-950/20 p-3.5 text-xs">
                 <CheckCircle2 className="h-5 w-5 shrink-0 text-emerald-400" />
                 <div>
                   <div className="font-medium text-emerald-200">
-                    Q-One is up to date
+                    {t("about.upToDate")}
                   </div>
                   <div className="mt-0.5 font-mono text-[11px] text-neutral-400">
-                    Latest available: {result.latestTag}
+                    {t("about.latestAvailable", { tag: result.latestTag ?? "" })}
                   </div>
                 </div>
               </div>
@@ -237,14 +246,14 @@ export function AboutModal({
                 <div className="flex items-center justify-between gap-2">
                   <div className="flex items-center gap-2">
                     <span className="font-semibold text-neutral-100">
-                      Update Available
+                      {t("about.updateAvailable")}
                     </span>
                     <span className="rounded border border-blue-400/50 bg-blue-500/15 px-1.5 py-0.5 font-mono text-[11px] font-semibold text-blue-200">
                       {result.latestTag}
                     </span>
                     {result.isPrerelease && (
                       <span className="rounded border border-amber-500/40 bg-amber-500/10 px-1.5 py-0.5 font-mono text-[10px] text-amber-300">
-                        Pre-release
+                        {t("about.prereleaseBadge")}
                       </span>
                     )}
                   </div>
@@ -259,7 +268,7 @@ export function AboutModal({
                 {result.assets.length > 0 && (
                   <div className="space-y-1">
                     <div className="text-[10px] font-medium uppercase tracking-wider text-neutral-400">
-                      Downloads
+                      {t("about.downloads")}
                     </div>
                     <div className="flex flex-col gap-1">
                       {result.assets.map((asset) => (
@@ -291,7 +300,7 @@ export function AboutModal({
                       rel="noreferrer"
                       className="inline-flex items-center gap-1.5 rounded-md bg-neutral-100 px-3 py-1.5 text-xs font-medium text-neutral-950 transition-colors hover:bg-white"
                     >
-                      View on GitHub
+                      {t("about.viewOnGithub")}
                       <ExternalLink className="h-3.5 w-3.5" />
                     </a>
                   </div>
@@ -305,7 +314,7 @@ export function AboutModal({
                 onClick={() => setMode("about")}
                 className="text-xs text-neutral-400 hover:text-neutral-200"
               >
-                ← About Q-One
+                {t("about.backToAbout")}
               </button>
               <button
                 type="button"
@@ -316,7 +325,7 @@ export function AboutModal({
                 <RefreshCw
                   className={`h-3.5 w-3.5 ${checking ? "animate-spin" : ""}`}
                 />
-                Re-check
+                {t("about.recheck")}
               </button>
             </div>
           </div>

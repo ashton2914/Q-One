@@ -1,5 +1,6 @@
 import { FileText, Network, Table2 } from "lucide-react";
 import type { ActiveModule } from "../types/project";
+import { useI18n } from "../contexts/I18nContext";
 
 export interface ActivityBarProps {
   activeModule: ActiveModule;
@@ -14,6 +15,7 @@ export function ActivityBar({
   hasActiveDrawing,
   hasAnnotations = false,
 }: ActivityBarProps) {
+  const { t } = useI18n();
   const items: Array<{
     id: ActiveModule;
     label: string;
@@ -21,17 +23,17 @@ export function ActivityBar({
     icon: typeof Network;
     indicator?: boolean;
   }> = [
-    { id: "project", label: "Project", icon: Network },
+    { id: "project", label: t("activity.project"), icon: Network },
     {
       id: "drawing",
-      label: "Drawing",
+      label: t("activity.drawing"),
       icon: FileText,
       indicator: hasActiveDrawing,
     },
     {
       id: "annotations",
-      label: "Annotations",
-      shortLabel: "Annot.",
+      label: t("activity.annotations"),
+      shortLabel: t("activity.annotationsShort"),
       icon: Table2,
       indicator: hasAnnotations,
     },
@@ -39,7 +41,7 @@ export function ActivityBar({
 
   return (
     <nav
-      aria-label="Modules"
+      aria-label={t("activity.modules")}
       className="flex w-12 shrink-0 flex-col items-center gap-1 border-r border-neutral-800 bg-neutral-950 py-2 select-none"
     >
       {items.map((item) => {

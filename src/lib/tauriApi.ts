@@ -14,6 +14,11 @@ import {
   type McpSettings,
 } from "./mcp";
 import type { DrawingSortMode } from "./partTree";
+import {
+  DEFAULT_LANGUAGE_PREFERENCE,
+  normalizeLanguagePreference,
+  type LanguagePreference,
+} from "./i18n";
 import type {
   ImportedPdfPayload,
   OpenedProjectPayload,
@@ -26,6 +31,7 @@ export interface AppSettings {
   autoSaveEnabled: boolean;
   autoSaveDelaySeconds: number;
   receivePreReleases: boolean;
+  language: LanguagePreference;
   mcp: McpSettings;
 }
 
@@ -56,37 +62,42 @@ interface RawOpenedProjectPayload {
   pdfBytes: number[] | null;
 }
 
-export async function pickPdfFile(): Promise<string | null> {
+export async function pickPdfFile(
+  options?: { title?: string; filterName?: string },
+): Promise<string | null> {
   const selected = await open({
-    title: "Open PDF Drawing",
+    title: options?.title ?? "Open PDF Drawing",
     multiple: false,
     directory: false,
-    filters: [{ name: "PDF Drawing", extensions: ["pdf"] }],
+    filters: [{ name: options?.filterName ?? "PDF Drawing", extensions: ["pdf"] }],
   });
   return typeof selected === "string" ? selected : null;
 }
 
-export async function pickOpenProjectFile(): Promise<string | null> {
+export async function pickOpenProjectFile(
+  options?: { title?: string; filterName?: string },
+): Promise<string | null> {
   const selected = await open({
-    title: "Open Q-One Project",
+    title: options?.title ?? "Open Q-One Project",
     multiple: false,
     directory: false,
-    filters: [{ name: "Q-One Project", extensions: ["qone"] }],
+    filters: [{ name: options?.filterName ?? "Q-One Project", extensions: ["qone"] }],
   });
   return typeof selected === "string" ? selected : null;
 }
 
 export async function pickSaveProjectFile(
   defaultName: string,
+  options?: { title?: string; filterName?: string },
 ): Promise<string | null> {
   const safeBase = defaultName.trim() || "project";
   const defaultPath = safeBase.toLowerCase().endsWith(".qone")
     ? safeBase
     : `${safeBase}.qone`;
   const selected = await save({
-    title: "Save Q-One Project",
+    title: options?.title ?? "Save Q-One Project",
     defaultPath,
-    filters: [{ name: "Q-One Project", extensions: ["qone"] }],
+    filters: [{ name: options?.filterName ?? "Q-One Project", extensions: ["qone"] }],
   });
   if (!selected) return null;
   return selected.toLowerCase().endsWith(".qone")
@@ -143,6 +154,7 @@ export async function loadAppSettings(): Promise<AppSettings> {
         raw?.autoSaveDelaySeconds,
       ),
       receivePreReleases: Boolean(raw?.receivePreReleases),
+      language: normalizeLanguagePreference(raw?.language),
       mcp: normalizeMcpSettings(raw?.mcp),
     };
   } catch {
@@ -158,6 +170,7 @@ export async function loadAppSettings(): Promise<AppSettings> {
             parsed?.autoSaveDelaySeconds,
           ),
           receivePreReleases: Boolean(parsed?.receivePreReleases),
+          language: normalizeLanguagePreference(parsed?.language),
           mcp: normalizeMcpSettings(parsed?.mcp),
         };
       }
@@ -170,6 +183,7 @@ export async function loadAppSettings(): Promise<AppSettings> {
       autoSaveEnabled: false,
       autoSaveDelaySeconds: 5,
       receivePreReleases: false,
+      language: DEFAULT_LANGUAGE_PREFERENCE,
       mcp: { ...DEFAULT_MCP_SETTINGS },
     };
   }
@@ -199,6 +213,10 @@ export async function saveAppSettings(
       patch.receivePreReleases !== undefined
         ? Boolean(patch.receivePreReleases)
         : existing.receivePreReleases,
+    language:
+      patch.language !== undefined
+        ? normalizeLanguagePreference(patch.language)
+        : existing.language,
     mcp:
       patch.mcp !== undefined
         ? normalizeMcpSettings(patch.mcp)

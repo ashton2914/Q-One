@@ -21,6 +21,8 @@ import {
   type CompareDiffStatus,
 } from "../lib/reviewCompare";
 import { computeHighlightUnionRegion } from "../lib/viewerState";
+import { useI18n } from "../contexts/I18nContext";
+import type { Translator } from "../lib/i18n";
 import {
   PdfViewer,
   type CompareReviewOption,
@@ -81,12 +83,15 @@ function formatLinearValue(dim: Dimension): string {
   return `${qty}${nom}${tol}${unit}`;
 }
 
-function getKindBadge(dim: Dimension): { label: string; className: string } {
+function getKindBadge(
+  dim: Dimension,
+  t: Translator,
+): { label: string; className: string } {
   const kind = getAnnotationKind(dim);
   switch (kind) {
     case "linear":
       return {
-        label: "LINEAR",
+        label: t("compare.kindLinear"),
         className:
           "border-emerald-500/35 bg-emerald-500/10 text-emerald-300",
       };
@@ -97,22 +102,22 @@ function getKindBadge(dim: Dimension): { label: string; className: string } {
       };
     case "non_dimensional":
       return {
-        label: "NON-DIM",
+        label: t("compare.kindNonDim"),
         className: "border-neutral-600 bg-neutral-800 text-neutral-300",
       };
     case "note":
       return {
-        label: "NOTE",
+        label: t("compare.kindNote"),
         className: "border-sky-500/35 bg-sky-500/10 text-sky-300",
       };
     case "point":
       return {
-        label: "POINT",
+        label: t("compare.kindPoint"),
         className: "border-purple-500/35 bg-purple-500/10 text-purple-300",
       };
     case "datum":
       return {
-        label: "DATUM",
+        label: t("compare.kindDatum"),
         className: "border-amber-500/35 bg-amber-500/10 text-amber-300",
       };
   }
@@ -207,6 +212,8 @@ function DiffCard({
   isSelected,
   onSelect,
 }: DiffCardProps) {
+  const { t } = useI18n();
+
   if (!dim) {
     const emptyTone =
       status === "added"
@@ -220,13 +227,15 @@ function DiffCard({
           isSelected ? "ring-1 ring-blue-400/70" : ""
         }`}
       >
-        {status === "added" ? "— Not in base —" : "— Removed —"}
+        {status === "added"
+          ? t("compare.notInBase")
+          : t("compare.removedPlaceholder")}
       </button>
     );
   }
 
   const kind = getAnnotationKind(dim);
-  const badge = getKindBadge(dim);
+  const badge = getKindBadge(dim, t);
   const pageNum = dim.marker?.page ?? dim.page ?? null;
   const gdtGlyph = dim.gdt
     ? GDT_GLYPH_BY_SYMBOL.get(dim.gdt.symbol) ?? dim.gdt.symbol
@@ -430,6 +439,7 @@ export function ReviewCompareView({
   onSwitchBaseReview,
   onExit,
 }: ReviewCompareViewProps) {
+  const { t } = useI18n();
   const [filterMode, setFilterMode] = useState<"all" | "changes">("all");
   const [syncPdf, setSyncPdf] = useState<boolean>(true);
   const [selectedRowKey, setSelectedRowKey] = useState<string | null>(null);
@@ -824,9 +834,9 @@ export function ReviewCompareView({
   const noop = useCallback(() => {}, []);
 
   const sectionLabel = (page: number) => {
-    if (page === 0) return "DATUMS";
-    if (page === -1) return "UNASSIGNED";
-    return `PAGE ${page}`;
+    if (page === 0) return t("compare.sectionDatums");
+    if (page === -1) return t("compare.sectionUnassigned");
+    return t("compare.sectionPage", { page });
   };
 
   const totalGridRows = Math.max(1, gridItems.length);
@@ -839,15 +849,15 @@ export function ReviewCompareView({
         <div className="flex min-w-0 items-center gap-2">
           <span className="inline-flex shrink-0 items-center gap-1.5 rounded border border-blue-500/40 bg-blue-500/15 px-2 py-0.5 text-[11px] font-semibold text-blue-200">
             <GitCompareArrows className="h-3.5 w-3.5" />
-            Compare
+            {t("compare.badgeCompare")}
           </span>
 
           <div className="flex min-w-0 items-center gap-1.5 text-xs">
             <span className="shrink-0 text-[10px] font-medium uppercase tracking-wider text-neutral-500">
-              Base
+              {t("compare.baseLabel")}
             </span>
             <select
-              aria-label="Select base review to compare"
+              aria-label={t("compare.selectBaseReviewAria")}
               value={`${baseDrawingId}::${baseRevisionId}`}
               onChange={(e) => {
                 const [dId, rId] = e.target.value.split("::");
@@ -870,7 +880,7 @@ export function ReviewCompareView({
             </span>
 
             <span className="shrink-0 text-[10px] font-medium uppercase tracking-wider text-neutral-500">
-              Current
+              {t("compare.currentLabel")}
             </span>
             <span className="truncate rounded border border-neutral-800 bg-neutral-900/80 px-2 py-1 font-mono text-[11px] text-neutral-200">
               {currentDrawingLabel} · {currentRevisionLabel}
@@ -882,25 +892,25 @@ export function ReviewCompareView({
         <div className="flex shrink-0 items-center gap-2">
           <div className="flex items-center gap-1.5 font-mono text-[11px]">
             <span
-              title="Added in Current"
+              title={t("compare.addedInCurrent")}
               className="rounded border border-emerald-500/40 bg-emerald-500/10 px-1.5 py-0.5 text-emerald-300"
             >
               +{comparison.summary.added}
             </span>
             <span
-              title="Modified between Base and Current"
+              title={t("compare.modifiedBetween")}
               className="rounded border border-amber-500/40 bg-amber-500/10 px-1.5 py-0.5 text-amber-300"
             >
               ~{comparison.summary.modified}
             </span>
             <span
-              title="Removed from Base"
+              title={t("compare.removedFromBase")}
               className="rounded border border-rose-500/40 bg-rose-500/10 px-1.5 py-0.5 text-rose-300"
             >
               -{comparison.summary.removed}
             </span>
             <span
-              title="Unchanged"
+              title={t("compare.unchanged")}
               className="rounded border border-neutral-800 bg-neutral-900 px-1.5 py-0.5 text-neutral-400"
             >
               ={comparison.summary.same}
@@ -909,7 +919,7 @@ export function ReviewCompareView({
 
           <div
             role="group"
-            aria-label="Filter diff rows"
+            aria-label={t("compare.filterDiffRowsAria")}
             className="flex items-center rounded bg-neutral-900 p-0.5 ring-1 ring-neutral-800"
           >
             <button
@@ -921,7 +931,7 @@ export function ReviewCompareView({
                   : "text-neutral-400 hover:text-neutral-200"
               }`}
             >
-              All
+              {t("compare.filterAll")}
             </button>
             <button
               type="button"
@@ -932,7 +942,7 @@ export function ReviewCompareView({
                   : "text-neutral-400 hover:text-neutral-200"
               }`}
             >
-              Changes
+              {t("compare.filterChanges")}
             </button>
           </div>
         </div>
@@ -945,8 +955,8 @@ export function ReviewCompareView({
             aria-pressed={syncPdf}
             title={
               syncPdf
-                ? "PDF scroll & zoom are locked together — click to unlock independent pan/zoom"
-                : "PDF scroll & zoom are independent — click to lock them together"
+                ? t("compare.syncPdfLockedTitle")
+                : t("compare.syncPdfUnlockedTitle")
             }
             className={`inline-flex items-center gap-1.5 rounded border px-2.5 py-1 text-[11px] font-medium transition-colors ${
               syncPdf
@@ -959,17 +969,19 @@ export function ReviewCompareView({
             ) : (
               <Unlock className="h-3.5 w-3.5" />
             )}
-            <span>{syncPdf ? "Sync PDF" : "Free PDF"}</span>
+            <span>
+              {syncPdf ? t("compare.syncPdf") : t("compare.freePdf")}
+            </span>
           </button>
 
           <button
             type="button"
             onClick={handleExit}
-            title="Exit Compare mode (Esc)"
+            title={t("compare.exitCompareTitle")}
             className="inline-flex items-center gap-1 rounded border border-neutral-700 bg-neutral-900 px-2.5 py-1 text-[11px] font-medium text-neutral-200 transition-colors hover:border-neutral-600 hover:bg-neutral-800 hover:text-white"
           >
             <X className="h-3.5 w-3.5" />
-            <span>Exit</span>
+            <span>{t("compare.exit")}</span>
           </button>
         </div>
       </header>
@@ -978,7 +990,7 @@ export function ReviewCompareView({
       <div className="flex min-h-0 flex-1 overflow-hidden">
         {/* Far Left: Base (Compared) PDF Viewer */}
         <section
-          aria-label="Base drawing PDF viewer"
+          aria-label={t("compare.basePdfViewerAria")}
           className="flex min-w-0 flex-1 flex-col overflow-hidden"
         >
           <PdfViewer
@@ -1013,25 +1025,31 @@ export function ReviewCompareView({
 
         {/* Center: Mirrored 1-to-1 Aligned Dimensions + Shared Sticky Page Nav Rail */}
         <section
-          aria-label="Mirrored dimensions diff list"
+          aria-label={t("compare.diffListAria")}
           className="flex w-[600px] shrink-0 flex-col overflow-hidden border-x border-neutral-800 bg-neutral-950"
         >
           {/* Column Sub-headers */}
           <div className="grid shrink-0 grid-cols-[minmax(0,1fr)_44px_minmax(0,1fr)] items-center border-b border-neutral-800 bg-neutral-900/60 text-[10px] font-semibold uppercase tracking-wider text-neutral-400">
             <div className="flex items-center justify-between px-3 py-1.5">
               <span className="truncate">
-                Base · {baseDrawingLabel} ({baseRevisionLabel})
+                {t("compare.baseHeader", {
+                  drawing: baseDrawingLabel,
+                  revision: baseRevisionLabel,
+                })}
               </span>
               <span className="font-mono text-neutral-500">
                 {baseDimensions.length}
               </span>
             </div>
             <div className="border-x border-neutral-800 py-1.5 text-center font-mono text-[9px] text-neutral-500">
-              PAGE
+              {t("compare.pageRailHeader")}
             </div>
             <div className="flex items-center justify-between px-3 py-1.5">
               <span className="truncate">
-                Current · {currentDrawingLabel} ({currentRevisionLabel})
+                {t("compare.currentHeader", {
+                  drawing: currentDrawingLabel,
+                  revision: currentRevisionLabel,
+                })}
               </span>
               <span className="font-mono text-neutral-500">
                 {currentDimensions.length}
@@ -1052,8 +1070,8 @@ export function ReviewCompareView({
                 <GitCompareArrows className="h-6 w-6 text-neutral-700" />
                 <p>
                   {filterMode === "changes"
-                    ? "No differences found between these two reviews."
-                    : "Both reviews have no annotations."}
+                    ? t("compare.noDifferences")
+                    : t("compare.bothEmpty")}
                 </p>
               </div>
             ) : (
@@ -1085,9 +1103,17 @@ export function ReviewCompareView({
                           key={sec.page}
                           type="button"
                           onClick={() => handleJumpSharedPage(sec.page)}
-                          title={`${sectionLabel(sec.page)} (${stat?.total ?? 0} items${
-                            hasDiff ? ", has changes" : ""
-                          })`}
+                          title={
+                            hasDiff
+                              ? t("compare.railSectionTooltipWithChanges", {
+                                  section: sectionLabel(sec.page),
+                                  count: stat?.total ?? 0,
+                                })
+                              : t("compare.railSectionTooltip", {
+                                  section: sectionLabel(sec.page),
+                                  count: stat?.total ?? 0,
+                                })
+                          }
                           className={`relative flex w-full flex-col items-center rounded px-0.5 py-1 font-mono transition-colors ${
                             isActivePage
                               ? "bg-blue-500/20 text-blue-200 ring-1 ring-blue-500/50"
@@ -1146,7 +1172,9 @@ export function ReviewCompareView({
                           <span>{label}</span>
                           {item.diffCount > 0 ? (
                             <span className="font-mono text-amber-400">
-                              {item.diffCount} diff
+                              {t("compare.diffCount", {
+                                count: item.diffCount,
+                              })}
                             </span>
                           ) : (
                             <span className="font-mono text-neutral-500">
@@ -1211,7 +1239,7 @@ export function ReviewCompareView({
 
         {/* Far Right: Current PDF Viewer */}
         <section
-          aria-label="Current drawing PDF viewer"
+          aria-label={t("compare.currentPdfViewerAria")}
           className="flex min-w-0 flex-1 flex-col overflow-hidden"
         >
           <PdfViewer

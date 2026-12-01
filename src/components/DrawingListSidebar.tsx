@@ -34,6 +34,7 @@ import {
   type AutoEditDrawingVersionRequest,
 } from "../lib/drawingVersionEdit";
 import { loadAppSettings, saveAppSettings } from "../lib/tauriApi";
+import { useI18n } from "../contexts/I18nContext";
 import { FloatingMenu } from "./ui/FloatingMenu";
 
 export interface DrawingListSidebarProps {
@@ -105,6 +106,7 @@ export function DrawingListSidebar({
   autoEditVersionRequest = null,
   onGoToProject,
 }: DrawingListSidebarProps) {
+  const { t } = useI18n();
   const lastAutoEditTokenRef = useRef<number | null>(null);
   const inputRefs = useRef<Map<string, HTMLInputElement>>(new Map());
   const revInputRefs = useRef<Map<string, HTMLInputElement>>(new Map());
@@ -433,7 +435,7 @@ export function DrawingListSidebar({
         <div className="flex items-center justify-between gap-2">
           <div className="flex items-center gap-2">
             <h2 className="text-xs font-semibold uppercase tracking-wider text-neutral-300">
-              Drawings
+              {t("drawings.title")}
             </h2>
             <span className="rounded-full bg-neutral-800 px-2 py-0.5 font-mono text-[11px] text-neutral-400">
               {drawings.length}
@@ -442,12 +444,12 @@ export function DrawingListSidebar({
           {drawings.length > 1 && (
             <div
               role="group"
-              aria-label="Sort drawings"
+              aria-label={t("drawings.sortDrawingsAria")}
               className="inline-flex items-center rounded border border-neutral-800 bg-neutral-900/90 p-0.5 text-[10px]"
             >
               <button
                 type="button"
-                title="Custom order (drag to reorder)"
+                title={t("drawings.sortCustomTooltip")}
                 onClick={() => setSortMode("custom")}
                 className={`inline-flex items-center gap-0.5 rounded px-1.5 py-0.5 font-medium transition-colors ${
                   sortMode === "custom"
@@ -456,11 +458,11 @@ export function DrawingListSidebar({
                 }`}
               >
                 <GripVertical className="h-2.5 w-2.5" />
-                <span>Custom</span>
+                <span>{t("drawings.sortCustom")}</span>
               </button>
               <button
                 type="button"
-                title="Sort A → Z"
+                title={t("drawings.sortAscTooltip")}
                 onClick={() => setSortMode("alpha_asc")}
                 className={`inline-flex items-center gap-0.5 rounded px-1.5 py-0.5 font-mono font-medium transition-colors ${
                   sortMode === "alpha_asc"
@@ -473,7 +475,7 @@ export function DrawingListSidebar({
               </button>
               <button
                 type="button"
-                title="Sort Z → A"
+                title={t("drawings.sortDescTooltip")}
                 onClick={() => setSortMode("alpha_desc")}
                 className={`inline-flex items-center gap-0.5 rounded px-1.5 py-0.5 font-mono font-medium transition-colors ${
                   sortMode === "alpha_desc"
@@ -491,7 +493,7 @@ export function DrawingListSidebar({
           <div className="mt-1 flex items-center gap-1.5 text-[11px] text-neutral-400">
             <span className="h-1.5 w-1.5 shrink-0 rounded-full bg-emerald-400" />
             <span className="truncate font-medium text-neutral-300">
-              {activePart.name.trim() || "Untitled Part"}
+              {activePart.name.trim() || t("drawings.untitledPart")}
             </span>
           </div>
         )}
@@ -501,9 +503,7 @@ export function DrawingListSidebar({
         {!activePart ? (
           <div className="px-3 py-8 text-center text-xs text-neutral-500">
             <p className="leading-relaxed">
-              Activate a part in{" "}
-              <span className="font-medium text-neutral-300">Project</span> to
-              upload and manage its 2D drawings.
+              {t("drawings.noActivePartHint")}
             </p>
             <button
               type="button"
@@ -511,7 +511,7 @@ export function DrawingListSidebar({
               className="mt-3 inline-flex items-center gap-1.5 rounded-md bg-neutral-800 px-3 py-1.5 text-xs font-medium text-neutral-200 hover:bg-neutral-700 hover:text-white"
             >
               <Network className="h-3.5 w-3.5" />
-              Go to Project
+              {t("drawings.goToProject")}
             </button>
           </div>
         ) : (
@@ -522,16 +522,14 @@ export function DrawingListSidebar({
               className="flex w-full items-center justify-center gap-1.5 rounded-md border border-dashed border-neutral-700 bg-neutral-900/70 px-3 py-2 text-xs font-medium text-neutral-200 transition-colors hover:border-neutral-500 hover:bg-neutral-800 hover:text-white"
             >
               <FilePlus2 className="h-3.5 w-3.5" />
-              Upload PDF Drawing
+              {t("drawings.uploadPdfDrawing")}
             </button>
 
             {drawings.length === 0 ? (
               <div className="px-3 py-6 text-center text-xs text-neutral-500">
-                No drawings yet. Click{" "}
-                <span className="font-medium text-neutral-300">
-                  Upload PDF Drawing
-                </span>{" "}
-                above to add a drawing version.
+                {t("drawings.noDrawingsHint", {
+                  action: t("drawings.uploadPdfDrawing"),
+                })}
               </div>
             ) : (
               <ul className={`space-y-1.5 ${dragState?.active ? "select-none" : ""}`}>
@@ -618,7 +616,7 @@ export function DrawingListSidebar({
                         }`}
                       >
                         <span
-                          title="Drag to reorder"
+                          title={t("drawings.dragToReorderTooltip")}
                           className="shrink-0 cursor-grab text-neutral-600 transition-colors group-hover:text-neutral-400 active:cursor-grabbing"
                         >
                           <GripVertical className="h-3.5 w-3.5" />
@@ -633,7 +631,7 @@ export function DrawingListSidebar({
                               }`}
                             />
                             <span className="shrink-0 text-xs font-medium text-neutral-400">
-                              Version:
+                              {t("drawings.versionLabel")}
                             </span>
                             {isEditingVersion ? (
                               <input
@@ -645,9 +643,9 @@ export function DrawingListSidebar({
                                   }
                                 }}
                                 type="text"
-                                aria-label="Drawing version"
+                                aria-label={t("drawings.drawingVersionAria")}
                                 value={draftVersion}
-                                placeholder="A, B, C..."
+                                placeholder={t("drawings.versionPlaceholder")}
                                 onClick={(e) => e.stopPropagation()}
                                 onDoubleClick={(e) => e.stopPropagation()}
                                 onChange={(e) => setDraftVersion(e.target.value)}
@@ -666,7 +664,7 @@ export function DrawingListSidebar({
                               />
                             ) : (
                               <span
-                                title="Double-click to edit version"
+                                title={t("drawings.editVersionTooltip")}
                                 onClick={(e) => {
                                   e.stopPropagation();
                                   if (suppressClickRef.current) return;
@@ -704,28 +702,36 @@ export function DrawingListSidebar({
                             {drw.filename}
                           </div>
                           <div className="mt-1 flex flex-wrap items-center gap-1.5 pl-5 font-mono text-[10px] text-neutral-400">
-                            <span>{drw.pageCount}p</span>
+                            <span>
+                              {t("drawings.pageCountShort", {
+                                count: drw.pageCount,
+                              })}
+                            </span>
                             {revisions.length > 1 && (
                               <>
                                 <span>·</span>
                                 <span
-                                  title={`${revisions.length} reviews`}
+                                  title={t("drawings.reviewCount", {
+                                    count: revisions.length,
+                                  })}
                                   className="inline-flex items-center gap-0.5 text-neutral-400"
                                 >
                                   <Layers className="h-2.5 w-2.5 text-neutral-500" />
-                                  {revisions.length} reviews
+                                  {t("drawings.reviewCount", {
+                                    count: revisions.length,
+                                  })}
                                 </span>
                               </>
                             )}
                             {isLatest ? (
                               <span className="ml-0.5 inline-flex items-center gap-0.5 rounded-full bg-amber-500/15 px-1.5 py-[1px] font-sans text-[9px] font-medium text-amber-300 ring-1 ring-amber-500/40">
                                 <Star className="h-2.5 w-2.5 fill-amber-400 text-amber-400" />
-                                Latest
+                                {t("drawings.latest")}
                               </span>
                             ) : (
                               <button
                                 type="button"
-                                title="Mark as Latest drawing version"
+                                title={t("drawings.markAsLatestTooltip")}
                                 onClick={(e) => {
                                   e.stopPropagation();
                                   onMarkLatest(drw.id);
@@ -733,7 +739,7 @@ export function DrawingListSidebar({
                                 className="ml-0.5 inline-flex items-center gap-0.5 rounded-full bg-neutral-800 px-1.5 py-[1px] font-sans text-[9px] font-medium text-neutral-400 opacity-0 ring-1 ring-neutral-700 transition-opacity hover:bg-amber-500/15 hover:text-amber-300 hover:ring-amber-500/40 group-hover:opacity-100 focus:opacity-100"
                               >
                                 <Star className="h-2.5 w-2.5" />
-                                Set Latest
+                                {t("drawings.setLatest")}
                               </button>
                             )}
                           </div>
@@ -830,13 +836,17 @@ export function DrawingListSidebar({
                                                   }
                                                 }}
                                                 type="text"
-                                                aria-label="Review name"
+                                                aria-label={t(
+                                                  "drawings.reviewNameAria",
+                                                )}
                                                 aria-invalid={
                                                   isDuplicateRevName || undefined
                                                 }
                                                 title={
                                                   isDuplicateRevName
-                                                    ? "A review with this name already exists"
+                                                    ? t(
+                                                        "drawings.duplicateReviewNameTooltip",
+                                                      )
                                                     : undefined
                                                 }
                                                 value={draftRevisionName}
@@ -891,7 +901,9 @@ export function DrawingListSidebar({
                                           })()
                                         ) : (
                                           <span
-                                            title="Double-click to rename review"
+                                            title={t(
+                                              "drawings.renameReviewTooltip",
+                                            )}
                                             onClick={(e) => {
                                               e.stopPropagation();
                                               if (
@@ -927,11 +939,13 @@ export function DrawingListSidebar({
                                         )}
                                         {isRevLatest && (
                                           <span
-                                            title="Selected official review for this drawing version"
+                                            title={t(
+                                              "drawings.selectedReviewTooltip",
+                                            )}
                                             className="inline-flex shrink-0 items-center gap-0.5 rounded-full bg-emerald-500/15 px-1.5 py-[1px] font-sans text-[9px] font-medium text-emerald-300 ring-1 ring-emerald-500/40"
                                           >
                                             <Check className="h-2.5 w-2.5" />
-                                            Selected
+                                            {t("drawings.selected")}
                                           </span>
                                         )}
                                       </div>
@@ -943,7 +957,15 @@ export function DrawingListSidebar({
                                         if (!formattedTime) return null;
                                         return (
                                           <div
-                                            title={`Last modified: ${rev.updatedAt ?? rev.createdAt}`}
+                                            title={t(
+                                              "drawings.lastModifiedTooltip",
+                                              {
+                                                timestamp:
+                                                  rev.updatedAt ??
+                                                  rev.createdAt ??
+                                                  "",
+                                              },
+                                            )}
                                             className="mt-0.5 pl-3 font-mono text-[9px] text-neutral-500"
                                           >
                                             {formattedTime}
@@ -953,8 +975,12 @@ export function DrawingListSidebar({
                                     </div>
                                     <div className="flex shrink-0 items-center gap-1">
                                       <span className="font-mono text-[10px] text-neutral-400">
-                                        {revCount}{" "}
-                                        {revCount === 1 ? "dim" : "dims"}
+                                        {t(
+                                          revCount === 1
+                                            ? "drawings.dimCountSingular"
+                                            : "drawings.dimCountPlural",
+                                          { count: revCount },
+                                        )}
                                       </span>
                                       <ChevronRight className="h-3 w-3 text-neutral-500 transition-transform group-hover/rev:translate-x-0.5 group-hover/rev:text-neutral-200" />
                                     </div>
@@ -967,26 +993,28 @@ export function DrawingListSidebar({
                           <div className="mt-1.5 flex items-center gap-1.5">
                             <button
                               type="button"
-                              title="Create a new blank review"
+                              title={t("drawings.newReviewTooltip")}
                               onClick={() =>
                                 onCreateBlankAnnotationRevision(drw.id)
                               }
                               className="flex flex-1 items-center justify-center gap-1 rounded border border-dashed border-neutral-800 bg-neutral-900/50 px-2 py-1 text-[10px] font-medium text-neutral-400 transition-colors hover:border-neutral-600 hover:bg-neutral-800/70 hover:text-neutral-100"
                             >
                               <Plus className="h-3 w-3" />
-                              New Review
+                              {t("drawings.newReview")}
                             </button>
                             {copiedReviewName && (
                               <button
                                 type="button"
-                                title={`Paste copied review "${copiedReviewName}" here`}
+                                title={t("drawings.pasteReviewTooltip", {
+                                  name: copiedReviewName,
+                                })}
                                 onClick={() =>
                                   onPasteAnnotationRevision(drw.id)
                                 }
                                 className="flex shrink-0 items-center justify-center gap-1 rounded border border-blue-500/40 bg-blue-500/10 px-2 py-1 text-[10px] font-medium text-blue-300 transition-colors hover:border-blue-400/60 hover:bg-blue-500/20 hover:text-blue-200"
                               >
                                 <ClipboardPaste className="h-3 w-3" />
-                                Paste
+                                {t("drawings.paste")}
                               </button>
                             )}
                           </div>
@@ -1021,7 +1049,7 @@ export function DrawingListSidebar({
                 x={contextMenu.x}
                 y={contextMenu.y}
                 role="menu"
-                aria-label="Review actions"
+                aria-label={t("drawings.reviewActionsAria")}
                 onPointerDown={(e) => e.stopPropagation()}
                 className="w-48 rounded-md border border-neutral-700 bg-neutral-900 py-1 text-xs shadow-2xl"
               >
@@ -1035,7 +1063,7 @@ export function DrawingListSidebar({
                   className="flex w-full items-center gap-2 px-3 py-1.5 text-left text-neutral-200 hover:bg-neutral-800 hover:text-white"
                 >
                   <Copy className="h-3.5 w-3.5 text-neutral-400" />
-                  Copy Review
+                  {t("drawings.copyReview")}
                 </button>
                 <button
                   type="button"
@@ -1047,7 +1075,7 @@ export function DrawingListSidebar({
                   className="flex w-full items-center gap-2 px-3 py-1.5 text-left text-neutral-200 hover:bg-neutral-800 hover:text-white"
                 >
                   <CopyPlus className="h-3.5 w-3.5 text-neutral-400" />
-                  Duplicate Review
+                  {t("drawings.duplicateReview")}
                 </button>
                 <button
                   type="button"
@@ -1058,7 +1086,7 @@ export function DrawingListSidebar({
                   className="flex w-full items-center gap-2 px-3 py-1.5 text-left text-neutral-200 hover:bg-neutral-800 hover:text-white"
                 >
                   <Pencil className="h-3.5 w-3.5 text-neutral-400" />
-                  Rename
+                  {t("drawings.rename")}
                 </button>
                 {!isRevLatest && (
                   <button
@@ -1071,7 +1099,7 @@ export function DrawingListSidebar({
                     className="flex w-full items-center gap-2 px-3 py-1.5 text-left text-neutral-200 hover:bg-neutral-800 hover:text-emerald-300"
                   >
                     <Check className="h-3.5 w-3.5 text-emerald-400" />
-                    Mark as Selected
+                    {t("drawings.markAsSelected")}
                   </button>
                 )}
                 {revisions.length > 1 && (
@@ -1087,7 +1115,7 @@ export function DrawingListSidebar({
                       className="flex w-full items-center gap-2 px-3 py-1.5 text-left text-rose-400 hover:bg-rose-950/60 hover:text-rose-300"
                     >
                       <Trash2 className="h-3.5 w-3.5" />
-                      Delete Review
+                      {t("drawings.deleteReview")}
                     </button>
                   </>
                 )}
@@ -1101,7 +1129,7 @@ export function DrawingListSidebar({
               x={contextMenu.x}
               y={contextMenu.y}
               role="menu"
-              aria-label="Drawing version actions"
+              aria-label={t("drawings.drawingVersionActionsAria")}
               onPointerDown={(e) => e.stopPropagation()}
               className="w-52 rounded-md border border-neutral-700 bg-neutral-900 py-1 text-xs shadow-2xl"
             >
@@ -1119,7 +1147,9 @@ export function DrawingListSidebar({
                   >
                     <ClipboardPaste className="h-3.5 w-3.5 shrink-0" />
                     <span className="truncate">
-                      Paste &ldquo;{copiedReviewName}&rdquo;
+                      {t("drawings.pasteNamedReview", {
+                        name: copiedReviewName,
+                      })}
                     </span>
                   </button>
                   <div className="my-1 border-t border-neutral-800" />
@@ -1132,7 +1162,7 @@ export function DrawingListSidebar({
                 className="flex w-full items-center gap-2 px-3 py-1.5 text-left text-neutral-200 hover:bg-neutral-800 hover:text-white"
               >
                 <Pencil className="h-3.5 w-3.5 text-neutral-400" />
-                Edit Version
+                {t("drawings.editVersion")}
               </button>
               {!isTargetLatest && (
                 <button
@@ -1145,7 +1175,7 @@ export function DrawingListSidebar({
                   className="flex w-full items-center gap-2 px-3 py-1.5 text-left text-neutral-200 hover:bg-neutral-800 hover:text-amber-300"
                 >
                   <Star className="h-3.5 w-3.5 text-amber-400" />
-                  Set as Latest
+                  {t("drawings.setAsLatest")}
                 </button>
               )}
               <button
@@ -1159,7 +1189,7 @@ export function DrawingListSidebar({
                 className="flex w-full items-center gap-2 px-3 py-1.5 text-left text-neutral-200 hover:bg-neutral-800 hover:text-white"
               >
                 <Plus className="h-3.5 w-3.5 text-neutral-400" />
-                New Review
+                {t("drawings.newReview")}
               </button>
               <div className="my-1 border-t border-neutral-800" />
               <button
@@ -1172,7 +1202,7 @@ export function DrawingListSidebar({
                 className="flex w-full items-center gap-2 px-3 py-1.5 text-left text-rose-400 hover:bg-rose-950/60 hover:text-rose-300"
               >
                 <Trash2 className="h-3.5 w-3.5" />
-                Delete Drawing
+                {t("drawings.deleteDrawing")}
               </button>
             </FloatingMenu>
           );

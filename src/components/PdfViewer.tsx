@@ -60,6 +60,7 @@ import {
 } from "../lib/viewerState";
 import { BalloonOverlay } from "./BalloonOverlay";
 import { FloatingMenu } from "./ui";
+import { useI18n } from "../contexts/I18nContext";
 import {
   DEFAULT_PDF_DISPLAY_SETTINGS,
   MAX_CUSTOM_LINE_WIDTH,
@@ -897,6 +898,9 @@ export function PdfViewer({
   onViewportChange,
   onCancelPlacing,
 }: PdfViewerProps) {
+  const { t } = useI18n();
+  const tRef = useRef(t);
+  tRef.current = t;
   const containerRef = useRef<HTMLDivElement | null>(null);
   const pageElsRef = useRef<Map<number, HTMLDivElement>>(new Map());
   const appliedFitKeyRef = useRef<number>(0);
@@ -1704,7 +1708,9 @@ export function PdfViewer({
       .catch((err: unknown) => {
         if (!cancelled) {
           setRenderError(
-            err instanceof Error ? err.message : "Failed to load PDF document.",
+            err instanceof Error
+              ? err.message
+              : tRef.current("viewer.loadPdfFailed"),
           );
         }
       });
@@ -2301,9 +2307,9 @@ export function PdfViewer({
               const rect = e.currentTarget.getBoundingClientRect();
               setDisplayMenuPos({ x: rect.left, y: rect.bottom + 6 });
             }}
-            aria-label="PDF display settings"
+            aria-label={t("viewer.displaySettingsAria")}
             aria-expanded={Boolean(displayMenuPos)}
-            title="Display Settings — Theme, line weight, high contrast"
+            title={t("viewer.displaySettingsTitle")}
             className={`relative inline-flex items-center gap-1.5 rounded border px-2 py-1 text-[11px] font-medium transition-colors ${
               displayMenuPos || hasCustomPdfDisplaySettings(displaySettings)
                 ? "border-neutral-600 bg-neutral-800 text-neutral-100"
@@ -2311,7 +2317,7 @@ export function PdfViewer({
             }`}
           >
             <SlidersHorizontal className="h-3.5 w-3.5" />
-            <span>Display</span>
+            <span>{t("viewer.display")}</span>
             {hasCustomPdfDisplaySettings(displaySettings) && (
               <span className="h-1.5 w-1.5 rounded-full bg-blue-400" />
             )}
@@ -2323,13 +2329,13 @@ export function PdfViewer({
             x={displayMenuPos.x}
             y={displayMenuPos.y}
             role="dialog"
-            aria-label="PDF Display Settings"
+            aria-label={t("viewer.displaySettingsDialogAria")}
             onPointerDown={(e) => e.stopPropagation()}
             className="w-64 rounded-md border border-neutral-700 bg-neutral-950/95 p-3 text-xs text-neutral-200 shadow-2xl backdrop-blur-md"
           >
             <div className="mb-2.5 flex items-center justify-between border-b border-neutral-800 pb-2">
               <span className="text-[11px] font-semibold uppercase tracking-wider text-neutral-300">
-                Display Settings
+                {t("viewer.displaySettingsHeading")}
               </span>
               {hasCustomPdfDisplaySettings(displaySettings) && (
                 <button
@@ -2338,7 +2344,7 @@ export function PdfViewer({
                   className="inline-flex items-center gap-1 rounded px-1.5 py-0.5 text-[10px] text-neutral-400 hover:bg-neutral-800 hover:text-neutral-100"
                 >
                   <RotateCcw className="h-3 w-3" />
-                  Reset
+                  {t("viewer.reset")}
                 </button>
               )}
             </div>
@@ -2347,7 +2353,7 @@ export function PdfViewer({
               {/* 1. Light / Dark Theme */}
               <div className="flex flex-col gap-1.5">
                 <span className="text-[11px] text-neutral-400">
-                  Background Theme
+                  {t("viewer.backgroundTheme")}
                 </span>
                 <div className="grid grid-cols-2 gap-1 rounded bg-neutral-900 p-0.5 ring-1 ring-neutral-800">
                   <button
@@ -2365,7 +2371,7 @@ export function PdfViewer({
                     }`}
                   >
                     <Sun className="h-3.5 w-3.5" />
-                    Light
+                    {t("viewer.themeLight")}
                   </button>
                   <button
                     type="button"
@@ -2382,7 +2388,7 @@ export function PdfViewer({
                     }`}
                   >
                     <Moon className="h-3.5 w-3.5" />
-                    Dark
+                    {t("viewer.themeDark")}
                   </button>
                 </div>
               </div>
@@ -2391,7 +2397,7 @@ export function PdfViewer({
               <div className="flex flex-col gap-1.5">
                 <div className="flex items-center justify-between">
                   <span className="text-[11px] text-neutral-400">
-                    Line Weight
+                    {t("viewer.lineWeight")}
                   </span>
                   {displaySettings.lineWeightMode === "custom" && (
                     <span className="font-mono text-[10px] text-neutral-300">
@@ -2402,9 +2408,9 @@ export function PdfViewer({
                 <div className="grid grid-cols-3 gap-1 rounded bg-neutral-900 p-0.5 ring-1 ring-neutral-800">
                   {(
                     [
-                      { value: "original", label: "Original" },
-                      { value: "thin", label: "Hairline" },
-                      { value: "custom", label: "Custom" },
+                      { value: "original", label: t("viewer.lineWeightOriginal") },
+                      { value: "thin", label: t("viewer.lineWeightHairline") },
+                      { value: "custom", label: t("viewer.lineWeightCustom") },
                     ] as const
                   ).map((opt) => (
                     <button
@@ -2461,10 +2467,10 @@ export function PdfViewer({
                   <Contrast className="h-3.5 w-3.5 text-neutral-400" />
                   <div className="flex flex-col">
                     <span className="text-[11px] font-medium text-neutral-200">
-                      High Contrast
+                      {t("viewer.highContrast")}
                     </span>
                     <span className="text-[10px] text-neutral-500">
-                      Monochrome lines &amp; images
+                      {t("viewer.highContrastDescription")}
                     </span>
                   </div>
                 </div>
@@ -2500,20 +2506,20 @@ export function PdfViewer({
         {!readOnly && (
         <div
           role="group"
-          aria-label="Viewer tools"
+          aria-label={t("viewer.toolsGroupAria")}
           className="flex items-center gap-0.5 rounded bg-neutral-900 p-0.5 ring-1 ring-neutral-800"
         >
           <button
             type="button"
             onClick={() => switchViewerTool("hand")}
-            aria-label="Pan tool (C)"
+            aria-label={t("viewer.toolPanAria")}
             aria-pressed={
               viewerTool === "hand" &&
               !pointEntrySession &&
               !batchMoveSession &&
               !reviewSession
             }
-            title="Pan — Drag or use WASD to pan, Q/E to zoom (C)"
+            title={t("viewer.toolPanTitle")}
             className={`inline-flex items-center gap-1 rounded px-2 py-1 text-[11px] transition-colors ${
               viewerTool === "hand" &&
               !pointEntrySession &&
@@ -2524,20 +2530,20 @@ export function PdfViewer({
             }`}
           >
             <Hand className="h-3.5 w-3.5" />
-            <span className="font-medium">Pan</span>
+            <span className="font-medium">{t("viewer.toolPan")}</span>
             <span className="font-mono text-[10px] opacity-65">C</span>
           </button>
           <button
             type="button"
             onClick={() => switchViewerTool("text")}
-            aria-label="Text selection tool (V)"
+            aria-label={t("viewer.toolTextAria")}
             aria-pressed={
               viewerTool === "text" &&
               !pointEntrySession &&
               !batchMoveSession &&
               !reviewSession
             }
-            title="Text Selection — Select & copy PDF text (V)"
+            title={t("viewer.toolTextTitle")}
             className={`inline-flex items-center gap-1 rounded px-2 py-1 text-[11px] transition-colors ${
               viewerTool === "text" &&
               !pointEntrySession &&
@@ -2548,16 +2554,16 @@ export function PdfViewer({
             }`}
           >
             <TextCursor className="h-3.5 w-3.5" />
-            <span className="font-medium">Text</span>
+            <span className="font-medium">{t("viewer.toolText")}</span>
             <span className="font-mono text-[10px] opacity-65">V</span>
           </button>
           {onTogglePointEntry && (
             <button
               type="button"
               onClick={onTogglePointEntry}
-              aria-label="Point entry tool (P)"
+              aria-label={t("viewer.toolPointsAria")}
               aria-pressed={Boolean(pointEntrySession)}
-              title="Points — Calibrate X=0 / Y=0 / Anchor and rapid-click Points (P)"
+              title={t("viewer.toolPointsTitle")}
               className={`inline-flex items-center gap-1 rounded px-2 py-1 text-[11px] transition-colors ${
                 pointEntrySession
                   ? "bg-purple-600/30 text-purple-200 ring-1 ring-purple-400/60"
@@ -2565,7 +2571,7 @@ export function PdfViewer({
               }`}
             >
               <LocateFixed className="h-3.5 w-3.5" />
-              <span className="font-medium">Points</span>
+              <span className="font-medium">{t("viewer.toolPoints")}</span>
               <span className="font-mono text-[10px] opacity-65">P</span>
             </button>
           )}
@@ -2573,9 +2579,9 @@ export function PdfViewer({
             <button
               type="button"
               onClick={handleToggleBatchMoveTool}
-              aria-label="Batch move markers tool (M)"
+              aria-label={t("viewer.toolMoveAria")}
               aria-pressed={Boolean(batchMoveSession)}
-              title="Move — Click or drag-select markers, press Space to confirm, then drag to move together (M)"
+              title={t("viewer.toolMoveTitle")}
               className={`inline-flex items-center gap-1 rounded px-2 py-1 text-[11px] transition-colors ${
                 batchMoveSession
                   ? "bg-blue-600/30 text-blue-200 ring-1 ring-blue-400/60"
@@ -2583,7 +2589,7 @@ export function PdfViewer({
               }`}
             >
               <Move className="h-3.5 w-3.5" />
-              <span className="font-medium">Move</span>
+              <span className="font-medium">{t("viewer.toolMove")}</span>
               <span className="font-mono text-[10px] opacity-65">M</span>
             </button>
           )}
@@ -2591,9 +2597,9 @@ export function PdfViewer({
             <button
               type="button"
               onClick={handleToggleReviewTool}
-              aria-label="Review annotations tool (K)"
+              aria-label={t("viewer.toolReviewAria")}
               aria-pressed={Boolean(reviewSession)}
-              title="Review — Compare annotations against current PDF text to spot revision changes (K)"
+              title={t("viewer.toolReviewTitle")}
               className={`inline-flex items-center gap-1 rounded px-2 py-1 text-[11px] transition-colors ${
                 reviewSession
                   ? "bg-amber-500/20 text-amber-200 ring-1 ring-amber-400/60"
@@ -2601,7 +2607,7 @@ export function PdfViewer({
               }`}
             >
               <ScanSearch className="h-3.5 w-3.5" />
-              <span className="font-medium">Review</span>
+              <span className="font-medium">{t("viewer.toolReview")}</span>
               {reviewCount > 0 && (
                 <span className="rounded-full bg-amber-500/25 px-1 font-mono text-[9px] font-semibold text-amber-300">
                   {reviewCount}
@@ -2623,9 +2629,9 @@ export function PdfViewer({
                   setCompareMenuPos({ x: rect.left, y: rect.bottom + 6 });
                 }
               }}
-              aria-label="Compare with another review (L)"
+              aria-label={t("viewer.toolCompareAria")}
               aria-expanded={Boolean(compareMenuPos)}
-              title="Compare — Side-by-side Git-style diff against another Review (L)"
+              title={t("viewer.toolCompareTitle")}
               className={`inline-flex items-center gap-1 rounded px-2 py-1 text-[11px] transition-colors ${
                 compareMenuPos
                   ? "bg-blue-600/25 text-blue-200 ring-1 ring-blue-400/60"
@@ -2633,7 +2639,7 @@ export function PdfViewer({
               }`}
             >
               <GitCompareArrows className="h-3.5 w-3.5" />
-              <span className="font-medium">Compare</span>
+              <span className="font-medium">{t("viewer.toolCompare")}</span>
               <span className="font-mono text-[10px] opacity-65">L</span>
             </button>
           )}
@@ -2645,13 +2651,13 @@ export function PdfViewer({
             x={compareMenuPos.x}
             y={compareMenuPos.y}
             role="menu"
-            aria-label="Select Review to Compare"
+            aria-label={t("viewer.compareMenuAria")}
             onPointerDown={(e) => e.stopPropagation()}
             className="w-72 rounded-md border border-neutral-700 bg-neutral-950/95 p-1.5 text-xs text-neutral-200 shadow-2xl backdrop-blur-md"
           >
             <div className="mb-1 flex items-center justify-between border-b border-neutral-800 px-2 py-1.5">
               <span className="text-[10px] font-semibold uppercase tracking-wider text-neutral-400">
-                Compare Against Review
+                {t("viewer.compareMenuHeading")}
               </span>
               <span className="font-mono text-[10px] text-neutral-500">
                 {compareReviewOptions.length}
@@ -2659,8 +2665,7 @@ export function PdfViewer({
             </div>
             {compareReviewOptions.length === 0 ? (
               <div className="px-2.5 py-3 text-[11px] leading-relaxed text-neutral-500">
-                No other reviews available. Create another review or upload a
-                different drawing version to compare.
+                {t("viewer.compareEmpty")}
               </div>
             ) : (
               <div className="flex max-h-64 flex-col gap-0.5 overflow-y-auto">
@@ -2705,19 +2710,19 @@ export function PdfViewer({
               type="button"
               disabled={currentPage <= 1}
               onClick={() => handleJumpPage(currentPage - 1)}
-              aria-label="Previous page"
+              aria-label={t("viewer.previousPage")}
               className="rounded p-1 hover:bg-neutral-800 disabled:cursor-not-allowed disabled:text-neutral-600"
             >
               <ChevronLeft className="h-3.5 w-3.5" />
             </button>
             <span className="min-w-[68px] whitespace-nowrap text-center font-mono text-[11px] text-neutral-300">
-              Page {currentPage} / {pageCount}
+              {t("viewer.pageCounter", { current: currentPage, total: pageCount })}
             </span>
             <button
               type="button"
               disabled={currentPage >= pageCount}
               onClick={() => handleJumpPage(currentPage + 1)}
-              aria-label="Next page"
+              aria-label={t("viewer.nextPage")}
               className="rounded p-1 hover:bg-neutral-800 disabled:cursor-not-allowed disabled:text-neutral-600"
             >
               <ChevronRight className="h-3.5 w-3.5" />
@@ -2729,8 +2734,8 @@ export function PdfViewer({
               type="button"
               disabled={displayZoom <= 0.25}
               onClick={() => stepZoom(-0.25)}
-              aria-label="Zoom out (Q)"
-              title="Zoom out (Q)"
+              aria-label={t("viewer.zoomOut")}
+              title={t("viewer.zoomOut")}
               className="inline-flex items-center gap-1 rounded px-1.5 py-1 hover:bg-neutral-800 disabled:cursor-not-allowed disabled:text-neutral-600"
             >
               <ZoomOut className="h-3.5 w-3.5" />
@@ -2743,8 +2748,8 @@ export function PdfViewer({
               type="button"
               disabled={displayZoom >= 5}
               onClick={() => stepZoom(0.25)}
-              aria-label="Zoom in (E)"
-              title="Zoom in (E)"
+              aria-label={t("viewer.zoomIn")}
+              title={t("viewer.zoomIn")}
               className="inline-flex items-center gap-1 rounded px-1.5 py-1 hover:bg-neutral-800 disabled:cursor-not-allowed disabled:text-neutral-600"
             >
               <ZoomIn className="h-3.5 w-3.5" />
@@ -2753,12 +2758,12 @@ export function PdfViewer({
             <button
               type="button"
               onClick={onFitToView}
-              aria-label="Fit drawing to viewport (R)"
-              title="Fit drawing to viewport (R)"
+              aria-label={t("viewer.fitToViewport")}
+              title={t("viewer.fitToViewport")}
               className="inline-flex items-center gap-1 rounded px-1.5 py-1 text-[11px] hover:bg-neutral-800"
             >
               <Maximize2 className="h-3 w-3" />
-              <span>Fit</span>
+              <span>{t("viewer.fit")}</span>
               <span className="font-mono text-[10px] opacity-65">R</span>
             </button>
           </div>
@@ -2792,11 +2797,10 @@ export function PdfViewer({
             )
           : null;
         const pickHint: Record<PointEntryPickMode, string> = {
-          x_zero: "Click on the drawing to mark vertical X = 0 line",
-          y_zero: "Click on the drawing to mark horizontal Y = 0 line",
-          anchor:
-            "Click a reference point (farther from origin = higher accuracy), then enter its X & Y",
-          place: `Click on Page ${pointEntrySession.page} to create points sequentially (auto-increments ID)`,
+          x_zero: t("viewer.pointPickXZeroHint"),
+          y_zero: t("viewer.pointPickYZeroHint"),
+          anchor: t("viewer.pointPickAnchorHint"),
+          place: t("viewer.pointPickPlaceHint", { page: pointEntrySession.page }),
         };
         const handleAnchorFormula = (
           e: React.KeyboardEvent<HTMLInputElement>,
@@ -2822,7 +2826,7 @@ export function PdfViewer({
           <div className="pointer-events-auto absolute left-1/2 top-12 z-30 w-max max-w-[calc(100%-24px)] -translate-x-1/2 rounded-lg border border-neutral-700/90 bg-neutral-950/95 px-3 py-2 text-xs shadow-2xl backdrop-blur-md">
             <div className="flex flex-wrap items-center gap-1.5">
               <span className="rounded bg-purple-500/20 px-1.5 py-0.5 font-mono text-[10px] font-semibold text-purple-300 ring-1 ring-purple-500/40">
-                POINTS · P{pointEntrySession.page}
+                {t("viewer.pointsBadge", { page: pointEntrySession.page })}
               </span>
 
               <button
@@ -2835,8 +2839,8 @@ export function PdfViewer({
                 }}
                 title={
                   cal.xZero !== null
-                    ? "Click to clear X = 0 reference line and re-pick"
-                    : "Mark vertical X = 0 reference line on the drawing"
+                    ? t("viewer.pointXZeroClearTitle")
+                    : t("viewer.pointXZeroMarkTitle")
                 }
                 className={`group inline-flex items-center gap-1 rounded px-2 py-1 font-mono text-[11px] font-medium transition-colors ${
                   pointEntrySession.pickMode === "x_zero"
@@ -2865,8 +2869,8 @@ export function PdfViewer({
                 }}
                 title={
                   cal.yZero !== null
-                    ? "Click to clear Y = 0 reference line and re-pick"
-                    : "Mark horizontal Y = 0 reference line on the drawing"
+                    ? t("viewer.pointYZeroClearTitle")
+                    : t("viewer.pointYZeroMarkTitle")
                 }
                 className={`group inline-flex items-center gap-1 rounded px-2 py-1 font-mono text-[11px] font-medium transition-colors ${
                   pointEntrySession.pickMode === "y_zero"
@@ -2898,8 +2902,8 @@ export function PdfViewer({
                 }}
                 title={
                   cal.anchorX !== null
-                    ? "Click to clear anchor point and re-pick"
-                    : "Mark a reference anchor point (choose a point far from X=0 and Y=0 for higher accuracy)"
+                    ? t("viewer.pointAnchorClearTitle")
+                    : t("viewer.pointAnchorMarkTitle")
                 }
                 className={`group inline-flex items-center gap-1 rounded px-2 py-1 font-mono text-[11px] font-medium transition-colors ${
                   pointEntrySession.pickMode === "anchor"
@@ -2910,7 +2914,7 @@ export function PdfViewer({
                 }`}
               >
                 <Crosshair className="h-3 w-3" />
-                <span>Anchor</span>
+                <span>{t("viewer.pointAnchor")}</span>
                 {cal.anchorX !== null && (
                   <>
                     <Check className="h-3 w-3 group-hover:hidden" />
@@ -2924,8 +2928,8 @@ export function PdfViewer({
                 <input
                   type="text"
                   value={cal.anchorValX}
-                  placeholder="Ref X"
-                  title="Anchor real-world X relative to X=0 (supports =formula + Enter)"
+                  placeholder={t("viewer.pointRefXPlaceholder")}
+                  title={t("viewer.pointRefXTitle")}
                   onKeyDown={(e) =>
                     handleAnchorFormula(e, "anchorValX", cal.anchorValX)
                   }
@@ -2940,8 +2944,8 @@ export function PdfViewer({
                 <input
                   type="text"
                   value={cal.anchorValY}
-                  placeholder="Ref Y"
-                  title="Anchor real-world Y relative to Y=0 (supports =formula + Enter)"
+                  placeholder={t("viewer.pointRefYPlaceholder")}
+                  title={t("viewer.pointRefYTitle")}
                   onKeyDown={(e) =>
                     handleAnchorFormula(e, "anchorValY", cal.anchorValY)
                   }
@@ -2965,8 +2969,8 @@ export function PdfViewer({
                         cal.anchorX === null
                       }
                       onClick={onCopyPointEntryCalibration}
-                      aria-label="Copy coordinate definition"
-                      title="Copy coordinate definition (X=0, Y=0, Anchor)"
+                      aria-label={t("viewer.pointCopyCalibrationAria")}
+                      title={t("viewer.pointCopyCalibrationTitle")}
                       className="inline-flex items-center justify-center rounded border border-neutral-800 bg-neutral-900 p-1 text-neutral-300 transition-colors hover:border-neutral-700 hover:bg-neutral-800 hover:text-white disabled:cursor-not-allowed disabled:opacity-40"
                     >
                       <Copy className="h-3.5 w-3.5" />
@@ -2977,11 +2981,11 @@ export function PdfViewer({
                       type="button"
                       disabled={!hasCopiedPointEntryCalibration}
                       onClick={onPastePointEntryCalibration}
-                      aria-label="Paste coordinate definition"
+                      aria-label={t("viewer.pointPasteCalibrationAria")}
                       title={
                         hasCopiedPointEntryCalibration
-                          ? "Paste copied coordinate definition"
-                          : "Copy a coordinate definition first"
+                          ? t("viewer.pointPasteCalibrationTitle")
+                          : t("viewer.pointPasteCalibrationDisabledTitle")
                       }
                       className="inline-flex items-center justify-center rounded border border-neutral-800 bg-neutral-900 p-1 text-neutral-300 transition-colors hover:border-neutral-700 hover:bg-neutral-800 hover:text-white disabled:cursor-not-allowed disabled:opacity-40"
                     >
@@ -3003,18 +3007,18 @@ export function PdfViewer({
                         type="button"
                         disabled={!canRecalc}
                         onClick={onRecalculatePointGroupCoords}
-                        aria-label="Regenerate group point coordinates"
+                        aria-label={t("viewer.pointRecalcAria")}
                         title={
                           canRecalc
-                            ? "Regenerate X/Y coordinates for all points in this group from current calibration"
+                            ? t("viewer.pointRecalcTitle")
                             : pointEntrySession.groupId === null
-                              ? "Place or resume a point group first"
-                              : "Complete X=0 / Y=0 and Anchor calibration first"
+                              ? t("viewer.pointRecalcNoGroupTitle")
+                              : t("viewer.pointRecalcIncompleteTitle")
                         }
                         className="inline-flex items-center gap-1 rounded border border-neutral-800 bg-neutral-900 px-1.5 py-1 text-[11px] font-medium text-neutral-300 transition-colors hover:border-neutral-700 hover:bg-neutral-800 hover:text-white disabled:cursor-not-allowed disabled:opacity-40"
                       >
                         <RefreshCw className="h-3 w-3" />
-                        <span>Recalc</span>
+                        <span>{t("viewer.pointRecalc")}</span>
                       </button>
                     );
                   })()}
@@ -3026,7 +3030,7 @@ export function PdfViewer({
               <button
                 type="button"
                 onClick={() => onUpdatePointEntry?.({ pickMode: "place" })}
-                title="Click on the drawing to rapidly place points"
+                title={t("viewer.pointPlaceTitle")}
                 className={`inline-flex items-center gap-1 rounded px-2 py-1 text-[11px] font-medium transition-colors ${
                   pointEntrySession.pickMode === "place"
                     ? "bg-purple-600 text-white"
@@ -3034,7 +3038,7 @@ export function PdfViewer({
                 }`}
               >
                 <LocateFixed className="h-3 w-3" />
-                <span>Place</span>
+                <span>{t("viewer.pointPlace")}</span>
               </button>
 
               <div className="flex items-center gap-1">
@@ -3047,8 +3051,11 @@ export function PdfViewer({
                   placeholder="F1"
                   title={
                     isDuplicateNextId
-                      ? `Point ID "${pointEntrySession.nextId.trim()}" already exists on Page ${pointEntrySession.page}`
-                      : "Next Point ID (auto-increments after each click)"
+                      ? t("viewer.pointIdDuplicateTitle", {
+                          id: pointEntrySession.nextId.trim(),
+                          page: pointEntrySession.page,
+                        })
+                      : t("viewer.pointIdTitle")
                   }
                   onChange={(e) =>
                     onUpdatePointEntry?.({ nextId: e.target.value })
@@ -3066,21 +3073,21 @@ export function PdfViewer({
                 <button
                   type="button"
                   onClick={onClosePointEntry}
-                  title="Finish Point Entry tool (Esc)"
+                  title={t("viewer.pointDoneTitle")}
                   className="ml-1 inline-flex items-center gap-1 rounded bg-neutral-100 px-2 py-1 text-[11px] font-medium text-neutral-950 transition-colors hover:bg-white"
                 >
                   <Check className="h-3 w-3" />
-                  <span>Done</span>
+                  <span>{t("viewer.done")}</span>
                 </button>
               ) : (
                 <button
                   type="button"
                   onClick={onClosePointEntry}
-                  title="Cancel and exit Point Entry tool (Esc)"
+                  title={t("viewer.pointCancelTitle")}
                   className="ml-1 inline-flex items-center gap-1 rounded border border-neutral-700 bg-neutral-900 px-2 py-1 text-[11px] font-medium text-neutral-300 transition-colors hover:bg-neutral-800 hover:text-white"
                 >
                   <X className="h-3 w-3" />
-                  <span>Cancel</span>
+                  <span>{t("viewer.cancel")}</span>
                 </button>
               )}
             </div>
@@ -3115,10 +3122,10 @@ export function PdfViewer({
           z: "Z",
         };
         const stepPrompts: Record<PointCaptureField, string> = {
-          id: "Select Point ID",
-          x: "Select X coordinate",
-          y: "Select Y coordinate",
-          z: "Select Z coordinate",
+          id: t("viewer.captureSelectId"),
+          x: t("viewer.captureSelectX"),
+          y: t("viewer.captureSelectY"),
+          z: t("viewer.captureSelectZ"),
         };
         const isLastStep = pointCaptureStep === "z";
         return (
@@ -3151,9 +3158,15 @@ export function PdfViewer({
                 })}
               </div>
               <span className="truncate text-purple-100/90">
-                {stepPrompts[pointCaptureStep]} (P{pointCapturePage}) — Space:{" "}
-                {isLastStep ? "finish" : "next/skip"} · Enter: apply · Esc:
-                cancel
+                {t(
+                  isLastStep
+                    ? "viewer.captureBarLastStep"
+                    : "viewer.captureBarStep",
+                  {
+                    prompt: stepPrompts[pointCaptureStep],
+                    page: pointCapturePage,
+                  },
+                )}
               </span>
             </div>
             <div className="flex shrink-0 items-center gap-1.5">
@@ -3165,7 +3178,7 @@ export function PdfViewer({
                 className="inline-flex items-center gap-1 rounded bg-purple-600 px-2.5 py-0.5 text-white transition-colors hover:bg-purple-500"
               >
                 <Check className="h-3.5 w-3.5" />
-                {isLastStep ? "Apply (Space)" : "Next (Space)"}
+                {isLastStep ? t("viewer.captureApply") : t("viewer.captureNext")}
               </button>
               <button
                 type="button"
@@ -3173,7 +3186,7 @@ export function PdfViewer({
                 className="inline-flex items-center gap-1 rounded px-2 py-0.5 text-purple-200 hover:bg-purple-500/30 hover:text-white"
               >
                 <X className="h-3.5 w-3.5" />
-                Cancel
+                {t("viewer.cancel")}
               </button>
             </div>
           </div>
@@ -3184,10 +3197,12 @@ export function PdfViewer({
         <div className="pointer-events-auto absolute left-1/2 top-12 z-30 flex w-max max-w-[calc(100%-24px)] -translate-x-1/2 flex-col gap-1.5 rounded-lg border border-neutral-700/90 bg-neutral-950/95 px-3 py-1.5 text-xs shadow-2xl backdrop-blur-md">
           <div className="flex items-center gap-2">
             <span className="rounded bg-amber-500/20 px-1.5 py-0.5 font-mono text-[10px] font-semibold text-amber-300 ring-1 ring-amber-500/40">
-              REVIEW
+              {t("viewer.reviewBadge")}
             </span>
             <span className="font-mono text-[11px] text-neutral-200">
-              {reviewSession.selectedIds.length} selected
+              {t("viewer.selectedCount", {
+                count: reviewSession.selectedIds.length,
+              })}
             </span>
             <div className="flex items-center gap-1.5">
               <button
@@ -3202,7 +3217,7 @@ export function PdfViewer({
                 className="inline-flex items-center gap-1 rounded bg-blue-600 px-2 py-0.5 text-[11px] font-medium text-white transition-colors hover:bg-blue-500 disabled:cursor-not-allowed disabled:opacity-40"
               >
                 <ScanSearch className="h-3 w-3" />
-                {reviewRunning ? "Reviewing…" : "Auto Review"}
+                {reviewRunning ? t("viewer.reviewing") : t("viewer.autoReview")}
               </button>
               <button
                 type="button"
@@ -3214,14 +3229,14 @@ export function PdfViewer({
                 }}
                 className="inline-flex items-center gap-1 rounded border border-neutral-700 bg-neutral-900 px-2 py-0.5 text-[11px] font-medium text-neutral-100 transition-colors hover:bg-neutral-800 disabled:cursor-not-allowed disabled:opacity-40"
               >
-                Auto Review All ({eligibleReviewIdsSet.size})
+                {t("viewer.autoReviewAll", { count: eligibleReviewIdsSet.size })}
               </button>
               {onAddManualReview && (
                 <button
                   type="button"
                   disabled={reviewSession.selectedIds.length === 0}
                   onClick={() => setManualReviewOpen((open) => !open)}
-                  title="Add a manual review note banner to the selected annotation(s)"
+                  title={t("viewer.manualReviewTitle")}
                   className={`inline-flex items-center gap-1 rounded border px-2 py-0.5 text-[11px] font-medium transition-colors disabled:cursor-not-allowed disabled:opacity-40 ${
                     manualReviewOpen
                       ? "border-blue-500/70 bg-blue-500/20 text-blue-200"
@@ -3229,7 +3244,7 @@ export function PdfViewer({
                   }`}
                 >
                   <MessageSquarePlus className="h-3 w-3" />
-                  Manual Review
+                  {t("viewer.manualReview")}
                 </button>
               )}
               {autoReviewCount > 0 && onClearAutoReview && (
@@ -3237,11 +3252,11 @@ export function PdfViewer({
                   type="button"
                   disabled={reviewRunning}
                   onClick={() => onClearAutoReview()}
-                  title="Clear auto-review banners only (keeps manual reviews)"
+                  title={t("viewer.clearAutoReviewTitle")}
                   className="inline-flex items-center gap-1 rounded border border-neutral-700 bg-neutral-900 px-2 py-0.5 text-[11px] font-medium text-neutral-300 transition-colors hover:border-rose-500/50 hover:bg-rose-950/60 hover:text-rose-300 disabled:cursor-not-allowed disabled:opacity-40"
                 >
                   <Trash2 className="h-3 w-3" />
-                  Clear Auto ({autoReviewCount})
+                  {t("viewer.clearAutoReview", { count: autoReviewCount })}
                 </button>
               )}
               <button
@@ -3250,7 +3265,7 @@ export function PdfViewer({
                 className="inline-flex items-center gap-1 rounded bg-neutral-100 px-2 py-0.5 text-[11px] font-medium text-neutral-950 transition-colors hover:bg-white"
               >
                 <Check className="h-3 w-3" />
-                Done
+                {t("viewer.done")}
               </button>
             </div>
           </div>
@@ -3281,7 +3296,7 @@ export function PdfViewer({
                     setManualReviewOpen(false);
                   }
                 }}
-                placeholder="Enter manual review note…"
+                placeholder={t("viewer.manualReviewPlaceholder")}
                 className="min-w-[260px] flex-1 rounded border border-neutral-700 bg-neutral-900 px-2 py-1 text-[11px] text-neutral-100 placeholder:text-neutral-500 focus:border-blue-500 focus:outline-none"
               />
               <button
@@ -3292,14 +3307,14 @@ export function PdfViewer({
                 }
                 className="rounded bg-neutral-100 px-2.5 py-1 text-[11px] font-medium text-neutral-950 transition-colors hover:bg-white disabled:cursor-not-allowed disabled:opacity-40"
               >
-                Apply
+                {t("viewer.apply")}
               </button>
               <button
                 type="button"
                 onClick={() => setManualReviewOpen(false)}
                 className="rounded border border-neutral-700 bg-neutral-900 px-2 py-1 text-[11px] text-neutral-300 transition-colors hover:bg-neutral-800"
               >
-                Cancel
+                {t("viewer.cancel")}
               </button>
             </form>
           )}
@@ -3310,16 +3325,18 @@ export function PdfViewer({
         <div className="pointer-events-auto absolute left-1/2 top-12 z-30 flex w-max max-w-[calc(100%-24px)] -translate-x-1/2 items-center gap-2.5 rounded-lg border border-neutral-700/90 bg-neutral-950/95 px-3 py-1.5 text-xs shadow-2xl backdrop-blur-md">
           <span className="rounded bg-blue-500/20 px-1.5 py-0.5 font-mono text-[10px] font-semibold text-blue-300 ring-1 ring-blue-500/40">
             {batchMoveSession.phase === "select"
-              ? "MOVE · SELECT"
-              : "MOVE · DRAG"}
+              ? t("viewer.moveSelectBadge")
+              : t("viewer.moveDragBadge")}
           </span>
           <span className="font-mono text-[11px] text-neutral-200">
-            {batchMoveSession.selectedIds.length} selected
+            {t("viewer.selectedCount", {
+              count: batchMoveSession.selectedIds.length,
+            })}
           </span>
           <span className="text-[11px] text-neutral-400">
             {batchMoveSession.phase === "select"
-              ? "Click or drag box to select · Click again to deselect · Esc clear · Space confirm"
-              : "Drag on page to move group · Esc re-select · Enter done"}
+              ? t("viewer.moveSelectHint")
+              : t("viewer.moveDragHint")}
           </span>
           <div className="flex items-center gap-1.5">
             {batchMoveSession.phase === "select" ? (
@@ -3336,7 +3353,7 @@ export function PdfViewer({
                 className="inline-flex items-center gap-1 rounded bg-blue-600 px-2 py-0.5 text-[11px] font-medium text-white transition-colors hover:bg-blue-500 disabled:cursor-not-allowed disabled:opacity-40"
               >
                 <Check className="h-3 w-3" />
-                Confirm (Space)
+                {t("viewer.confirmSpace")}
               </button>
             ) : (
               <button
@@ -3348,7 +3365,7 @@ export function PdfViewer({
                 }
                 className="rounded border border-neutral-700 bg-neutral-900 px-2 py-0.5 text-[11px] font-medium text-neutral-200 transition-colors hover:bg-neutral-800"
               >
-                Re-select
+                {t("viewer.reselect")}
               </button>
             )}
             <button
@@ -3357,7 +3374,7 @@ export function PdfViewer({
               className="inline-flex items-center gap-1 rounded bg-neutral-100 px-2 py-0.5 text-[11px] font-medium text-neutral-950 transition-colors hover:bg-white"
             >
               <Check className="h-3 w-3" />
-              Done
+              {t("viewer.done")}
             </button>
           </div>
         </div>
@@ -3368,15 +3385,17 @@ export function PdfViewer({
           <div className="flex items-center gap-2">
             <Crosshair className="h-4 w-4 text-blue-400" />
             <span>
-              Drag on{" "}
-              {placingLockedPage !== null
-                ? `Page ${placingLockedPage}`
-                : "the drawing"}{" "}
-              to box{" "}
-              {placingDimension.name.trim()
-                ? `ID "${placingDimension.name.trim()}"`
-                : "new dimension"}{" "}
-              — Press Esc to cancel
+              {t("viewer.placingPrompt", {
+                location:
+                  placingLockedPage !== null
+                    ? t("viewer.placingOnPage", { page: placingLockedPage })
+                    : t("viewer.placingOnDrawing"),
+                target: placingDimension.name.trim()
+                  ? t("viewer.placingTargetId", {
+                      id: placingDimension.name.trim(),
+                    })
+                  : t("viewer.placingTargetNew"),
+              })}
             </span>
           </div>
           <button
@@ -3385,7 +3404,7 @@ export function PdfViewer({
             className="inline-flex items-center gap-1 rounded px-2 py-0.5 text-blue-200 hover:bg-blue-500/30 hover:text-white"
           >
             <X className="h-3.5 w-3.5" />
-            Cancel
+            {t("viewer.cancel")}
           </button>
         </div>
       )}

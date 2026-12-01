@@ -64,6 +64,8 @@ import {
   computeDimensionReviewSnapshot,
   type DimensionReviewEntry,
 } from "../lib/reviewDiff";
+import { useI18n } from "../contexts/I18nContext";
+import type { Translator } from "../lib/i18n";
 import { FloatingMenu } from "./ui";
 import type {
   AnnotationKind,
@@ -217,6 +219,74 @@ function FeatureControlFrame({ gdt }: { gdt: GdtSpec }) {
   );
 }
 
+function getKindLabel(kind: AnnotationKind, t: Translator): string {
+  switch (kind) {
+    case "linear":
+      return t("dimensions.kindLinear");
+    case "gdt":
+      return "GD&T";
+    case "non_dimensional":
+      return t("dimensions.kindNonDimensional");
+    case "note":
+      return t("dimensions.kindNote");
+    case "point":
+      return t("dimensions.kindPoint");
+    case "datum":
+      return t("dimensions.kindDatum");
+  }
+}
+
+function getGdtSymbolLabel(symbol: GdtSymbol, t: Translator): string {
+  switch (symbol) {
+    case "flatness":
+      return t("dimensions.gdtFlatness");
+    case "straightness":
+      return t("dimensions.gdtStraightness");
+    case "circularity":
+      return t("dimensions.gdtCircularity");
+    case "cylindricity":
+      return t("dimensions.gdtCylindricity");
+    case "profile_line":
+      return t("dimensions.gdtProfileLine");
+    case "profile_surface":
+      return t("dimensions.gdtProfileSurface");
+    case "perpendicularity":
+      return t("dimensions.gdtPerpendicularity");
+    case "angularity":
+      return t("dimensions.gdtAngularity");
+    case "parallelism":
+      return t("dimensions.gdtParallelism");
+    case "position":
+      return t("dimensions.gdtPosition");
+    case "concentricity":
+      return t("dimensions.gdtConcentricity");
+    case "symmetry":
+      return t("dimensions.gdtSymmetry");
+    case "circular_runout":
+      return t("dimensions.gdtCircularRunout");
+    case "total_runout":
+      return t("dimensions.gdtTotalRunout");
+  }
+}
+
+function getGdtGroupLabel(
+  group: "Form" | "Profile" | "Orientation" | "Location" | "Runout",
+  t: Translator,
+): string {
+  switch (group) {
+    case "Form":
+      return t("dimensions.gdtGroupForm");
+    case "Profile":
+      return t("dimensions.gdtGroupProfile");
+    case "Orientation":
+      return t("dimensions.gdtGroupOrientation");
+    case "Location":
+      return t("dimensions.gdtGroupLocation");
+    case "Runout":
+      return t("dimensions.gdtGroupRunout");
+  }
+}
+
 function InlineEditCard({
   dimension,
   allDimensions,
@@ -232,6 +302,7 @@ function InlineEditCard({
   onClearMarker,
   onAutoRecognize,
 }: InlineEditCardProps) {
+  const { t } = useI18n();
   const typeInputRef = useRef<HTMLInputElement | null>(null);
   const idInputRef = useRef<HTMLInputElement | null>(null);
   const kindMenuRef = useRef<HTMLDivElement | null>(null);
@@ -721,21 +792,17 @@ function InlineEditCard({
         <div ref={kindMenuRef} className="relative min-w-0">
           <button
             type="button"
-            aria-label="Annotation kind"
+            aria-label={t("dimensions.annotationKindAria")}
             aria-haspopup="listbox"
             aria-expanded={kindMenuOpen}
-            title={
-              ANNOTATION_KIND_OPTIONS.find((o) => o.value === kind)?.label ??
-              "Linear"
-            }
+            title={getKindLabel(kind, t)}
             onClick={() => setKindMenuOpen((open) => !open)}
             className="inline-flex max-w-full items-center gap-1 whitespace-nowrap rounded border border-neutral-700 bg-neutral-950 px-2 py-1 text-xs font-semibold text-neutral-100 transition-colors hover:border-neutral-500 focus:border-neutral-400 focus:outline-none"
           >
             <span className="truncate">
               {kind === "non_dimensional"
-                ? "Non-Dim"
-                : (ANNOTATION_KIND_OPTIONS.find((o) => o.value === kind)
-                    ?.label ?? "Linear")}
+                ? t("dimensions.kindNonDimShort")
+                : getKindLabel(kind, t)}
             </span>
             <ChevronDown className="h-3 w-3 shrink-0 text-neutral-400" />
           </button>
@@ -743,7 +810,7 @@ function InlineEditCard({
           {kindMenuOpen && (
             <div
               role="listbox"
-              aria-label="Annotation kind options"
+              aria-label={t("dimensions.annotationKindOptionsAria")}
               className="absolute left-0 top-full z-50 mt-1 min-w-[164px] rounded-md border border-neutral-700 bg-neutral-900 py-1 text-xs shadow-2xl"
             >
               {ANNOTATION_KIND_OPTIONS.map((opt) => {
@@ -765,7 +832,7 @@ function InlineEditCard({
                       <span className="inline-flex h-4 w-4 shrink-0 items-center justify-center rounded bg-neutral-800/90 font-mono text-[10px] font-medium text-neutral-400">
                         {opt.shortcut}
                       </span>
-                      <span>{opt.label}</span>
+                      <span>{getKindLabel(opt.value, t)}</span>
                     </span>
                     {selected && <Check className="h-3 w-3 text-blue-400" />}
                   </button>
@@ -782,8 +849,8 @@ function InlineEditCard({
             onClick={() => onStartPlacing(dimension.id)}
             title={
               kind === "point"
-                ? "Click on drawing to place or relocate point"
-                : "Drag on drawing to select or redraw region"
+                ? t("dimensions.placePointTitle")
+                : t("dimensions.placeRegionTitle")
             }
             className={`inline-flex items-center gap-1 whitespace-nowrap rounded px-1.5 py-1 text-[11px] font-medium transition-colors ${
               isPlacing
@@ -794,11 +861,11 @@ function InlineEditCard({
             <Crosshair className="h-3 w-3" />
             {kind === "point"
               ? dimension.marker
-                ? "Relocate"
-                : "Mark Point"
+                ? t("dimensions.relocate")
+                : t("dimensions.markPoint")
               : dimension.marker
-                ? "Redraw"
-                : "Mark Area"}
+                ? t("dimensions.redraw")
+                : t("dimensions.markArea")}
           </button>
 
           {onAutoRecognize && (
@@ -809,13 +876,13 @@ function InlineEditCard({
               title={
                 !dimension.marker
                   ? kind === "point"
-                    ? "Mark point on the drawing first to auto-recognize (G)"
-                    : "Mark an area on the drawing first to auto-recognize text (G)"
+                    ? t("dimensions.autoRecognizePointDisabledTitle")
+                    : t("dimensions.autoRecognizeAreaDisabledTitle")
                   : kind === "point"
                     ? isCapturingPoint
-                      ? "Apply captured regions to fill Point ID and X/Y/Z (G / Enter)"
-                      : "Select regions on drawing to auto-fill Point ID and X/Y/Z (G)"
-                    : "Recognize text in the marked area and auto-fill fields (G)"
+                      ? t("dimensions.applyCapturedPointTitle")
+                      : t("dimensions.selectPointRegionsTitle")
+                    : t("dimensions.autoRecognizeAreaTitle")
               }
               onClick={() => void triggerAutoRecognize()}
               className={`inline-flex items-center gap-1 whitespace-nowrap rounded px-1.5 py-1 text-[11px] font-medium transition-colors disabled:cursor-not-allowed disabled:opacity-40 ${
@@ -829,8 +896,8 @@ function InlineEditCard({
                 {isRecognizing
                   ? "…"
                   : isCapturingPoint
-                    ? "Apply"
-                    : "Auto"}
+                    ? t("dimensions.apply")
+                    : t("dimensions.auto")}
               </span>
               {!isRecognizing && (
                 <span className="font-mono text-[10px] opacity-65">G</span>
@@ -842,7 +909,7 @@ function InlineEditCard({
             <button
               type="button"
               tabIndex={-1}
-              title="Clear marker from drawing"
+              title={t("dimensions.clearMarkerTitle")}
               onClick={() => onClearMarker(dimension.id)}
               className="rounded bg-neutral-800 p-1 text-neutral-400 hover:bg-neutral-700 hover:text-amber-300"
             >
@@ -858,7 +925,7 @@ function InlineEditCard({
           <div className="grid grid-cols-[92px_1fr] gap-1.5">
             <div>
               <label className="mb-1 block text-[11px] text-neutral-400">
-                Type
+                {t("dimensions.fieldType")}
               </label>
               <div className="relative rounded bg-neutral-950">
                 {ghostSuffix && (
@@ -874,7 +941,7 @@ function InlineEditCard({
                   ref={typeInputRef}
                   type="text"
                   value={typedType}
-                  placeholder="e.g. CTF"
+                  placeholder={t("dimensions.typePlaceholder")}
                   autoComplete="off"
                   autoCorrect="off"
                   autoCapitalize="characters"
@@ -898,7 +965,7 @@ function InlineEditCard({
                 ref={idInputRef}
                 type="text"
                 value={dimension.name}
-                placeholder="e.g. 104, 512A"
+                placeholder={t("dimensions.idPlaceholder")}
                 onChange={(e) => {
                   if (idError) setIdError(null);
                   onUpdate(dimension.id, { name: e.target.value });
@@ -921,7 +988,7 @@ function InlineEditCard({
             <div className="grid grid-cols-[54px_1fr_1fr_1fr] gap-1.5">
               <div>
                 <label className="mb-1 block text-[11px] text-neutral-400">
-                  Qty
+                  {t("dimensions.fieldQty")}
                 </label>
                 <div className="flex items-center gap-0.5">
                   <input
@@ -949,13 +1016,13 @@ function InlineEditCard({
 
               <div>
                 <label className="mb-1 block text-[11px] text-neutral-400">
-                  Nominal
+                  {t("dimensions.fieldNominal")}
                 </label>
                 <input
                   type="text"
                   value={dimension.nominal}
                   placeholder="25.00"
-                  title="Tip: type =formula and press Enter to calculate (e.g. =50/2)"
+                  title={t("dimensions.formulaTipNominal")}
                   onKeyDown={(e) =>
                     handleFormulaKeyDown(e, dimension.nominal, (val) =>
                       onUpdate(dimension.id, { nominal: val }),
@@ -974,13 +1041,13 @@ function InlineEditCard({
 
               <div>
                 <label className="mb-1 block text-[11px] text-neutral-400">
-                  +Tol
+                  {t("dimensions.fieldUpperTol")}
                 </label>
                 <input
                   type="text"
                   value={dimension.upperTol}
                   placeholder="+0.05"
-                  title="Tip: type =formula and press Enter to calculate"
+                  title={t("dimensions.formulaTip")}
                   onKeyDown={(e) =>
                     handleFormulaKeyDown(e, dimension.upperTol, (val) =>
                       onUpdate(dimension.id, { upperTol: val }),
@@ -999,13 +1066,13 @@ function InlineEditCard({
 
               <div>
                 <label className="mb-1 block text-[11px] text-neutral-400">
-                  -Tol
+                  {t("dimensions.fieldLowerTol")}
                 </label>
                 <input
                   type="text"
                   value={dimension.lowerTol}
                   placeholder="-0.05"
-                  title="Tip: type =formula and press Enter to calculate"
+                  title={t("dimensions.formulaTip")}
                   onKeyDown={(e) =>
                     handleFormulaKeyDown(e, dimension.lowerTol, (val) =>
                       onUpdate(dimension.id, { lowerTol: val }),
@@ -1025,12 +1092,12 @@ function InlineEditCard({
 
             <div>
               <label className="mb-1 block text-[11px] text-neutral-400">
-                Description
+                {t("dimensions.fieldDescription")}
               </label>
               <input
                 type="text"
                 value={dimension.notes}
-                placeholder="Dimension description (e.g. A Cover Width)"
+                placeholder={t("dimensions.linearDescriptionPlaceholder")}
                 onChange={(e) =>
                   onUpdate(dimension.id, { notes: e.target.value })
                 }
@@ -1064,13 +1131,13 @@ function InlineEditCard({
             <div className="grid grid-cols-[72px_1fr] gap-2">
               <div>
                 <label className="mb-1 block text-[11px] text-neutral-400">
-                  Qty
+                  {t("dimensions.fieldQty")}
                 </label>
                 <div className="relative flex items-center">
                   <input
                     type="text"
                     inputMode="numeric"
-                    aria-label="GD&T quantity"
+                    aria-label={t("dimensions.gdtQuantityAria")}
                     value={dimension.quantity > 1 ? String(dimension.quantity) : ""}
                     placeholder="1"
                     onChange={(e) => {
@@ -1094,7 +1161,7 @@ function InlineEditCard({
               </div>
               <div>
                 <label className="mb-1 block text-[11px] text-neutral-400">
-                  Characteristic
+                  {t("dimensions.fieldCharacteristic")}
                 </label>
                 <select
                   value={gdt.symbol}
@@ -1105,7 +1172,7 @@ function InlineEditCard({
                 >
                   {GDT_SYMBOL_OPTIONS.map((opt) => (
                     <option key={opt.value} value={opt.value}>
-                      {opt.glyph}  {opt.label} ({opt.group})
+                      {opt.glyph}  {getGdtSymbolLabel(opt.value, t)} ({getGdtGroupLabel(opt.group, t)})
                     </option>
                   ))}
                 </select>
@@ -1115,7 +1182,7 @@ function InlineEditCard({
             {/* Tolerance Zone: Diameter toggle + Value + Material Condition */}
             <div>
               <label className="mb-1 block text-[11px] text-neutral-400">
-                Tolerance & Material Condition
+                {t("dimensions.fieldToleranceMaterialCondition")}
               </label>
               <div className="grid grid-cols-[32px_1fr_92px] gap-1.5">
                 <button
@@ -1123,8 +1190,8 @@ function InlineEditCard({
                   disabled={!gdtRules.allowDiameterZone}
                   title={
                     gdtRules.allowDiameterZone
-                      ? "Toggle cylindrical tolerance zone (⌀)"
-                      : "Diameter zone (⌀) is not applicable for this GD&T characteristic"
+                      ? t("dimensions.toggleDiameterZoneTitle")
+                      : t("dimensions.diameterZoneNotApplicableTitle")
                   }
                   onClick={() =>
                     updateGdt({ diameterZone: !gdt.diameterZone })
@@ -1141,7 +1208,7 @@ function InlineEditCard({
                   type="text"
                   value={gdt.tolerance}
                   placeholder="0.05"
-                  title="Tip: type =formula and press Enter to calculate"
+                  title={t("dimensions.formulaTip")}
                   onKeyDown={(e) =>
                     handleFormulaKeyDown(e, gdt.tolerance, (val) =>
                       updateGdt({ tolerance: val }),
@@ -1155,12 +1222,12 @@ function InlineEditCard({
                   }`}
                 />
                 <select
-                  aria-label="Material condition"
+                  aria-label={t("dimensions.materialConditionAria")}
                   disabled={!gdtRules.allowMaterialCondition}
                   title={
                     gdtRules.allowMaterialCondition
-                      ? "Material condition modifier"
-                      : "Material condition modifier is not applicable for this GD&T characteristic"
+                      ? t("dimensions.materialConditionModifierTitle")
+                      : t("dimensions.materialConditionNotApplicableTitle")
                   }
                   value={gdtRules.allowMaterialCondition ? gdt.materialCondition : ""}
                   onChange={(e) =>
@@ -1172,7 +1239,9 @@ function InlineEditCard({
                 >
                   {MATERIAL_CONDITION_OPTIONS.map((mc) => (
                     <option key={mc.value} value={mc.value}>
-                      {mc.label}
+                      {mc.value === ""
+                        ? t("dimensions.materialConditionNone")
+                        : mc.label}
                     </option>
                   ))}
                 </select>
@@ -1183,22 +1252,26 @@ function InlineEditCard({
             <div className={!gdtRules.allowDatums ? "opacity-45" : ""}>
               <div className="mb-1 flex items-center justify-between">
                 <label className="text-[11px] text-neutral-400">
-                  Datum References
+                  {t("dimensions.fieldDatumReferences")}
                 </label>
                 {!gdtRules.allowDatums ? (
                   <span className="text-[10px] text-neutral-500">
-                    Not applicable
+                    {t("dimensions.notApplicable")}
                   </span>
                 ) : (
                   availableDatums.length === 0 && (
                     <span className="text-[10px] text-amber-400/90">
-                      Add Datum first
+                      {t("dimensions.addDatumFirst")}
                     </span>
                   )
                 )}
               </div>
               <div className="grid grid-cols-3 gap-1.5">
-                {["1st", "2nd", "3rd"].map((slotLabel, idx) => {
+                {[
+                  t("dimensions.datumSlot1st"),
+                  t("dimensions.datumSlot2nd"),
+                  t("dimensions.datumSlot3rd"),
+                ].map((slotLabel, idx) => {
                   const slot = gdt.datums[idx];
                   const datumDisabled = !gdtRules.allowDatums;
                   const mcDisabled =
@@ -1207,14 +1280,16 @@ function InlineEditCard({
                     !slot.datum;
                   return (
                     <div
-                      key={slotLabel}
+                      key={idx}
                       className="space-y-1 rounded border border-neutral-800 bg-neutral-950/60 p-1.5"
                     >
                       <div className="text-[10px] text-neutral-500">
                         {slotLabel}
                       </div>
                       <select
-                        aria-label={`${slotLabel} datum`}
+                        aria-label={t("dimensions.datumSlotAria", {
+                          slot: slotLabel,
+                        })}
                         disabled={datumDisabled}
                         value={datumDisabled ? "" : slot.datum}
                         onChange={(e) =>
@@ -1225,7 +1300,9 @@ function InlineEditCard({
                         {renderDatumSelectOptions(slot.datum)}
                       </select>
                       <select
-                        aria-label={`${slotLabel} datum condition`}
+                        aria-label={t("dimensions.datumSlotConditionAria", {
+                          slot: slotLabel,
+                        })}
                         disabled={mcDisabled}
                         value={mcDisabled ? "" : slot.materialCondition}
                         onChange={(e) =>
@@ -1248,12 +1325,12 @@ function InlineEditCard({
 
             <div>
               <label className="mb-1 block text-[11px] text-neutral-400">
-                Description
+                {t("dimensions.fieldDescription")}
               </label>
               <input
                 type="text"
                 value={dimension.notes}
-                placeholder="GD&T description (e.g. Mounting hole position)"
+                placeholder={t("dimensions.gdtDescriptionPlaceholder")}
                 onChange={(e) =>
                   onUpdate(dimension.id, { notes: e.target.value })
                 }
@@ -1271,7 +1348,7 @@ function InlineEditCard({
 
             <div className="w-[68px]">
               <label className="mb-1 block text-[11px] text-neutral-400">
-                Qty
+                {t("dimensions.fieldQty")}
               </label>
               <div className="flex items-center gap-0.5">
                 <input
@@ -1299,12 +1376,12 @@ function InlineEditCard({
 
             <div>
               <label className="mb-1 block text-[11px] text-neutral-400">
-                Requirement
+                {t("dimensions.fieldRequirement")}
               </label>
               <textarea
                 rows={3}
                 value={dimension.notes}
-                placeholder="e.g. Weight: 1247 ±37.41 g, Torque: 6.4 ±0.7 N·m, Angle: 45° ±0.5°"
+                placeholder={t("dimensions.requirementPlaceholder")}
                 onChange={(e) =>
                   onUpdate(dimension.id, { notes: e.target.value })
                 }
@@ -1331,21 +1408,29 @@ function InlineEditCard({
                   <>
                     <div className="mb-1 flex items-center justify-between">
                       <label className="text-[11px] text-neutral-400">
-                        Linked Points{dimPage !== null ? ` (P${dimPage})` : ""}
+                        {dimPage !== null
+                          ? t("dimensions.linkedPointsPage", { page: dimPage })
+                          : t("dimensions.linkedPoints")}
                       </label>
                       {pointMismatch ? (
                         <span className="inline-flex items-center gap-1 font-mono text-[10px] font-medium text-amber-300">
                           <AlertTriangle className="h-3 w-3 shrink-0 text-amber-400" />
-                          {pointMismatch.linkedCount} /{" "}
-                          {pointMismatch.expectedQty} selected
+                          {t("dimensions.linkedPointsMismatchCount", {
+                            linked: pointMismatch.linkedCount,
+                            expected: pointMismatch.expectedQty,
+                          })}
                         </span>
                       ) : (
                         countSummary.effectiveCount > 0 && (
                           <span className="font-mono text-[10px] text-purple-300">
-                            {countSummary.effectiveCount} selected
                             {countSummary.jointSetCount > 0
-                              ? ` (${countSummary.totalRawPoints} pts)`
-                              : ""}
+                              ? t("dimensions.selectedCountWithRawPoints", {
+                                  count: countSummary.effectiveCount,
+                                  rawCount: countSummary.totalRawPoints,
+                                })
+                              : t("dimensions.selectedCount", {
+                                  count: countSummary.effectiveCount,
+                                })}
                           </span>
                         )
                       )}
@@ -1358,8 +1443,14 @@ function InlineEditCard({
                         <AlertTriangle className="h-3 w-3 shrink-0 text-amber-400" />
                         <span>
                           {pointMismatch.direction === "fewer"
-                            ? `Selected ${pointMismatch.linkedCount} of ${pointMismatch.expectedQty} (fewer than Qty ${pointMismatch.expectedQty}X)`
-                            : `Selected ${pointMismatch.linkedCount}, exceeds Qty ${pointMismatch.expectedQty}X`}
+                            ? t("dimensions.linkedPointsFewerWarning", {
+                                linked: pointMismatch.linkedCount,
+                                expected: pointMismatch.expectedQty,
+                              })
+                            : t("dimensions.linkedPointsExceedsWarning", {
+                                linked: pointMismatch.linkedCount,
+                                expected: pointMismatch.expectedQty,
+                              })}
                         </span>
                       </div>
                     )}
@@ -1369,8 +1460,8 @@ function InlineEditCard({
               {availablePoints.length === 0 ? (
                 <div className="text-[10px] italic text-neutral-500">
                   {dimPage === null
-                    ? "Mark this dimension on a page to link same-page Points"
-                    : `No Point annotations on P${dimPage} yet`}
+                    ? t("dimensions.markDimensionToLinkPoints")
+                    : t("dimensions.noPointsOnPage", { page: dimPage })}
                 </div>
               ) : (
                 <div className="space-y-2">
@@ -1389,7 +1480,9 @@ function InlineEditCard({
                               key={group.id}
                               type="button"
                               tabIndex={-1}
-                              title={`Click to toggle all ${memberIds.length} points, or drag into a Joint Set`}
+                              title={t("dimensions.togglePointGroupTitle", {
+                                count: memberIds.length,
+                              })}
                               onPointerDown={(e) => {
                                 if (
                                   e.button !== 0 ||
@@ -1457,7 +1550,9 @@ function InlineEditCard({
                               tabIndex={-1}
                               title={
                                 linkedPointSets.length > 0
-                                  ? `${ptTip} — Click to toggle, drag into a Joint Set`
+                                  ? t("dimensions.togglePointDragTitle", {
+                                      tip: ptTip,
+                                    })
                                   : ptTip
                               }
                               onPointerDown={(e) => {
@@ -1509,21 +1604,21 @@ function InlineEditCard({
                     <div className="flex items-center justify-between gap-2">
                       <div className="flex items-center gap-1.5">
                         <span className="text-[10px] font-medium text-neutral-400">
-                          Joint Definition Sets
+                          {t("dimensions.jointDefinitionSets")}
                         </span>
                         <span className="font-mono text-[9px] text-neutral-500">
-                          1 / set
+                          {t("dimensions.onePerSet")}
                         </span>
                       </div>
                       <button
                         type="button"
                         tabIndex={-1}
                         onClick={handleCreateJointSet}
-                        title="Create a joint definition set — points inside count together as 1"
+                        title={t("dimensions.newJointSetTitle")}
                         className="inline-flex items-center gap-0.5 rounded border border-neutral-700 bg-neutral-900 px-1.5 py-0.5 text-[10px] font-medium text-neutral-300 transition-colors hover:border-neutral-600 hover:bg-neutral-800 hover:text-white"
                       >
                         <Plus className="h-2.5 w-2.5" />
-                        <span>New Set</span>
+                        <span>{t("dimensions.newSet")}</span>
                       </button>
                     </div>
 
@@ -1560,12 +1655,16 @@ function InlineEditCard({
                                 <div className="mb-1 flex items-center justify-between gap-1.5">
                                   <div className="flex items-center gap-1.5">
                                     <span className="font-mono text-[10px] font-semibold text-purple-300">
-                                      Set {idx + 1}
+                                      {t("dimensions.jointSetLabel", {
+                                        index: idx + 1,
+                                      })}
                                     </span>
                                     <span className="font-mono text-[9px] text-neutral-500">
                                       {members.length > 0
-                                        ? `${members.length} pts = 1`
-                                        : "Empty"}
+                                        ? t("dimensions.jointSetMemberCount", {
+                                            count: members.length,
+                                          })
+                                        : t("dimensions.empty")}
                                     </span>
                                   </div>
                                   <div className="flex items-center gap-1">
@@ -1579,10 +1678,18 @@ function InlineEditCard({
                                             standaloneSelectedIds,
                                           )
                                         }
-                                        title={`Move all ${standaloneSelectedIds.length} standalone selected points into Set ${idx + 1}`}
+                                        title={t(
+                                          "dimensions.moveAllToJointSetTitle",
+                                          {
+                                            count: standaloneSelectedIds.length,
+                                            index: idx + 1,
+                                          },
+                                        )}
                                         className="rounded px-1 py-0.5 font-mono text-[9px] text-neutral-400 hover:bg-neutral-800 hover:text-neutral-100"
                                       >
-                                        + All ({standaloneSelectedIds.length})
+                                        {t("dimensions.addAllToJointSet", {
+                                          count: standaloneSelectedIds.length,
+                                        })}
                                       </button>
                                     )}
                                     <button
@@ -1591,8 +1698,11 @@ function InlineEditCard({
                                       onClick={() =>
                                         handleDeleteJointSet(set.id)
                                       }
-                                      aria-label={`Remove Set ${idx + 1}`}
-                                      title="Remove set (points return to standalone)"
+                                      aria-label={t(
+                                        "dimensions.removeJointSetAria",
+                                        { index: idx + 1 },
+                                      )}
+                                      title={t("dimensions.removeJointSetTitle")}
                                       className="rounded p-0.5 text-neutral-500 hover:bg-rose-950 hover:text-rose-400"
                                     >
                                       <Trash2 className="h-3 w-3" />
@@ -1601,7 +1711,7 @@ function InlineEditCard({
                                 </div>
                                 {members.length === 0 ? (
                                   <div className="rounded border border-dashed border-neutral-800 px-2 py-1.5 text-center text-[10px] text-neutral-500">
-                                    Drag points or point group here
+                                    {t("dimensions.dragPointsHere")}
                                   </div>
                                 ) : (
                                   <div className="flex flex-wrap gap-1">
@@ -1647,8 +1757,16 @@ function InlineEditCard({
                                                 pt.id,
                                               )
                                             }
-                                            aria-label={`Remove ${ptLabel} from Set ${idx + 1}`}
-                                            title="Return to standalone"
+                                            aria-label={t(
+                                              "dimensions.removePointFromJointSetAria",
+                                              {
+                                                point: ptLabel,
+                                                index: idx + 1,
+                                              },
+                                            )}
+                                            title={t(
+                                              "dimensions.returnToStandaloneTitle",
+                                            )}
                                             className="ml-0.5 rounded text-purple-300/70 hover:text-white"
                                           >
                                             <X className="h-2.5 w-2.5" />
@@ -1684,19 +1802,23 @@ function InlineEditCard({
             <div>
               <div className="mb-1 flex items-center justify-between">
                 <label className="text-[11px] text-neutral-400">
-                  Linked Notes{dimPage !== null ? ` (P${dimPage})` : ""}
+                  {dimPage !== null
+                    ? t("dimensions.linkedNotesPage", { page: dimPage })
+                    : t("dimensions.linkedNotes")}
                 </label>
                 {linkedNoteIds.length > 0 && (
                   <span className="font-mono text-[10px] text-sky-300">
-                    {linkedNoteIds.length} selected
+                    {t("dimensions.selectedCount", {
+                      count: linkedNoteIds.length,
+                    })}
                   </span>
                 )}
               </div>
               {availableNotes.length === 0 ? (
                 <div className="text-[10px] italic text-neutral-500">
                   {dimPage === null
-                    ? "Mark this dimension on a page to link same-page Notes"
-                    : `No Note annotations on P${dimPage} yet`}
+                    ? t("dimensions.markDimensionToLinkNotes")
+                    : t("dimensions.noNotesOnPage", { page: dimPage })}
                 </div>
               ) : (
                 <div className="flex flex-wrap gap-1">
@@ -1737,13 +1859,14 @@ function InlineEditCard({
           <>
             <div>
               <label className="mb-1 block text-[11px] text-neutral-400">
-                Note # <span className="text-rose-400">*</span>
+                {t("dimensions.fieldNoteNumber")}{" "}
+                <span className="text-rose-400">*</span>
               </label>
               <input
                 ref={idInputRef}
                 type="text"
                 value={dimension.name}
-                placeholder="e.g. N1, 1"
+                placeholder={t("dimensions.noteNumberPlaceholder")}
                 onChange={(e) => {
                   if (idError) setIdError(null);
                   onUpdate(dimension.id, { name: e.target.value });
@@ -1760,12 +1883,12 @@ function InlineEditCard({
 
             <div>
               <label className="mb-1 block text-[11px] text-neutral-400">
-                Note Text
+                {t("dimensions.fieldNoteText")}
               </label>
               <textarea
                 rows={3}
                 value={dimension.notes}
-                placeholder="Enter drawing note content..."
+                placeholder={t("dimensions.noteTextPlaceholder")}
                 onChange={(e) =>
                   onUpdate(dimension.id, { notes: e.target.value })
                 }
@@ -1780,13 +1903,14 @@ function InlineEditCard({
           <>
             <div>
               <label className="mb-1 block text-[11px] text-neutral-400">
-                Datum Name <span className="text-rose-400">*</span>
+                {t("dimensions.fieldDatumName")}{" "}
+                <span className="text-rose-400">*</span>
               </label>
               <input
                 ref={idInputRef}
                 type="text"
                 value={dimension.name}
-                placeholder="e.g. A, B, C"
+                placeholder={t("dimensions.datumNamePlaceholder")}
                 autoCapitalize="characters"
                 onChange={(e) => {
                   if (idError) setIdError(null);
@@ -1806,12 +1930,12 @@ function InlineEditCard({
 
             <div>
               <label className="mb-1 block text-[11px] text-neutral-400">
-                Description
+                {t("dimensions.fieldDescription")}
               </label>
               <input
                 type="text"
                 value={dimension.notes}
-                placeholder="e.g. Primary mounting plane"
+                placeholder={t("dimensions.datumDescriptionPlaceholder")}
                 onChange={(e) =>
                   onUpdate(dimension.id, { notes: e.target.value })
                 }
@@ -1826,13 +1950,14 @@ function InlineEditCard({
           <>
             <div>
               <label className="mb-1 block text-[11px] text-neutral-400">
-                Point # <span className="text-rose-400">*</span>
+                {t("dimensions.fieldPointNumber")}{" "}
+                <span className="text-rose-400">*</span>
               </label>
               <input
                 ref={idInputRef}
                 type="text"
                 value={dimension.name}
-                placeholder="e.g. P1, TP1"
+                placeholder={t("dimensions.pointNumberPlaceholder")}
                 onChange={(e) => {
                   if (idError) setIdError(null);
                   onUpdate(dimension.id, { name: e.target.value });
@@ -1849,7 +1974,7 @@ function InlineEditCard({
 
             <div>
               <label className="mb-1 block text-[11px] text-neutral-400">
-                Coordinates (X / Y / Z)
+                {t("dimensions.fieldCoordinates")}
               </label>
               <div className="grid grid-cols-3 gap-1.5">
                 {(["x", "y", "z"] as const).map((axis) => (
@@ -1861,7 +1986,7 @@ function InlineEditCard({
                       type="text"
                       value={point[axis]}
                       placeholder="0.00"
-                      title="Tip: type =formula and press Enter to calculate (e.g. =44.88/2)"
+                      title={t("dimensions.formulaTipPoint")}
                       onKeyDown={(e) =>
                         handleFormulaKeyDown(e, point[axis], (val) =>
                           updatePoint({ [axis]: val }),
@@ -1882,22 +2007,28 @@ function InlineEditCard({
             <div>
               <div className="mb-1 flex items-center justify-between">
                 <label className="text-[11px] text-neutral-400">
-                  Coordinate Datums
+                  {t("dimensions.fieldCoordinateDatums")}
                 </label>
                 {availableDatums.length === 0 && (
                   <span className="text-[10px] text-amber-400/90">
-                    Add Datum first
+                    {t("dimensions.addDatumFirst")}
                   </span>
                 )}
               </div>
               <div className="grid grid-cols-3 gap-1.5">
-                {["1st", "2nd", "3rd"].map((slotLabel, idx) => (
-                  <div key={slotLabel}>
+                {[
+                  t("dimensions.datumSlot1st"),
+                  t("dimensions.datumSlot2nd"),
+                  t("dimensions.datumSlot3rd"),
+                ].map((slotLabel, idx) => (
+                  <div key={idx}>
                     <span className="mb-0.5 block text-[10px] text-neutral-500">
                       {slotLabel}
                     </span>
                     <select
-                      aria-label={`Point ${slotLabel} datum`}
+                      aria-label={t("dimensions.pointDatumSlotAria", {
+                        slot: slotLabel,
+                      })}
                       value={point.datums[idx]}
                       onChange={(e) => updatePointDatum(idx, e.target.value)}
                       className="w-full rounded border border-neutral-700 bg-neutral-950 px-1.5 py-1 font-mono text-xs text-neutral-100 focus:border-neutral-400 focus:outline-none"
@@ -1911,12 +2042,12 @@ function InlineEditCard({
 
             <div>
               <label className="mb-1 block text-[11px] text-neutral-400">
-                Description
+                {t("dimensions.fieldDescription")}
               </label>
               <input
                 type="text"
                 value={dimension.notes}
-                placeholder="e.g. Datum target / inspection point"
+                placeholder={t("dimensions.pointDescriptionPlaceholder")}
                 onChange={(e) =>
                   onUpdate(dimension.id, { notes: e.target.value })
                 }
@@ -1935,7 +2066,7 @@ function InlineEditCard({
           className="inline-flex items-center gap-1 rounded px-2 py-1 text-[11px] text-neutral-400 hover:bg-rose-950/70 hover:text-rose-300"
         >
           <Trash2 className="h-3.5 w-3.5" />
-          Delete
+          {t("dimensions.delete")}
         </button>
 
         <div className="flex items-center gap-1.5">
@@ -1943,7 +2074,7 @@ function InlineEditCard({
             type="button"
             tabIndex={-1}
             onClick={onCancel}
-            title="Cancel (Esc)"
+            title={t("dimensions.cancelShortcutTitle")}
             className="inline-flex items-center gap-1 rounded bg-neutral-800 px-2.5 py-1 text-xs text-neutral-300 hover:bg-neutral-700 hover:text-white"
           >
             <X className="h-3.5 w-3.5" />
@@ -1954,11 +2085,11 @@ function InlineEditCard({
             type="button"
             tabIndex={-1}
             onClick={tryConfirm}
-            title="Confirm (⌘/Ctrl+Enter)"
+            title={t("dimensions.confirmShortcutTitle")}
             className="inline-flex items-center gap-1 rounded bg-neutral-100 px-3 py-1 text-xs font-medium text-neutral-950 hover:bg-white"
           >
             <Check className="h-3.5 w-3.5" />
-            Done
+            {t("dimensions.done")}
           </button>
         </div>
       </div>
@@ -1985,6 +2116,7 @@ const SidebarPageNavRail = memo(function SidebarPageNavRail({
   onSelectGlobal,
   onSelectPage,
 }: SidebarPageNavRailProps) {
+  const { t } = useI18n();
   const [activePage, setActivePage] = useState<number>(initialPage);
   const btnElsRef = useRef<Map<number, HTMLButtonElement>>(new Map());
 
@@ -2008,7 +2140,7 @@ const SidebarPageNavRail = memo(function SidebarPageNavRail({
 
   return (
     <nav
-      aria-label="Page navigation"
+      aria-label={t("dimensions.pageNavAria")}
       className="flex w-11 shrink-0 flex-col items-center gap-1 overflow-y-auto border-r border-neutral-800/90 bg-neutral-950/90 px-1 py-2 select-none"
     >
       <button
@@ -2024,8 +2156,12 @@ const SidebarPageNavRail = memo(function SidebarPageNavRail({
           setActivePage(0);
           onSelectGlobal();
         }}
-        title={`Global / Datums${globalCount > 0 ? ` (${globalCount})` : ""}`}
-        aria-label="Jump to Global / Datums"
+        title={
+          globalCount > 0
+            ? t("dimensions.globalDatumsCountTitle", { count: globalCount })
+            : t("dimensions.globalDatumsTitle")
+        }
+        aria-label={t("dimensions.jumpToGlobalDatumsAria")}
         aria-current={isGlobalActive ? "page" : undefined}
         className={`relative flex w-full flex-col items-center justify-center rounded py-1.5 font-mono transition-colors ${
           isGlobalActive
@@ -2069,8 +2205,12 @@ const SidebarPageNavRail = memo(function SidebarPageNavRail({
               setActivePage(page);
               onSelectPage(page);
             }}
-            title={`Page ${page}${count > 0 ? ` (${count} annotations)` : ""}`}
-            aria-label={`Jump to page ${page}`}
+            title={
+              count > 0
+                ? t("dimensions.pageAnnotationsCountTitle", { page, count })
+                : t("dimensions.pageTitle", { page })
+            }
+            aria-label={t("dimensions.jumpToPageAria", { page })}
             aria-current={isActivePage ? "page" : undefined}
             className={`relative flex w-full flex-col items-center justify-center rounded py-1.5 font-mono transition-colors ${
               isActivePage
@@ -2150,6 +2290,7 @@ export function DimensionSidebar({
   restoreScrollTop,
   onScrollTopChange,
 }: DimensionSidebarProps) {
+  const { t } = useI18n();
   const [contextMenu, setContextMenu] = useState<{
     dimensionId: string;
     selectedIds: string[];
@@ -2255,7 +2396,7 @@ export function DimensionSidebar({
       if (datums.length > 0) {
         nextSections.push({
           key: "datum",
-          title: "Datums",
+          title: t("dimensions.sectionDatums"),
           page: null,
           items: datums,
         });
@@ -2264,7 +2405,7 @@ export function DimensionSidebar({
       for (let p = 1; p <= totalP; p += 1) {
         nextSections.push({
           key: `page:${p}`,
-          title: `Page ${p}`,
+          title: t("dimensions.pageTitle", { page: p }),
           page: p,
           items: pageMap.get(p) ?? [],
         });
@@ -2272,7 +2413,7 @@ export function DimensionSidebar({
       if (unassigned.length > 0) {
         nextSections.push({
           key: "unassigned",
-          title: "Unassigned",
+          title: t("dimensions.sectionUnassigned"),
           page: null,
           items: unassigned,
         });
@@ -2284,7 +2425,7 @@ export function DimensionSidebar({
         sections: nextSections,
         sectionItemsByKey: new Map(nextSections.map((s) => [s.key, s.items])),
       };
-    }, [dimensions, pageCount]);
+    }, [dimensions, pageCount, t]);
 
   // Smoothly scroll the list so a clicked PDF marker / newly added / arrow-navigated / moved-to-Datum item is visible
   useEffect(() => {
@@ -2581,7 +2722,7 @@ export function DimensionSidebar({
             className="inline-flex shrink-0 items-center gap-1 rounded px-1.5 py-0.5 text-[11px] font-medium text-neutral-300 hover:bg-neutral-800 hover:text-white"
           >
             <ChevronLeft className="h-3.5 w-3.5" />
-            Drawings
+            {t("dimensions.backToDrawings")}
           </button>
           {activeDrawingFilename && (
             <span
@@ -2597,14 +2738,16 @@ export function DimensionSidebar({
       <div className="flex items-center justify-between border-b border-neutral-800 px-3 py-2.5">
         <div className="flex items-center gap-2">
           <h2 className="text-xs font-semibold uppercase tracking-wider text-neutral-300">
-            Annotations
+            {t("dimensions.panelTitle")}
           </h2>
           <span className="rounded-full bg-neutral-800 px-2 py-0.5 font-mono text-[11px] text-neutral-400">
             {dimensions.length}
           </span>
           {effectiveSelectedIds.length > 1 && (
             <span className="rounded-full bg-blue-500/20 px-2 py-0.5 font-mono text-[10px] font-medium text-blue-300 ring-1 ring-blue-500/40">
-              {effectiveSelectedIds.length} selected
+              {t("dimensions.selectedCount", {
+                count: effectiveSelectedIds.length,
+              })}
             </span>
           )}
         </div>
@@ -2620,15 +2763,15 @@ export function DimensionSidebar({
                 disabled={pointGroups.length === 0}
                 title={
                   pointGroups.length === 0
-                    ? "No point groups to collapse"
+                    ? t("dimensions.noPointGroupsToCollapseTitle")
                     : allGroupsCollapsed
-                      ? "Expand all point groups"
-                      : "Collapse all point groups"
+                      ? t("dimensions.expandAllPointGroups")
+                      : t("dimensions.collapseAllPointGroups")
                 }
                 aria-label={
                   allGroupsCollapsed
-                    ? "Expand all point groups"
-                    : "Collapse all point groups"
+                    ? t("dimensions.expandAllPointGroups")
+                    : t("dimensions.collapseAllPointGroups")
                 }
                 className="inline-flex items-center justify-center rounded border border-neutral-800 bg-neutral-900 p-1 text-neutral-300 transition-colors hover:border-neutral-700 hover:bg-neutral-800 hover:text-white disabled:cursor-not-allowed disabled:opacity-40"
               >
@@ -2644,12 +2787,12 @@ export function DimensionSidebar({
             type="button"
             onClick={onSortDimensions}
             disabled={dimensions.length < 2}
-            title="Sort by ID: Datums first, then per-page Notes → Dimensions (Linear & GD&T) → Points"
-            aria-label="Sort annotations"
+            title={t("dimensions.sortTitle")}
+            aria-label={t("dimensions.sortAria")}
             className="inline-flex items-center gap-1 rounded border border-neutral-800 bg-neutral-900 px-2 py-1 text-[11px] font-medium text-neutral-300 transition-colors hover:border-neutral-700 hover:bg-neutral-800 hover:text-white disabled:cursor-not-allowed disabled:opacity-40"
           >
             <ArrowUpDown className="h-3 w-3" />
-            <span>Sort</span>
+            <span>{t("dimensions.sort")}</span>
           </button>
         </div>
       </div>
@@ -2704,7 +2847,7 @@ export function DimensionSidebar({
         >
           {!hasProject ? (
             <div className="px-3 py-8 text-center text-xs text-neutral-500">
-              Open a PDF drawing or project to manage annotations.
+              {t("dimensions.emptyNoProject")}
             </div>
           ) : (
             <div className={`space-y-3 ${dragState?.active ? "select-none" : ""}`}>
@@ -2736,13 +2879,15 @@ export function DimensionSidebar({
                         onClick={() => onAddDimension(globalSlot, targetPage)}
                         title={
                           targetPage !== null
-                            ? `Insert annotation on Page ${targetPage}`
-                            : "Insert annotation here"
+                            ? t("dimensions.insertAnnotationOnPageTitle", {
+                                page: targetPage,
+                              })
+                            : t("dimensions.insertAnnotationHereTitle")
                         }
                         className="absolute z-10 inline-flex items-center gap-0.5 rounded-full border border-blue-500/60 bg-neutral-950 px-2 py-0.5 text-[10px] font-medium text-blue-300 opacity-0 shadow-md transition-opacity hover:bg-blue-600 hover:text-white group-hover/insert:opacity-100 focus:opacity-100"
                       >
                         <Plus className="h-2.5 w-2.5" />
-                        <span>Add</span>
+                        <span>{t("dimensions.add")}</span>
                       </button>
                     </div>
                   );
@@ -2779,18 +2924,22 @@ export function DimensionSidebar({
                           onClick={() =>
                             onAddDimension(prependGlobalSlot, section.page)
                           }
-                          title={`Add annotation on Page ${section.page}`}
+                          title={t("dimensions.addAnnotationOnPageTitle", {
+                            page: section.page,
+                          })}
                           className="inline-flex items-center gap-0.5 rounded px-1.5 py-0.5 text-[10px] font-medium text-neutral-400 transition-colors hover:bg-neutral-800 hover:text-neutral-100"
                         >
                           <Plus className="h-3 w-3" />
-                          <span>Add</span>
+                          <span>{t("dimensions.add")}</span>
                         </button>
                       )}
                     </div>
 
                     {sectionItems.length === 0 ? (
                       <div className="rounded border border-dashed border-neutral-800/80 px-2.5 py-2 text-center text-[11px] text-neutral-600">
-                        No annotations on {section.title}
+                        {t("dimensions.noAnnotationsInSection", {
+                          section: section.title,
+                        })}
                       </div>
                     ) : (
                       (() => {
@@ -2888,7 +3037,9 @@ export function DimensionSidebar({
                               : null;
 
                           const markerStatus = isPlacing ? (
-                            <span className="text-blue-400">Marking…</span>
+                            <span className="text-blue-400">
+                              {t("dimensions.statusMarking")}
+                            </span>
                           ) : dim.marker ? (
                             <span className="inline-flex items-center gap-0.5 text-emerald-400">
                               <MapPin className="h-3 w-3" />P{dim.marker.page}
@@ -2896,7 +3047,7 @@ export function DimensionSidebar({
                           ) : (
                             <span className="inline-flex items-center gap-0.5 text-amber-400/90">
                               <MapPinOff className="h-3 w-3" />
-                              Unmarked
+                              {t("dimensions.statusUnmarked")}
                             </span>
                           );
 
@@ -2993,7 +3144,7 @@ export function DimensionSidebar({
                       >
                         <span
                           aria-hidden="true"
-                          title="Drag to reorder"
+                          title={t("dimensions.dragToReorderTitle")}
                           className="mt-0.5 shrink-0 cursor-grab text-neutral-600 opacity-50 transition-opacity group-hover:text-neutral-400 group-hover:opacity-100"
                         >
                           <GripVertical className="h-3.5 w-3.5" />
@@ -3004,10 +3155,12 @@ export function DimensionSidebar({
                             {kind === "datum" ? (
                               <>
                                 <span
-                                  title="Annotation kind: Datum"
+                                  title={t("dimensions.annotationKindTitle", {
+                                    kind: getKindLabel("datum", t),
+                                  })}
                                   className="shrink-0 rounded bg-amber-500/15 px-1.5 py-[1px] text-[10px] font-medium text-amber-300 ring-1 ring-amber-500/40"
                                 >
-                                  DATUM
+                                  {t("dimensions.badgeDatum")}
                                 </span>
                                 <span className="inline-flex items-center justify-center rounded border border-amber-400/70 bg-neutral-950 px-1.5 py-0.5 font-mono text-xs font-bold leading-none text-amber-200">
                                   {dim.name.trim() || "—"}
@@ -3016,10 +3169,12 @@ export function DimensionSidebar({
                             ) : kind === "note" ? (
                               <>
                                 <span
-                                  title="Annotation kind: Note"
+                                  title={t("dimensions.annotationKindTitle", {
+                                    kind: getKindLabel("note", t),
+                                  })}
                                   className="shrink-0 rounded bg-sky-500/15 px-1.5 py-[1px] text-[10px] font-medium text-sky-300 ring-1 ring-sky-500/40"
                                 >
-                                  NOTE
+                                  {t("dimensions.badgeNote")}
                                 </span>
                                 <span className="truncate font-mono text-xs font-semibold text-neutral-100">
                                   {dim.name.trim() || "—"}
@@ -3028,10 +3183,12 @@ export function DimensionSidebar({
                             ) : kind === "point" ? (
                               <>
                                 <span
-                                  title="Annotation kind: Point"
+                                  title={t("dimensions.annotationKindTitle", {
+                                    kind: getKindLabel("point", t),
+                                  })}
                                   className="shrink-0 rounded bg-purple-500/15 px-1.5 py-[1px] text-[10px] font-medium text-purple-300 ring-1 ring-purple-500/40"
                                 >
-                                  POINT
+                                  {t("dimensions.badgePoint")}
                                 </span>
                                 <span className="truncate font-mono text-xs font-semibold text-neutral-100">
                                   {dim.name.trim() || "—"}
@@ -3040,14 +3197,16 @@ export function DimensionSidebar({
                             ) : kind === "gdt" ? (
                               <>
                                 <span
-                                  title="Annotation kind: GD&T"
+                                  title={t("dimensions.annotationKindTitle", {
+                                    kind: getKindLabel("gdt", t),
+                                  })}
                                   className="shrink-0 rounded bg-blue-500/15 px-1.5 py-[1px] text-[10px] font-medium text-blue-300 ring-1 ring-blue-500/40"
                                 >
                                   GD&T
                                 </span>
                                 {dim.dimensionType?.trim() && (
                                   <span
-                                    title="Dimension type"
+                                    title={t("dimensions.dimensionTypeTitle")}
                                     className="shrink-0 rounded bg-neutral-800 px-1.5 py-[1px] font-mono text-[10px] font-medium text-neutral-200 ring-1 ring-neutral-700/80"
                                   >
                                     {dim.dimensionType.trim()}
@@ -3060,14 +3219,16 @@ export function DimensionSidebar({
                             ) : kind === "non_dimensional" ? (
                               <>
                                 <span
-                                  title="Annotation kind: Non-Dimensional"
+                                  title={t("dimensions.annotationKindTitle", {
+                                    kind: getKindLabel("non_dimensional", t),
+                                  })}
                                   className="shrink-0 rounded bg-neutral-500/15 px-1.5 py-[1px] text-[10px] font-medium text-neutral-300 ring-1 ring-neutral-500/40"
                                 >
-                                  NON-DIM
+                                  {t("dimensions.badgeNonDim")}
                                 </span>
                                 {dim.dimensionType?.trim() && (
                                   <span
-                                    title="Dimension type"
+                                    title={t("dimensions.dimensionTypeTitle")}
                                     className="shrink-0 rounded bg-neutral-800 px-1.5 py-[1px] font-mono text-[10px] font-medium text-neutral-200 ring-1 ring-neutral-700/80"
                                   >
                                     {dim.dimensionType.trim()}
@@ -3080,14 +3241,16 @@ export function DimensionSidebar({
                             ) : (
                               <>
                                 <span
-                                  title="Annotation kind: Linear"
+                                  title={t("dimensions.annotationKindTitle", {
+                                    kind: getKindLabel("linear", t),
+                                  })}
                                   className="shrink-0 rounded bg-emerald-500/10 px-1.5 py-[1px] text-[10px] font-medium text-emerald-300 ring-1 ring-emerald-500/35"
                                 >
-                                  LINEAR
+                                  {t("dimensions.badgeLinear")}
                                 </span>
                                 {dim.dimensionType?.trim() && (
                                   <span
-                                    title="Dimension type"
+                                    title={t("dimensions.dimensionTypeTitle")}
                                     className="shrink-0 rounded bg-neutral-800 px-1.5 py-[1px] font-mono text-[10px] font-medium text-neutral-200 ring-1 ring-neutral-700/80"
                                   >
                                     {dim.dimensionType.trim()}
@@ -3111,7 +3274,7 @@ export function DimensionSidebar({
                                 </span>
                               ) : (
                                 <span className="italic text-neutral-500">
-                                  No nominal
+                                  {t("dimensions.noNominal")}
                                 </span>
                               )}
                               {markerStatus}
@@ -3150,7 +3313,7 @@ export function DimensionSidebar({
                                 </div>
                               ) : (
                                 <div className="italic text-neutral-500">
-                                  No requirement
+                                  {t("dimensions.noRequirement")}
                                 </div>
                               )}
                               <div className="flex items-center gap-2">
@@ -3178,7 +3341,7 @@ export function DimensionSidebar({
                                 </div>
                               ) : (
                                 <div className="italic text-neutral-500">
-                                  Empty note
+                                  {t("dimensions.emptyNote")}
                                 </div>
                               )}
                               <div className="flex items-center gap-2">
@@ -3257,7 +3420,14 @@ export function DimensionSidebar({
                                       return (
                                         <span
                                           key={`grp-${token.group.id}`}
-                                          title={`Point Group ${token.group.name} (${token.points.length} points: ${memberNames})`}
+                                          title={t(
+                                            "dimensions.pointGroupBadgeTitle",
+                                            {
+                                              name: token.group.name,
+                                              count: token.points.length,
+                                              members: memberNames,
+                                            },
+                                          )}
                                           className="rounded bg-purple-500/20 px-1.5 py-[1px] font-mono text-[10px] font-semibold text-purple-200 ring-1 ring-purple-400/50"
                                         >
                                           {token.group.name}
@@ -3274,8 +3444,18 @@ export function DimensionSidebar({
                                         key={pt.id}
                                         title={
                                           pt.point
-                                            ? `Point ${ptLabel} (${pt.point.x || "—"}, ${pt.point.y || "—"}, ${pt.point.z || "—"})`
-                                            : `Point ${ptLabel}`
+                                            ? t(
+                                                "dimensions.pointBadgeCoordsTitle",
+                                                {
+                                                  label: ptLabel,
+                                                  x: pt.point.x || "—",
+                                                  y: pt.point.y || "—",
+                                                  z: pt.point.z || "—",
+                                                },
+                                              )
+                                            : t("dimensions.pointBadgeTitle", {
+                                                label: ptLabel,
+                                              })
                                         }
                                         className="rounded bg-purple-500/15 px-1.5 py-[1px] font-mono text-[10px] font-medium text-purple-300 ring-1 ring-purple-500/35"
                                       >
@@ -3293,8 +3473,16 @@ export function DimensionSidebar({
                                           key={nt.id}
                                           title={
                                             nt.notes.trim()
-                                              ? `Note ${ntLabel}: ${nt.notes.trim()}`
-                                              : `Note ${ntLabel}`
+                                              ? t(
+                                                  "dimensions.noteBadgeWithTextTitle",
+                                                  {
+                                                    label: ntLabel,
+                                                    text: nt.notes.trim(),
+                                                  },
+                                                )
+                                              : t("dimensions.noteBadgeTitle", {
+                                                  label: ntLabel,
+                                                })
                                           }
                                           className="rounded bg-sky-500/15 px-1.5 py-[1px] font-mono text-[10px] font-medium text-sky-300 ring-1 ring-sky-500/35"
                                         >
@@ -3317,8 +3505,24 @@ export function DimensionSidebar({
                                         <span
                                           title={
                                             mismatch.direction === "fewer"
-                                              ? `Linked ${mismatch.linkedCount} points, fewer than Qty ${mismatch.expectedQty}X`
-                                              : `Linked ${mismatch.linkedCount} points, exceeds Qty ${mismatch.expectedQty}X`
+                                              ? t(
+                                                  "dimensions.linkedPointsFewerTitle",
+                                                  {
+                                                    linked:
+                                                      mismatch.linkedCount,
+                                                    expected:
+                                                      mismatch.expectedQty,
+                                                  },
+                                                )
+                                              : t(
+                                                  "dimensions.linkedPointsExceedsTitle",
+                                                  {
+                                                    linked:
+                                                      mismatch.linkedCount,
+                                                    expected:
+                                                      mismatch.expectedQty,
+                                                  },
+                                                )
                                           }
                                           className="inline-flex items-center gap-1 rounded bg-amber-500/15 px-1.5 py-[1px] font-mono text-[10px] font-medium text-amber-300 ring-1 ring-amber-500/45"
                                         >
@@ -3336,8 +3540,10 @@ export function DimensionSidebar({
                         <div className="flex shrink-0 items-center gap-0.5 opacity-0 transition-opacity group-hover:opacity-100 focus-within:opacity-100">
                           <button
                             type="button"
-                            aria-label={`Edit annotation ${dim.name || dim.id}`}
-                            title="Edit annotation"
+                            aria-label={t("dimensions.editAnnotationAria", {
+                              name: dim.name || dim.id,
+                            })}
+                            title={t("dimensions.editAnnotationTitle")}
                             onClick={(e) => {
                               e.stopPropagation();
                               onStartEditing(dim.id);
@@ -3348,8 +3554,10 @@ export function DimensionSidebar({
                           </button>
                           <button
                             type="button"
-                            aria-label={`Delete annotation ${dim.name || dim.id}`}
-                            title="Delete annotation"
+                            aria-label={t("dimensions.deleteAnnotationAria", {
+                              name: dim.name || dim.id,
+                            })}
+                            title={t("dimensions.deleteAnnotationTitle")}
                             onClick={(e) => {
                               e.stopPropagation();
                               onDeleteDimension(dim.id);
@@ -3396,13 +3604,13 @@ export function DimensionSidebar({
                               </div>
                               <button
                                 type="button"
-                                aria-label="Remove manual review"
-                                title="Remove manual review"
+                                aria-label={t("dimensions.removeManualReview")}
+                                title={t("dimensions.removeManualReview")}
                                 onClick={() => onAcceptReview?.(dim.id)}
                                 className="inline-flex shrink-0 items-center gap-0.5 rounded px-1.5 py-0.5 text-[10px] font-medium text-blue-200 transition-colors hover:bg-blue-500/25 hover:text-white"
                               >
                                 <X className="h-3 w-3" />
-                                Close
+                                {t("dimensions.close")}
                               </button>
                             </div>
                           );
@@ -3421,11 +3629,11 @@ export function DimensionSidebar({
                               <div className="flex min-w-0 flex-1 items-center gap-1.5">
                                 <AlertTriangle className="h-3 w-3 shrink-0 text-rose-400" />
                                 <span className="shrink-0 font-medium text-rose-200">
-                                  Flagged
+                                  {t("dimensions.reviewFlagged")}
                                 </span>
                                 {wasModified && (
                                   <span className="shrink-0 rounded bg-emerald-500/20 px-1 py-[0.5px] text-[9px] font-medium text-emerald-300 ring-1 ring-emerald-500/40">
-                                    Edited
+                                    {t("dimensions.reviewEdited")}
                                   </span>
                                 )}
                                 {diffSummary && (
@@ -3439,11 +3647,13 @@ export function DimensionSidebar({
                               </div>
                               <button
                                 type="button"
-                                aria-label="Close flagged issue"
+                                aria-label={t("dimensions.closeFlaggedIssue")}
                                 title={
                                   wasModified
-                                    ? "Close flagged issue"
-                                    : "Close flagged issue (unmodified — will ask confirmation)"
+                                    ? t("dimensions.closeFlaggedIssue")
+                                    : t(
+                                        "dimensions.closeFlaggedIssueUnmodifiedTitle",
+                                      )
                                 }
                                 onClick={() =>
                                   onDismissFlaggedReview?.(dim.id)
@@ -3451,7 +3661,7 @@ export function DimensionSidebar({
                                 className="inline-flex shrink-0 items-center gap-0.5 rounded px-1.5 py-0.5 text-[10px] font-medium text-rose-200 transition-colors hover:bg-rose-500/25 hover:text-white"
                               >
                                 <X className="h-3 w-3" />
-                                Close
+                                {t("dimensions.close")}
                               </button>
                             </div>
                           );
@@ -3476,7 +3686,9 @@ export function DimensionSidebar({
                                 <Check className="h-3 w-3 shrink-0 text-emerald-400" />
                               )}
                               <span className="shrink-0 font-medium">
-                                {isSuspicious ? "Suspicious" : "Verified"}
+                                {isSuspicious
+                                  ? t("dimensions.reviewSuspicious")
+                                  : t("dimensions.reviewVerified")}
                               </span>
                               {diffSummary && (
                                 <span
@@ -3490,8 +3702,8 @@ export function DimensionSidebar({
                             <div className="flex shrink-0 items-center gap-1">
                               <button
                                 type="button"
-                                aria-label="Confirm annotation OK"
-                                title="Confirm OK (dismiss banner)"
+                                aria-label={t("dimensions.confirmReviewOkAria")}
+                                title={t("dimensions.confirmReviewOkTitle")}
                                 onClick={() => onAcceptReview?.(dim.id)}
                                 className="rounded p-0.5 text-emerald-300 transition-colors hover:bg-emerald-500/25 hover:text-emerald-100"
                               >
@@ -3499,8 +3711,8 @@ export function DimensionSidebar({
                               </button>
                               <button
                                 type="button"
-                                aria-label="Flag annotation as issue"
-                                title="Flag as issue"
+                                aria-label={t("dimensions.flagReviewAria")}
+                                title={t("dimensions.flagReviewTitle")}
                                 onClick={() => onFlagReview?.(dim.id)}
                                 className="rounded p-0.5 text-rose-300 transition-colors hover:bg-rose-500/25 hover:text-rose-100"
                               >
@@ -3658,13 +3870,21 @@ export function DimensionSidebar({
                                           type="button"
                                           aria-label={
                                             isCollapsed
-                                              ? `Expand point group ${group.name}`
-                                              : `Collapse point group ${group.name}`
+                                              ? t(
+                                                  "dimensions.expandPointGroupAria",
+                                                  { name: group.name },
+                                                )
+                                              : t(
+                                                  "dimensions.collapsePointGroupAria",
+                                                  { name: group.name },
+                                                )
                                           }
                                           title={
                                             isCollapsed
-                                              ? "Expand group"
-                                              : "Collapse group"
+                                              ? t("dimensions.expandGroupTitle")
+                                              : t(
+                                                  "dimensions.collapseGroupTitle",
+                                                )
                                           }
                                           onClick={(e) => {
                                             e.stopPropagation();
@@ -3681,14 +3901,16 @@ export function DimensionSidebar({
                                           )}
                                         </button>
                                         <span className="shrink-0 rounded bg-purple-500/20 px-1.5 py-[1px] text-[10px] font-medium text-purple-300 ring-1 ring-purple-500/40">
-                                          POINTS
+                                          {t("dimensions.badgePoints")}
                                         </span>
                                         {isRenaming ? (
                                           <input
                                             type="text"
                                             autoFocus
                                             value={editingGroupName}
-                                            placeholder="Auto range name"
+                                            placeholder={t(
+                                              "dimensions.autoRangeNamePlaceholder",
+                                            )}
                                             onClick={(e) => e.stopPropagation()}
                                             onChange={(e) =>
                                               setEditingGroupName(
@@ -3715,7 +3937,13 @@ export function DimensionSidebar({
                                           />
                                         ) : (
                                           <span
-                                            title={`${group.name} (${memberIds.length} points) — double-click to rename`}
+                                            title={t(
+                                              "dimensions.pointGroupRenameHint",
+                                              {
+                                                name: group.name,
+                                                count: memberIds.length,
+                                              },
+                                            )}
                                             onDoubleClick={(e) => {
                                               e.stopPropagation();
                                               setEditingGroupId(group.id);
@@ -3736,8 +3964,13 @@ export function DimensionSidebar({
                                           {onResumePointEntryForGroup && (
                                             <button
                                               type="button"
-                                              aria-label={`Continue adding points to ${group.name}`}
-                                              title="Continue adding points with Point Entry tool"
+                                              aria-label={t(
+                                                "dimensions.continueAddingPointsAria",
+                                                { name: group.name },
+                                              )}
+                                              title={t(
+                                                "dimensions.continueAddingPointsTitle",
+                                              )}
                                               onClick={(e) => {
                                                 e.stopPropagation();
                                                 onResumePointEntryForGroup(
@@ -3751,8 +3984,13 @@ export function DimensionSidebar({
                                           )}
                                           <button
                                             type="button"
-                                            aria-label={`Rename point group ${group.name}`}
-                                            title="Rename group (leave blank for auto range)"
+                                            aria-label={t(
+                                              "dimensions.renamePointGroupAria",
+                                              { name: group.name },
+                                            )}
+                                            title={t(
+                                              "dimensions.renamePointGroupTitle",
+                                            )}
                                             onClick={(e) => {
                                               e.stopPropagation();
                                               setEditingGroupId(group.id);
@@ -3764,8 +4002,11 @@ export function DimensionSidebar({
                                           </button>
                                           <button
                                             type="button"
-                                            aria-label={`Ungroup ${group.name}`}
-                                            title="Ungroup points (keeps all points)"
+                                            aria-label={t(
+                                              "dimensions.ungroupAria",
+                                              { name: group.name },
+                                            )}
+                                            title={t("dimensions.ungroupTitle")}
                                             onClick={(e) => {
                                               e.stopPropagation();
                                               onDeletePointGroup?.(group.id);
@@ -3863,7 +4104,9 @@ export function DimensionSidebar({
                   className="flex w-full items-center gap-2 px-3 py-1.5 text-left text-purple-200 hover:bg-purple-950/60 hover:text-purple-100"
                 >
                   <FolderPlus className="h-3.5 w-3.5 text-purple-300" />
-                  Create Point Group ({contextMenu.selectedIds.length})
+                  {t("dimensions.createPointGroupCount", {
+                    count: contextMenu.selectedIds.length,
+                  })}
                 </button>
               )}
               {anyInGroup && onRemovePointsFromGroups && (
@@ -3878,14 +4121,16 @@ export function DimensionSidebar({
                   className="flex w-full items-center gap-2 px-3 py-1.5 text-left text-neutral-200 hover:bg-neutral-800 hover:text-white"
                 >
                   <FolderMinus className="h-3.5 w-3.5 text-purple-300" />
-                  Remove from Group ({contextMenu.selectedIds.length})
+                  {t("dimensions.removeFromGroupCount", {
+                    count: contextMenu.selectedIds.length,
+                  })}
                 </button>
               )}
               {targetGroupsOnPage.length > 0 && onAddPointsToGroup && (
                 <>
                   <div className="my-1 border-t border-neutral-800" />
                   <div className="px-3 py-1 text-[10px] font-medium uppercase tracking-wider text-neutral-500">
-                    Add to Group
+                    {t("dimensions.addToGroup")}
                   </div>
                   {targetGroupsOnPage.map((grp) => (
                     <button
@@ -3918,7 +4163,9 @@ export function DimensionSidebar({
                 className="flex w-full items-center gap-2 px-3 py-1.5 text-left text-neutral-200 hover:bg-neutral-800 hover:text-white"
               >
                 <Copy className="h-3.5 w-3.5 text-neutral-400" />
-                Duplicate ({contextMenu.selectedIds.length})
+                {t("dimensions.duplicateCount", {
+                  count: contextMenu.selectedIds.length,
+                })}
               </button>
             </>
           ) : (
@@ -3934,7 +4181,7 @@ export function DimensionSidebar({
                 className="flex w-full items-center gap-2 px-3 py-1.5 text-left text-neutral-200 hover:bg-neutral-800 hover:text-white"
               >
                 <Copy className="h-3.5 w-3.5 text-neutral-400" />
-                Duplicate
+                {t("dimensions.duplicate")}
               </button>
               <button
                 type="button"
@@ -3947,7 +4194,7 @@ export function DimensionSidebar({
                 className="flex w-full items-center gap-2 px-3 py-1.5 text-left text-neutral-200 hover:bg-neutral-800 hover:text-white"
               >
                 <Pencil className="h-3.5 w-3.5 text-neutral-400" />
-                Edit
+                {t("dimensions.edit")}
               </button>
               {anyInGroup && onRemovePointsFromGroups && (
                 <button
@@ -3961,14 +4208,14 @@ export function DimensionSidebar({
                   className="flex w-full items-center gap-2 px-3 py-1.5 text-left text-purple-200 hover:bg-purple-950/60 hover:text-purple-100"
                 >
                   <FolderMinus className="h-3.5 w-3.5 text-purple-300" />
-                  Remove from Group
+                  {t("dimensions.removeFromGroup")}
                 </button>
               )}
               {targetGroupsOnPage.length > 0 && onAddPointsToGroup && (
                 <>
                   <div className="my-1 border-t border-neutral-800" />
                   <div className="px-3 py-1 text-[10px] font-medium uppercase tracking-wider text-neutral-500">
-                    Add to Group
+                    {t("dimensions.addToGroup")}
                   </div>
                   {targetGroupsOnPage.map((grp) => (
                     <button
@@ -4000,7 +4247,7 @@ export function DimensionSidebar({
                 className="flex w-full items-center gap-2 px-3 py-1.5 text-left text-rose-300 hover:bg-rose-950/70 hover:text-rose-200"
               >
                 <Trash2 className="h-3.5 w-3.5" />
-                Delete
+                {t("dimensions.delete")}
               </button>
             </>
           )}
