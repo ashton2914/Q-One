@@ -143,6 +143,15 @@ export async function openProject(path: string): Promise<OpenedProjectPayload> {
   };
 }
 
+export async function takeStartupProjectPath(): Promise<string | null> {
+  try {
+    const path = await invoke<string | null>("take_startup_project_path");
+    return typeof path === "string" && path.trim().length > 0 ? path : null;
+  } catch {
+    return null;
+  }
+}
+
 export async function loadAppSettings(): Promise<AppSettings> {
   try {
     const raw = await invoke<Partial<AppSettings>>("load_app_settings");
