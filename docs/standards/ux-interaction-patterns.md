@@ -62,7 +62,7 @@ Applies to `ReviewCompareView` and the Drawing Review diff tool:
 - **Reserved Global & Viewer Shortcuts**:
   - `⌘/Ctrl+S`: Save project; `⌘/Ctrl+,`: Open Preferences; `Esc`: Cancel active mode / close modal or menu.
   - Drawing Viewer tools & nav: `C` Pan/Hand, `V` Text Selection, `P` Point Entry, `M` Batch Move, `WASD` smooth pan, `Q`/`E` cursor-anchored zoom, `R` Fit to view.
-  - Annotations sidebar: `N` contextual insert, `ArrowUp`/`ArrowDown` step selection; inside edit mode `1`–`6` switch annotation kind, `G` auto-recognize, `Tab` focus first input.
+  - Annotations sidebar: `N` contextual insert, `ArrowUp`/`ArrowDown` step selection, `Enter` edit single selected annotation; inside edit mode `1`–`6` switch annotation kind, `G` auto-recognize, `Tab` focus first input.
 - Keep shortcut resolution pure and testable in `src/lib/*` (e.g., `resolveViewerToolShortcut`, `resolveEditModeShortcut`).
 - Every shortcut must be hinted visually in `font-mono` and reflected in `title` and `aria-label`.
 

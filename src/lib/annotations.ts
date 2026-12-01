@@ -76,6 +76,87 @@ export function resolveEditModeShortcut(
   return null;
 }
 
+export interface DimensionEnterEditContext {
+  key: string;
+  shiftKey?: boolean;
+  metaKey: boolean;
+  ctrlKey: boolean;
+  altKey: boolean;
+  isComposing?: boolean;
+  targetTagName?: string;
+  isContentEditable?: boolean;
+  isInsideModalOrMenu?: boolean;
+  isReadOnly: boolean;
+  isEditing: boolean;
+  isPlacing: boolean;
+  isPointCapturing: boolean;
+  isPointEntryActive: boolean;
+  isComparing: boolean;
+  hasOpenModal: boolean;
+  selectedDimensionId: string | null;
+  selectedDimensionIds: readonly string[];
+  availableDimensionIds: readonly string[];
+}
+
+/**
+ * Resolves the single selected annotation ID to enter inline edit mode when pressing plain Enter
+ * in Drawing -> Dimensions view. Returns null if any safety/mode/focus/multi-select guard blocks it.
+ */
+export function resolveDimensionEnterEditId(
+  ctx: DimensionEnterEditContext,
+): string | null {
+  if (
+    ctx.key !== "Enter" ||
+    ctx.isComposing ||
+    ctx.metaKey ||
+    ctx.ctrlKey ||
+    ctx.altKey ||
+    ctx.shiftKey
+  ) {
+    return null;
+  }
+
+  if (
+    ctx.isReadOnly ||
+    ctx.isEditing ||
+    ctx.isPlacing ||
+    ctx.isPointCapturing ||
+    ctx.isPointEntryActive ||
+    ctx.isComparing ||
+    ctx.hasOpenModal
+  ) {
+    return null;
+  }
+
+  const tag = (ctx.targetTagName ?? "").toUpperCase();
+  if (
+    tag === "INPUT" ||
+    tag === "TEXTAREA" ||
+    tag === "SELECT" ||
+    tag === "BUTTON" ||
+    tag === "A" ||
+    ctx.isContentEditable ||
+    ctx.isInsideModalOrMenu
+  ) {
+    return null;
+  }
+
+  if (ctx.selectedDimensionIds.length > 1) {
+    return null;
+  }
+
+  const candidateId =
+    ctx.selectedDimensionIds.length === 1
+      ? ctx.selectedDimensionIds[0]
+      : ctx.selectedDimensionId;
+
+  if (!candidateId || !ctx.availableDimensionIds.includes(candidateId)) {
+    return null;
+  }
+
+  return candidateId;
+}
+
 export interface GdtSymbolOption {
   value: GdtSymbol;
   glyph: string;
