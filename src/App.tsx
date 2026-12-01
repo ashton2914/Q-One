@@ -2802,6 +2802,7 @@ export default function App() {
       project,
       activeDrawingId,
       activeDrawingDimensions,
+      isActiveRevisionLocked,
       selectedDimensionId,
       currentPage,
       markDirty,
@@ -3527,7 +3528,7 @@ export default function App() {
       setEditingDimensionId(id);
       setFocusNameKey((k) => k + 1);
     },
-    [project],
+    [project, isActiveRevisionLocked],
   );
 
   const handleFinishEditing = useCallback(() => {
