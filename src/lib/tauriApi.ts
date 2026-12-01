@@ -24,6 +24,7 @@ import type {
   OpenedProjectPayload,
   ProjectData,
 } from "../types/project";
+import type { GithubReleaseItem } from "./releaseVersion";
 
 export interface AppSettings {
   pdfDisplay: PdfDisplaySettings;
@@ -320,4 +321,30 @@ export async function completeMcpRenderRequest(payload: {
   } catch {
     // Ignore outside Tauri runtime
   }
+}
+
+const GITHUB_RELEASES_API =
+  "https://api.github.com/repos/ashton2914/Q-One/releases?per_page=25";
+
+export async function fetchGithubReleases(
+  includePreReleases: boolean,
+): Promise<GithubReleaseItem[]> {
+  if (isTauriRuntime()) {
+    const items = await invoke<GithubReleaseItem[]>("fetch_github_releases", {
+      includePreReleases,
+    });
+    return Array.isArray(items) ? items : [];
+  }
+
+  const resp = await fetch(GITHUB_RELEASES_API, {
+    headers: { Accept: "application/vnd.github+json" },
+  });
+  if (!resp.ok) {
+    if (resp.status === 404) {
+      return [];
+    }
+    throw new Error(`GitHub API returned HTTP ${resp.status}`);
+  }
+  const data = (await resp.json()) as GithubReleaseItem[];
+  return Array.isArray(data) ? data : [];
 }
