@@ -4789,9 +4789,9 @@ export default function App() {
                     Boolean(activeDrawing);
                   return (
                     <div
-                      className={`flex h-full min-h-0 w-[200%] will-change-transform transition-transform duration-300 ease-[cubic-bezier(0.22,1,0.36,1)] ${
+                      className={`flex h-full min-h-0 w-[200%] transition-transform duration-300 ease-[cubic-bezier(0.22,1,0.36,1)] ${
                         isShowingDimensions
-                          ? "translate-x-0"
+                          ? "translate-none"
                           : "-translate-x-1/2"
                       }`}
                     >

@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import {
   computeAnchoredScroll,
   computeCenterRegionScroll,
+  computeContainedScrollTop,
   computeFitZoom,
   computeHighlightAutoZoom,
   computeHighlightUnionRegion,
@@ -405,5 +406,111 @@ describe("viewerState review fixes", () => {
     expect(
       resolveViewerKeyAction({ ...base, key: "l", isComposing: true }),
     ).toBeNull();
+  });
+
+  it("computes contained scrollTop for start, nearest, center, and end without scrolling outer ancestors", () => {
+    const base = {
+      scrollTop: 200,
+      scrollHeight: 1200,
+      clientHeight: 400,
+      containerTop: 100,
+      marginTop: 8,
+      marginBottom: 8,
+    };
+
+    // block: "start" aligns element top to container top + marginTop
+    // elContentTop = 200 + (350 - 100) = 450 -> target = 442
+    expect(
+      computeContainedScrollTop({
+        ...base,
+        elementTop: 350,
+        elementHeight: 60,
+        block: "start",
+      }),
+    ).toBe(442);
+
+    // block: "start" clamps to [0, maxScroll]
+    expect(
+      computeContainedScrollTop({
+        ...base,
+        scrollTop: 0,
+        elementTop: 102,
+        elementHeight: 60,
+        block: "start",
+      }),
+    ).toBe(0);
+    expect(
+      computeContainedScrollTop({
+        ...base,
+        scrollTop: 700,
+        elementTop: 450,
+        elementHeight: 60,
+        block: "start",
+      }),
+    ).toBe(800);
+
+    // block: "nearest" returns null when already fully visible inside margins
+    expect(
+      computeContainedScrollTop({
+        ...base,
+        elementTop: 150,
+        elementHeight: 60,
+        block: "nearest",
+      }),
+    ).toBeNull();
+
+    // block: "nearest" scrolls up when element is above visible top margin
+    // elContentTop = 200 + (80 - 100) = 180 -> target = 172
+    expect(
+      computeContainedScrollTop({
+        ...base,
+        elementTop: 80,
+        elementHeight: 60,
+        block: "nearest",
+      }),
+    ).toBe(172);
+
+    // block: "nearest" scrolls down when element extends past visible bottom margin
+    // elContentTop = 200 + (460 - 100) = 560, bottom = 620 -> target = 620 - 400 + 8 = 228
+    expect(
+      computeContainedScrollTop({
+        ...base,
+        elementTop: 460,
+        elementHeight: 60,
+        block: "nearest",
+      }),
+    ).toBe(228);
+
+    // block: "nearest" aligns top when element is taller than the viewport
+    expect(
+      computeContainedScrollTop({
+        ...base,
+        elementTop: 300,
+        elementHeight: 500,
+        block: "nearest",
+      }),
+    ).toBe(392);
+
+    // block: "center" centers the element inside the viewport
+    // elContentTop = 200 + (350 - 100) = 450 -> 450 - (400 - 60) / 2 = 280
+    expect(
+      computeContainedScrollTop({
+        ...base,
+        elementTop: 350,
+        elementHeight: 60,
+        block: "center",
+      }),
+    ).toBe(280);
+
+    // block: "end" aligns element bottom to viewport bottom - marginBottom
+    // elContentBottom = 450 + 60 = 510 -> 510 - 400 + 8 = 118
+    expect(
+      computeContainedScrollTop({
+        ...base,
+        elementTop: 350,
+        elementHeight: 60,
+        block: "end",
+      }),
+    ).toBe(118);
   });
 });

@@ -466,3 +466,70 @@ export function computeHighlightAutoZoom(
 
   return currentZoom > clampedFit ? clampedFit : currentZoom;
 }
+
+export interface ContainedScrollTopInput {
+  scrollTop: number;
+  scrollHeight: number;
+  clientHeight: number;
+  containerTop: number;
+  elementTop: number;
+  elementHeight: number;
+  block?: ScrollLogicalPosition;
+  marginTop?: number;
+  marginBottom?: number;
+}
+
+/**
+ * Computes the target `scrollTop` strictly within a single scroll container so
+ * callers can use `scroller.scrollTo({ top, behavior: "smooth" })` instead of
+ * `element.scrollIntoView(...)`, avoiding inadvertent scrolling of outer
+ * `overflow: hidden` ancestors in WebKit / WKWebView.
+ *
+ * Returns `null` for `block: "nearest"` when the element is already fully
+ * visible within the requested margins.
+ */
+export function computeContainedScrollTop(
+  input: ContainedScrollTopInput,
+): number | null {
+  const {
+    scrollTop,
+    scrollHeight,
+    clientHeight,
+    containerTop,
+    elementTop,
+    elementHeight,
+    block = "start",
+    marginTop = 0,
+    marginBottom = 0,
+  } = input;
+
+  const maxScroll = Math.max(0, scrollHeight - clientHeight);
+  const clamp = (value: number) => Math.min(maxScroll, Math.max(0, value));
+  const elContentTop = scrollTop + (elementTop - containerTop);
+  const elContentBottom = elContentTop + elementHeight;
+
+  if (block === "nearest") {
+    const visibleTop = scrollTop + marginTop;
+    const visibleBottom = scrollTop + clientHeight - marginBottom;
+    if (elContentTop < visibleTop) {
+      return clamp(elContentTop - marginTop);
+    }
+    if (elContentBottom > visibleBottom) {
+      if (elementHeight >= Math.max(0, clientHeight - marginTop - marginBottom)) {
+        return clamp(elContentTop - marginTop);
+      }
+      return clamp(elContentBottom - clientHeight + marginBottom);
+    }
+    return null;
+  }
+
+  if (block === "center") {
+    return clamp(elContentTop - (clientHeight - elementHeight) / 2);
+  }
+
+  if (block === "end") {
+    return clamp(elContentBottom - clientHeight + marginBottom);
+  }
+
+  return clamp(elContentTop - marginTop);
+}

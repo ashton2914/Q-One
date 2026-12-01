@@ -67,6 +67,7 @@ import {
   computeDimensionReviewSnapshot,
   type DimensionReviewEntry,
 } from "../lib/reviewDiff";
+import { computeContainedScrollTop } from "../lib/viewerState";
 import { useI18n } from "../contexts/I18nContext";
 import type { Translator } from "../lib/i18n";
 import { FloatingMenu } from "./ui";
@@ -457,6 +458,10 @@ function InlineEditCard({
     const onPointerMove = (e: PointerEvent) => {
       const cur = pointSetDragRef.current;
       if (!cur || e.pointerId !== cur.pointerId) return;
+      if (e.buttons === 0) {
+        setPointSetDrag(null);
+        return;
+      }
       const dist = Math.hypot(e.clientX - cur.startX, e.clientY - cur.startY);
       const active = cur.active || dist >= 5;
       if (active) {
@@ -497,14 +502,18 @@ function InlineEditCard({
       }
     };
 
+    const onWindowBlur = () => setPointSetDrag(null);
+
     window.addEventListener("pointermove", onPointerMove);
     window.addEventListener("pointerup", onPointerUp);
     window.addEventListener("pointercancel", onPointerUp);
+    window.addEventListener("blur", onWindowBlur);
     return () => {
       releaseSelectionGuard();
       window.removeEventListener("pointermove", onPointerMove);
       window.removeEventListener("pointerup", onPointerUp);
       window.removeEventListener("pointercancel", onPointerUp);
+      window.removeEventListener("blur", onWindowBlur);
     };
   }, [
     Boolean(pointSetDrag),
@@ -2449,6 +2458,30 @@ export function DimensionSidebar({
       };
     }, [dimensions, pageCount, t]);
 
+  const scrollListToElement = useCallback(
+    (el: HTMLElement, block: ScrollLogicalPosition = "start") => {
+      const scroller = listScrollRef.current;
+      if (!scroller) return;
+      const scrollerRect = scroller.getBoundingClientRect();
+      const elRect = el.getBoundingClientRect();
+      const targetTop = computeContainedScrollTop({
+        scrollTop: scroller.scrollTop,
+        scrollHeight: scroller.scrollHeight,
+        clientHeight: scroller.clientHeight,
+        containerTop: scrollerRect.top,
+        elementTop: elRect.top,
+        elementHeight: elRect.height,
+        block,
+        marginTop: 8,
+        marginBottom: 8,
+      });
+      if (targetTop !== null) {
+        scroller.scrollTo({ top: targetTop, behavior: "smooth" });
+      }
+    },
+    [],
+  );
+
   // Smoothly scroll the list so a clicked PDF marker / newly added / arrow-navigated / moved-to-Datum item is visible
   useEffect(() => {
     if (!scrollToDimensionRequest) return;
@@ -2469,11 +2502,11 @@ export function DimensionSidebar({
         itemElsRef.current.get(targetId) ??
         (targetGroup ? groupElsRef.current.get(targetGroup.id) : undefined);
       if (el) {
-        el.scrollIntoView({ behavior: "smooth", block });
+        scrollListToElement(el, block);
       }
     });
     return () => window.cancelAnimationFrame(rafId);
-  }, [scrollToDimensionRequest]);
+  }, [scrollToDimensionRequest, scrollListToElement]);
 
   const listScrollRafRef = useRef<number | null>(null);
   const savedListScrollTopRef = useRef<number>(0);
@@ -2661,6 +2694,10 @@ export function DimensionSidebar({
     const onPointerMove = (e: PointerEvent) => {
       const current = dragStateRef.current;
       if (!current || e.pointerId !== current.pointerId) return;
+      if (e.buttons === 0) {
+        setDragState(null);
+        return;
+      }
 
       const movedEnough =
         current.active ||
@@ -2705,14 +2742,17 @@ export function DimensionSidebar({
 
     const onPointerUp = (e: PointerEvent) => finishDrag(e, true);
     const onPointerCancel = (e: PointerEvent) => finishDrag(e, false);
+    const onWindowBlur = () => setDragState(null);
 
     window.addEventListener("pointermove", onPointerMove);
     window.addEventListener("pointerup", onPointerUp);
     window.addEventListener("pointercancel", onPointerCancel);
+    window.addEventListener("blur", onWindowBlur);
     return () => {
       window.removeEventListener("pointermove", onPointerMove);
       window.removeEventListener("pointerup", onPointerUp);
       window.removeEventListener("pointercancel", onPointerCancel);
+      window.removeEventListener("blur", onWindowBlur);
     };
   }, [dragState !== null, dimensions, onReorderDimensions]);
 
@@ -2867,10 +2907,7 @@ export function DimensionSidebar({
               suppressScrollSyncUntilRef.current = performance.now() + 650;
               const datumEl = pageSectionElsRef.current.get(0);
               if (datumEl) {
-                datumEl.scrollIntoView({
-                  behavior: "smooth",
-                  block: "start",
-                });
+                scrollListToElement(datumEl, "start");
               } else {
                 listScrollRef.current?.scrollTo({
                   top: 0,
@@ -2883,10 +2920,7 @@ export function DimensionSidebar({
               suppressScrollSyncUntilRef.current = performance.now() + 650;
               const secEl = pageSectionElsRef.current.get(page);
               if (secEl) {
-                secEl.scrollIntoView({
-                  behavior: "smooth",
-                  block: "start",
-                });
+                scrollListToElement(secEl, "start");
               }
               onJumpToPage?.(page);
             }}
@@ -2899,7 +2933,6 @@ export function DimensionSidebar({
             suppressScrollSyncUntilRef.current = 0;
           }}
           onScroll={handleListScroll}
-          style={{ willChange: "scroll-position" }}
           className="relative min-w-0 flex-1 overflow-y-auto overscroll-contain p-2"
         >
           {!hasProject ? (
@@ -2963,7 +2996,6 @@ export function DimensionSidebar({
                         pageSectionElsRef.current.delete(railKey);
                       }
                     }}
-                    style={{ contain: "layout style" }}
                     className="scroll-mt-2"
                   >
                     <div className="mb-1 flex items-center justify-between gap-2 border-b border-neutral-800/90 px-1 py-1">
