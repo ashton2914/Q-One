@@ -25,6 +25,7 @@ import type {
   ProjectData,
 } from "../types/project";
 import type { GithubReleaseItem } from "./releaseVersion";
+import { openExternalUrlWithAdapter } from "./externalUrl";
 
 export interface AppSettings {
   pdfDisplay: PdfDisplaySettings;
@@ -357,4 +358,15 @@ export async function fetchGithubReleases(
   }
   const data = (await resp.json()) as GithubReleaseItem[];
   return Array.isArray(data) ? data : [];
+}
+
+export async function openExternalUrl(url: string): Promise<void> {
+  await openExternalUrlWithAdapter(url, {
+    isTauri: isTauriRuntime(),
+    invokeTauri: (validated) =>
+      invoke<void>("open_external_url", { url: validated }),
+    openBrowser: (validated) => {
+      window.open(validated, "_blank", "noopener,noreferrer");
+    },
+  });
 }
