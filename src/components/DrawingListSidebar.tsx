@@ -12,6 +12,7 @@ import {
   FileText,
   GripVertical,
   Layers,
+  Lock,
   Network,
   Pencil,
   Plus,
@@ -67,6 +68,7 @@ export interface DrawingListSidebarProps {
     drawingId: string,
     revisionId: string,
   ) => void;
+  onLockAnnotationRevision: (drawingId: string, revisionId: string) => void;
   onDeleteAnnotationRevision: (drawingId: string, revisionId: string) => void;
   sortMode?: DrawingSortMode;
   onSortModeChange?: (mode: DrawingSortMode) => void;
@@ -97,6 +99,7 @@ export function DrawingListSidebar({
   onCreateBlankAnnotationRevision,
   onRenameAnnotationRevision,
   onMarkLatestAnnotationRevision,
+  onLockAnnotationRevision,
   onDeleteAnnotationRevision,
   sortMode: controlledSortMode,
   onSortModeChange,
@@ -901,9 +904,15 @@ export function DrawingListSidebar({
                                           })()
                                         ) : (
                                           <span
-                                            title={t(
-                                              "drawings.renameReviewTooltip",
-                                            )}
+                                            title={
+                                              rev.locked
+                                                ? t(
+                                                    "drawings.lockedReviewTooltip",
+                                                  )
+                                                : t(
+                                                    "drawings.renameReviewTooltip",
+                                                  )
+                                            }
                                             onClick={(e) => {
                                               e.stopPropagation();
                                               if (
@@ -926,6 +935,7 @@ export function DrawingListSidebar({
                                             }}
                                             onDoubleClick={(e) => {
                                               e.stopPropagation();
+                                              if (rev.locked) return;
                                               startEditingRevision(
                                                 drw.id,
                                                 rev.id,
@@ -935,6 +945,17 @@ export function DrawingListSidebar({
                                             className="truncate font-medium text-neutral-200"
                                           >
                                             {rev.name}
+                                          </span>
+                                        )}
+                                        {rev.locked && (
+                                          <span
+                                            title={t(
+                                              "drawings.lockedReviewTooltip",
+                                            )}
+                                            className="inline-flex shrink-0 items-center gap-0.5 rounded-full bg-amber-500/15 px-1.5 py-[1px] font-sans text-[9px] font-medium text-amber-300 ring-1 ring-amber-500/40"
+                                          >
+                                            <Lock className="h-2.5 w-2.5" />
+                                            {t("drawings.locked")}
                                           </span>
                                         )}
                                         {isRevLatest && (
@@ -1077,17 +1098,33 @@ export function DrawingListSidebar({
                   <CopyPlus className="h-3.5 w-3.5 text-neutral-400" />
                   {t("drawings.duplicateReview")}
                 </button>
-                <button
-                  type="button"
-                  role="menuitem"
-                  onClick={() =>
-                    startEditingRevision(target.id, rev.id, rev.name)
-                  }
-                  className="flex w-full items-center gap-2 px-3 py-1.5 text-left text-neutral-200 hover:bg-neutral-800 hover:text-white"
-                >
-                  <Pencil className="h-3.5 w-3.5 text-neutral-400" />
-                  {t("drawings.rename")}
-                </button>
+                {!rev.locked && (
+                  <button
+                    type="button"
+                    role="menuitem"
+                    onClick={() =>
+                      startEditingRevision(target.id, rev.id, rev.name)
+                    }
+                    className="flex w-full items-center gap-2 px-3 py-1.5 text-left text-neutral-200 hover:bg-neutral-800 hover:text-white"
+                  >
+                    <Pencil className="h-3.5 w-3.5 text-neutral-400" />
+                    {t("drawings.rename")}
+                  </button>
+                )}
+                {!rev.locked && (
+                  <button
+                    type="button"
+                    role="menuitem"
+                    onClick={() => {
+                      setContextMenu(null);
+                      onLockAnnotationRevision(target.id, rev.id);
+                    }}
+                    className="flex w-full items-center gap-2 px-3 py-1.5 text-left text-neutral-200 hover:bg-neutral-800 hover:text-amber-300"
+                  >
+                    <Lock className="h-3.5 w-3.5 text-amber-400" />
+                    {t("drawings.lockReview")}
+                  </button>
+                )}
                 {!isRevLatest && (
                   <button
                     type="button"
@@ -1102,7 +1139,7 @@ export function DrawingListSidebar({
                     {t("drawings.markAsSelected")}
                   </button>
                 )}
-                {revisions.length > 1 && (
+                {!rev.locked && revisions.length > 1 && (
                   <>
                     <div className="my-1 border-t border-neutral-800" />
                     <button

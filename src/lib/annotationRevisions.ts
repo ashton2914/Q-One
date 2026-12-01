@@ -48,6 +48,38 @@ export function touchAnnotationRevision(
   );
 }
 
+export function isAnnotationRevisionLocked(
+  drawing: DrawingEntry | null | undefined,
+  revisionId: string | null | undefined,
+): boolean {
+  if (!drawing || !revisionId) return false;
+  const rev = (drawing.annotationRevisions ?? []).find(
+    (r) => r.id === revisionId,
+  );
+  return Boolean(rev?.locked);
+}
+
+export function lockAnnotationRevision(
+  drawings: readonly DrawingEntry[],
+  drawingId: string,
+  revisionId: string,
+  timestamp?: string,
+): DrawingEntry[] {
+  const now = timestamp ?? new Date().toISOString();
+  return drawings.map((d) =>
+    d.id === drawingId
+      ? {
+          ...d,
+          annotationRevisions: (d.annotationRevisions ?? []).map((r) =>
+            r.id === revisionId
+              ? { ...r, locked: true, lockedAt: r.lockedAt ?? now }
+              : r,
+          ),
+        }
+      : d,
+  );
+}
+
 export function updateAnnotationRevisionReviewResults(
   drawings: readonly DrawingEntry[],
   drawingId: string,

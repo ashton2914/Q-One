@@ -17,11 +17,13 @@ import {
   ChevronsDownUp,
   ChevronsUpDown,
   Copy,
+  CopyPlus,
   Crosshair,
   FolderMinus,
   FolderPlus,
   GripVertical,
   LocateFixed,
+  Lock,
   MapPin,
   MapPinOff,
   MessageSquare,
@@ -81,6 +83,9 @@ import type {
 
 export interface DimensionSidebarProps {
   isActive?: boolean;
+  readOnly?: boolean;
+  onLockReview?: () => void;
+  onDuplicateToEdit?: () => void;
   dimensions: Dimension[];
   pointGroups?: PointGroup[];
   selectedDimensionId: string | null;
@@ -2244,6 +2249,9 @@ const SidebarPageNavRail = memo(function SidebarPageNavRail({
 
 export function DimensionSidebar({
   isActive = true,
+  readOnly = false,
+  onLockReview,
+  onDuplicateToEdit,
   dimensions,
   pointGroups = [],
   selectedDimensionId,
@@ -2783,19 +2791,54 @@ export function DimensionSidebar({
               </button>
             );
           })()}
-          <button
-            type="button"
-            onClick={onSortDimensions}
-            disabled={dimensions.length < 2}
-            title={t("dimensions.sortTitle")}
-            aria-label={t("dimensions.sortAria")}
-            className="inline-flex items-center gap-1 rounded border border-neutral-800 bg-neutral-900 px-2 py-1 text-[11px] font-medium text-neutral-300 transition-colors hover:border-neutral-700 hover:bg-neutral-800 hover:text-white disabled:cursor-not-allowed disabled:opacity-40"
-          >
-            <ArrowUpDown className="h-3 w-3" />
-            <span>{t("dimensions.sort")}</span>
-          </button>
+          {!readOnly && onLockReview && (
+            <button
+              type="button"
+              onClick={onLockReview}
+              title={t("drawings.lockReviewTooltip")}
+              aria-label={t("drawings.lockReview")}
+              className="inline-flex items-center gap-1 rounded border border-neutral-800 bg-neutral-900 px-2 py-1 text-[11px] font-medium text-neutral-300 transition-colors hover:border-amber-500/50 hover:bg-amber-500/10 hover:text-amber-300"
+            >
+              <Lock className="h-3 w-3" />
+              <span>{t("drawings.lock")}</span>
+            </button>
+          )}
+          {!readOnly && (
+            <button
+              type="button"
+              onClick={onSortDimensions}
+              disabled={dimensions.length < 2}
+              title={t("dimensions.sortTitle")}
+              aria-label={t("dimensions.sortAria")}
+              className="inline-flex items-center gap-1 rounded border border-neutral-800 bg-neutral-900 px-2 py-1 text-[11px] font-medium text-neutral-300 transition-colors hover:border-neutral-700 hover:bg-neutral-800 hover:text-white disabled:cursor-not-allowed disabled:opacity-40"
+            >
+              <ArrowUpDown className="h-3 w-3" />
+              <span>{t("dimensions.sort")}</span>
+            </button>
+          )}
         </div>
       </div>
+
+      {readOnly && (
+        <div className="flex items-center justify-between gap-2 border-b border-amber-500/30 bg-amber-500/10 px-3 py-1.5 text-[11px] text-amber-200">
+          <div className="flex min-w-0 items-center gap-1.5">
+            <Lock className="h-3 w-3 shrink-0 text-amber-400" />
+            <span className="truncate font-medium">
+              {t("drawings.lockedReadOnly")}
+            </span>
+          </div>
+          {onDuplicateToEdit && (
+            <button
+              type="button"
+              onClick={onDuplicateToEdit}
+              className="inline-flex shrink-0 items-center gap-1 rounded border border-amber-400/40 bg-amber-500/15 px-2 py-0.5 text-[10px] font-medium text-amber-100 transition-colors hover:bg-amber-500/25"
+            >
+              <CopyPlus className="h-3 w-3" />
+              <span>{t("drawings.duplicateToEdit")}</span>
+            </button>
+          )}
+        </div>
+      )}
 
       <div className="flex min-h-0 flex-1">
         {hasProject && pageCount > 0 && (
@@ -2870,7 +2913,7 @@ export function DimensionSidebar({
                   globalSlot: number,
                   targetPage: number | null,
                 ) => {
-                  if (dragState?.active) return null;
+                  if (readOnly || dragState?.active) return null;
                   return (
                     <div className="group/insert relative flex h-2.5 items-center justify-center">
                       <div className="pointer-events-none h-px w-full bg-blue-500/70 opacity-0 transition-opacity group-hover/insert:opacity-100" />
@@ -2918,7 +2961,7 @@ export function DimensionSidebar({
                           {sectionItems.length}
                         </span>
                       </div>
-                      {section.page !== null && (
+                      {!readOnly && section.page !== null && (
                         <button
                           type="button"
                           onClick={() =>
@@ -3072,6 +3115,7 @@ export function DimensionSidebar({
                                   ) {
                                     return;
                                   }
+                                  if (readOnly) return;
                                   if ((e.target as HTMLElement).closest("button"))
                                     return;
                                   setDragState({
@@ -3085,8 +3129,11 @@ export function DimensionSidebar({
                                   });
                                 }}
                         onClick={(e) => handleCardClick(e, dim.id)}
-                        onDoubleClick={() => onStartEditing(dim.id)}
+                        onDoubleClick={() => {
+                          if (!readOnly) onStartEditing(dim.id);
+                        }}
                         onContextMenu={(e) => {
+                          if (readOnly) return;
                           e.preventDefault();
                           e.stopPropagation();
                           const keepMulti =
@@ -3537,36 +3584,38 @@ export function DimensionSidebar({
                             })()}
                         </div>
 
-                        <div className="flex shrink-0 items-center gap-0.5 opacity-0 transition-opacity group-hover:opacity-100 focus-within:opacity-100">
-                          <button
-                            type="button"
-                            aria-label={t("dimensions.editAnnotationAria", {
-                              name: dim.name || dim.id,
-                            })}
-                            title={t("dimensions.editAnnotationTitle")}
-                            onClick={(e) => {
-                              e.stopPropagation();
-                              onStartEditing(dim.id);
-                            }}
-                            className="rounded p-1 text-neutral-400 hover:bg-neutral-700 hover:text-neutral-100"
-                          >
-                            <Pencil className="h-3.5 w-3.5" />
-                          </button>
-                          <button
-                            type="button"
-                            aria-label={t("dimensions.deleteAnnotationAria", {
-                              name: dim.name || dim.id,
-                            })}
-                            title={t("dimensions.deleteAnnotationTitle")}
-                            onClick={(e) => {
-                              e.stopPropagation();
-                              onDeleteDimension(dim.id);
-                            }}
-                            className="rounded p-1 text-neutral-400 hover:bg-rose-950 hover:text-rose-400"
-                          >
-                            <Trash2 className="h-3.5 w-3.5" />
-                          </button>
-                        </div>
+                        {!readOnly && (
+                          <div className="flex shrink-0 items-center gap-0.5 opacity-0 transition-opacity group-hover:opacity-100 focus-within:opacity-100">
+                            <button
+                              type="button"
+                              aria-label={t("dimensions.editAnnotationAria", {
+                                name: dim.name || dim.id,
+                              })}
+                              title={t("dimensions.editAnnotationTitle")}
+                              onClick={(e) => {
+                                e.stopPropagation();
+                                onStartEditing(dim.id);
+                              }}
+                              className="rounded p-1 text-neutral-400 hover:bg-neutral-700 hover:text-neutral-100"
+                            >
+                              <Pencil className="h-3.5 w-3.5" />
+                            </button>
+                            <button
+                              type="button"
+                              aria-label={t("dimensions.deleteAnnotationAria", {
+                                name: dim.name || dim.id,
+                              })}
+                              title={t("dimensions.deleteAnnotationTitle")}
+                              onClick={(e) => {
+                                e.stopPropagation();
+                                onDeleteDimension(dim.id);
+                              }}
+                              className="rounded p-1 text-neutral-400 hover:bg-rose-950 hover:text-rose-400"
+                            >
+                              <Trash2 className="h-3.5 w-3.5" />
+                            </button>
+                          </div>
+                        )}
                       </div>
                       {(() => {
                         const reviewEntry = reviewResults?.[dim.id];

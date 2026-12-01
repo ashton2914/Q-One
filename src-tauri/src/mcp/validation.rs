@@ -609,6 +609,8 @@ pub fn build_validated_review(
         name: review_name,
         created_at: timestamp.clone(),
         updated_at: Some(timestamp),
+        locked: false,
+        locked_at: None,
         review_results: HashMap::new(),
     };
 
@@ -656,12 +658,15 @@ mod tests {
                     name: "Review 1".to_string(),
                     created_at: "2026-11-30T00:00:00Z".to_string(),
                     updated_at: Some("2026-11-30T00:00:00Z".to_string()),
+                    locked: false,
+                    locked_at: None,
                     review_results: HashMap::new(),
                 }],
                 latest_annotation_revision_id: Some("rev-1".to_string()),
             }],
             dimensions: vec![],
             point_groups: vec![],
+            measurements: vec![],
             workspace_state: None,
         }
     }
@@ -674,6 +679,8 @@ mod tests {
                 name: "Review 1".to_string(),
                 created_at: String::new(),
                 updated_at: None,
+                locked: false,
+                locked_at: None,
                 review_results: HashMap::new(),
             },
             AnnotationRevision {
@@ -681,6 +688,8 @@ mod tests {
                 name: "AI Generate - Pass 1".to_string(),
                 created_at: String::new(),
                 updated_at: None,
+                locked: false,
+                locked_at: None,
                 review_results: HashMap::new(),
             },
         ];

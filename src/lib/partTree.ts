@@ -22,6 +22,7 @@ export function createEmptyProject(name = "Untitled Project"): ProjectData {
     drawings: [],
     dimensions: [],
     pointGroups: [],
+    measurements: [],
   };
 }
 
@@ -412,11 +413,28 @@ export function normalizeLoadedProject(project: ProjectData): ProjectData {
     ),
   }));
 
+  const measurements = (
+    Array.isArray(project.measurements) ? project.measurements : []
+  ).map((m) => ({
+    ...m,
+    attributeColumns: Array.isArray(m.attributeColumns)
+      ? m.attributeColumns
+      : [],
+    rows: Array.isArray(m.rows)
+      ? m.rows.map((r) => ({
+          ...r,
+          attributes: r.attributes ?? {},
+          values: r.values ?? {},
+        }))
+      : [],
+  }));
+
   return {
     ...project,
     parts,
     drawings,
     dimensions,
     pointGroups,
+    measurements,
   };
 }

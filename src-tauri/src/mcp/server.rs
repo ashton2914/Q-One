@@ -553,12 +553,15 @@ mod tests {
                     name: "Review 1".to_string(),
                     created_at: "2026-11-30T00:00:00Z".to_string(),
                     updated_at: None,
+                    locked: false,
+                    locked_at: None,
                     review_results: HashMap::new(),
                 }],
                 latest_annotation_revision_id: Some("rev-1".to_string()),
             }],
             dimensions: vec![],
             point_groups: vec![],
+            measurements: vec![],
             workspace_state: None,
         };
         let shared = Arc::new(RwLock::new(Some(project)));
