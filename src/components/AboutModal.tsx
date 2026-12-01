@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useState, type MouseEvent } from "react";
 import {
   CheckCircle2,
   Download,
@@ -16,7 +16,7 @@ import {
   selectLatestGithubRelease,
   type UpdateCheckResult,
 } from "../lib/releaseVersion";
-import { fetchGithubReleases } from "../lib/tauriApi";
+import { fetchGithubReleases, openExternalUrl } from "../lib/tauriApi";
 
 export type AboutModalMode = "about" | "update";
 
@@ -80,6 +80,22 @@ export function AboutModal({
     }
   }, [open, initialMode, runUpdateCheck]);
 
+  const handleOpenExternalLink = useCallback(
+    (e: MouseEvent<HTMLAnchorElement>, url: string) => {
+      e.preventDefault();
+      void openExternalUrl(url).catch((err) => {
+        setError(
+          err instanceof Error
+            ? err.message
+            : typeof err === "string" && err.trim()
+              ? err
+              : "Failed to open external link.",
+        );
+      });
+    },
+    [],
+  );
+
   return (
     <Modal
       open={open}
@@ -132,6 +148,7 @@ export function AboutModal({
                   href={GITHUB_REPO_URL}
                   target="_blank"
                   rel="noreferrer"
+                  onClick={(e) => handleOpenExternalLink(e, GITHUB_REPO_URL)}
                   className="inline-flex items-center gap-1 font-mono text-blue-400 hover:text-blue-300 hover:underline"
                 >
                   {GITHUB_REPO}
@@ -265,6 +282,12 @@ export function AboutModal({
                           href={asset.browser_download_url}
                           target="_blank"
                           rel="noreferrer"
+                          onClick={(e) =>
+                            handleOpenExternalLink(
+                              e,
+                              asset.browser_download_url,
+                            )
+                          }
                           className="flex items-center justify-between gap-2 rounded border border-neutral-800 bg-neutral-900/80 px-2.5 py-1.5 font-mono text-[11px] text-neutral-200 transition-colors hover:border-neutral-600 hover:bg-neutral-800 hover:text-white"
                         >
                           <span className="inline-flex min-w-0 items-center gap-1.5 truncate">
@@ -286,6 +309,9 @@ export function AboutModal({
                       href={result.releaseUrl}
                       target="_blank"
                       rel="noreferrer"
+                      onClick={(e) =>
+                        handleOpenExternalLink(e, result.releaseUrl!)
+                      }
                       className="inline-flex items-center gap-1.5 rounded-md bg-neutral-100 px-3 py-1.5 text-xs font-medium text-neutral-950 transition-colors hover:bg-white"
                     >
                       {t("about.viewOnGithub")}

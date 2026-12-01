@@ -1,6 +1,7 @@
 use std::sync::Mutex;
 use tauri::Manager;
 
+pub mod external_url;
 pub mod mcp;
 pub mod project;
 pub mod project_lock;
@@ -88,6 +89,7 @@ pub fn run() {
             mcp::apply_mcp_settings,
             mcp::complete_mcp_render_request,
             releases::fetch_github_releases,
+            external_url::open_external_url,
             take_startup_project_path
         ])
         .build(tauri::generate_context!())
