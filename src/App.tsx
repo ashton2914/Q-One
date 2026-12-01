@@ -25,6 +25,7 @@ import {
 import { ReviewCompareView } from "./components/ReviewCompareView";
 import { ProjectWorkspace } from "./components/ProjectWorkspace";
 import { PreferencesModal } from "./components/PreferencesModal";
+import { ProjectLockModal } from "./components/ProjectLockModal";
 import { I18nProvider } from "./contexts/I18nContext";
 import {
   DEFAULT_LANGUAGE_PREFERENCE,
@@ -129,6 +130,13 @@ import {
   type McpRenderPageRequest,
 } from "./lib/mcpPageRender";
 import {
+  extractProjectFilename,
+  formatLockHolderSummary,
+  parseProjectLockConflict,
+  parseProjectLockLost,
+  type ProjectLockConflict,
+} from "./lib/projectLock";
+import {
   applyMcpSettings,
   clearDrawings,
   completeMcpRenderRequest,
@@ -140,6 +148,7 @@ import {
   pickOpenProjectFile,
   pickPdfFile,
   pickSaveProjectFile,
+  releaseProjectLock,
   removeDrawingBytes,
   saveAppSettings,
   saveProject,
@@ -203,6 +212,9 @@ export default function App() {
   const [aboutModalMode, setAboutModalMode] = useState<AboutModalMode | null>(
     null,
   );
+  const [pendingLockConflict, setPendingLockConflict] =
+    useState<ProjectLockConflict | null>(null);
+  const [isForceUnlocking, setIsForceUnlocking] = useState(false);
   const [appSettings, setAppSettings] = useState<AppSettings>({
     pdfDisplay: { ...DEFAULT_PDF_DISPLAY_SETTINGS },
     drawingSortMode: "custom",
@@ -858,6 +870,7 @@ export default function App() {
     if (!(await confirmDiscardIfDirty())) return;
     try {
       await clearDrawings();
+      await releaseProjectLock();
     } catch {
       // Ignore outside Tauri runtime
     }
@@ -881,9 +894,9 @@ export default function App() {
   }, [confirmDiscardIfDirty, showStatus, t]);
 
   const openProjectFromPath = useCallback(
-    async (path: string) => {
+    async (path: string, options?: { forceUnlock?: boolean }) => {
       try {
-        const opened = await openProject(path);
+        const opened = await openProject(path, options);
       const normalized = normalizeLoadedProject(opened.project);
       const ws = normalized.workspaceState ?? null;
 
@@ -1093,11 +1106,28 @@ export default function App() {
 
       showStatus("info", t("app.statusOpenedProject", { name: normalized.name }));
     } catch (err) {
+      const conflict = parseProjectLockConflict(err);
+      if (conflict) {
+        setPendingLockConflict(conflict);
+        return;
+      }
       showStatus("error", err instanceof Error ? err.message : String(err));
     }
     },
     [appSettings.drawingSortMode, showStatus, t],
   );
+
+  const handleForceUnlockOpen = useCallback(async () => {
+    if (!pendingLockConflict || isForceUnlocking) return;
+    const targetPath = pendingLockConflict.path;
+    setIsForceUnlocking(true);
+    try {
+      await openProjectFromPath(targetPath, { forceUnlock: true });
+      setPendingLockConflict(null);
+    } finally {
+      setIsForceUnlocking(false);
+    }
+  }, [isForceUnlocking, openProjectFromPath, pendingLockConflict]);
 
   const handleOpenProject = useCallback(async () => {
     if (!(await confirmDiscardIfDirty())) return;
@@ -1213,6 +1243,28 @@ export default function App() {
           showStatus("info", t("app.statusSavedProject", { name: displayName }));
         }
       } catch (err) {
+        const lockLost = parseProjectLockLost(err);
+        if (lockLost) {
+          showStatus(
+            "error",
+            t("projectLock.lockLostError", {
+              name: extractProjectFilename(lockLost.path),
+              holder: formatLockHolderSummary(lockLost.currentHolder),
+            }),
+          );
+          return;
+        }
+        const lockConflict = parseProjectLockConflict(err);
+        if (lockConflict) {
+          showStatus(
+            "error",
+            t("projectLock.saveTargetLockedError", {
+              name: extractProjectFilename(lockConflict.path),
+              holder: formatLockHolderSummary(lockConflict.holder),
+            }),
+          );
+          return;
+        }
         showStatus("error", err instanceof Error ? err.message : String(err));
       } finally {
         isSavingRef.current = false;
@@ -1300,6 +1352,7 @@ export default function App() {
     if (!(await confirmDiscardIfDirty())) return;
     try {
       await clearDrawings();
+      await releaseProjectLock();
     } catch {
       // ignore outside Tauri
     }
@@ -5147,6 +5200,13 @@ export default function App() {
         receivePreReleases={appSettings.receivePreReleases}
         onOpenPreferences={() => setPreferencesOpen(true)}
         onClose={() => setAboutModalMode(null)}
+      />
+
+      <ProjectLockModal
+        conflict={pendingLockConflict}
+        busy={isForceUnlocking}
+        onCancel={() => setPendingLockConflict(null)}
+        onForceUnlock={() => void handleForceUnlockOpen()}
       />
       </div>
     </I18nProvider>

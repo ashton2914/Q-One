@@ -767,5 +767,20 @@
   "measurement.typeGeneral": "一般",
   "measurement.statusCreated": "測定データセット「{name}」を作成しました",
   "measurement.statusDuplicated": "測定データセット「{name}」を複製しました",
-  "measurement.statusDeleted": "測定データセット「{name}」を削除しました"
+  "measurement.statusDeleted": "測定データセット「{name}」を削除しました",
+  "projectLock.conflictTitle": "プロジェクトファイルはロックされています",
+  "projectLock.conflictDescriptionLocal": "「{name}」はこのコンピューター上の別の Q-One プロセスで開かれています。",
+  "projectLock.conflictDescriptionRemote": "「{name}」は別のコンピューターまたは共有/同期フォルダーで開かれているようです。",
+  "projectLock.fieldFile": "プロジェクトファイル",
+  "projectLock.fieldUser": "ユーザー",
+  "projectLock.fieldHost": "コンピューター",
+  "projectLock.fieldPid": "プロセス ID",
+  "projectLock.fieldOpenedAt": "開始時刻",
+  "projectLock.fieldHolder": "ロック保持者",
+  "projectLock.unknownHolder": "不明なプロセス",
+  "projectLock.forceUnlockWarning": "強制解除するとロックファイルを引き継ぎます。他のプロセスがまだ編集中の場合、上書き防止のため次回の保存がブロックされ、未保存の変更が失われる可能性があります。",
+  "projectLock.forceUnlockAction": "強制解除して開く",
+  "projectLock.unlocking": "解除中...",
+  "projectLock.lockLostError": "ロックが {holder} に引き継がれたため「{name}」を保存できません。「名前を付けて保存」で変更を保持してください。",
+  "projectLock.saveTargetLockedError": "「{name}」は {holder} が開いているため上書きできません。別のファイル名を選択してください。"
 }

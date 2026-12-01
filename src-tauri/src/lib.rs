@@ -3,6 +3,7 @@ use tauri::Manager;
 
 pub mod mcp;
 pub mod project;
+pub mod project_lock;
 pub mod releases;
 pub mod settings;
 
@@ -79,6 +80,7 @@ pub fn run() {
             project::clear_drawings,
             project::save_project,
             project::open_project,
+            project::release_project_lock,
             settings::load_app_settings,
             settings::save_app_settings,
             mcp::sync_mcp_project_state,
@@ -88,8 +90,14 @@ pub fn run() {
             releases::fetch_github_releases,
             take_startup_project_path
         ])
-        .run(tauri::generate_context!())
-        .expect("error while running Q-One application");
+        .build(tauri::generate_context!())
+        .expect("error while building Q-One application")
+        .run(|app_handle, event| {
+            if let tauri::RunEvent::Exit = event {
+                let state = app_handle.state::<project::AppState>();
+                state.release_active_lock();
+            }
+        });
 }
 
 #[cfg(test)]
