@@ -62,6 +62,7 @@ import {
   removePointsFromLinkedSets,
   validateDimensionId,
 } from "../lib/dimensions";
+import { acquireDragSelectionGuard } from "../lib/dragSelectionGuard";
 import { evaluateFormulaInput } from "../lib/mathEval";
 import { resolveLinkedPointDisplayTokens } from "../lib/pointGroups";
 import {
@@ -440,6 +441,8 @@ function InlineEditCard({
   useEffect(() => {
     if (!pointSetDrag) return;
 
+    const releaseSelectionGuard = acquireDragSelectionGuard();
+
     const findTargetSetId = (x: number, y: number): string | null => {
       const els = document.elementsFromPoint(x, y);
       for (const el of els) {
@@ -458,6 +461,9 @@ function InlineEditCard({
       if (!cur || e.pointerId !== cur.pointerId) return;
       const dist = Math.hypot(e.clientX - cur.startX, e.clientY - cur.startY);
       const active = cur.active || dist >= 5;
+      if (active) {
+        e.preventDefault();
+      }
       const hoverSetId = active ? findTargetSetId(e.clientX, e.clientY) : null;
       const next = {
         ...cur,
@@ -507,6 +513,7 @@ function InlineEditCard({
     window.addEventListener("pointerup", onPointerUp);
     window.addEventListener("pointercancel", onPointerCancel);
     return () => {
+      releaseSelectionGuard();
       window.removeEventListener("pointermove", onPointerMove);
       window.removeEventListener("pointerup", onPointerUp);
       window.removeEventListener("pointercancel", onPointerCancel);
@@ -1481,7 +1488,7 @@ function InlineEditCard({
                     : t("dimensions.noPointsOnPage", { page: dimPage })}
                 </div>
               ) : (
-                <div className="space-y-2">
+                <div className="space-y-2 select-none">
                   <div className="space-y-1.5">
                     {availablePointGroups.length > 0 && (
                       <div className="flex flex-wrap gap-1">
@@ -1776,7 +1783,11 @@ function InlineEditCard({
                                             pointSetDragRef.current = nextDrag;
                                             setPointSetDrag(nextDrag);
                                           }}
-                                          className="inline-flex cursor-grab select-none items-center gap-0.5 rounded bg-purple-500/20 px-1.5 py-0.5 font-mono text-[10px] font-medium text-purple-200 ring-1 ring-purple-400/60"
+                                          className={`inline-flex select-none items-center gap-0.5 rounded bg-purple-500/20 px-1.5 py-0.5 font-mono text-[10px] font-medium text-purple-200 ring-1 ring-purple-400/60 ${
+                                            pointSetDrag?.active
+                                              ? "cursor-grabbing"
+                                              : "cursor-grab"
+                                          }`}
                                         >
                                           <span>{ptLabel}</span>
                                           <button
