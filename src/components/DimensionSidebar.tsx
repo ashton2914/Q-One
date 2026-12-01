@@ -3244,11 +3244,18 @@ export function DimensionSidebar({
                           });
                         }}
                         onKeyDown={(e) => {
-                          if (e.key === "Enter" || e.key === " ") {
+                          if (
+                            e.nativeEvent.isComposing ||
+                            e.metaKey ||
+                            e.ctrlKey ||
+                            e.altKey
+                          ) {
+                            return;
+                          }
+                          if (e.key === " ") {
                             e.preventDefault();
                             anchorIdRef.current = dim.id;
-                            setMultiSelectedIds([dim.id]);
-                            onSelectDimension(dim.id);
+                            commitSelection([dim.id], dim.id);
                           }
                         }}
                         className={`group flex items-start justify-between gap-1.5 border px-2 py-2 transition-colors select-none focus:outline-none ${

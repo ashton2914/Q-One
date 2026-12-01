@@ -90,6 +90,7 @@ import {
   createDefaultGdtSpec,
   createDefaultPointSpec,
   getAnnotationKind,
+  resolveDimensionEnterEditId,
 } from "./lib/annotations";
 import {
   POINT_CAPTURE_STEPS,
@@ -3702,6 +3703,42 @@ export default function App() {
         if (e.key.toLowerCase() === "n") {
           e.preventDefault();
           handleAddDimension();
+        } else if (e.key === "Enter") {
+          const editId = resolveDimensionEnterEditId({
+            key: e.key,
+            shiftKey: e.shiftKey,
+            metaKey: e.metaKey,
+            ctrlKey: e.ctrlKey,
+            altKey: e.altKey,
+            isComposing: e.isComposing,
+            targetTagName: target?.tagName,
+            isContentEditable: target?.isContentEditable,
+            isInsideModalOrMenu: Boolean(
+              target?.closest('[role="dialog"], [role="menu"]'),
+            ),
+            isReadOnly: isActiveRevisionLocked,
+            isEditing: editingDimensionId !== null,
+            isPlacing: placingDimensionId !== null,
+            isPointCapturing: pointCaptureState !== null,
+            isPointEntryActive: pointEntrySession !== null,
+            isComparing: compareTarget !== null,
+            hasOpenModal:
+              preferencesOpen ||
+              aboutModalMode !== null ||
+              pendingLockConflict !== null,
+            selectedDimensionId,
+            selectedDimensionIds,
+            availableDimensionIds: activeDrawingDimensions.map((d) => d.id),
+          });
+          if (editId) {
+            e.preventDefault();
+            handleStartEditing(editId);
+            setScrollSidebarRequest({
+              id: editId,
+              key: Date.now(),
+              block: "nearest",
+            });
+          }
         } else if (e.key === "ArrowDown" || e.key === "ArrowUp") {
           const nextId = resolveAdjacentDimensionId(
             activeDrawingDimensions,
@@ -3770,9 +3807,15 @@ export default function App() {
     placingDimensionId,
     pointCaptureState,
     pointEntrySession,
+    isActiveRevisionLocked,
+    compareTarget,
+    preferencesOpen,
+    aboutModalMode,
+    pendingLockConflict,
     project,
     clearSelection,
     handleAddDimension,
+    handleStartEditing,
     handleCancelEditing,
     persistProject,
   ]);
