@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import {
   assignPointsToLinkedSet,
+  computePointDragGhostPosition,
   countEffectiveLinkedPoints,
   createDimension,
   createProjectFromPdf,
@@ -680,5 +681,36 @@ describe("dimensions", () => {
       { id: "s1", pointIds: ["p1"] },
       { id: "s2", pointIds: ["p2", "p3"] },
     ]);
+  });
+});
+
+describe("computePointDragGhostPosition", () => {
+  it("offsets the ghost slightly to the top-right of the pointer in normal viewport space", () => {
+    expect(computePointDragGhostPosition(400, 300, 1280, 800)).toEqual({
+      left: 412,
+      top: 288,
+      alignRight: false,
+    });
+  });
+
+  it("flips to the left of the pointer near the right edge of the viewport", () => {
+    expect(computePointDragGhostPosition(1240, 300, 1280, 800)).toEqual({
+      left: 1228,
+      top: 288,
+      alignRight: true,
+    });
+  });
+
+  it("clamps vertical coordinates within the viewport bounds", () => {
+    expect(computePointDragGhostPosition(400, 6, 1280, 800)).toEqual({
+      left: 412,
+      top: 4,
+      alignRight: false,
+    });
+    expect(computePointDragGhostPosition(400, 795, 1280, 800)).toEqual({
+      left: 412,
+      top: 772,
+      alignRight: false,
+    });
   });
 });
