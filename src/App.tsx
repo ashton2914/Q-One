@@ -13,6 +13,7 @@ import { ActivityBar } from "./components/ActivityBar";
 import { AnnotationsWorkspace } from "./components/AnnotationsWorkspace";
 import { DimensionSidebar } from "./components/DimensionSidebar";
 import { DrawingListSidebar } from "./components/DrawingListSidebar";
+import { MeasurementWorkspace } from "./components/MeasurementWorkspace";
 import { MenuBar } from "./components/MenuBar";
 import {
   PdfViewer,
@@ -66,6 +67,7 @@ import {
   createAnnotationRevision,
   duplicateAnnotationRevisionData,
   hasAnnotationRevisionNameCollision,
+  lockAnnotationRevision,
   makeDefaultAnnotationRevisionId,
   nextAnnotationRevisionName,
   resolveLatestAnnotationRevisionId,
@@ -73,6 +75,15 @@ import {
   touchAnnotationRevision,
   updateAnnotationRevisionReviewResults,
 } from "./lib/annotationRevisions";
+import {
+  createMeasurementDataset,
+  duplicateMeasurementDataset,
+  findMeasurementDatasetsForDrawing,
+  findMeasurementDatasetsForReview,
+  isMeasurableKind,
+  resolveUniqueMeasurementDatasetName,
+  type MeasurableAnnotationKind,
+} from "./lib/measurements";
 import {
   createDefaultGdtSpec,
   createDefaultPointSpec,
@@ -146,6 +157,8 @@ import type {
   Dimension,
   DrawingEntry,
   MarkerPosition,
+  MeasurementDataset,
+  MeasurementType,
   Part,
   PointGroup,
   PointGroupCalibration,
@@ -175,6 +188,11 @@ export default function App() {
   const [activeAnnotationRevisionId, setActiveAnnotationRevisionId] = useState<
     string | null
   >(null);
+  const [activeMeasurementDatasetId, setActiveMeasurementDatasetId] = useState<
+    string | null
+  >(null);
+  const [measurementKindTab, setMeasurementKindTab] =
+    useState<MeasurableAnnotationKind>("linear");
   const [copiedReview, setCopiedReview] = useState<{
     drawingId: string;
     revisionId: string;
@@ -596,6 +614,15 @@ export default function App() {
     );
   }, [activeDrawing, resolvedActiveRevisionId]);
 
+  const isActiveRevisionLocked = Boolean(activeAnnotationRevision?.locked);
+
+  const activePartMeasurements = useMemo(() => {
+    if (!project || !activePartId) return [];
+    return (project.measurements ?? []).filter(
+      (m) => m.partId === activePartId,
+    );
+  }, [project, activePartId]);
+
   const activeDrawingDimensions = useMemo(() => {
     if (!project || !activeDrawingId) return [];
     return project.dimensions.filter((d) => {
@@ -899,6 +926,7 @@ export default function App() {
       const restoredModule: ActiveModule =
         ws?.activeModule === "drawing" ||
         ws?.activeModule === "annotations" ||
+        ws?.activeModule === "measurement" ||
         ws?.activeModule === "project"
           ? ws.activeModule
           : "project";
@@ -928,6 +956,23 @@ export default function App() {
       setDrawingSidebarView(restoredSidebarView);
       setActiveDrawingId(restoredDrawingId);
       setActiveAnnotationRevisionId(restoredRevId);
+      const validMeasIds = new Set(
+        (normalized.measurements ?? []).map((m) => m.id),
+      );
+      setActiveMeasurementDatasetId(
+        ws?.activeMeasurementDatasetId &&
+          validMeasIds.has(ws.activeMeasurementDatasetId)
+          ? ws.activeMeasurementDatasetId
+          : (normalized.measurements ?? []).find(
+              (m) => m.partId === initialPartId,
+            )?.id ?? null,
+      );
+      setMeasurementKindTab(
+        ws?.measurementKindTab &&
+          isMeasurableKind(ws.measurementKindTab as AnnotationKind)
+          ? (ws.measurementKindTab as MeasurableAnnotationKind)
+          : "linear",
+      );
       setPdfBytes(restoredPdfBytes);
       setProjectDrawingSortMode(restoredSortMode);
       setExpandedDrawingIds(restoredExpanded);
@@ -1134,6 +1179,8 @@ export default function App() {
           annotationsMode: vp.annotationsMode,
           annotationsCategory: vp.annotationsCategory,
           annotationsScrollTop: vp.annotationsScrollTop,
+          activeMeasurementDatasetId,
+          measurementKindTab,
         };
         const snapshot: ProjectData = {
           ...project,
@@ -1682,6 +1729,10 @@ export default function App() {
         return;
       }
       const current = revisions.find((r) => r.id === revisionId);
+      if (current?.locked) {
+        showStatus("error", t("app.statusLockedReviewReadOnly"));
+        return;
+      }
       if (current && current.name === trimmed) return;
       const now = new Date().toISOString();
       setProject((prev) => {
@@ -1745,6 +1796,24 @@ export default function App() {
       }
       const targetRev = revisions.find((r) => r.id === revisionId);
       if (!targetRev) return;
+      if (targetRev.locked) {
+        showStatus("error", t("app.statusCannotDeleteLockedReview"));
+        return;
+      }
+      const linkedMeas = findMeasurementDatasetsForReview(
+        project.measurements,
+        drawingId,
+        revisionId,
+      );
+      if (linkedMeas.length > 0) {
+        showStatus(
+          "error",
+          t("app.statusReviewReferencedByMeasurements", {
+            count: linkedMeas.length,
+          }),
+        );
+        return;
+      }
 
       const count = project.dimensions.filter(
         (d) =>
@@ -1818,9 +1887,230 @@ export default function App() {
     ],
   );
 
+  const handleLockAnnotationRevision = useCallback(
+    async (drawingId: string, revisionId: string) => {
+      if (!project) return;
+      const drawing = project.drawings.find((d) => d.id === drawingId);
+      const rev = drawing?.annotationRevisions?.find(
+        (r) => r.id === revisionId,
+      );
+      if (!drawing || !rev || rev.locked) return;
+
+      const confirmed = await confirmAction(
+        t("app.confirmLockReview", { name: rev.name }),
+        { title: t("drawings.lockReview"), kind: "warning" },
+      );
+      if (!confirmed) return;
+
+      const now = new Date().toISOString();
+      setProject((prev) => {
+        if (!prev) return prev;
+        return {
+          ...prev,
+          drawings: lockAnnotationRevision(
+            prev.drawings,
+            drawingId,
+            revisionId,
+            now,
+          ),
+        };
+      });
+      if (
+        activeDrawingId === drawingId &&
+        resolvedActiveRevisionId === revisionId
+      ) {
+        setEditingDimensionId(null);
+        setPlacingDimensionId(null);
+        setPointEntrySession(null);
+        setPointCaptureState(null);
+      }
+      markDirty();
+      showStatus("info", t("app.statusLockedReview", { name: rev.name }));
+    },
+    [
+      project,
+      activeDrawingId,
+      resolvedActiveRevisionId,
+      markDirty,
+      showStatus,
+      t,
+    ],
+  );
+
+  const handleCreateMeasurementDataset = useCallback(
+    (params: {
+      drawingId: string;
+      annotationRevisionId: string;
+      type: MeasurementType;
+      name: string;
+    }) => {
+      if (!project || !activePartId) return;
+      const existing = (project.measurements ?? []).filter(
+        (m) => m.partId === activePartId,
+      );
+      const created = createMeasurementDataset({
+        partId: activePartId,
+        drawingId: params.drawingId,
+        annotationRevisionId: params.annotationRevisionId,
+        type: params.type,
+        name: params.name,
+        existingDatasets: existing,
+      });
+      setProject((prev) =>
+        prev
+          ? {
+              ...prev,
+              measurements: [...(prev.measurements ?? []), created],
+            }
+          : prev,
+      );
+      setActiveMeasurementDatasetId(created.id);
+      markDirty();
+      showStatus("info", t("measurement.statusCreated", { name: created.name }));
+    },
+    [project, activePartId, markDirty, showStatus, t],
+  );
+
+  const handleUpdateMeasurementDataset = useCallback(
+    (updated: MeasurementDataset) => {
+      setProject((prev) => {
+        if (!prev) return prev;
+        return {
+          ...prev,
+          measurements: (prev.measurements ?? []).map((m) =>
+            m.id === updated.id ? updated : m,
+          ),
+        };
+      });
+      markDirty();
+    },
+    [markDirty],
+  );
+
+  const handleRenameMeasurementDataset = useCallback(
+    (datasetId: string, name: string) => {
+      if (!project) return;
+      const trimmed = name.trim();
+      if (!trimmed) return;
+      const target = (project.measurements ?? []).find(
+        (m) => m.id === datasetId,
+      );
+      if (!target || target.name === trimmed) return;
+      const siblings = (project.measurements ?? []).filter(
+        (m) => m.partId === target.partId,
+      );
+      const uniqueName = resolveUniqueMeasurementDatasetName(
+        siblings,
+        trimmed,
+        datasetId,
+      );
+      const now = new Date().toISOString();
+      setProject((prev) =>
+        prev
+          ? {
+              ...prev,
+              measurements: (prev.measurements ?? []).map((m) =>
+                m.id === datasetId
+                  ? { ...m, name: uniqueName, updatedAt: now }
+                  : m,
+              ),
+            }
+          : prev,
+      );
+      markDirty();
+    },
+    [project, markDirty],
+  );
+
+  const handleDuplicateMeasurementDataset = useCallback(
+    (datasetId: string) => {
+      if (!project) return;
+      const source = (project.measurements ?? []).find(
+        (m) => m.id === datasetId,
+      );
+      if (!source) return;
+      const siblings = (project.measurements ?? []).filter(
+        (m) => m.partId === source.partId,
+      );
+      const cloned = duplicateMeasurementDataset(source, siblings);
+      setProject((prev) =>
+        prev
+          ? {
+              ...prev,
+              measurements: [...(prev.measurements ?? []), cloned],
+            }
+          : prev,
+      );
+      setActiveMeasurementDatasetId(cloned.id);
+      markDirty();
+      showStatus(
+        "info",
+        t("measurement.statusDuplicated", { name: cloned.name }),
+      );
+    },
+    [project, markDirty, showStatus, t],
+  );
+
+  const handleDeleteMeasurementDataset = useCallback(
+    async (datasetId: string) => {
+      if (!project) return;
+      const target = (project.measurements ?? []).find(
+        (m) => m.id === datasetId,
+      );
+      if (!target) return;
+      const confirmed = await confirmAction(
+        t("measurement.confirmDeleteDataset", {
+          name: target.name,
+          count: target.rows.length,
+        }),
+        { title: t("measurement.deleteDataset"), kind: "warning" },
+      );
+      if (!confirmed) return;
+
+      const remaining = (project.measurements ?? []).filter(
+        (m) => m.id !== datasetId,
+      );
+      setProject((prev) =>
+        prev
+          ? {
+              ...prev,
+              measurements: remaining,
+            }
+          : prev,
+      );
+      if (activeMeasurementDatasetId === datasetId) {
+        const nextForPart = remaining.find((m) => m.partId === activePartId);
+        setActiveMeasurementDatasetId(nextForPart?.id ?? null);
+      }
+      markDirty();
+      showStatus("info", t("measurement.statusDeleted", { name: target.name }));
+    },
+    [
+      project,
+      activeMeasurementDatasetId,
+      activePartId,
+      markDirty,
+      showStatus,
+      t,
+    ],
+  );
+
   const handleDetachPdf = useCallback(
     async (partId: string, drawingId: string) => {
       if (!project) return;
+      const linkedMeas = findMeasurementDatasetsForDrawing(
+        project.measurements,
+        drawingId,
+      );
+      if (linkedMeas.length > 0) {
+        showStatus(
+          "error",
+          t("app.statusDrawingReferencedByMeasurements", {
+            count: linkedMeas.length,
+          }),
+        );
+        return;
+      }
       const drw = project.drawings.find((d) => d.id === drawingId);
       const drwLabel = drw?.version?.trim()
         ? `Version: ${drw.version.trim()} (${drw.filename})`
@@ -2440,7 +2730,7 @@ export default function App() {
 
   const handleAddDimension = useCallback(
     (insertSlot?: number, explicitPage?: number | null) => {
-      if (!project || !activeDrawingId) return;
+      if (!project || !activeDrawingId || isActiveRevisionLocked) return;
 
       // Resolve insertion slot & locked owning page
       let resolvedSlot = insertSlot;
@@ -3221,6 +3511,7 @@ export default function App() {
 
   const handleStartEditing = useCallback(
     (id: string) => {
+      if (isActiveRevisionLocked) return;
       const existing = project?.dimensions.find((d) => d.id === id) ?? null;
       editingOriginRef.current = {
         id,
@@ -4262,6 +4553,7 @@ export default function App() {
           onSelectModule={handleSelectModule}
           hasActiveDrawing={activeDrawingId !== null}
           hasAnnotations={activeDrawingDimensions.length > 0}
+          hasMeasurements={activePartMeasurements.length > 0}
         />
 
         {!project ? (
@@ -4333,6 +4625,16 @@ export default function App() {
             >
               <AnnotationsWorkspace
                 isActive={activeModule === "annotations"}
+                readOnly={isActiveRevisionLocked}
+                onDuplicateToEdit={
+                  activeDrawingId && resolvedActiveRevisionId
+                    ? () =>
+                        handleDuplicateAnnotationRevision(
+                          activeDrawingId,
+                          resolvedActiveRevisionId,
+                        )
+                    : undefined
+                }
                 activeDrawing={activeDrawing}
                 drawingOptions={drawingSwitchOptions}
                 dimensions={activeDrawingDimensions}
@@ -4350,6 +4652,40 @@ export default function App() {
                 onNotify={showStatus}
                 restoreState={annotationsRestoreState}
                 onStateChange={handleAnnotationsStateChange}
+              />
+            </div>
+
+            <div
+              className={
+                activeModule === "measurement"
+                  ? "flex min-h-0 min-w-0 flex-1"
+                  : "hidden"
+              }
+            >
+              <MeasurementWorkspace
+                isActive={activeModule === "measurement"}
+                activePart={activePart}
+                drawings={project.drawings}
+                dimensions={project.dimensions}
+                pointGroups={project.pointGroups ?? []}
+                datasets={project.measurements ?? []}
+                activeDatasetId={activeMeasurementDatasetId}
+                activeKindTab={measurementKindTab}
+                onSelectDataset={setActiveMeasurementDatasetId}
+                onSelectKindTab={setMeasurementKindTab}
+                onCreateDataset={handleCreateMeasurementDataset}
+                onUpdateDataset={handleUpdateMeasurementDataset}
+                onRenameDataset={handleRenameMeasurementDataset}
+                onDuplicateDataset={handleDuplicateMeasurementDataset}
+                onDeleteDataset={(id) => void handleDeleteMeasurementDataset(id)}
+                onGoToProject={() => setActiveModule("project")}
+                onGoToDrawing={(drwId, revId) => {
+                  setActiveModule("drawing");
+                  if (drwId) {
+                    void handleOpenDrawing(drwId, revId);
+                  }
+                }}
+                onNotify={showStatus}
               />
             </div>
 
@@ -4471,6 +4807,27 @@ export default function App() {
                             activeModule === "drawing" &&
                             !isComparing &&
                             isShowingDimensions
+                          }
+                          readOnly={isActiveRevisionLocked}
+                          onLockReview={
+                            activeDrawingId &&
+                            resolvedActiveRevisionId &&
+                            !isActiveRevisionLocked
+                              ? () =>
+                                  void handleLockAnnotationRevision(
+                                    activeDrawingId,
+                                    resolvedActiveRevisionId,
+                                  )
+                              : undefined
+                          }
+                          onDuplicateToEdit={
+                            activeDrawingId && resolvedActiveRevisionId
+                              ? () =>
+                                  handleDuplicateAnnotationRevision(
+                                    activeDrawingId,
+                                    resolvedActiveRevisionId,
+                                  )
+                              : undefined
                           }
                           dimensions={activeDrawingDimensions}
                           pointGroups={activeDrawingPointGroups}
@@ -4607,6 +4964,9 @@ export default function App() {
                           onMarkLatestAnnotationRevision={
                             handleMarkLatestAnnotationRevision
                           }
+                          onLockAnnotationRevision={(drwId, revId) =>
+                            void handleLockAnnotationRevision(drwId, revId)
+                          }
                           onDeleteAnnotationRevision={(drwId, revId) =>
                             void handleDeleteAnnotationRevision(drwId, revId)
                           }
@@ -4682,13 +5042,13 @@ export default function App() {
                 onPageChange={handlePdfPageChange}
                 onZoomChange={setZoom}
                 onFitToView={() => setFitRequestKey((k) => k + 1)}
-                onPlaceMarker={handlePlaceMarker}
+                onPlaceMarker={isActiveRevisionLocked ? () => {} : handlePlaceMarker}
                 onAddPointCaptureRegion={handleAddPointCaptureRegion}
                 onAdvancePointCaptureStep={handleAdvancePointCaptureStep}
                 onApplyPointCapture={() => void handleApplyPointCapture()}
                 onCancelPointCapture={handleCancelPointCapture}
-                pointEntrySession={pointEntrySession}
-                onTogglePointEntry={handleTogglePointEntry}
+                pointEntrySession={isActiveRevisionLocked ? null : pointEntrySession}
+                onTogglePointEntry={isActiveRevisionLocked ? undefined : handleTogglePointEntry}
                 onUpdatePointEntry={handleUpdatePointEntry}
                 onUpdatePointEntryCalibration={
                   handleUpdatePointEntryCalibration
@@ -4703,14 +5063,16 @@ export default function App() {
                 onClosePointEntry={() => setPointEntrySession(null)}
                 onSelectDimension={handleSelectFromDrawing}
                 onClearSelection={clearSelection}
-                onMoveMarker={handleMoveMarker}
-                onBatchMoveMarkers={handleBatchMoveMarkers}
+                onMoveMarker={isActiveRevisionLocked ? () => {} : handleMoveMarker}
+                onBatchMoveMarkers={isActiveRevisionLocked ? undefined : handleBatchMoveMarkers}
                 reviewCount={activeReviewCount}
                 autoReviewCount={activeAutoReviewCount}
                 reviewRunning={reviewRunning}
-                onRunReview={handleRunReview}
-                onAddManualReview={handleAddManualReview}
-                onClearAutoReview={() => void handleClearAutoReview()}
+                onRunReview={isActiveRevisionLocked ? undefined : handleRunReview}
+                onAddManualReview={isActiveRevisionLocked ? undefined : handleAddManualReview}
+                onClearAutoReview={
+                  isActiveRevisionLocked ? undefined : () => void handleClearAutoReview()
+                }
                 compareReviewOptions={compareReviewOptions}
                 onStartCompare={(dId, rId) => void handleStartCompare(dId, rId)}
                 restoreViewportState={pdfRestoreState}

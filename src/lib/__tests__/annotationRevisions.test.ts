@@ -5,6 +5,8 @@ import {
   ensureDrawingAnnotationRevisions,
   formatReviewTimestamp,
   hasAnnotationRevisionNameCollision,
+  isAnnotationRevisionLocked,
+  lockAnnotationRevision,
   nextAnnotationRevisionName,
   resolveLatestAnnotationRevisionId,
   resolveUniqueAnnotationRevisionName,
@@ -333,5 +335,41 @@ describe("annotationRevisions", () => {
       () => ({}),
     );
     expect(cleared[0].annotationRevisions?.[0].reviewResults).toBeUndefined();
+  });
+
+  it("locks a review immutably and preserves original lockedAt on repeat lock calls", () => {
+    const drawings: DrawingEntry[] = [
+      {
+        id: "drw-1",
+        filename: "part.pdf",
+        archivePath: "drawings/drw-1.pdf",
+        pageCount: 1,
+        annotationRevisions: [
+          { id: "rev-1", name: "Review 1", createdAt: "2026-12-01T00:00:00Z" },
+          { id: "rev-2", name: "Review 2", createdAt: "2026-12-01T00:05:00Z" },
+        ],
+      },
+    ];
+    expect(isAnnotationRevisionLocked(drawings[0], "rev-1")).toBe(false);
+    const locked = lockAnnotationRevision(
+      drawings,
+      "drw-1",
+      "rev-1",
+      "2026-12-01T01:00:00Z",
+    );
+    expect(isAnnotationRevisionLocked(locked[0], "rev-1")).toBe(true);
+    expect(isAnnotationRevisionLocked(locked[0], "rev-2")).toBe(false);
+    expect(locked[0].annotationRevisions?.[0].lockedAt).toBe(
+      "2026-12-01T01:00:00Z",
+    );
+    const relocked = lockAnnotationRevision(
+      locked,
+      "drw-1",
+      "rev-1",
+      "2026-12-01T02:00:00Z",
+    );
+    expect(relocked[0].annotationRevisions?.[0].lockedAt).toBe(
+      "2026-12-01T01:00:00Z",
+    );
   });
 });

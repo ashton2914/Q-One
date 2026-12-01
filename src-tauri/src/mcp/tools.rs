@@ -985,6 +985,8 @@ mod tests {
                         name: "Review 1".to_string(),
                         created_at: "2026-11-30T00:00:00Z".to_string(),
                         updated_at: Some("2026-11-30T00:00:00Z".to_string()),
+                        locked: false,
+                        locked_at: None,
                         review_results: HashMap::new(),
                     }],
                     latest_annotation_revision_id: Some("rev-1".to_string()),
@@ -1022,6 +1024,7 @@ mod tests {
                 marker: None,
             }],
             point_groups: vec![],
+            measurements: vec![],
             workspace_state: None,
         }
     }
@@ -1208,6 +1211,8 @@ mod tests {
             name: "Review 2".to_string(),
             created_at: "2026-11-30T01:00:00Z".to_string(),
             updated_at: None,
+            locked: false,
+            locked_at: None,
             review_results: HashMap::new(),
         });
         project.drawings[0].latest_annotation_revision_id = Some("rev-2".to_string());

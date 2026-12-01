@@ -1,0 +1,317 @@
+import { describe, expect, it } from "vitest";
+import type { Dimension, DrawingEntry, Part, PointGroup } from "../../types/project";
+import {
+  addMeasurementAttributeColumn,
+  applyMeasurementCellEdits,
+  buildMeasurementTemplateColumns,
+  countMeasurementColumnsByKind,
+  createMeasurementDataset,
+  deleteMeasurementAttributeColumn,
+  deleteMeasurementSampleRows,
+  duplicateMeasurementDataset,
+  duplicateMeasurementSampleRows,
+  findLockedReviewsForPart,
+  findMeasurementDatasetsForDrawing,
+  findMeasurementDatasetsForReview,
+  insertMeasurementSampleRows,
+  renameMeasurementAttributeColumn,
+} from "../measurements";
+
+function makeDim(overrides: Partial<Dimension> & { id: string }): Dimension {
+  return {
+    drawingId: "drw-1",
+    annotationRevisionId: "rev-1",
+    page: 1,
+    kind: "linear",
+    balloonNumber: 1,
+    dimensionType: "",
+    name: "101",
+    quantity: 1,
+    nominal: "10.00",
+    upperTol: "0.05",
+    lowerTol: "0.05",
+    unit: "mm",
+    notes: "",
+    marker: null,
+    ...overrides,
+  };
+}
+
+describe("buildMeasurementTemplateColumns", () => {
+  it("expands Qty > 1 linear and GD&T annotations into instance columns and skips Note/Datum", () => {
+    const p1 = makeDim({
+      id: "pt-1",
+      kind: "point",
+      name: "P1",
+      point: { x: "1.0", y: "2.0", z: "", datums: ["A"] },
+    });
+    const p2 = makeDim({
+      id: "pt-2",
+      kind: "point",
+      name: "P2",
+      point: { x: "3.0", y: "4.0", z: "5.0", datums: ["A", "B"] },
+    });
+    const p3 = makeDim({
+      id: "pt-3",
+      kind: "point",
+      name: "P3",
+      point: { x: "", y: "", z: "", datums: [] },
+    });
+    const linearSingle = makeDim({
+      id: "lin-1",
+      kind: "linear",
+      name: "101",
+      dimensionType: "CTQ",
+      quantity: 1,
+      nominal: "25.00",
+      upperTol: "0.10",
+      lowerTol: "0.10",
+      unit: "mm",
+    });
+    const linearMulti = makeDim({
+      id: "lin-2",
+      kind: "linear",
+      name: "102",
+      quantity: 2,
+      nominal: "5.00",
+      upperTol: "+0.02",
+      lowerTol: "-0.02",
+      linkedPointIds: ["pt-1", "pt-2"],
+    });
+    const gdtMulti = makeDim({
+      id: "gdt-1",
+      kind: "gdt",
+      name: "201",
+      quantity: 2,
+      gdt: {
+        symbol: "position",
+        diameterZone: true,
+        tolerance: "0.05",
+        materialCondition: "MMC",
+        datums: [
+          { datum: "A", materialCondition: "" },
+          { datum: "B", materialCondition: "MMC" },
+        ],
+      },
+    });
+    const nonDim = makeDim({
+      id: "nd-1",
+      kind: "non_dimensional",
+      name: "N1",
+      notes: "Anodize Black Matte",
+    });
+    const note = makeDim({ id: "note-1", kind: "note", name: "Note 1", notes: "General note" });
+    const datum = makeDim({ id: "dat-1", kind: "datum", name: "A" });
+
+    const allDims = [linearSingle, linearMulti, gdtMulti, nonDim, p1, p2, p3, note, datum];
+    const pointGroups: PointGroup[] = [];
+
+    const linearCols = buildMeasurementTemplateColumns(allDims, pointGroups, "linear");
+    expect(linearCols.map((c) => c.key)).toEqual(["lin-1", "lin-2#1", "lin-2#2"]);
+    expect(linearCols[0].headerId).toBe("101");
+    expect(linearCols[0].specPrimary).toBe("25.00");
+    expect(linearCols[0].specSecondary).toBe("±0.10");
+    expect(linearCols[0].isNumeric).toBe(true);
+    expect(linearCols[1].headerId).toBe("102-1");
+    expect(linearCols[1].instanceLabel).toBe("P1");
+    expect(linearCols[2].headerId).toBe("102-2");
+    expect(linearCols[2].instanceLabel).toBe("P2");
+
+    const gdtCols = buildMeasurementTemplateColumns(allDims, pointGroups, "gdt");
+    expect(gdtCols.map((c) => c.key)).toEqual(["gdt-1#1", "gdt-1#2"]);
+    expect(gdtCols[0].instanceLabel).toBe("1/2");
+    expect(gdtCols[0].specPrimary).toContain("Ø0.05");
+    expect(gdtCols[0].specSecondary).toContain("A | B");
+
+    const nonDimCols = buildMeasurementTemplateColumns(allDims, pointGroups, "non_dimensional");
+    expect(nonDimCols).toHaveLength(1);
+    expect(nonDimCols[0].specPrimary).toBe("Anodize Black Matte");
+    expect(nonDimCols[0].isNumeric).toBe(false);
+
+    const pointCols = buildMeasurementTemplateColumns(allDims, pointGroups, "point");
+    // P1 has X,Y only; P2 has X,Y,Z; P3 has none -> fallback X,Y,Z
+    expect(pointCols.map((c) => c.key)).toEqual([
+      "pt-1:x",
+      "pt-1:y",
+      "pt-2:x",
+      "pt-2:y",
+      "pt-2:z",
+      "pt-3:x",
+      "pt-3:y",
+      "pt-3:z",
+    ]);
+    expect(pointCols[0].instanceLabel).toBe("X");
+    expect(pointCols[0].specPrimary).toBe("1.0");
+    expect(pointCols[0].specSecondary).toBe("A");
+
+    expect(countMeasurementColumnsByKind(allDims, pointGroups)).toEqual({
+      linear: 3,
+      gdt: 2,
+      non_dimensional: 1,
+      point: 8,
+    });
+  });
+});
+
+describe("MeasurementDataset lifecycle and grid edits", () => {
+  let seq = 0;
+  const idFactory = (prefix: string) => `${prefix}-${++seq}`;
+
+  it("creates datasets with unique names, default attribute columns, and supports CRUD", () => {
+    seq = 0;
+    const ds1 = createMeasurementDataset({
+      partId: "part-1",
+      drawingId: "drw-1",
+      annotationRevisionId: "rev-1",
+      type: "fai",
+      idFactory,
+      timestamp: "2026-12-01T00:00:00Z",
+    });
+    expect(ds1.name).toBe("FAI 1");
+    expect(ds1.attributeColumns.map((c) => c.name)).toEqual(["Sample ID"]);
+    expect(ds1.rows).toHaveLength(1);
+
+    const ds2 = createMeasurementDataset({
+      partId: "part-1",
+      drawingId: "drw-1",
+      annotationRevisionId: "rev-1",
+      type: "cpk",
+      existingDatasets: [ds1],
+      idFactory,
+      timestamp: "2026-12-01T00:01:00Z",
+    });
+    expect(ds2.name).toBe("CPK 1");
+    expect(ds2.attributeColumns.map((c) => c.name)).toEqual(["Sample ID", "Lot / Batch"]);
+
+    const dsWithCav = addMeasurementAttributeColumn(ds1, "Cavity", idFactory);
+    expect(dsWithCav.attributeColumns).toHaveLength(2);
+    const cavColId = dsWithCav.attributeColumns[1].id;
+
+    const dsRenamed = renameMeasurementAttributeColumn(dsWithCav, cavColId, "Mold Cavity");
+    expect(dsRenamed.attributeColumns[1].name).toBe("Mold Cavity");
+
+    const dsInserted = insertMeasurementSampleRows(
+      dsRenamed,
+      dsRenamed.rows[0].id,
+      "below",
+      2,
+      idFactory,
+    );
+    expect(dsInserted.rows).toHaveLength(3);
+
+    const dsDupRows = duplicateMeasurementSampleRows(
+      dsInserted,
+      [dsInserted.rows[0].id],
+      idFactory,
+    );
+    expect(dsDupRows.rows).toHaveLength(4);
+
+    const dsDelRows = deleteMeasurementSampleRows(dsDupRows, [dsDupRows.rows[3].id]);
+    expect(dsDelRows.rows).toHaveLength(3);
+
+    const dsClone = duplicateMeasurementDataset(dsDelRows, [ds1, ds2], idFactory);
+    expect(dsClone.id).not.toBe(dsDelRows.id);
+    expect(dsClone.name).toBe("FAI 1 Copy");
+    expect(dsClone.rows).toHaveLength(3);
+  });
+
+  it("applies edits to attributes and measurements, evaluates formulas on numeric cells, and auto-expands rows", () => {
+    seq = 0;
+    const ds = createMeasurementDataset({
+      partId: "part-1",
+      drawingId: "drw-1",
+      annotationRevisionId: "rev-1",
+      type: "general",
+      idFactory,
+    });
+    const cols = buildMeasurementTemplateColumns(
+      [
+        makeDim({ id: "lin-1", kind: "linear", name: "101" }),
+        makeDim({ id: "nd-1", kind: "non_dimensional", name: "N1", notes: "Finish" }),
+      ],
+      [],
+      "linear",
+    );
+    const nonDimCols = buildMeasurementTemplateColumns(
+      [makeDim({ id: "nd-1", kind: "non_dimensional", name: "N1", notes: "Finish" })],
+      [],
+      "non_dimensional",
+    );
+
+    const { nextDataset, changed } = applyMeasurementCellEdits(
+      ds,
+      cols,
+      [
+        { row: 0, col: 0, value: "SN-001" },
+        { row: 0, col: 1, value: "=10+0.025" },
+        { row: 2, col: 0, value: "SN-003" },
+        { row: 2, col: 1, value: "10.01" },
+      ],
+      idFactory,
+    );
+
+    expect(changed).toBe(true);
+    expect(nextDataset.rows).toHaveLength(3);
+    const attrId = nextDataset.attributeColumns[0].id;
+    expect(nextDataset.rows[0].attributes[attrId]).toBe("SN-001");
+    expect(nextDataset.rows[0].values["lin-1"]).toBe("10.025");
+    expect(nextDataset.rows[2].attributes[attrId]).toBe("SN-003");
+    expect(nextDataset.rows[2].values["lin-1"]).toBe("10.01");
+
+    // Non-dimensional cells do not evaluate formulas
+    const { nextDataset: ndDataset } = applyMeasurementCellEdits(
+      nextDataset,
+      nonDimCols,
+      [{ row: 0, col: 1, value: "=PASS" }],
+      idFactory,
+    );
+    expect(ndDataset.rows[0].values["nd-1"]).toBe("=PASS");
+
+    // Deleting attribute column cleans row attribute map
+    const afterDeleteAttr = deleteMeasurementAttributeColumn(ndDataset, attrId);
+    expect(afterDeleteAttr.attributeColumns).toHaveLength(0);
+    expect(afterDeleteAttr.rows[0].attributes[attrId]).toBeUndefined();
+  });
+
+  it("finds locked reviews for a part and measurement references for reviews/drawings", () => {
+    const part: Part = {
+      id: "part-1",
+      parentId: null,
+      name: "Housing",
+      partNumber: "PN-1",
+      revision: "A",
+      notes: "",
+      drawingIds: ["drw-1"],
+      latestDrawingId: "drw-1",
+    };
+    const drawings: DrawingEntry[] = [
+      {
+        id: "drw-1",
+        version: "Rev A",
+        filename: "housing.pdf",
+        archivePath: "drawings/drw-1.pdf",
+        pageCount: 1,
+        annotationRevisions: [
+          { id: "rev-1", name: "Review 1", createdAt: "2026-12-01T00:00:00Z", locked: true, lockedAt: "2026-12-01T01:00:00Z" },
+          { id: "rev-2", name: "Review 2", createdAt: "2026-12-01T02:00:00Z", locked: false },
+        ],
+        latestAnnotationRevisionId: "rev-2",
+      },
+    ];
+    const dims = [makeDim({ id: "d1", drawingId: "drw-1", annotationRevisionId: "rev-1" })];
+    const locked = findLockedReviewsForPart(part, drawings, dims);
+    expect(locked).toHaveLength(1);
+    expect(locked[0].revisionId).toBe("rev-1");
+    expect(locked[0].dimensionCount).toBe(1);
+
+    const ds = createMeasurementDataset({
+      partId: "part-1",
+      drawingId: "drw-1",
+      annotationRevisionId: "rev-1",
+      type: "fai",
+    });
+    expect(findMeasurementDatasetsForReview([ds], "drw-1", "rev-1")).toHaveLength(1);
+    expect(findMeasurementDatasetsForReview([ds], "drw-1", "rev-2")).toHaveLength(0);
+    expect(findMeasurementDatasetsForDrawing([ds], "drw-1")).toHaveLength(1);
+  });
+});

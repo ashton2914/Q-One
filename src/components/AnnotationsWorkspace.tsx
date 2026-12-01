@@ -1,10 +1,12 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import {
   Copy,
+  CopyPlus,
   Crosshair,
   Eye,
   FileText,
   ListPlus,
+  Lock,
   Plus,
   Redo2,
   Search,
@@ -41,6 +43,8 @@ import { Badge, Button, EmptyState, IconButton, Input, ToolbarGroup } from "./ui
 
 export interface AnnotationsWorkspaceProps {
   isActive?: boolean;
+  readOnly?: boolean;
+  onDuplicateToEdit?: () => void;
   activeDrawing: DrawingEntry | null;
   drawingOptions: DrawingSwitchOption[];
   dimensions: Dimension[];
@@ -125,6 +129,8 @@ function matchesSearch(
 
 export function AnnotationsWorkspace({
   isActive = true,
+  readOnly = false,
+  onDuplicateToEdit,
   activeDrawing,
   drawingOptions,
   dimensions,
@@ -143,6 +149,12 @@ export function AnnotationsWorkspace({
 }: AnnotationsWorkspaceProps) {
   const { t } = useI18n();
   const [mode, setMode] = useState<DisplayMode>("view");
+
+  useEffect(() => {
+    if (readOnly && mode === "edit") {
+      setMode("view");
+    }
+  }, [readOnly, mode]);
 
   const getKindLabel = useCallback(
     (kind: AnnotationKind): string => {
@@ -465,14 +477,16 @@ export function AnnotationsWorkspace({
                 {items.length}
               </span>
             </div>
-            <Button
-              variant="ghost"
-              size="xs"
-              onClick={() => handleEditCategoryFromView(kind)}
-            >
-              <Table2 className="h-3 w-3" />
-              {t("annotations.editTable")}
-            </Button>
+            {!readOnly && (
+              <Button
+                variant="ghost"
+                size="xs"
+                onClick={() => handleEditCategoryFromView(kind)}
+              >
+                <Table2 className="h-3 w-3" />
+                {t("annotations.editTable")}
+              </Button>
+            )}
           </div>
         )}
 
@@ -904,14 +918,22 @@ export function AnnotationsWorkspace({
             </button>
             <button
               type="button"
-              onClick={() => handleSetMode("edit")}
-              className={`flex items-center gap-1.5 rounded px-2.5 py-1 text-[11px] font-medium transition-colors ${
+              disabled={readOnly}
+              title={readOnly ? t("drawings.lockedReviewBannerDesc") : undefined}
+              onClick={() => {
+                if (!readOnly) handleSetMode("edit");
+              }}
+              className={`flex items-center gap-1.5 rounded px-2.5 py-1 text-[11px] font-medium transition-colors disabled:cursor-not-allowed disabled:opacity-45 ${
                 mode === "edit"
                   ? "bg-surface-hover text-ink-primary"
                   : "text-ink-muted hover:text-ink-primary"
               }`}
             >
-              <Table2 className="h-3.5 w-3.5" />
+              {readOnly ? (
+                <Lock className="h-3 w-3 text-amber-400" />
+              ) : (
+                <Table2 className="h-3.5 w-3.5" />
+              )}
               {t("annotations.modeEdit")}
             </button>
           </ToolbarGroup>
@@ -1013,6 +1035,28 @@ export function AnnotationsWorkspace({
           )}
         </div>
       </div>
+
+      {readOnly && (
+        <div className="flex shrink-0 items-center justify-between gap-2 border-b border-amber-500/30 bg-amber-500/10 px-3 py-1.5 text-xs text-amber-200">
+          <div className="flex min-w-0 items-center gap-2">
+            <Lock className="h-3.5 w-3.5 shrink-0 text-amber-400" />
+            <span className="truncate">
+              {t("drawings.lockedReviewBannerDesc")}
+            </span>
+          </div>
+          {onDuplicateToEdit && (
+            <Button
+              variant="secondary"
+              size="xs"
+              onClick={onDuplicateToEdit}
+              className="shrink-0"
+            >
+              <CopyPlus className="h-3 w-3" />
+              {t("drawings.duplicateToEdit")}
+            </Button>
+          )}
+        </div>
+      )}
 
       {/* Category Tabs */}
       <div className="flex shrink-0 items-center gap-1 overflow-x-auto border-b border-border-subtle bg-surface-chrome px-3 py-1.5">

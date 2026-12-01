@@ -162,8 +162,16 @@ pub struct AnnotationRevision {
     pub created_at: String,
     #[serde(default)]
     pub updated_at: Option<String>,
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub locked: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub locked_at: Option<String>,
     #[serde(default, skip_serializing_if = "HashMap::is_empty")]
     pub review_results: HashMap<String, DimensionReviewEntry>,
+}
+
+fn is_false(v: &bool) -> bool {
+    !*v
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
@@ -215,6 +223,43 @@ pub struct PointGroup {
     pub calibration: Option<PointGroupCalibration>,
 }
 
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct MeasurementAttributeColumn {
+    pub id: String,
+    pub name: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct MeasurementSampleRow {
+    pub id: String,
+    #[serde(default)]
+    pub attributes: HashMap<String, String>,
+    #[serde(default)]
+    pub values: HashMap<String, String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct MeasurementDataset {
+    pub id: String,
+    pub part_id: String,
+    pub drawing_id: String,
+    pub annotation_revision_id: String,
+    #[serde(rename = "type")]
+    pub dataset_type: String,
+    pub name: String,
+    #[serde(default)]
+    pub created_at: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub updated_at: Option<String>,
+    #[serde(default)]
+    pub attribute_columns: Vec<MeasurementAttributeColumn>,
+    #[serde(default)]
+    pub rows: Vec<MeasurementSampleRow>,
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Default)]
 #[serde(rename_all = "camelCase", default)]
 pub struct ProjectWorkspaceState {
@@ -237,6 +282,8 @@ pub struct ProjectWorkspaceState {
     pub annotations_mode: Option<String>,
     pub annotations_category: Option<String>,
     pub annotations_scroll_top: Option<f64>,
+    pub active_measurement_dataset_id: Option<String>,
+    pub measurement_kind_tab: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
@@ -253,6 +300,8 @@ pub struct ProjectData {
     pub dimensions: Vec<Dimension>,
     #[serde(default)]
     pub point_groups: Vec<PointGroup>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub measurements: Vec<MeasurementDataset>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub workspace_state: Option<ProjectWorkspaceState>,
 }
@@ -594,6 +643,8 @@ mod tests {
                             name: "Rev 1".to_string(),
                             created_at: "2026-11-28T00:00:00Z".to_string(),
                             updated_at: Some("2026-11-28T00:30:00Z".to_string()),
+                            locked: true,
+                            locked_at: Some("2026-11-28T00:45:00Z".to_string()),
                             review_results: HashMap::from([(
                                 "dim-1".to_string(),
                                 DimensionReviewEntry {
@@ -609,6 +660,8 @@ mod tests {
                             name: "Disputed Copy".to_string(),
                             created_at: "2026-11-28T01:00:00Z".to_string(),
                             updated_at: None,
+                            locked: false,
+                            locked_at: None,
                             review_results: HashMap::new(),
                         },
                     ],
@@ -728,7 +781,37 @@ mod tests {
                 annotations_mode: Some("edit".to_string()),
                 annotations_category: Some("linear".to_string()),
                 annotations_scroll_top: Some(150.0),
+                active_measurement_dataset_id: Some("meas-1".to_string()),
+                measurement_kind_tab: Some("linear".to_string()),
             }),
+            measurements: vec![MeasurementDataset {
+                id: "meas-1".to_string(),
+                part_id: "part-1".to_string(),
+                drawing_id: "drw-1".to_string(),
+                annotation_revision_id: "rev-drw-1-1".to_string(),
+                dataset_type: "fai".to_string(),
+                name: "FAI-01".to_string(),
+                created_at: "2026-12-01T00:00:00Z".to_string(),
+                updated_at: Some("2026-12-01T00:10:00Z".to_string()),
+                attribute_columns: vec![
+                    MeasurementAttributeColumn {
+                        id: "attr-sn".to_string(),
+                        name: "Sample ID".to_string(),
+                    },
+                    MeasurementAttributeColumn {
+                        id: "attr-cav".to_string(),
+                        name: "Cavity".to_string(),
+                    },
+                ],
+                rows: vec![MeasurementSampleRow {
+                    id: "row-1".to_string(),
+                    attributes: HashMap::from([
+                        ("attr-sn".to_string(), "SN-001".to_string()),
+                        ("attr-cav".to_string(), "Cav-1".to_string()),
+                    ]),
+                    values: HashMap::from([("dim-1".to_string(), "25.02".to_string())]),
+                }],
+            }],
         };
         (project, map)
     }
@@ -765,6 +848,7 @@ mod tests {
             drawings: vec![],
             dimensions: vec![],
             point_groups: vec![],
+            measurements: vec![],
             workspace_state: None,
         };
         let empty_map = HashMap::new();

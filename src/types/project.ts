@@ -1,6 +1,34 @@
 export type DimensionUnit = "" | "mm" | "in" | "deg";
 
-export type ActiveModule = "project" | "drawing" | "annotations";
+export type ActiveModule = "project" | "drawing" | "annotations" | "measurement";
+
+export type MeasurementType = "fai" | "cpk" | "general";
+
+export interface MeasurementAttributeColumn {
+  id: string;
+  name: string;
+}
+
+export interface MeasurementSampleRow {
+  id: string;
+  /** Values for user-defined leading attribute columns, keyed by attributeColumn.id */
+  attributes: Record<string, string>;
+  /** Measured values keyed by MeasurementColumnSpec.key */
+  values: Record<string, string>;
+}
+
+export interface MeasurementDataset {
+  id: string;
+  partId: string;
+  drawingId: string;
+  annotationRevisionId: string;
+  type: MeasurementType;
+  name: string;
+  createdAt: string;
+  updatedAt?: string;
+  attributeColumns: MeasurementAttributeColumn[];
+  rows: MeasurementSampleRow[];
+}
 
 export type AnnotationKind =
   | "linear"
@@ -124,6 +152,9 @@ export interface AnnotationRevision {
   name: string;
   createdAt: string;
   updatedAt?: string;
+  /** Once locked, the review becomes an immutable read-only snapshot anchored by measurement datasets. */
+  locked?: boolean;
+  lockedAt?: string;
   /** Persisted Review tool results keyed by dimension ID. */
   reviewResults?: Record<string, DimensionReviewEntry>;
 }
@@ -185,6 +216,8 @@ export interface ProjectWorkspaceState {
   annotationsMode?: "view" | "edit";
   annotationsCategory?: string;
   annotationsScrollTop?: number | null;
+  activeMeasurementDatasetId?: string | null;
+  measurementKindTab?: string;
 }
 
 export interface ProjectData {
@@ -197,6 +230,7 @@ export interface ProjectData {
   drawings: DrawingEntry[];
   dimensions: Dimension[];
   pointGroups?: PointGroup[];
+  measurements?: MeasurementDataset[];
   /** Persisted UI/viewport state so reopening the .qone restores the exact last session view. */
   workspaceState?: ProjectWorkspaceState | null;
 }
