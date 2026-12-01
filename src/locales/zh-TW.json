@@ -767,5 +767,20 @@
   "measurement.typeGeneral": "通用資料",
   "measurement.statusCreated": "已建立量測資料集「{name}」",
   "measurement.statusDuplicated": "已複製量測資料集「{name}」",
-  "measurement.statusDeleted": "已刪除量測資料集「{name}」"
+  "measurement.statusDeleted": "已刪除量測資料集「{name}」",
+  "projectLock.conflictTitle": "專案檔案已被佔用",
+  "projectLock.conflictDescriptionLocal": "「{name}」目前正在本機的另一個 Q-One 程序中開啟。",
+  "projectLock.conflictDescriptionRemote": "「{name}」目前似乎正在另一台電腦或共用/同步資料夾中開啟。",
+  "projectLock.fieldFile": "專案檔案",
+  "projectLock.fieldUser": "使用者",
+  "projectLock.fieldHost": "電腦",
+  "projectLock.fieldPid": "程序 ID",
+  "projectLock.fieldOpenedAt": "開啟時間",
+  "projectLock.fieldHolder": "佔用者",
+  "projectLock.unknownHolder": "未知程序",
+  "projectLock.forceUnlockWarning": "強制解鎖將接管鎖定檔案。如果另一端仍在編輯，其下次儲存將被阻擋以防止靜默覆寫，對方未儲存的變更可能會遺失。",
+  "projectLock.forceUnlockAction": "強制解鎖並開啟",
+  "projectLock.unlocking": "正在解鎖...",
+  "projectLock.lockLostError": "無法儲存「{name}」，專案鎖定已被 {holder} 接管。請使用「另存新檔」保留您的變更。",
+  "projectLock.saveTargetLockedError": "無法覆寫「{name}」，該檔案正由 {holder} 開啟。請選擇其他檔案名稱。"
 }

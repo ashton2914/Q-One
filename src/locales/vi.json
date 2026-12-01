@@ -767,5 +767,20 @@
   "measurement.typeGeneral": "Chung",
   "measurement.statusCreated": "Đã tạo bộ dữ liệu đo \"{name}\"",
   "measurement.statusDuplicated": "Đã nhân bản bộ dữ liệu đo \"{name}\"",
-  "measurement.statusDeleted": "Đã xóa bộ dữ liệu đo \"{name}\""
+  "measurement.statusDeleted": "Đã xóa bộ dữ liệu đo \"{name}\"",
+  "projectLock.conflictTitle": "Tệp dự án đang bị khóa",
+  "projectLock.conflictDescriptionLocal": "\"{name}\" hiện đang được mở trong một tiến trình Q-One khác trên máy tính này.",
+  "projectLock.conflictDescriptionRemote": "\"{name}\" có vẻ đang được mở trên máy tính khác hoặc thư mục đồng bộ.",
+  "projectLock.fieldFile": "Tệp dự án",
+  "projectLock.fieldUser": "Người dùng",
+  "projectLock.fieldHost": "Máy tính",
+  "projectLock.fieldPid": "ID tiến trình",
+  "projectLock.fieldOpenedAt": "Mở lúc",
+  "projectLock.fieldHolder": "Bên giữ khóa",
+  "projectLock.unknownHolder": "Tiến trình không xác định",
+  "projectLock.forceUnlockWarning": "Buộc mở khóa sẽ chiếm quyền tệp khóa. Nếu tiến trình kia vẫn đang chỉnh sửa, lần lưu tiếp theo của họ sẽ bị chặn để tránh ghi đè âm thầm.",
+  "projectLock.forceUnlockAction": "Buộc mở khóa & Mở",
+  "projectLock.unlocking": "Đang mở khóa...",
+  "projectLock.lockLostError": "Không thể lưu \"{name}\" vì khóa đã bị {holder} chiếm quyền. Hãy dùng Lưu thành để giữ lại thay đổi của bạn.",
+  "projectLock.saveTargetLockedError": "Không thể ghi đè \"{name}\" vì tệp đang được {holder} mở. Hãy chọn tên tệp khác."
 }

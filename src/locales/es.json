@@ -767,5 +767,20 @@
   "measurement.typeGeneral": "General",
   "measurement.statusCreated": "Conjunto de medición \"{name}\" creado",
   "measurement.statusDuplicated": "Conjunto de medición \"{name}\" duplicado",
-  "measurement.statusDeleted": "Conjunto de medición \"{name}\" eliminado"
+  "measurement.statusDeleted": "Conjunto de medición \"{name}\" eliminado",
+  "projectLock.conflictTitle": "El archivo de proyecto está bloqueado",
+  "projectLock.conflictDescriptionLocal": "\"{name}\" está abierto actualmente en otro proceso de Q-One en este equipo.",
+  "projectLock.conflictDescriptionRemote": "\"{name}\" parece estar abierto en otro equipo o en una carpeta sincronizada.",
+  "projectLock.fieldFile": "Archivo de proyecto",
+  "projectLock.fieldUser": "Usuario",
+  "projectLock.fieldHost": "Equipo",
+  "projectLock.fieldPid": "ID de proceso",
+  "projectLock.fieldOpenedAt": "Abierto el",
+  "projectLock.fieldHolder": "Titular del bloqueo",
+  "projectLock.unknownHolder": "Proceso desconocido",
+  "projectLock.forceUnlockWarning": "El desbloqueo forzado toma el control del archivo de bloqueo. Si el otro proceso sigue editando, su próximo guardado se bloqueará para evitar sobrescrituras silenciosas.",
+  "projectLock.forceUnlockAction": "Forzar desbloqueo y abrir",
+  "projectLock.unlocking": "Desbloqueando...",
+  "projectLock.lockLostError": "No se puede guardar \"{name}\" porque {holder} tomó el control del bloqueo. Use Guardar como para conservar sus cambios.",
+  "projectLock.saveTargetLockedError": "No se puede sobrescribir \"{name}\" porque está abierto actualmente por {holder}. Elija otro nombre de archivo."
 }
