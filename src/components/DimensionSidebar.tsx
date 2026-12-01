@@ -44,6 +44,7 @@ import {
   getGdtRules,
   getGdtSymbolGlyph,
   getMaterialConditionGlyph,
+  isEditableElementTarget,
   MATERIAL_CONDITION_OPTIONS,
   resolveEditModeShortcut,
   sanitizeGdtSpec,
@@ -596,22 +597,16 @@ function InlineEditCard({
   };
 
   useEffect(() => {
-    // When actively placing a new region on the PDF, blur any active text input
-    // and stay in shortcut-ready mode until the user presses Tab or clicks an input.
-    if (isPlacing) {
-      const active = document.activeElement as HTMLElement | null;
-      if (
-        active &&
-        (active.tagName === "INPUT" ||
-          active.tagName === "TEXTAREA" ||
-          active.tagName === "SELECT" ||
-          active.isContentEditable)
-      ) {
-        active.blur();
-      }
-      return;
+    // Enter edit mode in shortcut-ready state (matching new-dimension creation):
+    // blur any active editable element so single-key shortcuts (G auto-recognize,
+    // 1–6 kind, Tab to focus first input) work immediately without typing into a field.
+    const active = document.activeElement as HTMLElement | null;
+    if (
+      active &&
+      isEditableElementTarget(active.tagName, active.isContentEditable)
+    ) {
+      active.blur();
     }
-    focusFirstTextInput();
   }, [dimension.id, focusNameKey]);
 
   useEffect(() => {
