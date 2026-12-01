@@ -8,6 +8,8 @@ import {
   isAnnotationRevisionLocked,
   lockAnnotationRevision,
   nextAnnotationRevisionName,
+  renameAnnotationRevision,
+  resolveAnnotationRevisionName,
   resolveLatestAnnotationRevisionId,
   resolveUniqueAnnotationRevisionName,
   touchAnnotationRevision,
@@ -371,5 +373,113 @@ describe("annotationRevisions", () => {
     expect(relocked[0].annotationRevisions?.[0].lockedAt).toBe(
       "2026-12-01T01:00:00Z",
     );
+  });
+
+  it("renames locked reviews while preserving lock state and enforcing per-drawing uniqueness", () => {
+    const drawings: DrawingEntry[] = [
+      {
+        id: "drw-1",
+        version: "Rev A",
+        filename: "part-a.pdf",
+        archivePath: "drawings/drw-1.pdf",
+        pageCount: 1,
+        annotationRevisions: [
+          {
+            id: "rev-1",
+            name: "Review 1",
+            createdAt: "2026-12-01T00:00:00Z",
+            updatedAt: "2026-12-01T00:00:00Z",
+            locked: true,
+            lockedAt: "2026-12-01T01:00:00Z",
+            reviewResults: {
+              "dim-1": { dimensionId: "dim-1", status: "verified", diffs: [] },
+            },
+          },
+          {
+            id: "rev-2",
+            name: "FAI Baseline",
+            createdAt: "2026-12-01T00:05:00Z",
+            updatedAt: "2026-12-01T00:05:00Z",
+          },
+        ],
+      },
+      {
+        id: "drw-2",
+        version: "Rev B",
+        filename: "part-b.pdf",
+        archivePath: "drawings/drw-2.pdf",
+        pageCount: 1,
+        annotationRevisions: [
+          {
+            id: "rev-3",
+            name: "PPAP Frozen",
+            createdAt: "2026-12-01T00:10:00Z",
+            locked: true,
+            lockedAt: "2026-12-01T01:10:00Z",
+          },
+        ],
+      },
+    ];
+
+    // Rejects case-insensitive duplicate within the same drawing version
+    const collision = renameAnnotationRevision(
+      drawings,
+      "drw-1",
+      "rev-1",
+      "  fai baseline ",
+      "2026-12-01T02:00:00Z",
+    );
+    expect(collision).toEqual({ status: "collision", name: "fai baseline" });
+
+    // Rejects blank names
+    expect(renameAnnotationRevision(drawings, "drw-1", "rev-1", "   ")).toEqual({
+      status: "empty",
+    });
+
+    // No-op when trimmed name is unchanged
+    expect(
+      renameAnnotationRevision(drawings, "drw-1", "rev-1", " Review 1 "),
+    ).toEqual({ status: "unchanged" });
+
+    // Allows renaming a locked review to a name that only exists on a different drawing version
+    const renamed = renameAnnotationRevision(
+      drawings,
+      "drw-1",
+      "rev-1",
+      "  PPAP Frozen  ",
+      "2026-12-01T02:00:00Z",
+    );
+    expect(renamed.status).toBe("renamed");
+    if (renamed.status === "renamed") {
+      expect(renamed.name).toBe("PPAP Frozen");
+      const updatedRev = renamed.drawings[0].annotationRevisions?.[0];
+      expect(updatedRev?.name).toBe("PPAP Frozen");
+      expect(updatedRev?.locked).toBe(true);
+      expect(updatedRev?.lockedAt).toBe("2026-12-01T01:00:00Z");
+      expect(updatedRev?.updatedAt).toBe("2026-12-01T02:00:00Z");
+      expect(updatedRev?.reviewResults?.["dim-1"]?.status).toBe("verified");
+      expect(
+        resolveAnnotationRevisionName(renamed.drawings, "drw-1", "rev-1"),
+      ).toBe("PPAP Frozen");
+    }
+
+    // Allows case-only rename of the same review without self-collision
+    const caseChange = renameAnnotationRevision(
+      drawings,
+      "drw-1",
+      "rev-1",
+      "REVIEW 1",
+      "2026-12-01T02:05:00Z",
+    );
+    expect(caseChange.status).toBe("renamed");
+    if (caseChange.status === "renamed") {
+      expect(
+        resolveAnnotationRevisionName(caseChange.drawings, "drw-1", "rev-1"),
+      ).toBe("REVIEW 1");
+    }
+
+    // Missing drawing or revision resolves cleanly
+    expect(resolveAnnotationRevisionName(drawings, "drw-1", "missing")).toBeNull();
+    expect(resolveAnnotationRevisionName(drawings, "missing", "rev-1")).toBeNull();
   });
 });

@@ -66,10 +66,11 @@ import {
 import {
   createAnnotationRevision,
   duplicateAnnotationRevisionData,
-  hasAnnotationRevisionNameCollision,
   lockAnnotationRevision,
   makeDefaultAnnotationRevisionId,
   nextAnnotationRevisionName,
+  renameAnnotationRevision,
+  resolveAnnotationRevisionName,
   resolveLatestAnnotationRevisionId,
   resolveUniqueAnnotationRevisionName,
   touchAnnotationRevision,
@@ -196,7 +197,6 @@ export default function App() {
   const [copiedReview, setCopiedReview] = useState<{
     drawingId: string;
     revisionId: string;
-    reviewName: string;
   } | null>(null);
   const [reviewRunning, setReviewRunning] = useState<boolean>(false);
   const [preferencesOpen, setPreferencesOpen] = useState<boolean>(false);
@@ -1611,7 +1611,6 @@ export default function App() {
       setCopiedReview({
         drawingId,
         revisionId,
-        reviewName: rev.name,
       });
       showStatus(
         "info",
@@ -1716,41 +1715,34 @@ export default function App() {
   const handleRenameAnnotationRevision = useCallback(
     (drawingId: string, revisionId: string, name: string) => {
       if (!project) return;
-      const trimmed = name.trim();
-      if (!trimmed) return;
-      const drawing = project.drawings.find((d) => d.id === drawingId);
-      if (!drawing) return;
-      const revisions = drawing.annotationRevisions ?? [];
-      if (hasAnnotationRevisionNameCollision(revisions, trimmed, revisionId)) {
+      const result = renameAnnotationRevision(
+        project.drawings,
+        drawingId,
+        revisionId,
+        name,
+      );
+      if (result.status === "collision") {
         showStatus(
           "error",
-          `Review name "${trimmed}" already exists on this drawing`,
+          `Review name "${result.name}" already exists on this drawing`,
         );
         return;
       }
-      const current = revisions.find((r) => r.id === revisionId);
-      if (current?.locked) {
-        showStatus("error", t("app.statusLockedReviewReadOnly"));
-        return;
-      }
-      if (current && current.name === trimmed) return;
+      if (result.status !== "renamed") return;
       const now = new Date().toISOString();
       setProject((prev) => {
         if (!prev) return prev;
+        const applied = renameAnnotationRevision(
+          prev.drawings,
+          drawingId,
+          revisionId,
+          result.name,
+          now,
+        );
+        if (applied.status !== "renamed") return prev;
         return {
           ...prev,
-          drawings: prev.drawings.map((d) =>
-            d.id === drawingId
-              ? {
-                  ...d,
-                  annotationRevisions: (d.annotationRevisions ?? []).map((r) =>
-                    r.id === revisionId
-                      ? { ...r, name: trimmed, updatedAt: now }
-                      : r,
-                  ),
-                }
-              : d,
-          ),
+          drawings: applied.drawings,
         };
       });
       markDirty();
@@ -4945,7 +4937,15 @@ export default function App() {
                             if (activePart)
                               void handleDetachPdf(activePart.id, drwId);
                           }}
-                          copiedReviewName={copiedReview?.reviewName ?? null}
+                          copiedReviewName={
+                            project && copiedReview
+                              ? resolveAnnotationRevisionName(
+                                  project.drawings,
+                                  copiedReview.drawingId,
+                                  copiedReview.revisionId,
+                                )
+                              : null
+                          }
                           onCopyAnnotationRevision={
                             handleCopyAnnotationRevision
                           }

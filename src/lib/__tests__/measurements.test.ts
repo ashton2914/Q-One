@@ -15,7 +15,9 @@ import {
   findMeasurementDatasetsForReview,
   insertMeasurementSampleRows,
   renameMeasurementAttributeColumn,
+  resolveRevisionById,
 } from "../measurements";
+import { renameAnnotationRevision } from "../annotationRevisions";
 
 function makeDim(overrides: Partial<Dimension> & { id: string }): Dimension {
   return {
@@ -313,5 +315,25 @@ describe("MeasurementDataset lifecycle and grid edits", () => {
     expect(findMeasurementDatasetsForReview([ds], "drw-1", "rev-1")).toHaveLength(1);
     expect(findMeasurementDatasetsForReview([ds], "drw-1", "rev-2")).toHaveLength(0);
     expect(findMeasurementDatasetsForDrawing([ds], "drw-1")).toHaveLength(1);
+
+    // Renaming the locked review automatically updates all Measurement lookup metadata
+    const renamed = renameAnnotationRevision(
+      drawings,
+      "drw-1",
+      "rev-1",
+      "FAI Golden Rev",
+    );
+    expect(renamed.status).toBe("renamed");
+    if (renamed.status === "renamed") {
+      const updatedLocked = findLockedReviewsForPart(part, renamed.drawings, dims);
+      expect(updatedLocked).toHaveLength(1);
+      expect(updatedLocked[0].revisionName).toBe("FAI Golden Rev");
+      const meta = resolveRevisionById(
+        renamed.drawings,
+        ds.drawingId,
+        ds.annotationRevisionId,
+      );
+      expect(meta?.revision.name).toBe("FAI Golden Rev");
+    }
   });
 });
