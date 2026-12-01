@@ -79,6 +79,11 @@ describe("Windows per-user installer configuration", () => {
 
     // Uninstall never removes user ~/.config settings
     expect(wxs).not.toContain(".config");
+
+    // Avoid MsiShortcutProperty (System.AppUserModel.ID) which triggers non-fatal
+    // Windows Installer Warning 1946 on per-user Start Menu shortcuts (#17)
+    expect(wxs).not.toContain("<ShortcutProperty");
+    expect(wxs).not.toContain("System.AppUserModel.ID");
   });
 
   it("supports uninstall/update when already installed, registers in Windows Apps list, and preserves .config settings", () => {
