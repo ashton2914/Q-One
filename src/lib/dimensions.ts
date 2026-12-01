@@ -828,3 +828,39 @@ export function removePointsFromLinkedSets(
     pointIds: set.pointIds.filter((pid) => !rem.has(pid)),
   }));
 }
+
+export interface PointDragGhostPosition {
+  left: number;
+  top: number;
+  alignRight: boolean;
+}
+
+/**
+ * Computes viewport coordinates for the floating point/group drag ghost.
+ * Offsets slightly to the top-right of the pointer, flipping to the left near
+ * the right viewport edge and clamping vertically so the tag stays visible.
+ */
+export function computePointDragGhostPosition(
+  clientX: number,
+  clientY: number,
+  viewportWidth: number,
+  viewportHeight: number,
+): PointDragGhostPosition {
+  const offset = 12;
+  const edgeMargin = 4;
+  const flipReserveWidth = 120;
+  const ghostHeightEstimate = 28;
+
+  const alignRight =
+    viewportWidth > 0 && clientX + offset + flipReserveWidth > viewportWidth;
+  const left = alignRight
+    ? Math.max(edgeMargin, clientX - offset)
+    : Math.max(edgeMargin, clientX + offset);
+  const rawTop = Math.max(edgeMargin, clientY - offset);
+  const top =
+    viewportHeight > 0
+      ? Math.min(rawTop, Math.max(edgeMargin, viewportHeight - ghostHeightEstimate))
+      : rawTop;
+
+  return { left, top, alignRight };
+}

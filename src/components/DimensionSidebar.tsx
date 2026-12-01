@@ -7,6 +7,7 @@ import {
   useRef,
   useState,
 } from "react";
+import { createPortal } from "react-dom";
 import {
   AlertTriangle,
   ArrowUpDown,
@@ -50,6 +51,7 @@ import {
 import {
   assignPointsToLinkedSet,
   compareAnnotationId,
+  computePointDragGhostPosition,
   countEffectiveLinkedPoints,
   findTypeCompletion,
   formatScopedAnnotationLabel,
@@ -468,18 +470,28 @@ function InlineEditCard({
         e.preventDefault();
       }
       const hoverSetId = active ? findTargetSetId(e.clientX, e.clientY) : null;
-      setPointSetDrag({
+      const next = {
         ...cur,
         clientX: e.clientX,
         clientY: e.clientY,
         active,
         hoverSetId,
-      });
+      };
+      pointSetDragRef.current = next;
+      setPointSetDrag(next);
+    };
+
+    const onPointerCancel = (e: PointerEvent) => {
+      const cur = pointSetDragRef.current;
+      if (!cur || e.pointerId !== cur.pointerId) return;
+      pointSetDragRef.current = null;
+      setPointSetDrag(null);
     };
 
     const onPointerUp = (e: PointerEvent) => {
       const cur = pointSetDragRef.current;
       if (!cur || e.pointerId !== cur.pointerId) return;
+      pointSetDragRef.current = null;
       setPointSetDrag(null);
       if (!cur.active) return;
 
@@ -502,17 +514,20 @@ function InlineEditCard({
       }
     };
 
-    const onWindowBlur = () => setPointSetDrag(null);
+    const onWindowBlur = () => {
+      pointSetDragRef.current = null;
+      setPointSetDrag(null);
+    };
 
     window.addEventListener("pointermove", onPointerMove);
     window.addEventListener("pointerup", onPointerUp);
-    window.addEventListener("pointercancel", onPointerUp);
+    window.addEventListener("pointercancel", onPointerCancel);
     window.addEventListener("blur", onWindowBlur);
     return () => {
       releaseSelectionGuard();
       window.removeEventListener("pointermove", onPointerMove);
       window.removeEventListener("pointerup", onPointerUp);
-      window.removeEventListener("pointercancel", onPointerUp);
+      window.removeEventListener("pointercancel", onPointerCancel);
       window.removeEventListener("blur", onWindowBlur);
     };
   }, [
@@ -1512,7 +1527,7 @@ function InlineEditCard({
                                   return;
                                 }
                                 e.preventDefault();
-                                setPointSetDrag({
+                                const nextDrag = {
                                   pointIds: memberIds,
                                   label: `${group.name} (${memberIds.length})`,
                                   pointerId: e.pointerId,
@@ -1522,13 +1537,17 @@ function InlineEditCard({
                                   clientY: e.clientY,
                                   active: false,
                                   hoverSetId: null,
-                                });
+                                };
+                                pointSetDragRef.current = nextDrag;
+                                setPointSetDrag(nextDrag);
                               }}
                               onClick={() => {
                                 if (justDraggedPointRef.current) return;
                                 toggleLinkedPointGroup(memberIds);
                               }}
-                              className={`inline-flex items-center gap-1 rounded px-1.5 py-0.5 font-mono text-[10px] font-medium transition-colors ${
+                              className={`inline-flex select-none items-center gap-1 rounded px-1.5 py-0.5 font-mono text-[10px] font-medium transition-colors ${
+                                linkedPointSets.length > 0 ? "cursor-grab" : ""
+                              } ${
                                 allSelected
                                   ? "bg-purple-500/25 text-purple-100 ring-1 ring-purple-400/80"
                                   : someSelected
@@ -1585,7 +1604,7 @@ function InlineEditCard({
                                   return;
                                 }
                                 e.preventDefault();
-                                setPointSetDrag({
+                                const nextDrag = {
                                   pointIds: [pt.id],
                                   label: ptLabel,
                                   pointerId: e.pointerId,
@@ -1595,13 +1614,17 @@ function InlineEditCard({
                                   clientY: e.clientY,
                                   active: false,
                                   hoverSetId: null,
-                                });
+                                };
+                                pointSetDragRef.current = nextDrag;
+                                setPointSetDrag(nextDrag);
                               }}
                               onClick={() => {
                                 if (justDraggedPointRef.current) return;
                                 toggleLinkedPoint(pt.id);
                               }}
-                              className={`inline-flex items-center gap-1 rounded px-1.5 py-0.5 font-mono text-[10px] font-medium transition-colors ${
+                              className={`inline-flex select-none items-center gap-1 rounded px-1.5 py-0.5 font-mono text-[10px] font-medium transition-colors ${
+                                linkedPointSets.length > 0 ? "cursor-grab" : ""
+                              } ${
                                 selected
                                   ? setNum !== undefined
                                     ? "bg-purple-500/10 text-purple-300/90 ring-1 ring-purple-500/40"
@@ -1757,7 +1780,7 @@ function InlineEditCard({
                                               return;
                                             }
                                             e.preventDefault();
-                                            setPointSetDrag({
+                                            const nextDrag = {
                                               pointIds: [pt.id],
                                               label: ptLabel,
                                               fromSetId: set.id,
@@ -1768,7 +1791,9 @@ function InlineEditCard({
                                               clientY: e.clientY,
                                               active: false,
                                               hoverSetId: null,
-                                            });
+                                            };
+                                            pointSetDragRef.current = nextDrag;
+                                            setPointSetDrag(nextDrag);
                                           }}
                                           className={`inline-flex select-none items-center gap-0.5 rounded bg-purple-500/20 px-1.5 py-0.5 font-mono text-[10px] font-medium text-purple-200 ring-1 ring-purple-400/60 ${
                                             pointSetDrag?.active
@@ -1812,17 +1837,31 @@ function InlineEditCard({
                     })()}
                   </div>
 
-                  {pointSetDrag?.active && (
-                    <div
-                      style={{
-                        left: pointSetDrag.clientX + 12,
-                        top: pointSetDrag.clientY - 12,
-                      }}
-                      className="pointer-events-none fixed z-50 rounded border border-purple-400/80 bg-neutral-950/95 px-2 py-0.5 font-mono text-[10px] font-medium text-purple-100 shadow-lg"
-                    >
-                      {pointSetDrag.label}
-                    </div>
-                  )}
+                  {pointSetDrag?.active &&
+                    typeof document !== "undefined" &&
+                    (() => {
+                      const pos = computePointDragGhostPosition(
+                        pointSetDrag.clientX,
+                        pointSetDrag.clientY,
+                        window.innerWidth,
+                        window.innerHeight,
+                      );
+                      return createPortal(
+                        <div
+                          style={{
+                            left: pos.left,
+                            top: pos.top,
+                            transform: pos.alignRight
+                              ? "translateX(-100%)"
+                              : undefined,
+                          }}
+                          className="pointer-events-none fixed z-[100] whitespace-nowrap rounded border border-purple-400/80 bg-neutral-950/95 px-2 py-0.5 font-mono text-[10px] font-medium text-purple-100 shadow-lg"
+                        >
+                          {pointSetDrag.label}
+                        </div>,
+                        document.body,
+                      );
+                    })()}
                 </div>
               )}
             </div>
