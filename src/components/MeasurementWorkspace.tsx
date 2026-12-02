@@ -36,6 +36,7 @@ import {
   insertMeasurementSampleRows,
   nextMeasurementDatasetName,
   renameMeasurementAttributeColumn,
+  reorderMeasurementAttributeColumns,
   type MeasurableAnnotationKind,
 } from "../lib/measurements";
 import type { CellEdit } from "../lib/annotationTable";
@@ -399,6 +400,22 @@ export const MeasurementWorkspace = memo(function MeasurementWorkspace({
       commitDatasetChange(
         renameMeasurementAttributeColumn(current, columnId, name),
       );
+    },
+    [commitDatasetChange],
+  );
+
+  const handleReorderAttributeColumns = useCallback(
+    (fromIndex: number, toIndex: number) => {
+      const current = activeDatasetRef.current;
+      if (!current) return;
+      const next = reorderMeasurementAttributeColumns(
+        current,
+        fromIndex,
+        toIndex,
+      );
+      if (next !== current) {
+        commitDatasetChange(next);
+      }
     },
     [commitDatasetChange],
   );
@@ -907,6 +924,7 @@ export const MeasurementWorkspace = memo(function MeasurementWorkspace({
                 onRedo={handleRedo}
                 onAddAttributeColumn={handleOpenAddAttributeModal}
                 onRenameAttributeColumn={handleRenameAttributeColumn}
+                onReorderAttributeColumns={handleReorderAttributeColumns}
                 onDeleteAttributeColumn={handleDeleteAttributeColumn}
                 onInsertRows={handleInsertRows}
                 onDuplicateRows={handleDuplicateRows}

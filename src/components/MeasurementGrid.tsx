@@ -56,6 +56,7 @@ export interface MeasurementGridProps {
   onRedo?: () => void;
   onAddAttributeColumn: () => void;
   onRenameAttributeColumn: (columnId: string, name: string) => void;
+  onReorderAttributeColumns: (fromIndex: number, toIndex: number) => void;
   onDeleteAttributeColumn: (columnId: string) => void;
   onInsertRows: (
     anchorRowId: string | null,
@@ -79,6 +80,16 @@ const OVERSCAN_COLS = 4;
 type MenuState =
   | { kind: "cell"; x: number; y: number; row: number; col: number }
   | { kind: "attrHeader"; x: number; y: number; columnId: string };
+
+type AttrDragState = {
+  columnId: string;
+  fromIndex: number;
+  pointerId: number;
+  startX: number;
+  startY: number;
+  active: boolean;
+  targetSlot: number;
+};
 
 function makeRange(
   startRow: number,
@@ -339,6 +350,7 @@ export const MeasurementGrid = memo(function MeasurementGrid({
   onRedo,
   onAddAttributeColumn,
   onRenameAttributeColumn,
+  onReorderAttributeColumns,
   onDeleteAttributeColumn,
   onInsertRows,
   onDuplicateRows,
@@ -367,6 +379,16 @@ export const MeasurementGrid = memo(function MeasurementGrid({
   const [menu, setMenu] = useState<MenuState | null>(null);
   const [editingAttrId, setEditingAttrId] = useState<string | null>(null);
   const [draftAttrName, setDraftAttrName] = useState<string>("");
+  const [attrDrag, setAttrDrag] = useState<AttrDragState | null>(null);
+  const attrDragRef = useRef<AttrDragState | null>(null);
+  attrDragRef.current = attrDrag;
+  const attrHeaderElsRef = useRef<Map<string, HTMLTableCellElement>>(new Map());
+  const suppressAttrClickRef = useRef(false);
+  const suppressClickRafRef = useRef<number | null>(null);
+  const attrColumnsRef = useRef(attributeColumns);
+  attrColumnsRef.current = attributeColumns;
+  const onReorderAttributeColumnsRef = useRef(onReorderAttributeColumns);
+  onReorderAttributeColumnsRef.current = onReorderAttributeColumns;
 
   const [viewportSize, setViewportSize] = useState<{
     width: number;
@@ -389,6 +411,7 @@ export const MeasurementGrid = memo(function MeasurementGrid({
     setMenu(null);
     setFillPreview(null);
     setEditingAttrId(null);
+    setAttrDrag(null);
     setActiveCell(rowCount > 0 && totalCols > 0 ? { row: 0, col: 0 } : null);
     setSelection(null);
     if (containerRef.current) {
@@ -1192,6 +1215,179 @@ export const MeasurementGrid = memo(function MeasurementGrid({
     [],
   );
 
+  // Pointer drag-to-reorder for attribute column headers (5px threshold, Tauri-safe)
+  const editingAttrIdRef = useRef(editingAttrId);
+  editingAttrIdRef.current = editingAttrId;
+
+  useEffect(() => {
+    return () => {
+      if (suppressClickRafRef.current !== null) {
+        cancelAnimationFrame(suppressClickRafRef.current);
+      }
+    };
+  }, []);
+
+  const handleAttrHeaderPointerDown = useCallback(
+    (
+      e: React.PointerEvent<HTMLTableCellElement>,
+      columnId: string,
+      fromIndex: number,
+    ) => {
+      if (e.button !== 0) return;
+      if (editingAttrIdRef.current !== null) return;
+      if (attrColumnsRef.current.length <= 1) return;
+      const target = e.target as HTMLElement | null;
+      if (target?.closest("input, button, [data-mgrid-resize-handle]")) return;
+      setAttrDrag({
+        columnId,
+        fromIndex,
+        pointerId: e.pointerId,
+        startX: e.clientX,
+        startY: e.clientY,
+        active: false,
+        targetSlot: fromIndex,
+      });
+    },
+    [],
+  );
+
+  const attrDragPointerId = attrDrag?.pointerId ?? null;
+  useEffect(() => {
+    if (attrDragPointerId === null) return;
+
+    const computeTargetSlot = (clientX: number): number => {
+      const cols = attrColumnsRef.current;
+      let slot = cols.length;
+      for (let i = 0; i < cols.length; i += 1) {
+        const el = attrHeaderElsRef.current.get(cols[i].id);
+        if (!el) continue;
+        const rect = el.getBoundingClientRect();
+        if (clientX < rect.left + rect.width / 2) {
+          slot = i;
+          break;
+        }
+      }
+      return slot;
+    };
+
+    const scheduleClearSuppressClick = () => {
+      if (suppressClickRafRef.current !== null) {
+        cancelAnimationFrame(suppressClickRafRef.current);
+      }
+      suppressClickRafRef.current = requestAnimationFrame(() => {
+        suppressClickRafRef.current = null;
+        suppressAttrClickRef.current = false;
+      });
+    };
+
+    const handlePointerMove = (e: PointerEvent) => {
+      const cur = attrDragRef.current;
+      if (!cur || e.pointerId !== cur.pointerId) return;
+      if (!cur.active) {
+        if (Math.hypot(e.clientX - cur.startX, e.clientY - cur.startY) < 5) {
+          return;
+        }
+        suppressAttrClickRef.current = true;
+        setMenu(null);
+        if (interactionStateRef.current.editCell) {
+          commitEditRef.current();
+        }
+      }
+      const nextSlot = computeTargetSlot(e.clientX);
+      setAttrDrag((prev) => {
+        if (!prev || (prev.active && prev.targetSlot === nextSlot)) {
+          return prev;
+        }
+        return {
+          ...prev,
+          active: true,
+          targetSlot: nextSlot,
+        };
+      });
+    };
+
+    const finishDrag = (commit: boolean, pointerId?: number) => {
+      const cur = attrDragRef.current;
+      if (!cur) return;
+      if (pointerId !== undefined && pointerId !== cur.pointerId) return;
+      setAttrDrag(null);
+      if (cur.active) {
+        if (commit) {
+          const toIndex =
+            cur.targetSlot > cur.fromIndex
+              ? cur.targetSlot - 1
+              : cur.targetSlot;
+          if (toIndex !== cur.fromIndex) {
+            const minIdx = Math.min(cur.fromIndex, toIndex);
+            const maxIdx = Math.max(cur.fromIndex, toIndex);
+            const remapCol = (col: number): number => {
+              if (col === cur.fromIndex) return toIndex;
+              if (
+                cur.fromIndex < toIndex &&
+                col > cur.fromIndex &&
+                col <= toIndex
+              ) {
+                return col - 1;
+              }
+              if (
+                cur.fromIndex > toIndex &&
+                col >= toIndex &&
+                col < cur.fromIndex
+              ) {
+                return col + 1;
+              }
+              return col;
+            };
+            setActiveCell((prev) =>
+              prev ? { row: prev.row, col: remapCol(prev.col) } : null,
+            );
+            setSelection((prev) => {
+              if (!prev) return null;
+              const c1 = Math.min(prev.startCol, prev.endCol);
+              const c2 = Math.max(prev.startCol, prev.endCol);
+              if (c1 === c2) {
+                const mapped = remapCol(c1);
+                return makeRange(prev.startRow, mapped, prev.endRow, mapped);
+              }
+              if (c2 < minIdx || c1 > maxIdx) {
+                return prev;
+              }
+              const active = interactionStateRef.current.activeCell;
+              if (active) {
+                const mapped = remapCol(active.col);
+                return makeRange(active.row, mapped, active.row, mapped);
+              }
+              return null;
+            });
+            onReorderAttributeColumnsRef.current(cur.fromIndex, toIndex);
+          }
+        }
+        scheduleClearSuppressClick();
+      }
+    };
+
+    const handlePointerUp = (e: PointerEvent) => finishDrag(true, e.pointerId);
+    const handlePointerCancel = (e: PointerEvent) =>
+      finishDrag(false, e.pointerId);
+    const handleKeyDownCancel = (e: KeyboardEvent) => {
+      if (e.isComposing) return;
+      if (e.key === "Escape") {
+        finishDrag(false);
+      }
+    };
+
+    window.addEventListener("pointermove", handlePointerMove);
+    window.addEventListener("pointerup", handlePointerUp);
+    window.addEventListener("pointercancel", handlePointerCancel);
+    window.addEventListener("keydown", handleKeyDownCancel);
+    return () => {
+      window.removeEventListener("pointermove", handlePointerMove);
+      window.removeEventListener("pointerup", handlePointerUp);
+      window.removeEventListener("pointercancel", handlePointerCancel);
+      window.removeEventListener("keydown", handleKeyDownCancel);
+    };
+  }, [attrDragPointerId]);
+
   // Keyboard navigation & shortcuts on container
   const handleKeyDown = (e: React.KeyboardEvent<HTMLDivElement>) => {
     if (!isActive || editCell || editingAttrId) return;
@@ -1365,6 +1561,16 @@ export const MeasurementGrid = memo(function MeasurementGrid({
     }
   };
 
+  const activeAttrDragTargetIndex =
+    attrDrag?.active === true
+      ? attrDrag.targetSlot > attrDrag.fromIndex
+        ? attrDrag.targetSlot - 1
+        : attrDrag.targetSlot
+      : -1;
+  const showAttrDropIndicator =
+    attrDrag?.active === true &&
+    activeAttrDragTargetIndex !== attrDrag.fromIndex;
+
   return (
     <div
       ref={containerRef}
@@ -1398,9 +1604,21 @@ export const MeasurementGrid = memo(function MeasurementGrid({
               const width = attrWidths[idx] ?? DEFAULT_ATTR_WIDTH;
               const isLastAttr = idx === attributeColumns.length - 1;
               const isEditingThis = editingAttrId === col.id;
+              const isBeingDragged =
+                attrDrag?.active === true && attrDrag.columnId === col.id;
+              const showDropLeft =
+                showAttrDropIndicator && attrDrag?.targetSlot === idx;
+              const showDropRight =
+                showAttrDropIndicator &&
+                isLastAttr &&
+                attrDrag?.targetSlot === attributeColumns.length;
               return (
                 <th
                   key={col.id}
+                  ref={(el) => {
+                    if (el) attrHeaderElsRef.current.set(col.id, el);
+                    else attrHeaderElsRef.current.delete(col.id);
+                  }}
                   rowSpan={2}
                   style={{
                     width,
@@ -1408,7 +1626,20 @@ export const MeasurementGrid = memo(function MeasurementGrid({
                     maxWidth: width,
                     left: attrLeftOffsets[idx],
                   }}
-                  onDoubleClick={() => {
+                  onPointerDown={(e) =>
+                    handleAttrHeaderPointerDown(e, col.id, idx)
+                  }
+                  onClick={(e) => {
+                    if (suppressAttrClickRef.current) {
+                      e.preventDefault();
+                      e.stopPropagation();
+                    }
+                  }}
+                  onDoubleClick={(e) => {
+                    if (suppressAttrClickRef.current) {
+                      e.preventDefault();
+                      return;
+                    }
                     setEditingAttrId(col.id);
                     setDraftAttrName(col.name);
                   }}
@@ -1423,12 +1654,34 @@ export const MeasurementGrid = memo(function MeasurementGrid({
                     });
                   }}
                   className={`group/attr sticky z-40 border-b-2 border-b-border-subtle bg-surface-chrome px-2 py-1.5 text-left align-middle ${
+                    attributeColumns.length > 1 && !isEditingThis
+                      ? attrDrag?.active
+                        ? "cursor-grabbing"
+                        : "cursor-grab"
+                      : ""
+                  } ${
                     isLastAttr
                       ? "border-r-2 border-r-border-control"
                       : "border-r border-border-subtle"
                   }`}
                 >
-                  <div className="flex items-center justify-between gap-1">
+                  {showDropLeft && (
+                    <div
+                      aria-hidden="true"
+                      className="pointer-events-none absolute top-0 bottom-0 left-0 z-50 w-0.5 bg-blue-500"
+                    />
+                  )}
+                  {showDropRight && (
+                    <div
+                      aria-hidden="true"
+                      className="pointer-events-none absolute top-0 right-0 bottom-0 z-50 w-0.5 bg-blue-500"
+                    />
+                  )}
+                  <div
+                    className={`flex items-center justify-between gap-1 ${
+                      isBeingDragged ? "opacity-50" : ""
+                    }`}
+                  >
                     {isEditingThis ? (
                       <input
                         ref={attrInputRef}
@@ -1472,6 +1725,7 @@ export const MeasurementGrid = memo(function MeasurementGrid({
                     )}
                   </div>
                   <div
+                    data-mgrid-resize-handle="true"
                     onPointerDown={(e) =>
                       handleResizePointerDown(e, `attr:${col.id}`, width)
                     }

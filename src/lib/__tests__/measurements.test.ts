@@ -18,6 +18,7 @@ import {
   getMeasurementGridCellValue,
   insertMeasurementSampleRows,
   renameMeasurementAttributeColumn,
+  reorderMeasurementAttributeColumns,
   resolveRevisionById,
 } from "../measurements";
 import { renameAnnotationRevision } from "../annotationRevisions";
@@ -640,6 +641,83 @@ describe("MeasurementDataset lifecycle and grid edits", () => {
     expect(asGeneral.attributeColumns).toBe(withData.attributeColumns);
     expect(asGeneral.rows).toBe(withData.rows);
     expect(asGeneral.rows[0].values["lin-1"]).toBe("10.02");
+  });
+
+  it("reorders attribute columns forward/backward while preserving row attribute values and ignoring invalid indices", () => {
+    seq = 0;
+    let ds = createMeasurementDataset({
+      partId: "part-1",
+      drawingId: "drw-1",
+      annotationRevisionId: "rev-1",
+      type: "cpk",
+      idFactory,
+      timestamp: "2026-12-01T00:00:00Z",
+    });
+    ds = addMeasurementAttributeColumn(ds, "Cavity", idFactory, "2026-12-01T00:01:00Z");
+    const [colA, colB, colC] = ds.attributeColumns;
+
+    const { nextDataset } = applyMeasurementCellEdits(
+      ds,
+      [],
+      [
+        { row: 0, col: 0, value: "S-01" },
+        { row: 0, col: 1, value: "LOT-9" },
+        { row: 0, col: 2, value: "CAV-2" },
+        { row: 1, col: 0, value: "S-02" },
+        { row: 1, col: 2, value: "CAV-4" },
+      ],
+      idFactory,
+      "2026-12-01T00:02:00Z",
+    );
+
+    // Forward move: 0 -> 2 ([A, B, C] => [B, C, A])
+    const movedForward = reorderMeasurementAttributeColumns(
+      nextDataset,
+      0,
+      2,
+      "2026-12-01T00:03:00Z",
+    );
+    expect(movedForward.attributeColumns.map((c) => c.id)).toEqual([
+      colB.id,
+      colC.id,
+      colA.id,
+    ]);
+    expect(movedForward.updatedAt).toBe("2026-12-01T00:03:00Z");
+    expect(movedForward.rows[0].attributes).toEqual({
+      [colA.id]: "S-01",
+      [colB.id]: "LOT-9",
+      [colC.id]: "CAV-2",
+    });
+    expect(movedForward.rows[1].attributes).toEqual({
+      [colA.id]: "S-02",
+      [colC.id]: "CAV-4",
+    });
+    expect(getMeasurementGridCellValue(movedForward.rows[0], 0, movedForward.attributeColumns, [])).toBe("LOT-9");
+    expect(getMeasurementGridCellValue(movedForward.rows[0], 1, movedForward.attributeColumns, [])).toBe("CAV-2");
+    expect(getMeasurementGridCellValue(movedForward.rows[0], 2, movedForward.attributeColumns, [])).toBe("S-01");
+
+    // Backward move: 2 -> 0 ([B, C, A] => [A, B, C])
+    const movedBackward = reorderMeasurementAttributeColumns(
+      movedForward,
+      2,
+      0,
+      "2026-12-01T00:04:00Z",
+    );
+    expect(movedBackward.attributeColumns.map((c) => c.id)).toEqual([
+      colA.id,
+      colB.id,
+      colC.id,
+    ]);
+    expect(movedBackward.updatedAt).toBe("2026-12-01T00:04:00Z");
+    expect(movedBackward.rows[0].attributes).toEqual(nextDataset.rows[0].attributes);
+
+    // Same-index and out-of-bounds / non-integer moves are no-ops returning same reference
+    expect(reorderMeasurementAttributeColumns(movedBackward, 1, 1)).toBe(movedBackward);
+    expect(reorderMeasurementAttributeColumns(movedBackward, -1, 1)).toBe(movedBackward);
+    expect(reorderMeasurementAttributeColumns(movedBackward, 0, 3)).toBe(movedBackward);
+    expect(reorderMeasurementAttributeColumns(movedBackward, 3, 0)).toBe(movedBackward);
+    expect(reorderMeasurementAttributeColumns(movedBackward, 0, -1)).toBe(movedBackward);
+    expect(reorderMeasurementAttributeColumns(movedBackward, 0.5, 1)).toBe(movedBackward);
   });
 
   it("finds locked reviews for a part and measurement references for reviews/drawings", () => {

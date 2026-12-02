@@ -700,6 +700,38 @@ export function deleteMeasurementAttributeColumn(
   };
 }
 
+/**
+ * Reorders `dataset.attributeColumns` by moving the column at `fromIndex` to `toIndex`.
+ * Sample row data (`rows[].attributes`) is keyed by `col.id`, so values stay attached.
+ */
+export function reorderMeasurementAttributeColumns(
+  dataset: MeasurementDataset,
+  fromIndex: number,
+  toIndex: number,
+  timestamp?: string,
+): MeasurementDataset {
+  const len = dataset.attributeColumns.length;
+  if (
+    !Number.isInteger(fromIndex) ||
+    !Number.isInteger(toIndex) ||
+    fromIndex < 0 ||
+    fromIndex >= len ||
+    toIndex < 0 ||
+    toIndex >= len ||
+    fromIndex === toIndex
+  ) {
+    return dataset;
+  }
+  const nextColumns = [...dataset.attributeColumns];
+  const [moved] = nextColumns.splice(fromIndex, 1);
+  nextColumns.splice(toIndex, 0, moved);
+  return {
+    ...dataset,
+    updatedAt: timestamp ?? new Date().toISOString(),
+    attributeColumns: nextColumns,
+  };
+}
+
 export function insertMeasurementSampleRows(
   dataset: MeasurementDataset,
   anchorRowId: string | null,
