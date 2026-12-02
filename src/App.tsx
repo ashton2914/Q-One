@@ -206,6 +206,9 @@ import type {
   ProjectWorkspaceState,
 } from "./types/project";
 
+const EMPTY_POINT_GROUPS: PointGroup[] = [];
+const EMPTY_MEASUREMENTS: MeasurementDataset[] = [];
+
 interface StatusMessage {
   kind: "info" | "error";
   text: string;
@@ -603,16 +606,16 @@ export default function App() {
 
   const activePart = useMemo(
     () => project?.parts.find((p) => p.id === activePartId) ?? null,
-    [project, activePartId],
+    [project?.parts, activePartId],
   );
 
   const activePartDrawings = useMemo<DrawingEntry[]>(() => {
-    if (!project || !activePart) return [];
+    if (!project?.drawings || !activePart) return [];
     const byId = new Map(project.drawings.map((d) => [d.id, d]));
     return activePart.drawingIds
       .map((id) => byId.get(id))
       .filter((d): d is DrawingEntry => Boolean(d));
-  }, [project, activePart]);
+  }, [project?.drawings, activePart]);
 
   const activePartLatestDrawingId = useMemo(
     () => (activePart ? resolveLatestDrawingId(activePart) : null),
@@ -621,7 +624,7 @@ export default function App() {
 
   const dimCountByRevision = useMemo(() => {
     const byRevision = new Map<string, number>();
-    if (!project) return byRevision;
+    if (!project?.drawings || !project?.dimensions) return byRevision;
 
     const latestByDrawing = new Map<string, string | null>();
     for (const drw of project.drawings) {
@@ -639,11 +642,11 @@ export default function App() {
       }
     }
     return byRevision;
-  }, [project]);
+  }, [project?.drawings, project?.dimensions]);
 
   const activeDrawing = useMemo(
     () => project?.drawings.find((d) => d.id === activeDrawingId) ?? null,
-    [project, activeDrawingId],
+    [project?.drawings, activeDrawingId],
   );
   const pageCount = activeDrawing?.pageCount ?? 1;
 
@@ -686,14 +689,12 @@ export default function App() {
   );
 
   const activePartMeasurements = useMemo(() => {
-    if (!project || !activePartId) return [];
-    return (project.measurements ?? []).filter(
-      (m) => m.partId === activePartId,
-    );
-  }, [project, activePartId]);
+    if (!project?.measurements || !activePartId) return EMPTY_MEASUREMENTS;
+    return project.measurements.filter((m) => m.partId === activePartId);
+  }, [project?.measurements, activePartId]);
 
   const activeDrawingDimensions = useMemo(() => {
-    if (!project || !activeDrawingId) return [];
+    if (!project?.dimensions || !activeDrawingId) return [];
     return project.dimensions.filter((d) => {
       if ((d.drawingId ?? d.marker?.drawingId ?? null) !== activeDrawingId) {
         return false;
@@ -704,11 +705,11 @@ export default function App() {
         resolvedActiveRevisionId
       );
     });
-  }, [project, activeDrawingId, resolvedActiveRevisionId]);
+  }, [project?.dimensions, activeDrawingId, resolvedActiveRevisionId]);
 
   const activeDrawingPointGroups = useMemo(() => {
-    if (!project || !activeDrawingId) return [];
-    return (project.pointGroups ?? []).filter((g) => {
+    if (!project?.pointGroups || !activeDrawingId) return EMPTY_POINT_GROUPS;
+    return project.pointGroups.filter((g) => {
       if (g.drawingId !== activeDrawingId) return false;
       if (!resolvedActiveRevisionId) return true;
       return (
@@ -716,7 +717,7 @@ export default function App() {
         resolvedActiveRevisionId
       );
     });
-  }, [project, activeDrawingId, resolvedActiveRevisionId]);
+  }, [project?.pointGroups, activeDrawingId, resolvedActiveRevisionId]);
 
   // Automatically bump updatedAt on the active Review whenever its annotations or point groups are mutated
   const prevReviewMutationRef = useRef<{
@@ -777,7 +778,7 @@ export default function App() {
   }, [activeDrawingDimensions]);
 
   const drawingSwitchOptions = useMemo<DrawingSwitchOption[]>(() => {
-    if (!project) return [];
+    if (!project?.parts || !project?.drawings) return [];
     const partByDrawingId = new Map<string, Part>();
     for (const part of project.parts) {
       for (const drwId of part.drawingIds) {
@@ -794,15 +795,14 @@ export default function App() {
         : drwTitle;
       return { id: drw.id, label };
     });
-  }, [project]);
+  }, [project?.parts, project?.drawings]);
 
   const compareReviewOptions = useMemo<CompareReviewOption[]>(() => {
-    if (!project || !activeDrawingId) return [];
+    if (!project?.drawings || !project?.dimensions || !activeDrawingId) return [];
+    const activePartDrawingSet = new Set(activePartDrawings.map((ap) => ap.id));
     const orderedDrawings: DrawingEntry[] = [
       ...activePartDrawings,
-      ...project.drawings.filter(
-        (d) => !activePartDrawings.some((ap) => ap.id === d.id),
-      ),
+      ...project.drawings.filter((d) => !activePartDrawingSet.has(d.id)),
     ];
     const options: CompareReviewOption[] = [];
     for (const drw of orderedDrawings) {
@@ -827,14 +827,7 @@ export default function App() {
         ) {
           continue;
         }
-        const count =
-          dimCountByRevision.get(`${drw.id}:${rev.id}`) ??
-          project.dimensions.filter(
-            (d) =>
-              d.drawingId === drw.id &&
-              (d.annotationRevisionId ??
-                makeDefaultAnnotationRevisionId(drw.id)) === rev.id,
-          ).length;
+        const count = dimCountByRevision.get(`${drw.id}::${rev.id}`) ?? 0;
         options.push({
           drawingId: drw.id,
           revisionId: rev.id,
@@ -847,7 +840,8 @@ export default function App() {
     }
     return options;
   }, [
-    project,
+    project?.drawings,
+    project?.dimensions,
     activeDrawingId,
     resolvedActiveRevisionId,
     activePartDrawings,
@@ -5101,6 +5095,17 @@ export default function App() {
     [handleSelectFromSidebar],
   );
 
+  const projectForWorkspace = useMemo<ProjectData | null>(() => {
+    if (!project) return null;
+    return { ...project };
+  }, [
+    project?.projectId,
+    project?.name,
+    project?.parts,
+    project?.drawings,
+    project?.dimensions,
+  ]);
+
   const displayedProjectName = useMemo(() => {
     if (!project) return null;
     const rawName = project.name.trim();
@@ -5124,7 +5129,251 @@ export default function App() {
       }
     }
     return rawName || "Untitled Project";
-  }, [project, projectFilePath]);
+  }, [project?.name, project?.drawings, projectFilePath]);
+
+  // Stable callbacks and derived props so hidden heavy modules skip re-renders
+  const noopVoid = useCallback(() => {}, []);
+  const handleGoToProject = useCallback(() => setActiveModule("project"), []);
+  const handleActivatePartCb = useCallback(
+    (id: string) => {
+      void handleActivatePart(id);
+    },
+    [handleActivatePart],
+  );
+  const handleDeletePartCb = useCallback(
+    (id: string) => {
+      void handleDeletePart(id);
+    },
+    [handleDeletePart],
+  );
+  const handleAttachPdfCb = useCallback(
+    (id: string) => {
+      void handleAttachPdf(id);
+    },
+    [handleAttachPdf],
+  );
+  const handleDetachPdfCb = useCallback(
+    (partId: string, drwId: string) => {
+      void handleDetachPdf(partId, drwId);
+    },
+    [handleDetachPdf],
+  );
+  const handleOpenDrawingCb = useCallback(
+    (drwId: string) => {
+      void handleOpenDrawing(drwId);
+    },
+    [handleOpenDrawing],
+  );
+  const handleSwitchDrawingInAnnotationsCb = useCallback(
+    (drwId: string) => {
+      void handleSwitchDrawingInAnnotations(drwId);
+    },
+    [handleSwitchDrawingInAnnotations],
+  );
+  const handleDeleteDimensionsBatchCb = useCallback(
+    (ids: string[]) => {
+      void handleDeleteDimensionsBatch(ids);
+    },
+    [handleDeleteDimensionsBatch],
+  );
+  const handleDuplicateActiveRevisionToEdit = useMemo(() => {
+    if (!activeDrawingId || !resolvedActiveRevisionId) return undefined;
+    return () =>
+      handleDuplicateAnnotationRevision(
+        activeDrawingId,
+        resolvedActiveRevisionId,
+      );
+  }, [
+    activeDrawingId,
+    resolvedActiveRevisionId,
+    handleDuplicateAnnotationRevision,
+  ]);
+  const handleLockActiveReview = useMemo(() => {
+    if (!activeDrawingId || !resolvedActiveRevisionId || isActiveRevisionLocked) {
+      return undefined;
+    }
+    return () => {
+      void handleLockAnnotationRevision(
+        activeDrawingId,
+        resolvedActiveRevisionId,
+      );
+    };
+  }, [
+    activeDrawingId,
+    resolvedActiveRevisionId,
+    isActiveRevisionLocked,
+    handleLockAnnotationRevision,
+  ]);
+  const handleDeleteMeasurementDatasetCb = useCallback(
+    (id: string) => {
+      void handleDeleteMeasurementDataset(id);
+    },
+    [handleDeleteMeasurementDataset],
+  );
+  const handleMeasurementGoToDrawing = useCallback(
+    (drwId?: string, revId?: string) => {
+      setActiveModule("drawing");
+      if (drwId) {
+        void handleOpenDrawing(drwId, revId);
+      }
+    },
+    [handleOpenDrawing],
+  );
+  const handleBackToDrawings = useCallback(() => {
+    if (editingDimensionId) {
+      handleCancelEditing();
+    }
+    setGridAddAxis(null);
+    setDrawingSidebarView("drawings");
+  }, [editingDimensionId, handleCancelEditing]);
+  const reviewHeaderFilename = useMemo(() => {
+    if (!activeDrawing) return undefined;
+    const drwLabel = activeDrawing.version?.trim()
+      ? `Version: ${activeDrawing.version.trim()}`
+      : activeDrawing.filename;
+    const revLabel = activeAnnotationRevision?.name?.trim();
+    return revLabel ? `${drwLabel} · ${revLabel}` : drwLabel;
+  }, [activeDrawing, activeAnnotationRevision]);
+  const handleDeletePointGroupCb = useCallback(
+    (id: string) => {
+      void handleDeletePointGroup(id);
+    },
+    [handleDeletePointGroup],
+  );
+  const handleDeleteDimensionCb = useCallback(
+    (id: string) => {
+      void handleDeleteDimension(id);
+    },
+    [handleDeleteDimension],
+  );
+  const handleDismissFlaggedReviewCb = useCallback(
+    (id: string) => {
+      void handleDismissFlaggedReview(id);
+    },
+    [handleDismissFlaggedReview],
+  );
+  const handleDrawingSidebarUploadPdf = useCallback(() => {
+    if (activePart) {
+      void handleAttachPdf(activePart.id, { autoEditVersion: true });
+    }
+  }, [activePart, handleAttachPdf]);
+  const handleDrawingSidebarSelectDrawing = useCallback(
+    (drwId: string, revId?: string | null) => {
+      void handleOpenDrawing(drwId, revId);
+    },
+    [handleOpenDrawing],
+  );
+  const handleDrawingSidebarReorderDrawings = useCallback(
+    (orderedIds: string[]) => {
+      if (activePart) {
+        handleReorderDrawings(activePart.id, orderedIds);
+      }
+    },
+    [activePart, handleReorderDrawings],
+  );
+  const handleDrawingSidebarMarkLatest = useCallback(
+    (drwId: string) => {
+      if (activePart) {
+        handleMarkLatestDrawing(activePart.id, drwId);
+      }
+    },
+    [activePart, handleMarkLatestDrawing],
+  );
+  const handleDrawingSidebarRemoveDrawing = useCallback(
+    (drwId: string) => {
+      if (activePart) {
+        void handleDetachPdf(activePart.id, drwId);
+      }
+    },
+    [activePart, handleDetachPdf],
+  );
+  const copiedReviewName = useMemo(() => {
+    if (!project?.drawings || !copiedReview) return null;
+    return resolveAnnotationRevisionName(
+      project.drawings,
+      copiedReview.drawingId,
+      copiedReview.revisionId,
+    );
+  }, [project?.drawings, copiedReview]);
+  const handleLockRevisionCb = useCallback(
+    (drwId: string, revId: string) => {
+      void handleLockAnnotationRevision(drwId, revId);
+    },
+    [handleLockAnnotationRevision],
+  );
+  const handleDeleteRevisionCb = useCallback(
+    (drwId: string, revId: string) => {
+      void handleDeleteAnnotationRevision(drwId, revId);
+    },
+    [handleDeleteAnnotationRevision],
+  );
+  const handleDrawingSortModeChange = useCallback(
+    (mode: DrawingSortMode) => {
+      setProjectDrawingSortMode(mode);
+      handleUpdateAppSettings({ drawingSortMode: mode });
+      markDirty();
+    },
+    [handleUpdateAppSettings, markDirty],
+  );
+  const pointCaptureRegions = useMemo(
+    () =>
+      pointCaptureState
+        ? (
+            Object.entries(pointCaptureState.boxes) as Array<
+              [
+                PointCaptureField,
+                {
+                  page: number;
+                  x: number;
+                  y: number;
+                  width: number;
+                  height: number;
+                },
+              ]
+            >
+          ).map(([field, box]) => ({
+            field,
+            label: field.toUpperCase(),
+            ...box,
+          }))
+        : [],
+    [pointCaptureState],
+  );
+  const handleFitToView = useCallback(
+    () => setFitRequestKey((k) => k + 1),
+    [],
+  );
+  const handleApplyPointCaptureCb = useCallback(() => {
+    void handleApplyPointCapture();
+  }, [handleApplyPointCapture]);
+  const handleRecalculatePointGroupCoordsCb = useCallback(() => {
+    void handleRecalculatePointGroupCoords();
+  }, [handleRecalculatePointGroupCoords]);
+  const handleClosePointEntry = useCallback(() => setPointEntrySession(null), []);
+  const handleClearAutoReviewCb = useCallback(() => {
+    void handleClearAutoReview();
+  }, [handleClearAutoReview]);
+  const handleStartCompareCb = useCallback(
+    (dId: string, rId: string) => {
+      void handleStartCompare(dId, rId);
+    },
+    [handleStartCompare],
+  );
+  const handleCancelPlacing = useCallback(() => setPlacingDimensionId(null), []);
+  const handleCancelGridAddAxis = useCallback(() => setGridAddAxis(null), []);
+  const handleAutoGridCurrentPage = useCallback(() => {
+    const curGrid = activePageGrids.find((g) => g.page === currentPage);
+    void handleAutoGridPage(
+      currentPage,
+      4,
+      4,
+      curGrid?.rowDirection ?? "top_to_bottom",
+      curGrid?.colDirection ?? "left_to_right",
+    );
+  }, [activePageGrids, currentPage, handleAutoGridPage]);
+  const handleAutoGridAllPagesCb = useCallback(() => {
+    void handleAutoGridAllPages();
+  }, [handleAutoGridAllPages]);
 
   return (
     <I18nProvider language={appSettings.language}>
@@ -5231,25 +5480,25 @@ export default function App() {
                   : "hidden"
               }
             >
-              <ProjectWorkspace
-                project={project}
-                selectedPartId={selectedPartId}
-                activePartId={activePartId}
-                onSelectPart={setSelectedPartId}
-                onActivatePart={(id) => void handleActivatePart(id)}
-                onRenameProject={handleRenameProject}
-                onAddPart={handleAddPart}
-                onUpdatePart={handleUpdatePart}
-                onReparentPart={handleReparentPart}
-                onDeletePart={(id) => void handleDeletePart(id)}
-                onAttachPdf={(id) => void handleAttachPdf(id)}
-                onDetachPdf={(partId, drwId) =>
-                  void handleDetachPdf(partId, drwId)
-                }
-                onOpenDrawing={(drwId) => void handleOpenDrawing(drwId)}
-                restoreViewportState={projectRestoreViewport}
-                onViewportChange={handleProjectViewportChange}
-              />
+              {projectForWorkspace && (
+                <ProjectWorkspace
+                  project={projectForWorkspace}
+                  selectedPartId={selectedPartId}
+                  activePartId={activePartId}
+                  onSelectPart={setSelectedPartId}
+                  onActivatePart={handleActivatePartCb}
+                  onRenameProject={handleRenameProject}
+                  onAddPart={handleAddPart}
+                  onUpdatePart={handleUpdatePart}
+                  onReparentPart={handleReparentPart}
+                  onDeletePart={handleDeletePartCb}
+                  onAttachPdf={handleAttachPdfCb}
+                  onDetachPdf={handleDetachPdfCb}
+                  onOpenDrawing={handleOpenDrawingCb}
+                  restoreViewportState={projectRestoreViewport}
+                  onViewportChange={handleProjectViewportChange}
+                />
+              )}
             </div>
 
             <div
@@ -5262,29 +5511,19 @@ export default function App() {
               <AnnotationsWorkspace
                 isActive={activeModule === "annotations"}
                 readOnly={isActiveRevisionLocked}
-                onDuplicateToEdit={
-                  activeDrawingId && resolvedActiveRevisionId
-                    ? () =>
-                        handleDuplicateAnnotationRevision(
-                          activeDrawingId,
-                          resolvedActiveRevisionId,
-                        )
-                    : undefined
-                }
+                onDuplicateToEdit={handleDuplicateActiveRevisionToEdit}
                 activeDrawing={activeDrawing}
                 drawingOptions={drawingSwitchOptions}
                 dimensions={activeDrawingDimensions}
                 pointGroups={activeDrawingPointGroups}
                 pageGrids={activePageGrids}
-                onSwitchDrawing={(drwId) =>
-                  void handleSwitchDrawingInAnnotations(drwId)
-                }
-                onGoToProject={() => setActiveModule("project")}
+                onSwitchDrawing={handleSwitchDrawingInAnnotationsCb}
+                onGoToProject={handleGoToProject}
                 onReplaceDrawingDimensions={handleReplaceDrawingDimensions}
                 onAddAnnotationRow={handleAddAnnotationRow}
                 onInsertAnnotationRows={handleInsertAnnotationRows}
                 onDuplicateRows={handleDuplicateDimensions}
-                onDeleteRows={(ids) => void handleDeleteDimensionsBatch(ids)}
+                onDeleteRows={handleDeleteDimensionsBatchCb}
                 onLocateOnDrawing={handleLocateAnnotationOnDrawing}
                 onNotify={showStatus}
                 restoreState={annotationsRestoreState}
@@ -5304,8 +5543,8 @@ export default function App() {
                 activePart={activePart}
                 drawings={project.drawings}
                 dimensions={project.dimensions}
-                pointGroups={project.pointGroups ?? []}
-                datasets={project.measurements ?? []}
+                pointGroups={project.pointGroups ?? EMPTY_POINT_GROUPS}
+                datasets={project.measurements ?? EMPTY_MEASUREMENTS}
                 activeDatasetId={activeMeasurementDatasetId}
                 activeKindTab={measurementKindTab}
                 onSelectDataset={setActiveMeasurementDatasetId}
@@ -5314,14 +5553,9 @@ export default function App() {
                 onUpdateDataset={handleUpdateMeasurementDataset}
                 onRenameDataset={handleRenameMeasurementDataset}
                 onDuplicateDataset={handleDuplicateMeasurementDataset}
-                onDeleteDataset={(id) => void handleDeleteMeasurementDataset(id)}
-                onGoToProject={() => setActiveModule("project")}
-                onGoToDrawing={(drwId, revId) => {
-                  setActiveModule("drawing");
-                  if (drwId) {
-                    void handleOpenDrawing(drwId, revId);
-                  }
-                }}
+                onDeleteDataset={handleDeleteMeasurementDatasetCb}
+                onGoToProject={handleGoToProject}
+                onGoToDrawing={handleMeasurementGoToDrawing}
                 onNotify={showStatus}
               />
             </div>
@@ -5440,26 +5674,6 @@ export default function App() {
                         }`}
                       >
                         {(() => {
-                          const reviewHeaderFilename = activeDrawing
-                            ? (() => {
-                                const drwLabel = activeDrawing.version?.trim()
-                                  ? `Version: ${activeDrawing.version.trim()}`
-                                  : activeDrawing.filename;
-                                const revLabel =
-                                  activeAnnotationRevision?.name?.trim();
-                                return revLabel
-                                  ? `${drwLabel} · ${revLabel}`
-                                  : drwLabel;
-                              })()
-                            : undefined;
-                          const backToDrawings = () => {
-                            if (editingDimensionId) {
-                              handleCancelEditing();
-                            }
-                            setGridAddAxis(null);
-                            setDrawingSidebarView("drawings");
-                          };
-
                           if (drawingReviewMode === "pages") {
                             return (
                               <PagesSidebar
@@ -5478,7 +5692,7 @@ export default function App() {
                                 openDiscussionCount={openDiscussionCount}
                                 onSelectMode={handleSelectReviewMode}
                                 onJumpToPage={handleJumpToPage}
-                                onBackToDrawings={backToDrawings}
+                                onBackToDrawings={handleBackToDrawings}
                               />
                             );
                           }
@@ -5502,7 +5716,7 @@ export default function App() {
                                   handleTogglePageDirection
                                 }
                                 onRenameGridLabel={handleRenameGridLabel}
-                                onBackToDrawings={backToDrawings}
+                                onBackToDrawings={handleBackToDrawings}
                               />
                             );
                           }
@@ -5524,7 +5738,7 @@ export default function App() {
                                 onDeleteDiscussion={handleDeleteDiscussion}
                                 onDeleteComment={handleDeleteDiscussionComment}
                                 onFocusMention={handleFocusDiscussionMention}
-                                onBackToDrawings={backToDrawings}
+                                onBackToDrawings={handleBackToDrawings}
                               />
                             );
                           }
@@ -5541,26 +5755,8 @@ export default function App() {
                           reviewMode={drawingReviewMode}
                           onSelectReviewMode={handleSelectReviewMode}
                           openDiscussionCount={openDiscussionCount}
-                          onLockReview={
-                            activeDrawingId &&
-                            resolvedActiveRevisionId &&
-                            !isActiveRevisionLocked
-                              ? () =>
-                                  void handleLockAnnotationRevision(
-                                    activeDrawingId,
-                                    resolvedActiveRevisionId,
-                                  )
-                              : undefined
-                          }
-                          onDuplicateToEdit={
-                            activeDrawingId && resolvedActiveRevisionId
-                              ? () =>
-                                  handleDuplicateAnnotationRevision(
-                                    activeDrawingId,
-                                    resolvedActiveRevisionId,
-                                  )
-                              : undefined
-                          }
+                          onLockReview={handleLockActiveReview}
+                          onDuplicateToEdit={handleDuplicateActiveRevisionToEdit}
                           dimensions={activeDrawingDimensions}
                           pointGroups={activeDrawingPointGroups}
                           selectedDimensionId={selectedDimensionId}
@@ -5577,7 +5773,7 @@ export default function App() {
                           scrollToDimensionRequest={scrollSidebarRequest}
                           onJumpToPage={handleJumpToPage}
                           activeDrawingFilename={reviewHeaderFilename}
-                          onBackToDrawings={backToDrawings}
+                          onBackToDrawings={handleBackToDrawings}
                           onAddDimension={handleAddDimension}
                           onSortDimensions={handleSortDimensions}
                           onReorderDimensions={handleReorderDimensions}
@@ -5597,26 +5793,20 @@ export default function App() {
                           onSetAllPointGroupsCollapsed={
                             handleSetAllPointGroupsCollapsed
                           }
-                          onDeletePointGroup={(id) =>
-                            void handleDeletePointGroup(id)
-                          }
+                          onDeletePointGroup={handleDeletePointGroupCb}
                           onResumePointEntryForGroup={
                             handleResumePointEntryForGroup
                           }
                           onAddPointsToGroup={handleAddPointsToGroup}
                           onRemovePointsFromGroups={handleRemovePointsFromGroups}
-                          onDeleteDimension={(id) =>
-                            void handleDeleteDimension(id)
-                          }
+                          onDeleteDimension={handleDeleteDimensionCb}
                           onStartPlacing={setPlacingDimensionId}
                           onClearMarker={handleClearMarker}
                           onAutoRecognizeDimension={handleAutoRecognizeDimension}
                           reviewResults={activeReviewResults}
                           onAcceptReview={handleAcceptReview}
                           onFlagReview={handleFlagReview}
-                          onDismissFlaggedReview={(id) =>
-                            void handleDismissFlaggedReview(id)
-                          }
+                          onDismissFlaggedReview={handleDismissFlaggedReviewCb}
                           restoreScrollTop={dimSidebarRestoreScroll}
                           onScrollTopChange={handleDimSidebarScrollChange}
                         />
@@ -5638,38 +5828,13 @@ export default function App() {
                           activeAnnotationRevisionId={resolvedActiveRevisionId}
                           latestDrawingId={activePartLatestDrawingId}
                           dimCountByRevision={dimCountByRevision}
-                          onUploadPdf={() => {
-                            if (activePart) {
-                              void handleAttachPdf(activePart.id, {
-                                autoEditVersion: true,
-                              });
-                            }
-                          }}
-                          onSelectDrawing={(drwId, revId) =>
-                            void handleOpenDrawing(drwId, revId)
-                          }
+                          onUploadPdf={handleDrawingSidebarUploadPdf}
+                          onSelectDrawing={handleDrawingSidebarSelectDrawing}
                           onUpdateDrawingVersion={handleUpdateDrawingVersion}
-                          onReorderDrawings={(orderedIds) => {
-                            if (activePart)
-                              handleReorderDrawings(activePart.id, orderedIds);
-                          }}
-                          onMarkLatest={(drwId) => {
-                            if (activePart)
-                              handleMarkLatestDrawing(activePart.id, drwId);
-                          }}
-                          onRemoveDrawing={(drwId) => {
-                            if (activePart)
-                              void handleDetachPdf(activePart.id, drwId);
-                          }}
-                          copiedReviewName={
-                            project && copiedReview
-                              ? resolveAnnotationRevisionName(
-                                  project.drawings,
-                                  copiedReview.drawingId,
-                                  copiedReview.revisionId,
-                                )
-                              : null
-                          }
+                          onReorderDrawings={handleDrawingSidebarReorderDrawings}
+                          onMarkLatest={handleDrawingSidebarMarkLatest}
+                          onRemoveDrawing={handleDrawingSidebarRemoveDrawing}
+                          copiedReviewName={copiedReviewName}
                           onCopyAnnotationRevision={
                             handleCopyAnnotationRevision
                           }
@@ -5688,18 +5853,10 @@ export default function App() {
                           onMarkLatestAnnotationRevision={
                             handleMarkLatestAnnotationRevision
                           }
-                          onLockAnnotationRevision={(drwId, revId) =>
-                            void handleLockAnnotationRevision(drwId, revId)
-                          }
-                          onDeleteAnnotationRevision={(drwId, revId) =>
-                            void handleDeleteAnnotationRevision(drwId, revId)
-                          }
+                          onLockAnnotationRevision={handleLockRevisionCb}
+                          onDeleteAnnotationRevision={handleDeleteRevisionCb}
                           sortMode={projectDrawingSortMode}
-                          onSortModeChange={(mode) => {
-                            setProjectDrawingSortMode(mode);
-                            handleUpdateAppSettings({ drawingSortMode: mode });
-                            markDirty();
-                          }}
+                          onSortModeChange={handleDrawingSortModeChange}
                           expandedDrawingIds={expandedDrawingIds}
                           onExpandedDrawingIdsChange={setExpandedDrawingIds}
                           isVisible={
@@ -5708,7 +5865,7 @@ export default function App() {
                             !isShowingDimensions
                           }
                           autoEditVersionRequest={autoEditDrawingVersionRequest}
-                          onGoToProject={() => setActiveModule("project")}
+                          onGoToProject={handleGoToProject}
                         />
                       </div>
                     </div>
@@ -5723,7 +5880,7 @@ export default function App() {
                 drawingId={activeDrawing.id}
                 drawingFilename={activeDrawing.filename}
                 drawingOptions={drawingSwitchOptions}
-                onSwitchDrawing={(drwId) => void handleOpenDrawing(drwId)}
+                onSwitchDrawing={handleOpenDrawingCb}
                 currentPage={currentPage}
                 pageCount={pageCount}
                 zoom={zoom}
@@ -5740,36 +5897,15 @@ export default function App() {
                     ? POINT_CAPTURE_STEPS[pointCaptureState.stepIndex]
                     : null
                 }
-                pointCaptureRegions={
-                  pointCaptureState
-                    ? (
-                        Object.entries(pointCaptureState.boxes) as Array<
-                          [
-                            PointCaptureField,
-                            {
-                              page: number;
-                              x: number;
-                              y: number;
-                              width: number;
-                              height: number;
-                            },
-                          ]
-                        >
-                      ).map(([field, box]) => ({
-                        field,
-                        label: field.toUpperCase(),
-                        ...box,
-                      }))
-                    : []
-                }
+                pointCaptureRegions={pointCaptureRegions}
                 onPageCountLoaded={handlePageCountLoaded}
                 onPageChange={handlePdfPageChange}
                 onZoomChange={setZoom}
-                onFitToView={() => setFitRequestKey((k) => k + 1)}
-                onPlaceMarker={isActiveRevisionLocked ? () => {} : handlePlaceMarker}
+                onFitToView={handleFitToView}
+                onPlaceMarker={isActiveRevisionLocked ? noopVoid : handlePlaceMarker}
                 onAddPointCaptureRegion={handleAddPointCaptureRegion}
                 onAdvancePointCaptureStep={handleAdvancePointCaptureStep}
-                onApplyPointCapture={() => void handleApplyPointCapture()}
+                onApplyPointCapture={handleApplyPointCaptureCb}
                 onCancelPointCapture={handleCancelPointCapture}
                 pointEntrySession={isActiveRevisionLocked ? null : pointEntrySession}
                 onTogglePointEntry={isActiveRevisionLocked ? undefined : handleTogglePointEntry}
@@ -5780,14 +5916,12 @@ export default function App() {
                 hasCopiedPointEntryCalibration={copiedPointCalibration !== null}
                 onCopyPointEntryCalibration={handleCopyPointEntryCalibration}
                 onPastePointEntryCalibration={handlePastePointEntryCalibration}
-                onRecalculatePointGroupCoords={() =>
-                  void handleRecalculatePointGroupCoords()
-                }
+                onRecalculatePointGroupCoords={handleRecalculatePointGroupCoordsCb}
                 onPointEntryClick={handlePointEntryClick}
-                onClosePointEntry={() => setPointEntrySession(null)}
+                onClosePointEntry={handleClosePointEntry}
                 onSelectDimension={handleSelectFromDrawing}
                 onClearSelection={clearSelection}
-                onMoveMarker={isActiveRevisionLocked ? () => {} : handleMoveMarker}
+                onMoveMarker={isActiveRevisionLocked ? noopVoid : handleMoveMarker}
                 onBatchMoveMarkers={isActiveRevisionLocked ? undefined : handleBatchMoveMarkers}
                 reviewCount={activeReviewCount}
                 autoReviewCount={activeAutoReviewCount}
@@ -5795,13 +5929,13 @@ export default function App() {
                 onRunReview={isActiveRevisionLocked ? undefined : handleRunReview}
                 onAddManualReview={isActiveRevisionLocked ? undefined : handleAddManualReview}
                 onClearAutoReview={
-                  isActiveRevisionLocked ? undefined : () => void handleClearAutoReview()
+                  isActiveRevisionLocked ? undefined : handleClearAutoReviewCb
                 }
                 compareReviewOptions={compareReviewOptions}
-                onStartCompare={(dId, rId) => void handleStartCompare(dId, rId)}
+                onStartCompare={handleStartCompareCb}
                 restoreViewportState={pdfRestoreState}
                 onViewportChange={handlePdfViewportChange}
-                onCancelPlacing={() => setPlacingDimensionId(null)}
+                onCancelPlacing={handleCancelPlacing}
                 readOnly={isActiveRevisionLocked}
                 reviewMode={
                   drawingSidebarView === "dimensions"
@@ -5811,20 +5945,9 @@ export default function App() {
                 pageGrids={activePageGrids}
                 gridAddAxis={gridAddAxis}
                 onSetGridAddAxis={setGridAddAxis}
-                onCancelGridAddAxis={() => setGridAddAxis(null)}
-                onAutoGridCurrentPage={() => {
-                  const curGrid = activePageGrids.find(
-                    (g) => g.page === currentPage,
-                  );
-                  void handleAutoGridPage(
-                    currentPage,
-                    4,
-                    4,
-                    curGrid?.rowDirection ?? "top_to_bottom",
-                    curGrid?.colDirection ?? "left_to_right",
-                  );
-                }}
-                onAutoGridAllPages={() => void handleAutoGridAllPages()}
+                onCancelGridAddAxis={handleCancelGridAddAxis}
+                onAutoGridCurrentPage={handleAutoGridCurrentPage}
+                onAutoGridAllPages={handleAutoGridAllPagesCb}
                 highlightedGridCell={highlightedGridCell}
                 highlightedPage={highlightedPage}
                 onAddGridLine={handleAddGridLine}

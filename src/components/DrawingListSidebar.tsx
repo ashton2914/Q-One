@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from "react";
+import { memo, useEffect, useMemo, useRef, useState } from "react";
 import {
   ArrowDownAZ,
   ArrowUpZA,
@@ -79,7 +79,7 @@ export interface DrawingListSidebarProps {
   onGoToProject: () => void;
 }
 
-export function DrawingListSidebar({
+export const DrawingListSidebar = memo(function DrawingListSidebar({
   activePart,
   drawings,
   activeDrawingId,
@@ -1237,4 +1237,4 @@ export function DrawingListSidebar({
         })()}
     </div>
   );
-}
+});

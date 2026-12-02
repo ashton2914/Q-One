@@ -2312,7 +2312,7 @@ const SidebarPageNavRail = memo(function SidebarPageNavRail({
   );
 });
 
-export function DimensionSidebar({
+export const DimensionSidebar = memo(function DimensionSidebar({
   isActive = true,
   readOnly = false,
   onLockReview,
@@ -4416,4 +4416,4 @@ export function DimensionSidebar({
       })()}
     </div>
   );
-}
+});

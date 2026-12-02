@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { memo, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   Columns3,
   CopyPlus,
@@ -13,6 +13,7 @@ import {
   Undo2,
 } from "lucide-react";
 import type {
+  AnnotationRevision,
   Dimension,
   DrawingEntry,
   MeasurementDataset,
@@ -25,8 +26,7 @@ import {
   MEASUREMENT_TYPES,
   addMeasurementAttributeColumn,
   applyMeasurementCellEdits,
-  buildMeasurementTemplateColumns,
-  countMeasurementColumnsByKind,
+  buildMeasurementColumnsByKind,
   deleteMeasurementAttributeColumn,
   deleteMeasurementSampleRows,
   duplicateMeasurementSampleRows,
@@ -34,7 +34,6 @@ import {
   insertMeasurementSampleRows,
   nextMeasurementDatasetName,
   renameMeasurementAttributeColumn,
-  resolveRevisionById,
   type MeasurableAnnotationKind,
 } from "../lib/measurements";
 import type { CellEdit } from "../lib/annotationTable";
@@ -82,7 +81,7 @@ const MAX_UNDO_STACK = 40;
 
 type TypeFilter = "all" | MeasurementType;
 
-export function MeasurementWorkspace({
+export const MeasurementWorkspace = memo(function MeasurementWorkspace({
   isActive = true,
   activePart,
   drawings,
@@ -193,29 +192,45 @@ export function MeasurementWorkspace({
     );
   }, [activeDataset, pointGroups]);
 
-  const columnCounts = useMemo(
-    () => countMeasurementColumnsByKind(anchoredDimensions, anchoredPointGroups),
+  const columnsByKind = useMemo(
+    () =>
+      buildMeasurementColumnsByKind(anchoredDimensions, anchoredPointGroups),
     [anchoredDimensions, anchoredPointGroups],
   );
 
-  const visibleMeasurementColumns = useMemo(
-    () =>
-      buildMeasurementTemplateColumns(
-        anchoredDimensions,
-        anchoredPointGroups,
-        activeKindTab,
-      ),
-    [anchoredDimensions, anchoredPointGroups, activeKindTab],
+  const columnCounts = useMemo(
+    () => ({
+      linear: columnsByKind.linear.length,
+      gdt: columnsByKind.gdt.length,
+      non_dimensional: columnsByKind.non_dimensional.length,
+      point: columnsByKind.point.length,
+    }),
+    [columnsByKind],
   );
+
+  const visibleMeasurementColumns = columnsByKind[activeKindTab];
+
+  const revisionMetaByKey = useMemo(() => {
+    const map = new Map<
+      string,
+      { drawing: DrawingEntry; revision: AnnotationRevision }
+    >();
+    for (const drawing of drawings) {
+      for (const revision of drawing.annotationRevisions ?? []) {
+        map.set(`${drawing.id}::${revision.id}`, { drawing, revision });
+      }
+    }
+    return map;
+  }, [drawings]);
 
   const anchoredReviewMeta = useMemo(() => {
     if (!activeDataset) return null;
-    return resolveRevisionById(
-      drawings,
-      activeDataset.drawingId,
-      activeDataset.annotationRevisionId,
+    return (
+      revisionMetaByKey.get(
+        `${activeDataset.drawingId}::${activeDataset.annotationRevisionId}`,
+      ) ?? null
     );
-  }, [activeDataset, drawings]);
+  }, [activeDataset, revisionMetaByKey]);
 
   const getTypeLabel = useCallback(
     (type: MeasurementType): string => {
@@ -285,87 +300,107 @@ export function MeasurementWorkspace({
     setCreateModalOpen(false);
   };
 
+  const activeDatasetRef = useRef(activeDataset);
+  activeDatasetRef.current = activeDataset;
+  const visibleColumnsRef = useRef(visibleMeasurementColumns);
+  visibleColumnsRef.current = visibleMeasurementColumns;
+  const undoStackRef = useRef(undoStack);
+  undoStackRef.current = undoStack;
+  const redoStackRef = useRef(redoStack);
+  redoStackRef.current = redoStack;
+
   const commitDatasetChange = useCallback(
     (next: MeasurementDataset) => {
-      if (!activeDataset) return;
-      setUndoStack((prev) => [...prev.slice(-(MAX_UNDO_STACK - 1)), activeDataset]);
+      const current = activeDatasetRef.current;
+      if (!current) return;
+      setUndoStack((prev) => [...prev.slice(-(MAX_UNDO_STACK - 1)), current]);
       setRedoStack([]);
       onUpdateDataset(next);
     },
-    [activeDataset, onUpdateDataset],
+    [onUpdateDataset],
   );
 
   const handleUndo = useCallback(() => {
-    if (!activeDataset || undoStack.length === 0) return;
-    const previous = undoStack[undoStack.length - 1];
+    const current = activeDatasetRef.current;
+    const stack = undoStackRef.current;
+    if (!current || stack.length === 0) return;
+    const previous = stack[stack.length - 1];
     setUndoStack((prev) => prev.slice(0, -1));
-    setRedoStack((prev) => [...prev.slice(-(MAX_UNDO_STACK - 1)), activeDataset]);
+    setRedoStack((prev) => [...prev.slice(-(MAX_UNDO_STACK - 1)), current]);
     onUpdateDataset(previous);
-  }, [activeDataset, undoStack, onUpdateDataset]);
+  }, [onUpdateDataset]);
 
   const handleRedo = useCallback(() => {
-    if (!activeDataset || redoStack.length === 0) return;
-    const next = redoStack[redoStack.length - 1];
+    const current = activeDatasetRef.current;
+    const stack = redoStackRef.current;
+    if (!current || stack.length === 0) return;
+    const next = stack[stack.length - 1];
     setRedoStack((prev) => prev.slice(0, -1));
-    setUndoStack((prev) => [...prev.slice(-(MAX_UNDO_STACK - 1)), activeDataset]);
+    setUndoStack((prev) => [...prev.slice(-(MAX_UNDO_STACK - 1)), current]);
     onUpdateDataset(next);
-  }, [activeDataset, redoStack, onUpdateDataset]);
+  }, [onUpdateDataset]);
 
   const handleApplyEdits = useCallback(
     (edits: CellEdit[]) => {
-      if (!activeDataset) return;
+      const current = activeDatasetRef.current;
+      if (!current) return;
       const { nextDataset, changed } = applyMeasurementCellEdits(
-        activeDataset,
-        visibleMeasurementColumns,
+        current,
+        visibleColumnsRef.current,
         edits,
       );
       if (changed) {
         commitDatasetChange(nextDataset);
       }
     },
-    [activeDataset, visibleMeasurementColumns, commitDatasetChange],
+    [commitDatasetChange],
   );
 
-  const handleOpenAddAttributeModal = () => {
-    if (!activeDataset) return;
+  const handleOpenAddAttributeModal = useCallback(() => {
+    if (!activeDatasetRef.current) return;
     setNewAttrName("");
     setAddAttrModalOpen(true);
-  };
+  }, []);
 
   const handleConfirmAddAttribute = () => {
-    if (!activeDataset) return;
+    const current = activeDatasetRef.current;
+    if (!current) return;
     const name =
       newAttrName.trim() ||
-      `Attr ${activeDataset.attributeColumns.length + 1}`;
-    commitDatasetChange(addMeasurementAttributeColumn(activeDataset, name));
+      `Attr ${current.attributeColumns.length + 1}`;
+    commitDatasetChange(addMeasurementAttributeColumn(current, name));
     setAddAttrModalOpen(false);
   };
 
   const handleRenameAttributeColumn = useCallback(
     (columnId: string, name: string) => {
-      if (!activeDataset) return;
+      const current = activeDatasetRef.current;
+      if (!current) return;
       commitDatasetChange(
-        renameMeasurementAttributeColumn(activeDataset, columnId, name),
+        renameMeasurementAttributeColumn(current, columnId, name),
       );
     },
-    [activeDataset, commitDatasetChange],
+    [commitDatasetChange],
   );
 
   const handleDeleteAttributeColumn = useCallback(
-    async (columnId: string) => {
-      if (!activeDataset) return;
-      const col = activeDataset.attributeColumns.find((c) => c.id === columnId);
+    (columnId: string) => {
+      const current = activeDatasetRef.current;
+      if (!current) return;
+      const col = current.attributeColumns.find((c) => c.id === columnId);
       if (!col) return;
-      const ok = await confirmAction(
-        t("measurement.confirmDeleteAttrCol", { name: col.name }),
-        { title: t("measurement.deleteAttrCol"), kind: "warning" },
-      );
-      if (!ok) return;
-      commitDatasetChange(
-        deleteMeasurementAttributeColumn(activeDataset, columnId),
-      );
+      void (async () => {
+        const ok = await confirmAction(
+          t("measurement.confirmDeleteAttrCol", { name: col.name }),
+          { title: t("measurement.deleteAttrCol"), kind: "warning" },
+        );
+        if (!ok) return;
+        const latest = activeDatasetRef.current;
+        if (!latest || latest.id !== current.id) return;
+        commitDatasetChange(deleteMeasurementAttributeColumn(latest, columnId));
+      })();
     },
-    [activeDataset, commitDatasetChange, t],
+    [commitDatasetChange, t],
   );
 
   const handleInsertRows = useCallback(
@@ -374,34 +409,37 @@ export function MeasurementWorkspace({
       position: "above" | "below",
       count: number,
     ) => {
-      if (!activeDataset) return;
+      const current = activeDatasetRef.current;
+      if (!current) return;
       commitDatasetChange(
-        insertMeasurementSampleRows(activeDataset, anchorRowId, position, count),
+        insertMeasurementSampleRows(current, anchorRowId, position, count),
       );
     },
-    [activeDataset, commitDatasetChange],
+    [commitDatasetChange],
   );
 
   const handleDuplicateRows = useCallback(
     (rowIds: string[]) => {
-      if (!activeDataset) return;
+      const current = activeDatasetRef.current;
+      if (!current) return;
       commitDatasetChange(
-        duplicateMeasurementSampleRows(activeDataset, rowIds),
+        duplicateMeasurementSampleRows(current, rowIds),
       );
     },
-    [activeDataset, commitDatasetChange],
+    [commitDatasetChange],
   );
 
   const handleDeleteRows = useCallback(
     (rowIds: string[]) => {
-      if (!activeDataset) return;
-      if (activeDataset.rows.length - rowIds.length < 1) {
+      const current = activeDatasetRef.current;
+      if (!current) return;
+      if (current.rows.length - rowIds.length < 1) {
         onNotify("error", t("measurement.cannotDeleteLastRow"));
         return;
       }
-      commitDatasetChange(deleteMeasurementSampleRows(activeDataset, rowIds));
+      commitDatasetChange(deleteMeasurementSampleRows(current, rowIds));
     },
-    [activeDataset, commitDatasetChange, onNotify, t],
+    [commitDatasetChange, onNotify, t],
   );
 
   const commitDatasetRename = () => {
@@ -517,10 +555,8 @@ export function MeasurementWorkspace({
             <ul className="space-y-1">
               {filteredDatasets.map((ds) => {
                 const isSelected = ds.id === activeDatasetId;
-                const revMeta = resolveRevisionById(
-                  drawings,
-                  ds.drawingId,
-                  ds.annotationRevisionId,
+                const revMeta = revisionMetaByKey.get(
+                  `${ds.drawingId}::${ds.annotationRevisionId}`,
                 );
                 const drwLabel =
                   revMeta?.drawing.version?.trim() ||
@@ -778,6 +814,7 @@ export function MeasurementWorkspace({
               </div>
             ) : (
               <MeasurementGrid
+                datasetId={activeDataset.id}
                 isActive={isActive}
                 attributeColumns={activeDataset.attributeColumns}
                 measurementColumns={visibleMeasurementColumns}
@@ -787,9 +824,7 @@ export function MeasurementWorkspace({
                 onRedo={handleRedo}
                 onAddAttributeColumn={handleOpenAddAttributeModal}
                 onRenameAttributeColumn={handleRenameAttributeColumn}
-                onDeleteAttributeColumn={(colId) => {
-                  void handleDeleteAttributeColumn(colId);
-                }}
+                onDeleteAttributeColumn={handleDeleteAttributeColumn}
                 onInsertRows={handleInsertRows}
                 onDuplicateRows={handleDuplicateRows}
                 onDeleteRows={handleDeleteRows}
@@ -1032,4 +1067,4 @@ export function MeasurementWorkspace({
         })()}
     </div>
   );
-}
+});

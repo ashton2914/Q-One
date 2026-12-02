@@ -913,7 +913,7 @@ interface PanState {
   targetScrollTop: number;
 }
 
-export function PdfViewer({
+export const PdfViewer = memo(function PdfViewer({
   isActive = true,
   readOnly = false,
   pdfBytes,
@@ -3785,4 +3785,4 @@ export function PdfViewer({
       </div>
     </div>
   );
-}
+});
