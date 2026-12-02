@@ -81,7 +81,7 @@ impl ActiveProjectLock {
             // process creates a fresh lockfile between unlock and remove_file.
             let removed = fs::remove_file(&self.lock_path).is_ok();
             if let Some(file) = self.file.take() {
-                let _ = file.unlock();
+                let _ = unlock_file(&file);
                 drop(file);
             }
             if !removed {
@@ -95,7 +95,7 @@ impl ActiveProjectLock {
                 }
             }
         } else if let Some(file) = self.file.take() {
-            let _ = file.unlock();
+            let _ = unlock_file(&file);
             drop(file);
         }
     }
@@ -266,6 +266,158 @@ fn read_lock_metadata_from_path(lock_path: &Path) -> Option<LockMetadata> {
     serde_json::from_str::<LockMetadata>(text.trim()).ok()
 }
 
+#[cfg(not(windows))]
+fn try_lock_file(file: &File) -> Result<(), TryLockError> {
+    file.try_lock()
+}
+
+#[cfg(not(windows))]
+fn unlock_file(file: &File) -> std::io::Result<()> {
+    file.unlock()
+}
+
+#[cfg(windows)]
+mod win_lock {
+    use std::ffi::c_void;
+    use std::fs::{File, TryLockError};
+    use std::io;
+    use std::os::windows::io::AsRawHandle;
+
+    const LOCKFILE_FAIL_IMMEDIATELY: u32 = 0x0000_0001;
+    const LOCKFILE_EXCLUSIVE_LOCK: u32 = 0x0000_0002;
+    const ERROR_LOCK_VIOLATION: i32 = 33;
+    const ERROR_IO_PENDING: i32 = 997;
+
+    // On Windows, `File::try_lock()` locks bytes 0..u64::MAX with mandatory
+    // enforcement, which blocks other handles from reading the JSON metadata at
+    // byte 0 (`ERROR_LOCK_VIOLATION`). Locking a 1-byte sentinel range well past
+    // EOF preserves kernel-enforced exclusivity (auto-released on crash/exit)
+    // while keeping bytes 0..EOF readable by other handles and processes.
+    const SENTINEL_OFFSET_LOW: u32 = 0x7FFF_FFFF;
+    const SENTINEL_OFFSET_HIGH: u32 = 0;
+
+    #[repr(C)]
+    struct Overlapped {
+        internal: usize,
+        internal_high: usize,
+        offset: u32,
+        offset_high: u32,
+        h_event: *mut c_void,
+    }
+
+    #[link(name = "kernel32")]
+    extern "system" {
+        fn LockFileEx(
+            h_file: *mut c_void,
+            dw_flags: u32,
+            dw_reserved: u32,
+            n_number_of_bytes_to_lock_low: u32,
+            n_number_of_bytes_to_lock_high: u32,
+            lp_overlapped: *mut Overlapped,
+        ) -> i32;
+
+        fn UnlockFileEx(
+            h_file: *mut c_void,
+            dw_reserved: u32,
+            n_number_of_bytes_to_unlock_low: u32,
+            n_number_of_bytes_to_unlock_high: u32,
+            lp_overlapped: *mut Overlapped,
+        ) -> i32;
+    }
+
+    fn sentinel_overlapped() -> Overlapped {
+        Overlapped {
+            internal: 0,
+            internal_high: 0,
+            offset: SENTINEL_OFFSET_LOW,
+            offset_high: SENTINEL_OFFSET_HIGH,
+            h_event: std::ptr::null_mut(),
+        }
+    }
+
+    pub fn try_lock_file(file: &File) -> Result<(), TryLockError> {
+        let mut overlapped = sentinel_overlapped();
+        let ok = unsafe {
+            LockFileEx(
+                file.as_raw_handle(),
+                LOCKFILE_EXCLUSIVE_LOCK | LOCKFILE_FAIL_IMMEDIATELY,
+                0,
+                1,
+                0,
+                &mut overlapped,
+            )
+        };
+        if ok != 0 {
+            return Ok(());
+        }
+        let err = io::Error::last_os_error();
+        if matches!(err.raw_os_error(), Some(ERROR_LOCK_VIOLATION | ERROR_IO_PENDING)) {
+            Err(TryLockError::WouldBlock)
+        } else {
+            Err(TryLockError::Error(err))
+        }
+    }
+
+    pub fn unlock_file(file: &File) -> io::Result<()> {
+        let mut overlapped = sentinel_overlapped();
+        let ok = unsafe { UnlockFileEx(file.as_raw_handle(), 0, 1, 0, &mut overlapped) };
+        if ok != 0 {
+            Ok(())
+        } else {
+            Err(io::Error::last_os_error())
+        }
+    }
+}
+
+#[cfg(windows)]
+use win_lock::{try_lock_file, unlock_file};
+
+#[cfg_attr(not(windows), allow(dead_code))]
+fn displaced_lock_file_path(lock_path: &Path) -> PathBuf {
+    let parent = lock_path.parent().unwrap_or_else(|| Path::new("."));
+    let base_name = lock_path
+        .file_name()
+        .and_then(|n| n.to_str())
+        .filter(|n| !n.is_empty())
+        .unwrap_or(".qone.lock");
+    parent.join(format!("{}.displaced-{}", base_name, Uuid::new_v4()))
+}
+
+fn displace_existing_lock_file(lock_path: &Path) -> Result<(), String> {
+    #[cfg(windows)]
+    {
+        // On Windows NTFS, `DeleteFile` on an open `FILE_SHARE_DELETE` handle marks
+        // the path delete-pending and blocks `CREATE_NEW` at the same path until the
+        // old handle closes. Renaming first vacates `lock_path` immediately, and
+        // unlinking the renamed path schedules automatic cleanup on handle close.
+        let displaced = displaced_lock_file_path(lock_path);
+        match fs::rename(lock_path, &displaced) {
+            Ok(()) => {
+                let _ = fs::remove_file(&displaced);
+                Ok(())
+            }
+            Err(err) if err.kind() == ErrorKind::NotFound => Ok(()),
+            Err(err) => Err(format!(
+                "Failed to displace existing lock file '{}': {}",
+                lock_path.display(),
+                err
+            )),
+        }
+    }
+    #[cfg(not(windows))]
+    {
+        match fs::remove_file(lock_path) {
+            Ok(()) => Ok(()),
+            Err(err) if err.kind() == ErrorKind::NotFound => Ok(()),
+            Err(err) => Err(format!(
+                "Failed to remove existing lock file '{}': {}",
+                lock_path.display(),
+                err
+            )),
+        }
+    }
+}
+
 fn write_lock_metadata(file: &mut File, metadata: &LockMetadata) -> Result<(), String> {
     let json = serde_json::to_vec_pretty(metadata)
         .map_err(|e| format!("Failed to serialize lock metadata: {}", e))?;
@@ -312,7 +464,7 @@ pub fn acquire_project_lock_with_identity(
 
     match open_lock_file_create_new(&lock_path) {
         Ok(mut file) => {
-            if let Err(err) = file.try_lock() {
+            if let Err(err) = try_lock_file(&file) {
                 let os_locked = matches!(err, TryLockError::WouldBlock);
                 let holder = read_lock_metadata_from_path(&lock_path);
                 let same_host = holder
@@ -362,13 +514,13 @@ pub fn acquire_project_lock_with_identity(
                 }
             };
 
-            match file.try_lock() {
+            match try_lock_file(&file) {
                 Ok(()) => {
                     // OS lock is NOT held by any local process.
                     // If the lockfile came from another host (SMB/cloud sync) and the user
                     // did not explicitly force-unlock, treat it as an active remote conflict.
                     if !force_unlock && !same_host {
-                        let _ = file.unlock();
+                        let _ = unlock_file(&file);
                         return Err(format_lock_conflict(LockConflictPayload {
                             path: canonical_path.display().to_string(),
                             lock_path: lock_path.display().to_string(),
@@ -399,17 +551,11 @@ pub fn acquire_project_lock_with_identity(
                         }));
                     }
 
-                    // Force unlock against an active OS lock: unlink the old lockfile path
+                    // Force unlock against an active OS lock: vacate the old lockfile path
                     // and create a fresh inode with our new lockId so the displaced holder
                     // detects lock loss on its next save and cannot delete our new lockfile.
                     drop(file);
-                    fs::remove_file(&lock_path).map_err(|e| {
-                        format!(
-                            "Failed to remove existing lock file '{}': {}",
-                            lock_path.display(),
-                            e
-                        )
-                    })?;
+                    displace_existing_lock_file(&lock_path)?;
                     let mut new_file = open_lock_file_create_new(&lock_path).map_err(|e| {
                         format!(
                             "Failed to recreate lock file '{}': {}",
@@ -417,7 +563,7 @@ pub fn acquire_project_lock_with_identity(
                             e
                         )
                     })?;
-                    new_file.try_lock().map_err(|e| {
+                    try_lock_file(&new_file).map_err(|e| {
                         format!(
                             "Failed to lock recreated lock file '{}': {:?}",
                             lock_path.display(),
@@ -614,5 +760,18 @@ mod tests {
         );
         let disk = read_lock_metadata_from_path(&lock_path).expect("second metadata intact");
         assert_eq!(disk.lock_id, second.metadata().lock_id);
+    }
+
+    #[test]
+    fn displaced_lock_file_path_uses_unique_sibling_name() {
+        let dir = tempdir().expect("tempdir");
+        let lock = dir.path().join(".demo.qone.lock");
+        let first = displaced_lock_file_path(&lock);
+        let second = displaced_lock_file_path(&lock);
+        assert_eq!(first.parent(), lock.parent());
+        assert_eq!(second.parent(), lock.parent());
+        assert_ne!(first, second);
+        let name = first.file_name().and_then(|n| n.to_str()).unwrap();
+        assert!(name.starts_with(".demo.qone.lock.displaced-"));
     }
 }
