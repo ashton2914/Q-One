@@ -116,10 +116,10 @@ describe("buildMeasurementTemplateColumns", () => {
     expect(linearCols[0].specPrimary).toBe("25.00");
     expect(linearCols[0].specSecondary).toBe("±0.10");
     expect(linearCols[0].isNumeric).toBe(true);
-    expect(linearCols[1].headerId).toBe("102-1");
-    expect(linearCols[1].instanceLabel).toBe("P1");
-    expect(linearCols[2].headerId).toBe("102-2");
-    expect(linearCols[2].instanceLabel).toBe("P2");
+    expect(linearCols[1].headerId).toBe("102-P1");
+    expect(linearCols[1].instanceLabel).toBe("");
+    expect(linearCols[2].headerId).toBe("102-P2");
+    expect(linearCols[2].instanceLabel).toBe("");
 
     const gdtCols = buildMeasurementTemplateColumns(allDims, pointGroups, "gdt");
     expect(gdtCols.map((c) => c.key)).toEqual(["gdt-1#1", "gdt-1#2"]);
@@ -171,6 +171,296 @@ describe("buildMeasurementTemplateColumns", () => {
     expect(getMeasurementGridCellValue(sampleRow, 1, attrCols, linearCols)).toBe("25.02");
     expect(getMeasurementGridCellValue(sampleRow, 2, attrCols, linearCols)).toBe("");
     expect(getMeasurementGridCellValue(sampleRow, 99, attrCols, linearCols)).toBe("");
+  });
+
+  it("applies linear linked point, PointGroup expansion, excess/partial fallback, and named set rules", () => {
+    const f1 = makeDim({ id: "pt-f1", kind: "point", name: "F1" });
+    const f2 = makeDim({ id: "pt-f2", kind: "point", name: "F2" });
+    const f3 = makeDim({ id: "pt-f3", kind: "point", name: "F3" });
+    const f4 = makeDim({ id: "pt-f4", kind: "point", name: "F4" });
+    const f5 = makeDim({ id: "pt-f5", kind: "point", name: "F5" });
+    const pointGroups: PointGroup[] = [
+      {
+        id: "grp-1",
+        drawingId: "drw-1",
+        page: 1,
+        name: "F1~F3",
+        pointIds: ["pt-f1", "pt-f2", "pt-f3"],
+      },
+    ];
+
+    const singleNoLink = makeDim({ id: "l-s0", kind: "linear", name: "101", quantity: 1 });
+    const singleWithLink = makeDim({
+      id: "l-s1",
+      kind: "linear",
+      name: "102",
+      quantity: 1,
+      linkedPointIds: ["pt-f1", "pt-f2"],
+    });
+    const multiNoLink = makeDim({ id: "l-m0", kind: "linear", name: "103", quantity: 3 });
+    const multiExactGroup = makeDim({
+      id: "l-mg",
+      kind: "linear",
+      name: "104",
+      quantity: 3,
+      linkedPointIds: ["pt-f1", "pt-f2", "pt-f3"],
+    });
+    const multiExcess = makeDim({
+      id: "l-me",
+      kind: "linear",
+      name: "105",
+      quantity: 3,
+      linkedPointIds: ["pt-f1", "pt-f2", "pt-f3", "pt-f4", "pt-f5"],
+    });
+    const multiPartial = makeDim({
+      id: "l-mp",
+      kind: "linear",
+      name: "106",
+      quantity: 5,
+      linkedPointIds: ["pt-f1", "pt-f2"],
+    });
+    const multiWithNamedAndUnnamedSets = makeDim({
+      id: "l-ms",
+      kind: "linear",
+      name: "107",
+      quantity: 4,
+      linkedPointIds: ["pt-f1", "pt-f2", "pt-f3", "pt-f4", "pt-f5"],
+      linkedPointSets: [
+        { id: "set-1", name: "SlotA", pointIds: ["pt-f1", "pt-f2"] },
+        { id: "set-2", pointIds: ["pt-f3", "pt-f4"] },
+      ],
+    });
+    const multiWithGroupSet = makeDim({
+      id: "l-mgs",
+      kind: "linear",
+      name: "108",
+      quantity: 2,
+      linkedPointIds: ["pt-f1", "pt-f2", "pt-f3", "pt-f4"],
+      linkedPointSets: [{ id: "set-g", pointIds: ["pt-f1", "pt-f2", "pt-f3"] }],
+    });
+    const multiWithDirectGroupId = makeDim({
+      id: "l-dg",
+      kind: "linear",
+      name: "109",
+      quantity: 4,
+      linkedPointIds: ["grp-1"],
+    });
+
+    const dims = [
+      f1,
+      f2,
+      f3,
+      f4,
+      f5,
+      singleNoLink,
+      singleWithLink,
+      multiNoLink,
+      multiExactGroup,
+      multiExcess,
+      multiPartial,
+      multiWithNamedAndUnnamedSets,
+      multiWithGroupSet,
+      multiWithDirectGroupId,
+    ];
+
+    const cols = buildMeasurementTemplateColumns(dims, pointGroups, "linear");
+    const byDim = (id: string) => cols.filter((c) => c.dimensionId === id);
+
+    expect(byDim("l-s0").map((c) => [c.key, c.headerId, c.instanceLabel])).toEqual([
+      ["l-s0", "101", ""],
+    ]);
+    expect(byDim("l-s1").map((c) => [c.key, c.headerId, c.instanceLabel])).toEqual([
+      ["l-s1", "102-F1", ""],
+    ]);
+    expect(byDim("l-m0").map((c) => [c.key, c.headerId, c.instanceLabel])).toEqual([
+      ["l-m0#1", "103-1", "1/3"],
+      ["l-m0#2", "103-2", "2/3"],
+      ["l-m0#3", "103-3", "3/3"],
+    ]);
+    // Group members expand individually instead of collapsing to "104-F1~F3"
+    expect(byDim("l-mg").map((c) => [c.key, c.headerId, c.instanceLabel])).toEqual([
+      ["l-mg#1", "104-F1", ""],
+      ["l-mg#2", "104-F2", ""],
+      ["l-mg#3", "104-F3", ""],
+    ]);
+    // Excess linked points are ignored beyond qty
+    expect(byDim("l-me").map((c) => [c.key, c.headerId, c.instanceLabel])).toEqual([
+      ["l-me#1", "105-F1", ""],
+      ["l-me#2", "105-F2", ""],
+      ["l-me#3", "105-F3", ""],
+    ]);
+    // Partial linked points restart fallback numbering at -1, -2, -3...
+    expect(byDim("l-mp").map((c) => [c.key, c.headerId, c.instanceLabel])).toEqual([
+      ["l-mp#1", "106-F1", ""],
+      ["l-mp#2", "106-F2", ""],
+      ["l-mp#3", "106-1", "3/5"],
+      ["l-mp#4", "106-2", "4/5"],
+      ["l-mp#5", "106-3", "5/5"],
+    ]);
+    // Named set + unnamed set + ungrouped point + fallback -1
+    expect(byDim("l-ms").map((c) => [c.key, c.headerId, c.instanceLabel])).toEqual([
+      ["l-ms#1", "107-SlotA", ""],
+      ["l-ms#2", "107-F3,F4", ""],
+      ["l-ms#3", "107-F5", ""],
+      ["l-ms#4", "107-1", "4/4"],
+    ]);
+    // Unnamed set containing a full PointGroup uses group.name, followed by ungrouped F4
+    expect(byDim("l-mgs").map((c) => [c.key, c.headerId, c.instanceLabel])).toEqual([
+      ["l-mgs#1", "108-F1~F3", ""],
+      ["l-mgs#2", "108-F4", ""],
+    ]);
+    // Direct group ID in linkedPointIds expands to member points + fallback -1
+    expect(byDim("l-dg").map((c) => [c.key, c.headerId, c.instanceLabel])).toEqual([
+      ["l-dg#1", "109-F1", ""],
+      ["l-dg#2", "109-F2", ""],
+      ["l-dg#3", "109-F3", ""],
+      ["l-dg#4", "109-1", "4/4"],
+    ]);
+
+    expect(buildMeasurementColumnsByKind(dims, pointGroups).linear).toEqual(cols);
+  });
+
+  it("never appends linked point names for GD&T Form/Profile symbols while preserving other GD&T and non_dimensional rules", () => {
+    const f1 = makeDim({ id: "pt-f1", kind: "point", name: "F1" });
+    const f2 = makeDim({ id: "pt-f2", kind: "point", name: "F2" });
+    const pointGroups: PointGroup[] = [
+      {
+        id: "grp-1",
+        drawingId: "drw-1",
+        page: 1,
+        name: "F1~F2",
+        pointIds: ["pt-f1", "pt-f2"],
+      },
+    ];
+
+    const formSymbols = [
+      "straightness",
+      "flatness",
+      "circularity",
+      "cylindricity",
+      "profile_line",
+      "profile_surface",
+    ] as const;
+
+    const formSingleDims = formSymbols.map((symbol, idx) =>
+      makeDim({
+        id: `form-1-${symbol}`,
+        kind: "gdt",
+        name: `${200 + idx}`,
+        quantity: 1,
+        linkedPointIds: ["pt-f1", "pt-f2"],
+        linkedPointSets: [{ id: `s-${symbol}`, name: "PlaneA", pointIds: ["pt-f1", "pt-f2"] }],
+        gdt: {
+          symbol,
+          diameterZone: false,
+          tolerance: "0.05",
+          materialCondition: "",
+          datums: [],
+        },
+      }),
+    );
+
+    const formMultiDims = formSymbols.map((symbol, idx) =>
+      makeDim({
+        id: `form-2-${symbol}`,
+        kind: "gdt",
+        name: `${300 + idx}`,
+        quantity: 2,
+        linkedPointIds: ["pt-f1", "pt-f2"],
+        gdt: {
+          symbol,
+          diameterZone: false,
+          tolerance: "0.05",
+          materialCondition: "",
+          datums: [],
+        },
+      }),
+    );
+
+    const positionMulti = makeDim({
+      id: "pos-2",
+      kind: "gdt",
+      name: "401",
+      quantity: 2,
+      linkedPointIds: ["pt-f1", "pt-f2"],
+      gdt: {
+        symbol: "position",
+        diameterZone: true,
+        tolerance: "0.10",
+        materialCondition: "MMC",
+        datums: [{ datum: "A", materialCondition: "" }],
+      },
+    });
+
+    const f3 = makeDim({ id: "pt-f3", kind: "point", name: "F3" });
+    const f4 = makeDim({ id: "pt-f4", kind: "point", name: "F4" });
+
+    const positionStandalone = makeDim({
+      id: "pos-standalone",
+      kind: "gdt",
+      name: "402",
+      quantity: 2,
+      linkedPointIds: ["pt-f3", "pt-f4"],
+      gdt: {
+        symbol: "perpendicularity",
+        diameterZone: false,
+        tolerance: "0.05",
+        materialCondition: "",
+        datums: [{ datum: "A", materialCondition: "" }],
+      },
+    });
+
+    const nonDimMulti = makeDim({
+      id: "nd-2",
+      kind: "non_dimensional",
+      name: "N2",
+      quantity: 2,
+      notes: "Torque",
+      linkedPointIds: ["pt-f3", "pt-f4"],
+    });
+
+    const all = [
+      f1,
+      f2,
+      f3,
+      f4,
+      ...formSingleDims,
+      ...formMultiDims,
+      positionMulti,
+      positionStandalone,
+      nonDimMulti,
+    ];
+    const byKind = buildMeasurementColumnsByKind(all, pointGroups);
+
+    for (let i = 0; i < formSymbols.length; i += 1) {
+      const sCols = byKind.gdt.filter((c) => c.dimensionId === formSingleDims[i].id);
+      expect(sCols.map((c) => [c.key, c.headerId, c.instanceLabel])).toEqual([
+        [formSingleDims[i].id, `${200 + i}`, ""],
+      ]);
+
+      const mCols = byKind.gdt.filter((c) => c.dimensionId === formMultiDims[i].id);
+      expect(mCols.map((c) => [c.key, c.headerId, c.instanceLabel])).toEqual([
+        [`${formMultiDims[i].id}#1`, `${300 + i}-1`, "1/2"],
+        [`${formMultiDims[i].id}#2`, `${300 + i}-2`, "2/2"],
+      ]);
+    }
+
+    const posCols = byKind.gdt.filter((c) => c.dimensionId === "pos-2");
+    expect(posCols.map((c) => [c.key, c.headerId, c.instanceLabel])).toEqual([
+      ["pos-2#1", "401-1", "1/2"],
+      ["pos-2#2", "401-2", "2/2"],
+    ]);
+
+    const perpCols = byKind.gdt.filter((c) => c.dimensionId === "pos-standalone");
+    expect(perpCols.map((c) => [c.key, c.headerId, c.instanceLabel])).toEqual([
+      ["pos-standalone#1", "402-1", "F3"],
+      ["pos-standalone#2", "402-2", "F4"],
+    ]);
+
+    expect(byKind.non_dimensional.map((c) => [c.key, c.headerId, c.instanceLabel])).toEqual([
+      ["nd-2#1", "N2-1", "F3"],
+      ["nd-2#2", "N2-2", "F4"],
+    ]);
   });
 });
 
