@@ -1,5 +1,7 @@
 import { memo, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
+  Check,
+  ChevronDown,
   Columns3,
   CopyPlus,
   FileText,
@@ -71,6 +73,7 @@ export interface MeasurementWorkspaceProps {
   onUpdateDataset: (dataset: MeasurementDataset) => void;
   onRenameDataset: (datasetId: string, name: string) => void;
   onDuplicateDataset: (datasetId: string) => void;
+  onChangeDatasetType: (datasetId: string, nextType: MeasurementType) => void;
   onDeleteDataset: (datasetId: string) => void;
   onGoToProject: () => void;
   onGoToDrawing: (drawingId?: string, revisionId?: string) => void;
@@ -96,6 +99,7 @@ export const MeasurementWorkspace = memo(function MeasurementWorkspace({
   onUpdateDataset,
   onRenameDataset,
   onDuplicateDataset,
+  onChangeDatasetType,
   onDeleteDataset,
   onGoToProject,
   onGoToDrawing,
@@ -121,6 +125,11 @@ export const MeasurementWorkspace = memo(function MeasurementWorkspace({
     y: number;
   } | null>(null);
 
+  const [typeMenu, setTypeMenu] = useState<{
+    x: number;
+    y: number;
+  } | null>(null);
+
   // Per-dataset undo/redo stacks
   const [undoStack, setUndoStack] = useState<MeasurementDataset[]>([]);
   const [redoStack, setRedoStack] = useState<MeasurementDataset[]>([]);
@@ -128,7 +137,15 @@ export const MeasurementWorkspace = memo(function MeasurementWorkspace({
   useEffect(() => {
     setUndoStack([]);
     setRedoStack([]);
+    setTypeMenu(null);
   }, [activeDatasetId]);
+
+  useEffect(() => {
+    if (!isActive) {
+      setDatasetMenu(null);
+      setTypeMenu(null);
+    }
+  }, [isActive]);
 
   useEffect(() => {
     if (editingDatasetId) {
@@ -138,19 +155,22 @@ export const MeasurementWorkspace = memo(function MeasurementWorkspace({
   }, [editingDatasetId]);
 
   useEffect(() => {
-    if (!datasetMenu) return;
-    const onPointerDown = () => setDatasetMenu(null);
+    if (!datasetMenu && !typeMenu) return;
+    const closeMenus = () => {
+      setDatasetMenu(null);
+      setTypeMenu(null);
+    };
     const onKeyDown = (e: KeyboardEvent) => {
       if (e.isComposing) return;
-      if (e.key === "Escape") setDatasetMenu(null);
+      if (e.key === "Escape") closeMenus();
     };
-    window.addEventListener("pointerdown", onPointerDown);
+    window.addEventListener("pointerdown", closeMenus);
     window.addEventListener("keydown", onKeyDown);
     return () => {
-      window.removeEventListener("pointerdown", onPointerDown);
+      window.removeEventListener("pointerdown", closeMenus);
       window.removeEventListener("keydown", onKeyDown);
     };
-  }, [datasetMenu]);
+  }, [datasetMenu, typeMenu]);
 
   const lockedReviewOptions = useMemo(
     () => findLockedReviewsForPart(activePart, drawings, dimensions),
@@ -452,6 +472,44 @@ export const MeasurementWorkspace = memo(function MeasurementWorkspace({
     }
   };
 
+  const renderTypeMenuSection = (
+    datasetId: string,
+    currentType: MeasurementType,
+    closeMenu: () => void,
+    pxClass = "px-3",
+  ) => (
+    <>
+      <div
+        className={`${pxClass} py-1 text-[10px] font-medium uppercase tracking-wider text-ink-subtle`}
+      >
+        {t("measurement.changeType")}
+      </div>
+      {MEASUREMENT_TYPES.map((type) => {
+        const isCurrent = currentType === type;
+        return (
+          <button
+            key={type}
+            type="button"
+            role="menuitemradio"
+            aria-checked={isCurrent}
+            onClick={() => {
+              closeMenu();
+              if (!isCurrent) {
+                onChangeDatasetType(datasetId, type);
+              }
+            }}
+            className={`flex w-full items-center justify-between gap-2 ${pxClass} py-1.5 text-left text-ink-secondary hover:bg-surface-raised hover:text-ink-primary`}
+          >
+            <Badge tone={getTypeBadgeTone(type)}>{getTypeLabel(type)}</Badge>
+            {isCurrent && (
+              <Check className="h-3.5 w-3.5 shrink-0 text-blue-400" />
+            )}
+          </button>
+        );
+      })}
+    </>
+  );
+
   if (!activePart) {
     return (
       <div className="flex min-h-0 flex-1 items-center justify-center bg-surface-canvas p-6">
@@ -580,6 +638,7 @@ export const MeasurementWorkspace = memo(function MeasurementWorkspace({
                       onContextMenu={(e) => {
                         e.preventDefault();
                         e.stopPropagation();
+                        setTypeMenu(null);
                         setDatasetMenu({
                           datasetId: ds.id,
                           x: e.clientX,
@@ -697,9 +756,33 @@ export const MeasurementWorkspace = memo(function MeasurementWorkspace({
             {/* Module Sub-Toolbar */}
             <div className="flex h-10 shrink-0 items-center justify-between gap-3 border-b border-border-subtle bg-surface-chrome/90 px-3">
               <div className="flex min-w-0 items-center gap-2">
-                <Badge tone={getTypeBadgeTone(activeDataset.type)}>
-                  {getTypeLabel(activeDataset.type)}
-                </Badge>
+                <button
+                  type="button"
+                  onPointerDown={(e) => e.stopPropagation()}
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    setDatasetMenu(null);
+                    if (typeMenu) {
+                      setTypeMenu(null);
+                      return;
+                    }
+                    const rect = e.currentTarget.getBoundingClientRect();
+                    setTypeMenu({ x: rect.left, y: rect.bottom + 4 });
+                  }}
+                  aria-haspopup="menu"
+                  aria-expanded={Boolean(typeMenu)}
+                  aria-label={t("measurement.changeTypeTooltip")}
+                  title={t("measurement.changeTypeTooltip")}
+                  className="inline-flex shrink-0 cursor-pointer items-center rounded-full transition-opacity hover:opacity-90 focus:outline-none focus-visible:ring-2 focus-visible:ring-blue-500/70"
+                >
+                  <Badge
+                    tone={getTypeBadgeTone(activeDataset.type)}
+                    className="cursor-pointer transition-all hover:brightness-110"
+                  >
+                    <span>{getTypeLabel(activeDataset.type)}</span>
+                    <ChevronDown className="h-2.5 w-2.5 opacity-80" />
+                  </Badge>
+                </button>
                 <span className="truncate text-xs font-semibold text-ink-primary">
                   {activeDataset.name}
                 </span>
@@ -1009,6 +1092,24 @@ export const MeasurementWorkspace = memo(function MeasurementWorkspace({
         </div>
       </Modal>
 
+      {/* Sub-Toolbar Dataset Type Switcher Menu */}
+      {typeMenu && activeDataset && (
+        <FloatingMenu
+          x={typeMenu.x}
+          y={typeMenu.y}
+          role="menu"
+          onPointerDown={(e) => e.stopPropagation()}
+          className="w-40 rounded-md border border-border-control bg-surface-chrome py-1 text-xs shadow-2xl"
+        >
+          {renderTypeMenuSection(
+            activeDataset.id,
+            activeDataset.type,
+            () => setTypeMenu(null),
+            "px-2.5",
+          )}
+        </FloatingMenu>
+      )}
+
       {/* Dataset Context Menu */}
       {datasetMenu &&
         (() => {
@@ -1022,7 +1123,7 @@ export const MeasurementWorkspace = memo(function MeasurementWorkspace({
               y={datasetMenu.y}
               role="menu"
               onPointerDown={(e) => e.stopPropagation()}
-              className="w-44 rounded-md border border-border-control bg-surface-chrome py-1 text-xs shadow-2xl"
+              className="w-48 rounded-md border border-border-control bg-surface-chrome py-1 text-xs shadow-2xl"
             >
               <button
                 type="button"
@@ -1049,6 +1150,10 @@ export const MeasurementWorkspace = memo(function MeasurementWorkspace({
                 <CopyPlus className="h-3.5 w-3.5 text-ink-muted" />
                 {t("measurement.duplicateDataset")}
               </button>
+              <div className="my-1 border-t border-border-subtle" />
+              {renderTypeMenuSection(target.id, target.type, () =>
+                setDatasetMenu(null),
+              )}
               <div className="my-1 border-t border-border-subtle" />
               <button
                 type="button"
