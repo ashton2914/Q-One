@@ -158,6 +158,82 @@ pub struct DimensionReviewEntry {
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 #[serde(rename_all = "camelCase")]
+pub struct PageGridBounds {
+    pub left: f64,
+    pub right: f64,
+    pub top: f64,
+    pub bottom: f64,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct PageGridConfig {
+    pub page: u32,
+    #[serde(default)]
+    pub x_lines: Vec<f64>,
+    #[serde(default)]
+    pub y_lines: Vec<f64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub bounds: Option<PageGridBounds>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub row_direction: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub col_direction: Option<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub row_labels: Vec<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub col_labels: Vec<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct DiscussionMention {
+    pub token: String,
+    pub kind: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub page: Option<u32>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub zone: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub dimension_id: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub label: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct DiscussionComment {
+    pub id: String,
+    pub content: String,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub mentions: Vec<DiscussionMention>,
+    pub created_at: String,
+}
+
+fn default_discussion_status() -> String {
+    "open".to_string()
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct DiscussionThread {
+    pub id: String,
+    pub content: String,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub mentions: Vec<DiscussionMention>,
+    #[serde(default = "default_discussion_status")]
+    pub status: String,
+    pub created_at: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub updated_at: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub resolved_at: Option<String>,
+    #[serde(default)]
+    pub comments: Vec<DiscussionComment>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
 pub struct AnnotationRevision {
     pub id: String,
     pub name: String,
@@ -171,6 +247,10 @@ pub struct AnnotationRevision {
     pub locked_at: Option<String>,
     #[serde(default, skip_serializing_if = "HashMap::is_empty")]
     pub review_results: HashMap<String, DimensionReviewEntry>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub page_grids: Vec<PageGridConfig>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub discussions: Vec<DiscussionThread>,
 }
 
 fn is_false(v: &bool) -> bool {
@@ -271,6 +351,7 @@ pub struct ProjectWorkspaceState {
     pub active_drawing_id: Option<String>,
     pub active_annotation_revision_id: Option<String>,
     pub drawing_sidebar_view: Option<String>,
+    pub drawing_review_mode: Option<String>,
     pub drawing_sort_mode: Option<String>,
     #[serde(default)]
     pub expanded_drawing_ids: Vec<String>,
@@ -726,6 +807,43 @@ mod tests {
                                     flagged_snapshot: Some("{\"nominal\":\"25.00\"}".to_string()),
                                 },
                             )]),
+                            page_grids: vec![PageGridConfig {
+                                page: 1,
+                                x_lines: vec![0.25, 0.5, 0.75],
+                                y_lines: vec![0.5],
+                                bounds: Some(PageGridBounds {
+                                    left: 0.02,
+                                    right: 0.98,
+                                    top: 0.02,
+                                    bottom: 0.98,
+                                }),
+                                row_direction: Some("top_to_bottom".to_string()),
+                                col_direction: Some("left_to_right".to_string()),
+                                row_labels: vec![],
+                                col_labels: vec![],
+                            }],
+                            discussions: vec![DiscussionThread {
+                                id: "disc-1".to_string(),
+                                content: "Check @P1-A1 and @#1".to_string(),
+                                mentions: vec![DiscussionMention {
+                                    token: "@P1-A1".to_string(),
+                                    kind: "grid".to_string(),
+                                    page: Some(1),
+                                    zone: Some("A1".to_string()),
+                                    dimension_id: None,
+                                    label: Some("P1-A1".to_string()),
+                                }],
+                                status: "open".to_string(),
+                                created_at: "2026-11-28T00:50:00Z".to_string(),
+                                updated_at: None,
+                                resolved_at: None,
+                                comments: vec![DiscussionComment {
+                                    id: "cmt-1".to_string(),
+                                    content: "Confirmed on @P1".to_string(),
+                                    mentions: vec![],
+                                    created_at: "2026-11-28T00:55:00Z".to_string(),
+                                }],
+                            }],
                         },
                         AnnotationRevision {
                             id: "rev-drw-1-2".to_string(),
@@ -735,6 +853,8 @@ mod tests {
                             locked: false,
                             locked_at: None,
                             review_results: HashMap::new(),
+                            page_grids: vec![],
+                            discussions: vec![],
                         },
                     ],
                     latest_annotation_revision_id: Some("rev-drw-1-1".to_string()),
@@ -840,6 +960,7 @@ mod tests {
                 active_drawing_id: Some("drw-1".to_string()),
                 active_annotation_revision_id: Some("rev-drw-1-1".to_string()),
                 drawing_sidebar_view: Some("dimensions".to_string()),
+                drawing_review_mode: Some("annotation".to_string()),
                 drawing_sort_mode: Some("alpha_desc".to_string()),
                 expanded_drawing_ids: vec!["drw-1".to_string()],
                 pdf_zoom: Some(1.75),

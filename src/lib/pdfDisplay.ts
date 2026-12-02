@@ -7,6 +7,7 @@ export interface PdfDisplaySettings {
   /** Target stroke width in CSS pixels when lineWeightMode === "custom" (0.25 .. 4.0) */
   customLineWidth: number;
   highContrast: boolean;
+  showGrid: boolean;
 }
 
 export const DEFAULT_PDF_DISPLAY_SETTINGS: PdfDisplaySettings = {
@@ -14,6 +15,7 @@ export const DEFAULT_PDF_DISPLAY_SETTINGS: PdfDisplaySettings = {
   lineWeightMode: "original",
   customLineWidth: 1.5,
   highContrast: false,
+  showGrid: false,
 };
 
 export const MIN_CUSTOM_LINE_WIDTH = 0.25;
@@ -41,6 +43,7 @@ export function normalizePdfDisplaySettings(
     lineWeightMode,
     customLineWidth,
     highContrast: Boolean(raw.highContrast),
+    showGrid: Boolean(raw.showGrid),
   };
 }
 
@@ -50,7 +53,8 @@ export function hasCustomPdfDisplaySettings(
   return (
     settings.theme !== DEFAULT_PDF_DISPLAY_SETTINGS.theme ||
     settings.lineWeightMode !== DEFAULT_PDF_DISPLAY_SETTINGS.lineWeightMode ||
-    settings.highContrast !== DEFAULT_PDF_DISPLAY_SETTINGS.highContrast
+    settings.highContrast !== DEFAULT_PDF_DISPLAY_SETTINGS.highContrast ||
+    settings.showGrid !== DEFAULT_PDF_DISPLAY_SETTINGS.showGrid
   );
 }
 

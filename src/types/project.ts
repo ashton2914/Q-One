@@ -147,6 +147,69 @@ export interface DimensionReviewEntry {
   flaggedSnapshot?: string;
 }
 
+export type DrawingReviewMode = "pages" | "grid" | "annotation" | "discussion";
+
+export type GridRowDirection = "top_to_bottom" | "bottom_to_top";
+export type GridColDirection = "left_to_right" | "right_to_left";
+
+export interface PageGridBounds {
+  left: number;
+  right: number;
+  top: number;
+  bottom: number;
+}
+
+export interface PageGridConfig {
+  /** 1-based page number */
+  page: number;
+  /** Sorted normalized [0..1] vertical divider X positions strictly inside bounds */
+  xLines: number[];
+  /** Sorted normalized [0..1] horizontal divider Y positions strictly inside bounds */
+  yLines: number[];
+  /** Optional outer grid bounds [0..1]; defaults to { left: 0, right: 1, top: 0, bottom: 1 } */
+  bounds?: PageGridBounds | null;
+  /** Row lettering direction: "top_to_bottom" (A at top) or "bottom_to_top" (A at bottom) */
+  rowDirection?: GridRowDirection;
+  /** Column numbering direction: "left_to_right" (1 at left) or "right_to_left" (1 at right) */
+  colDirection?: GridColDirection;
+  /** Optional custom row labels in visual top-to-bottom order (length = yLines.length + 1) */
+  rowLabels?: string[];
+  /** Optional custom column labels in visual left-to-right order (length = xLines.length + 1) */
+  colLabels?: string[];
+}
+
+export type DiscussionMentionKind = "page" | "grid" | "annotation";
+
+export interface DiscussionMention {
+  /** Display token inserted into content, e.g. "@P1", "@P1-A1", "@#1" */
+  token: string;
+  kind: DiscussionMentionKind;
+  page?: number;
+  zone?: string;
+  dimensionId?: string;
+  label?: string;
+}
+
+export interface DiscussionComment {
+  id: string;
+  content: string;
+  mentions?: DiscussionMention[];
+  createdAt: string;
+}
+
+export type DiscussionStatus = "open" | "resolved";
+
+export interface DiscussionThread {
+  id: string;
+  content: string;
+  mentions?: DiscussionMention[];
+  status: DiscussionStatus;
+  createdAt: string;
+  updatedAt?: string;
+  resolvedAt?: string;
+  comments: DiscussionComment[];
+}
+
 export interface AnnotationRevision {
   id: string;
   name: string;
@@ -157,6 +220,10 @@ export interface AnnotationRevision {
   lockedAt?: string;
   /** Persisted Review tool results keyed by dimension ID. */
   reviewResults?: Record<string, DimensionReviewEntry>;
+  /** Per-page engineering drawing grid definitions for this review. */
+  pageGrids?: PageGridConfig[];
+  /** Per-review issue discussion threads with @ mentions and comments. */
+  discussions?: DiscussionThread[];
 }
 
 export interface DrawingEntry {
@@ -203,6 +270,7 @@ export interface ProjectWorkspaceState {
   activeDrawingId?: string | null;
   activeAnnotationRevisionId?: string | null;
   drawingSidebarView?: "drawings" | "dimensions";
+  drawingReviewMode?: DrawingReviewMode;
   drawingSortMode?: "custom" | "alpha_asc" | "alpha_desc";
   expandedDrawingIds?: string[];
   pdfZoom?: number | null;

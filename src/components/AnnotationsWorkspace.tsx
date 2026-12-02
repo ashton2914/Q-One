@@ -29,11 +29,13 @@ import {
   type CellEdit,
 } from "../lib/annotationTable";
 import { formatTolerance, getAnnotationPage } from "../lib/dimensions";
+import { formatMarkerLocation } from "../lib/drawingGrid";
 import { resolveLinkedPointDisplayTokens } from "../lib/pointGroups";
 import type {
   AnnotationKind,
   Dimension,
   DrawingEntry,
+  PageGridConfig,
   PointGroup,
 } from "../types/project";
 import { useI18n } from "../contexts/I18nContext";
@@ -49,6 +51,7 @@ export interface AnnotationsWorkspaceProps {
   drawingOptions: DrawingSwitchOption[];
   dimensions: Dimension[];
   pointGroups: PointGroup[];
+  pageGrids?: PageGridConfig[];
   onSwitchDrawing: (drawingId: string) => void;
   onGoToProject: () => void;
   onReplaceDrawingDimensions: (
@@ -135,6 +138,7 @@ export function AnnotationsWorkspace({
   drawingOptions,
   dimensions,
   pointGroups,
+  pageGrids,
   onSwitchDrawing: _onSwitchDrawing,
   onGoToProject,
   onReplaceDrawingDimensions,
@@ -635,7 +639,11 @@ export function AnnotationsWorkspace({
                       </td>
                     )}
                     <td className="px-2 py-1.5 text-center font-mono text-[11px] text-ink-muted">
-                      {page !== null ? `P${page}` : "—"}
+                      {dim.marker
+                        ? formatMarkerLocation(dim.marker, pageGrids)
+                        : page !== null
+                          ? `P${page}`
+                          : "—"}
                     </td>
                     <td className="px-2.5 py-1.5 font-mono text-[11px] text-ink-muted">
                       {dim.marker ? (

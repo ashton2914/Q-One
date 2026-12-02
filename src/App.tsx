@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { Util, getDocument, type PDFDocumentProxy } from "pdfjs-dist";
 import { listen } from "@tauri-apps/api/event";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import {
@@ -12,9 +13,12 @@ import { AboutModal, type AboutModalMode } from "./components/AboutModal";
 import { ActivityBar } from "./components/ActivityBar";
 import { AnnotationsWorkspace } from "./components/AnnotationsWorkspace";
 import { DimensionSidebar } from "./components/DimensionSidebar";
+import { DiscussionSidebar } from "./components/DiscussionSidebar";
 import { DrawingListSidebar } from "./components/DrawingListSidebar";
+import { GridSidebar } from "./components/GridSidebar";
 import { MeasurementWorkspace } from "./components/MeasurementWorkspace";
 import { MenuBar } from "./components/MenuBar";
+import { PagesSidebar } from "./components/PagesSidebar";
 import {
   PdfViewer,
   type CompareReviewOption,
@@ -75,8 +79,29 @@ import {
   resolveLatestAnnotationRevisionId,
   resolveUniqueAnnotationRevisionName,
   touchAnnotationRevision,
+  updateAnnotationRevisionDiscussions,
+  updateAnnotationRevisionPageGrids,
   updateAnnotationRevisionReviewResults,
 } from "./lib/annotationRevisions";
+import {
+  addGridLine,
+  copyPageGridToPage,
+  createEvenPageGrid,
+  detectPageGridFromTextItems,
+  findGridCellRect,
+  moveGridLine,
+  removeGridLine,
+  renameGridLabel,
+  upsertPageGrid,
+  type PdfBorderTextItem,
+} from "./lib/drawingGrid";
+import {
+  addDiscussionComment,
+  createDiscussionThread,
+  deleteDiscussionComment,
+  deleteDiscussionThread,
+  toggleDiscussionResolved,
+} from "./lib/discussions";
 import {
   createMeasurementDataset,
   duplicateMeasurementDataset,
@@ -166,7 +191,11 @@ import type {
   ActiveModule,
   AnnotationKind,
   Dimension,
+  DiscussionMention,
   DrawingEntry,
+  DrawingReviewMode,
+  GridColDirection,
+  GridRowDirection,
   MarkerPosition,
   MeasurementDataset,
   MeasurementType,
@@ -191,6 +220,18 @@ export default function App() {
   const [drawingSidebarView, setDrawingSidebarView] = useState<
     "drawings" | "dimensions"
   >("drawings");
+  const [drawingReviewMode, setDrawingReviewMode] =
+    useState<DrawingReviewMode>("annotation");
+  const [gridAddAxis, setGridAddAxis] = useState<"x" | "y" | null>(null);
+  const [highlightedGridCell, setHighlightedGridCell] = useState<{
+    page: number;
+    zone: string;
+    key: number;
+  } | null>(null);
+  const [highlightedPage, setHighlightedPage] = useState<{
+    page: number;
+    key: number;
+  } | null>(null);
   const autoEditVersionTokenRef = useRef<number>(0);
   const [autoEditDrawingVersionRequest, setAutoEditDrawingVersionRequest] =
     useState<AutoEditDrawingVersionRequest | null>(null);
@@ -629,6 +670,21 @@ export default function App() {
 
   const isActiveRevisionLocked = Boolean(activeAnnotationRevision?.locked);
 
+  const activePageGrids = useMemo(
+    () => activeAnnotationRevision?.pageGrids ?? [],
+    [activeAnnotationRevision],
+  );
+
+  const activeDiscussions = useMemo(
+    () => activeAnnotationRevision?.discussions ?? [],
+    [activeAnnotationRevision],
+  );
+
+  const openDiscussionCount = useMemo(
+    () => activeDiscussions.filter((d) => d.status !== "resolved").length,
+    [activeDiscussions],
+  );
+
   const activePartMeasurements = useMemo(() => {
     if (!project || !activePartId) return [];
     return (project.measurements ?? []).filter(
@@ -950,6 +1006,14 @@ export default function App() {
           ? "dimensions"
           : "drawings";
 
+      const restoredReviewMode: DrawingReviewMode =
+        ws?.drawingReviewMode === "pages" ||
+        ws?.drawingReviewMode === "grid" ||
+        ws?.drawingReviewMode === "annotation" ||
+        ws?.drawingReviewMode === "discussion"
+          ? ws.drawingReviewMode
+          : "annotation";
+
       const restoredSortMode: DrawingSortMode =
         ws?.drawingSortMode === "alpha_asc" ||
         ws?.drawingSortMode === "alpha_desc" ||
@@ -968,6 +1032,8 @@ export default function App() {
       setSelectedPartId(initialPartId);
       setActivePartId(initialPartId);
       setDrawingSidebarView(restoredSidebarView);
+      setDrawingReviewMode(restoredReviewMode);
+      setGridAddAxis(null);
       setActiveDrawingId(restoredDrawingId);
       setActiveAnnotationRevisionId(restoredRevId);
       const validMeasIds = new Set(
@@ -1197,6 +1263,7 @@ export default function App() {
           activeDrawingId,
           activeAnnotationRevisionId: resolvedActiveRevisionId,
           drawingSidebarView,
+          drawingReviewMode,
           drawingSortMode: projectDrawingSortMode,
           expandedDrawingIds,
           pdfZoom: vp.pdfZoom ?? zoom,
@@ -1279,6 +1346,7 @@ export default function App() {
       activeDrawingId,
       resolvedActiveRevisionId,
       drawingSidebarView,
+      drawingReviewMode,
       projectDrawingSortMode,
       expandedDrawingIds,
       zoom,
@@ -1617,9 +1685,29 @@ export default function App() {
       if (!drawing) return;
       const revisions = drawing.annotationRevisions ?? [];
       const sourceRev = revisions.find((r) => r.id === sourceRevisionId);
-      const newRev = createAnnotationRevision(
-        nextAnnotationRevisionName(revisions),
-      );
+      const newRev = {
+        ...createAnnotationRevision(nextAnnotationRevisionName(revisions)),
+        pageGrids: sourceRev?.pageGrids
+          ? sourceRev.pageGrids.map((g) => ({
+              ...g,
+              xLines: [...g.xLines],
+              yLines: [...g.yLines],
+              bounds: g.bounds ? { ...g.bounds } : g.bounds,
+              rowLabels: g.rowLabels ? [...g.rowLabels] : undefined,
+              colLabels: g.colLabels ? [...g.colLabels] : undefined,
+            }))
+          : undefined,
+        discussions: sourceRev?.discussions
+          ? sourceRev.discussions.map((t) => ({
+              ...t,
+              mentions: t.mentions ? t.mentions.map((m) => ({ ...m })) : undefined,
+              comments: t.comments.map((c) => ({
+                ...c,
+                mentions: c.mentions ? c.mentions.map((m) => ({ ...m })) : undefined,
+              })),
+            }))
+          : undefined,
+      };
       const { clonedDimensions, clonedPointGroups } =
         duplicateAnnotationRevisionData({
           drawingId,
@@ -1652,6 +1740,465 @@ export default function App() {
       );
     },
     [project, markDirty, showStatus],
+  );
+
+  const handleSelectReviewMode = useCallback(
+    (nextMode: DrawingReviewMode) => {
+      if (editingDimensionId && nextMode !== "annotation") {
+        setEditingDimensionId(null);
+      }
+      if (placingDimensionId && nextMode !== "annotation") {
+        setPlacingDimensionId(null);
+      }
+      setGridAddAxis(null);
+      setDrawingReviewMode(nextMode);
+    },
+    [editingDimensionId, placingDimensionId],
+  );
+
+  // Esc cancels grid line placement mode
+  useEffect(() => {
+    if (!gridAddAxis) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.isComposing) return;
+      if (e.key === "Escape") {
+        setGridAddAxis(null);
+      }
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [gridAddAxis]);
+
+  // Auto-clear temporary PDF highlight indicators from Discussion @mentions
+  useEffect(() => {
+    if (!highlightedGridCell) return;
+    const timer = window.setTimeout(() => setHighlightedGridCell(null), 4000);
+    return () => window.clearTimeout(timer);
+  }, [highlightedGridCell]);
+
+  useEffect(() => {
+    if (!highlightedPage) return;
+    const timer = window.setTimeout(() => setHighlightedPage(null), 2600);
+    return () => window.clearTimeout(timer);
+  }, [highlightedPage]);
+
+  const mutateActiveRevisionGrids = useCallback(
+    (updater: (prev: typeof activePageGrids) => typeof activePageGrids) => {
+      if (!activeDrawingId || !resolvedActiveRevisionId || isActiveRevisionLocked) {
+        return;
+      }
+      setProject((prev) => {
+        if (!prev) return prev;
+        return {
+          ...prev,
+          drawings: updateAnnotationRevisionPageGrids(
+            prev.drawings,
+            activeDrawingId,
+            resolvedActiveRevisionId,
+            updater,
+          ),
+        };
+      });
+      markDirty();
+    },
+    [activeDrawingId, resolvedActiveRevisionId, isActiveRevisionLocked, markDirty],
+  );
+
+  const handleAddGridLine = useCallback(
+    (page: number, axis: "x" | "y", value: number) => {
+      mutateActiveRevisionGrids((prev) => {
+        const current = prev.find((g) => g.page === page) ?? null;
+        return upsertPageGrid(prev, addGridLine(current, page, axis, value), page);
+      });
+    },
+    [mutateActiveRevisionGrids],
+  );
+
+  const handleMoveGridLine = useCallback(
+    (page: number, axis: "x" | "y", index: number, nextValue: number) => {
+      mutateActiveRevisionGrids((prev) => {
+        const current = prev.find((g) => g.page === page);
+        if (!current) return prev;
+        return upsertPageGrid(
+          prev,
+          moveGridLine(current, axis, index, nextValue),
+          page,
+        );
+      });
+    },
+    [mutateActiveRevisionGrids],
+  );
+
+  const handleRemoveGridLine = useCallback(
+    (page: number, axis: "x" | "y", index: number) => {
+      mutateActiveRevisionGrids((prev) => {
+        const current = prev.find((g) => g.page === page);
+        if (!current) return prev;
+        return upsertPageGrid(
+          prev,
+          removeGridLine(current, axis, index),
+          page,
+        );
+      });
+    },
+    [mutateActiveRevisionGrids],
+  );
+
+  const handleClearPageGrid = useCallback(
+    (page: number) => {
+      mutateActiveRevisionGrids((prev) => upsertPageGrid(prev, null, page));
+    },
+    [mutateActiveRevisionGrids],
+  );
+
+  const handleCopyGridToPage = useCallback(
+    (sourcePage: number, targetPage: number) => {
+      mutateActiveRevisionGrids((prev) => {
+        const source = prev.find((g) => g.page === sourcePage);
+        if (!source) return prev;
+        return upsertPageGrid(
+          prev,
+          copyPageGridToPage(source, targetPage),
+          targetPage,
+        );
+      });
+      setCurrentPage(targetPage);
+      setScrollToPageRequest({ page: targetPage, key: Date.now() });
+      showStatus("info", t("gridMode.copiedToPage", { source: sourcePage, target: targetPage }));
+    },
+    [mutateActiveRevisionGrids, showStatus, t],
+  );
+
+  const handleTogglePageDirection = useCallback(
+    (page: number, axis: "row" | "col") => {
+      mutateActiveRevisionGrids((prev) => {
+        const current = prev.find((g) => g.page === page);
+        if (!current) return prev;
+        const updated =
+          axis === "row"
+            ? {
+                ...current,
+                rowDirection: (
+                  current.rowDirection === "bottom_to_top"
+                    ? "top_to_bottom"
+                    : "bottom_to_top"
+                ) as GridRowDirection,
+                rowLabels: undefined,
+              }
+            : {
+                ...current,
+                colDirection: (
+                  current.colDirection === "right_to_left"
+                    ? "left_to_right"
+                    : "right_to_left"
+                ) as GridColDirection,
+                colLabels: undefined,
+              };
+        return upsertPageGrid(prev, updated, page);
+      });
+    },
+    [mutateActiveRevisionGrids],
+  );
+
+  const handleRenameGridLabel = useCallback(
+    (page: number, axis: "row" | "col", index: number, nextLabel: string) => {
+      mutateActiveRevisionGrids((prev) => {
+        const current = prev.find((g) => g.page === page);
+        if (!current) return prev;
+        return upsertPageGrid(
+          prev,
+          renameGridLabel(current, axis, index, nextLabel),
+          page,
+        );
+      });
+    },
+    [mutateActiveRevisionGrids],
+  );
+
+  const extractPdfPageBorderItems = useCallback(
+    async (
+      pdfDoc: PDFDocumentProxy,
+      page: number,
+    ): Promise<PdfBorderTextItem[]> => {
+      if (page < 1 || page > pdfDoc.numPages) return [];
+      const pdfPage = await pdfDoc.getPage(page);
+      const viewport = pdfPage.getViewport({ scale: 1 });
+      const textContent = await pdfPage.getTextContent();
+      const vw = Math.max(1, viewport.width);
+      const vh = Math.max(1, viewport.height);
+      const items: PdfBorderTextItem[] = [];
+      for (const raw of textContent.items) {
+        if (!("str" in raw) || !raw.str.trim()) continue;
+        const tx = Util.transform(viewport.transform, raw.transform);
+        const fontHeight = Math.max(1, Math.hypot(tx[2], tx[3]) || raw.height || 10);
+        const w = Math.max(1, raw.width || fontHeight * 0.6);
+        const x = tx[4] / vw;
+        const y = (tx[5] - fontHeight) / vh;
+        items.push({
+          text: raw.str,
+          x,
+          y,
+          width: w / vw,
+          height: fontHeight / vh,
+        });
+      }
+      return items;
+    },
+    [],
+  );
+
+  const handleAutoGridPage = useCallback(
+    async (
+      page: number,
+      fallbackRows = 4,
+      fallbackCols = 4,
+      rowDirection: GridRowDirection = "top_to_bottom",
+      colDirection: GridColDirection = "left_to_right",
+    ) => {
+      if (!activeDrawingId || !resolvedActiveRevisionId || isActiveRevisionLocked) {
+        return;
+      }
+      let detected = null;
+      if (pdfBytes && pdfBytes.length > 0) {
+        let pdfDoc: PDFDocumentProxy | null = null;
+        try {
+          pdfDoc = await getDocument({ data: pdfBytes.slice() }).promise;
+          const items = await extractPdfPageBorderItems(pdfDoc, page);
+          detected = detectPageGridFromTextItems(page, items);
+        } catch {
+          detected = null;
+        } finally {
+          if (pdfDoc) {
+            void pdfDoc.destroy();
+          }
+        }
+      }
+
+      const nextGrid =
+        detected ??
+        createEvenPageGrid(page, fallbackRows, fallbackCols, {
+          rowDirection,
+          colDirection,
+        });
+
+      mutateActiveRevisionGrids((prev) => upsertPageGrid(prev, nextGrid, page));
+      showStatus(
+        "info",
+        detected
+          ? t("gridMode.autoDetectedToast", {
+              page,
+              rows: nextGrid.yLines.length + 1,
+              cols: nextGrid.xLines.length + 1,
+            })
+          : t("gridMode.autoEvenToast", {
+              page,
+              rows: nextGrid.yLines.length + 1,
+              cols: nextGrid.xLines.length + 1,
+            }),
+      );
+    },
+    [
+      activeDrawingId,
+      resolvedActiveRevisionId,
+      isActiveRevisionLocked,
+      pdfBytes,
+      extractPdfPageBorderItems,
+      mutateActiveRevisionGrids,
+      showStatus,
+      t,
+    ],
+  );
+
+  const handleAutoGridAllPages = useCallback(async () => {
+    if (
+      !activeDrawingId ||
+      !resolvedActiveRevisionId ||
+      isActiveRevisionLocked ||
+      pageCount <= 0
+    ) {
+      return;
+    }
+    let pdfDoc: PDFDocumentProxy | null = null;
+    const generated: Array<{ page: number; grid: ReturnType<typeof createEvenPageGrid>; detected: boolean }> = [];
+    try {
+      if (pdfBytes && pdfBytes.length > 0) {
+        pdfDoc = await getDocument({ data: pdfBytes.slice() }).promise;
+      }
+      for (let p = 1; p <= pageCount; p += 1) {
+        let detected = null;
+        if (pdfDoc) {
+          try {
+            const items = await extractPdfPageBorderItems(pdfDoc, p);
+            detected = detectPageGridFromTextItems(p, items);
+          } catch {
+            detected = null;
+          }
+        }
+        const grid = detected ?? createEvenPageGrid(p, 4, 4);
+        generated.push({ page: p, grid, detected: Boolean(detected) });
+      }
+    } finally {
+      if (pdfDoc) {
+        void pdfDoc.destroy();
+      }
+    }
+
+    mutateActiveRevisionGrids((prev) => {
+      let next = prev;
+      for (const item of generated) {
+        next = upsertPageGrid(next, item.grid, item.page);
+      }
+      return next;
+    });
+
+    const detectedCount = generated.filter((g) => g.detected).length;
+    showStatus(
+      "info",
+      t("gridMode.autoAllToast", {
+        total: generated.length,
+        detected: detectedCount,
+      }),
+    );
+  }, [
+    activeDrawingId,
+    resolvedActiveRevisionId,
+    isActiveRevisionLocked,
+    pageCount,
+    pdfBytes,
+    extractPdfPageBorderItems,
+    mutateActiveRevisionGrids,
+    showStatus,
+    t,
+  ]);
+
+  const mutateActiveRevisionDiscussions = useCallback(
+    (
+      updater: (prev: typeof activeDiscussions) => typeof activeDiscussions,
+    ) => {
+      if (!activeDrawingId || !resolvedActiveRevisionId) return;
+      setProject((prev) => {
+        if (!prev) return prev;
+        return {
+          ...prev,
+          drawings: updateAnnotationRevisionDiscussions(
+            prev.drawings,
+            activeDrawingId,
+            resolvedActiveRevisionId,
+            updater,
+          ),
+        };
+      });
+      markDirty();
+    },
+    [activeDrawingId, resolvedActiveRevisionId, markDirty],
+  );
+
+  const handleAddDiscussion = useCallback(
+    (content: string, mentions: DiscussionMention[]) => {
+      mutateActiveRevisionDiscussions((prev) => [
+        ...prev,
+        createDiscussionThread(content, mentions),
+      ]);
+    },
+    [mutateActiveRevisionDiscussions],
+  );
+
+  const handleAddDiscussionComment = useCallback(
+    (threadId: string, content: string, mentions: DiscussionMention[]) => {
+      mutateActiveRevisionDiscussions((prev) =>
+        addDiscussionComment(prev, threadId, content, mentions),
+      );
+    },
+    [mutateActiveRevisionDiscussions],
+  );
+
+  const handleToggleDiscussionResolved = useCallback(
+    (threadId: string) => {
+      mutateActiveRevisionDiscussions((prev) =>
+        toggleDiscussionResolved(prev, threadId),
+      );
+    },
+    [mutateActiveRevisionDiscussions],
+  );
+
+  const handleDeleteDiscussion = useCallback(
+    (threadId: string) => {
+      mutateActiveRevisionDiscussions((prev) =>
+        deleteDiscussionThread(prev, threadId),
+      );
+    },
+    [mutateActiveRevisionDiscussions],
+  );
+
+  const handleDeleteDiscussionComment = useCallback(
+    (threadId: string, commentId: string) => {
+      mutateActiveRevisionDiscussions((prev) =>
+        deleteDiscussionComment(prev, threadId, commentId),
+      );
+    },
+    [mutateActiveRevisionDiscussions],
+  );
+
+  const handleFocusDiscussionMention = useCallback(
+    (mention: DiscussionMention) => {
+      if (mention.kind === "annotation" && mention.dimensionId) {
+        const dim = activeDrawingDimensions.find(
+          (d) => d.id === mention.dimensionId,
+        );
+        if (!dim) return;
+        setSelectedDimensionId(dim.id);
+        setSelectedDimensionIds([dim.id]);
+        if (dim.marker) {
+          setCurrentPage(dim.marker.page);
+          setScrollToPageRequest({
+            page: dim.marker.page,
+            marker: dim.marker,
+            key: Date.now(),
+          });
+        } else if (dim.page) {
+          setCurrentPage(dim.page);
+          setScrollToPageRequest({ page: dim.page, key: Date.now() });
+        }
+        return;
+      }
+
+      if (mention.kind === "grid" && mention.page && mention.zone) {
+        const cell = findGridCellRect(
+          activePageGrids,
+          mention.page,
+          mention.zone,
+        );
+        setCurrentPage(mention.page);
+        setHighlightedGridCell({
+          page: mention.page,
+          zone: mention.zone,
+          key: Date.now(),
+        });
+        setScrollToPageRequest({
+          page: mention.page,
+          marker:
+            cell && activeDrawingId
+              ? {
+                  drawingId: activeDrawingId,
+                  page: mention.page,
+                  x: cell.x,
+                  y: cell.y,
+                  width: cell.width,
+                  height: cell.height,
+                }
+              : undefined,
+          key: Date.now(),
+        });
+        return;
+      }
+
+      if (mention.kind === "page" && mention.page) {
+        setCurrentPage(mention.page);
+        setHighlightedPage({ page: mention.page, key: Date.now() });
+        setScrollToPageRequest({ page: mention.page, key: Date.now() });
+      }
+    },
+    [activeDrawingDimensions, activePageGrids, activeDrawingId],
   );
 
   const handleCopyAnnotationRevision = useCallback(
@@ -4728,6 +5275,7 @@ export default function App() {
                 drawingOptions={drawingSwitchOptions}
                 dimensions={activeDrawingDimensions}
                 pointGroups={activeDrawingPointGroups}
+                pageGrids={activePageGrids}
                 onSwitchDrawing={(drwId) =>
                   void handleSwitchDrawingInAnnotations(drwId)
                 }
@@ -4891,6 +5439,97 @@ export default function App() {
                           isShowingDimensions ? "" : "pointer-events-none"
                         }`}
                       >
+                        {(() => {
+                          const reviewHeaderFilename = activeDrawing
+                            ? (() => {
+                                const drwLabel = activeDrawing.version?.trim()
+                                  ? `Version: ${activeDrawing.version.trim()}`
+                                  : activeDrawing.filename;
+                                const revLabel =
+                                  activeAnnotationRevision?.name?.trim();
+                                return revLabel
+                                  ? `${drwLabel} · ${revLabel}`
+                                  : drwLabel;
+                              })()
+                            : undefined;
+                          const backToDrawings = () => {
+                            if (editingDimensionId) {
+                              handleCancelEditing();
+                            }
+                            setGridAddAxis(null);
+                            setDrawingSidebarView("drawings");
+                          };
+
+                          if (drawingReviewMode === "pages") {
+                            return (
+                              <PagesSidebar
+                                isActive={
+                                  activeModule === "drawing" &&
+                                  !isComparing &&
+                                  isShowingDimensions
+                                }
+                                pdfBytes={pdfBytes}
+                                drawingId={activeDrawingId}
+                                pageCount={pageCount}
+                                currentPage={currentPage}
+                                activeDrawingFilename={reviewHeaderFilename}
+                                pageGrids={activePageGrids}
+                                annotationCount={activeDrawingDimensions.length}
+                                openDiscussionCount={openDiscussionCount}
+                                onSelectMode={handleSelectReviewMode}
+                                onJumpToPage={handleJumpToPage}
+                                onBackToDrawings={backToDrawings}
+                              />
+                            );
+                          }
+
+                          if (drawingReviewMode === "grid") {
+                            return (
+                              <GridSidebar
+                                readOnly={isActiveRevisionLocked}
+                                pageCount={pageCount}
+                                currentPage={currentPage}
+                                pageGrids={activePageGrids}
+                                dimensions={activeDrawingDimensions}
+                                activeDrawingFilename={reviewHeaderFilename}
+                                openDiscussionCount={openDiscussionCount}
+                                onSelectMode={handleSelectReviewMode}
+                                onJumpToPage={handleJumpToPage}
+                                onCopyGridToPage={handleCopyGridToPage}
+                                onClearPageGrid={handleClearPageGrid}
+                                onRemoveGridLine={handleRemoveGridLine}
+                                onTogglePageDirection={
+                                  handleTogglePageDirection
+                                }
+                                onRenameGridLabel={handleRenameGridLabel}
+                                onBackToDrawings={backToDrawings}
+                              />
+                            );
+                          }
+
+                          if (drawingReviewMode === "discussion") {
+                            return (
+                              <DiscussionSidebar
+                                pageCount={pageCount}
+                                pageGrids={activePageGrids}
+                                dimensions={activeDrawingDimensions}
+                                discussions={activeDiscussions}
+                                activeDrawingFilename={reviewHeaderFilename}
+                                onSelectMode={handleSelectReviewMode}
+                                onAddDiscussion={handleAddDiscussion}
+                                onAddComment={handleAddDiscussionComment}
+                                onToggleResolved={
+                                  handleToggleDiscussionResolved
+                                }
+                                onDeleteDiscussion={handleDeleteDiscussion}
+                                onDeleteComment={handleDeleteDiscussionComment}
+                                onFocusMention={handleFocusDiscussionMention}
+                                onBackToDrawings={backToDrawings}
+                              />
+                            );
+                          }
+
+                          return (
                         <DimensionSidebar
                           isActive={
                             activeModule === "drawing" &&
@@ -4898,6 +5537,10 @@ export default function App() {
                             isShowingDimensions
                           }
                           readOnly={isActiveRevisionLocked}
+                          pageGrids={activePageGrids}
+                          reviewMode={drawingReviewMode}
+                          onSelectReviewMode={handleSelectReviewMode}
+                          openDiscussionCount={openDiscussionCount}
                           onLockReview={
                             activeDrawingId &&
                             resolvedActiveRevisionId &&
@@ -4933,26 +5576,8 @@ export default function App() {
                           pageCount={pageCount}
                           scrollToDimensionRequest={scrollSidebarRequest}
                           onJumpToPage={handleJumpToPage}
-                          activeDrawingFilename={
-                            activeDrawing
-                              ? (() => {
-                                  const drwLabel = activeDrawing.version?.trim()
-                                    ? `Version: ${activeDrawing.version.trim()}`
-                                    : activeDrawing.filename;
-                                  const revLabel =
-                                    activeAnnotationRevision?.name?.trim();
-                                  return revLabel
-                                    ? `${drwLabel} · ${revLabel}`
-                                    : drwLabel;
-                                })()
-                              : undefined
-                          }
-                          onBackToDrawings={() => {
-                            if (editingDimensionId) {
-                              handleCancelEditing();
-                            }
-                            setDrawingSidebarView("drawings");
-                          }}
+                          activeDrawingFilename={reviewHeaderFilename}
+                          onBackToDrawings={backToDrawings}
                           onAddDimension={handleAddDimension}
                           onSortDimensions={handleSortDimensions}
                           onReorderDimensions={handleReorderDimensions}
@@ -4995,6 +5620,8 @@ export default function App() {
                           restoreScrollTop={dimSidebarRestoreScroll}
                           onScrollTopChange={handleDimSidebarScrollChange}
                         />
+                          );
+                        })()}
                       </div>
 
                       {/* Level 1 (right slot): pushes right when entering Level 2, pulls back in from right on Back */}
@@ -5175,6 +5802,34 @@ export default function App() {
                 restoreViewportState={pdfRestoreState}
                 onViewportChange={handlePdfViewportChange}
                 onCancelPlacing={() => setPlacingDimensionId(null)}
+                readOnly={isActiveRevisionLocked}
+                reviewMode={
+                  drawingSidebarView === "dimensions"
+                    ? drawingReviewMode
+                    : "annotation"
+                }
+                pageGrids={activePageGrids}
+                gridAddAxis={gridAddAxis}
+                onSetGridAddAxis={setGridAddAxis}
+                onCancelGridAddAxis={() => setGridAddAxis(null)}
+                onAutoGridCurrentPage={() => {
+                  const curGrid = activePageGrids.find(
+                    (g) => g.page === currentPage,
+                  );
+                  void handleAutoGridPage(
+                    currentPage,
+                    4,
+                    4,
+                    curGrid?.rowDirection ?? "top_to_bottom",
+                    curGrid?.colDirection ?? "left_to_right",
+                  );
+                }}
+                onAutoGridAllPages={() => void handleAutoGridAllPages()}
+                highlightedGridCell={highlightedGridCell}
+                highlightedPage={highlightedPage}
+                onAddGridLine={handleAddGridLine}
+                onMoveGridLine={handleMoveGridLine}
+                onRemoveGridLine={handleRemoveGridLine}
               />
             ) : (
               <main className="flex flex-1 items-center justify-center bg-surface-canvas p-8">

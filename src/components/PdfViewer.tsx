@@ -22,17 +22,22 @@ import {
   Copy,
   Crosshair,
   GitCompareArrows,
+  Grid3X3,
   Hand,
+  Layers,
   LocateFixed,
   Maximize2,
   MessageSquarePlus,
   Moon,
   Move,
+  MoveHorizontal,
+  MoveVertical,
   RefreshCw,
   RotateCcw,
   ScanSearch,
   ScanText,
   SlidersHorizontal,
+  Sparkles,
   Sun,
   TextCursor,
   Trash2,
@@ -59,6 +64,7 @@ import {
   type ViewerTool,
 } from "../lib/viewerState";
 import { BalloonOverlay } from "./BalloonOverlay";
+import { GridOverlay } from "./GridOverlay";
 import { FloatingMenu } from "./ui";
 import { useI18n } from "../contexts/I18nContext";
 import {
@@ -83,7 +89,9 @@ import {
 import { evaluateFormulaInput } from "../lib/mathEval";
 import type {
   Dimension,
+  DrawingReviewMode,
   MarkerPosition,
+  PageGridConfig,
   PointGroupCalibration,
 } from "../types/project";
 
@@ -223,6 +231,23 @@ export interface PdfViewerProps {
     page: number;
   }) => void;
   onCancelPlacing: () => void;
+  reviewMode?: DrawingReviewMode;
+  pageGrids?: PageGridConfig[];
+  gridAddAxis?: "x" | "y" | null;
+  onSetGridAddAxis?: (axis: "x" | "y" | null) => void;
+  onCancelGridAddAxis?: () => void;
+  onAutoGridCurrentPage?: () => void;
+  onAutoGridAllPages?: () => void;
+  highlightedGridCell?: { page: number; zone: string; key: number } | null;
+  highlightedPage?: { page: number; key: number } | null;
+  onAddGridLine?: (page: number, axis: "x" | "y", value: number) => void;
+  onMoveGridLine?: (
+    page: number,
+    axis: "x" | "y",
+    index: number,
+    nextValue: number,
+  ) => void;
+  onRemoveGridLine?: (page: number, axis: "x" | "y", index: number) => void;
 }
 
 interface PdfPageItemProps {
@@ -279,6 +304,20 @@ interface PdfPageItemProps {
     width: number,
     height: number,
   ) => void;
+  reviewMode: DrawingReviewMode;
+  readOnly?: boolean;
+  pageGrid?: PageGridConfig | null;
+  gridAddAxis?: "x" | "y" | null;
+  highlightedGridZone?: string | null;
+  isPageHighlighted?: boolean;
+  onAddGridLine?: (page: number, axis: "x" | "y", value: number) => void;
+  onMoveGridLine?: (
+    page: number,
+    axis: "x" | "y",
+    index: number,
+    nextValue: number,
+  ) => void;
+  onRemoveGridLine?: (page: number, axis: "x" | "y", index: number) => void;
 }
 
 interface DetailTileRect extends PageCrop {
@@ -317,6 +356,15 @@ const PdfPageItem = memo(function PdfPageItem({
   onPointEntryHover,
   onSelectDimension,
   onMoveMarker,
+  reviewMode,
+  readOnly = false,
+  pageGrid = null,
+  gridAddAxis = null,
+  highlightedGridZone = null,
+  isPageHighlighted = false,
+  onAddGridLine,
+  onMoveGridLine,
+  onRemoveGridLine,
 }: PdfPageItemProps) {
   const wrapperRef = useRef<HTMLDivElement | null>(null);
   const baseCanvasRef = useRef<HTMLCanvasElement | null>(null);
@@ -749,7 +797,11 @@ const PdfPageItem = memo(function PdfPageItem({
     <div
       ref={setRefs}
       style={{ width, height }}
-      className={`relative shrink-0 overflow-hidden ring-1 ring-neutral-700/80 ${
+      className={`relative shrink-0 overflow-hidden transition-shadow ${
+        isPageHighlighted
+          ? "ring-2 ring-blue-400 shadow-[0_0_24px_rgba(59,130,246,0.4)]"
+          : "ring-1 ring-neutral-700/80"
+      } ${
         displaySettings.theme === "dark" ? "bg-[#121212]" : "bg-white"
       }`}
     >
@@ -784,6 +836,8 @@ const PdfPageItem = memo(function PdfPageItem({
         }`}
       />
       {drawingId &&
+        reviewMode !== "pages" &&
+        reviewMode !== "grid" &&
         (isVisible ||
           Boolean(placingDimensionId) ||
           captureMode ||
@@ -815,6 +869,24 @@ const PdfPageItem = memo(function PdfPageItem({
           onMoveMarker={onMoveMarker}
         />
       )}
+      {drawingId &&
+        (reviewMode === "grid" ||
+          ((reviewMode === "annotation" || reviewMode === "discussion") &&
+            ((displaySettings.showGrid && Boolean(pageGrid)) ||
+              Boolean(highlightedGridZone)))) && (
+          <GridOverlay
+            page={pageNumber}
+            grid={pageGrid}
+            interactive={reviewMode === "grid"}
+            subtle={reviewMode !== "grid" && displaySettings.showGrid}
+            readOnly={readOnly}
+            addAxis={reviewMode === "grid" ? gridAddAxis : null}
+            highlightedZone={highlightedGridZone}
+            onAddLine={onAddGridLine}
+            onMoveLine={onMoveGridLine}
+            onRemoveLine={onRemoveGridLine}
+          />
+        )}
     </div>
   );
 });
@@ -897,6 +969,18 @@ export function PdfViewer({
   restoreViewportState,
   onViewportChange,
   onCancelPlacing,
+  reviewMode = "annotation",
+  pageGrids = [],
+  gridAddAxis = null,
+  onSetGridAddAxis,
+  onCancelGridAddAxis,
+  onAutoGridCurrentPage,
+  onAutoGridAllPages,
+  highlightedGridCell = null,
+  highlightedPage = null,
+  onAddGridLine,
+  onMoveGridLine,
+  onRemoveGridLine,
 }: PdfViewerProps) {
   const { t } = useI18n();
   const tRef = useRef(t);
@@ -939,6 +1023,13 @@ export function PdfViewer({
 
   // Active viewer tool: Hand (pan) vs Text Selection
   const [viewerTool, setViewerTool] = useState<ViewerTool>("hand");
+  const [gridToolOpen, setGridToolOpen] = useState<boolean>(false);
+
+  useEffect(() => {
+    if (reviewMode !== "grid" || readOnly) {
+      setGridToolOpen(false);
+    }
+  }, [reviewMode, readOnly]);
   const [pointEntryHoverPos, setPointEntryHoverPos] = useState<{
     x: number;
     y: number;
@@ -1399,31 +1490,32 @@ export function PdfViewer({
       if (!action) return;
 
       if (action.type === "tool") {
-        if (readOnly) return;
         e.preventDefault();
+        setGridToolOpen(false);
+        onSetGridAddAxis?.(null);
         switchViewerTool(action.tool);
         return;
       }
       if (action.type === "points") {
-        if (!onTogglePointEntry) return;
+        if (reviewMode !== "annotation" || !onTogglePointEntry) return;
         e.preventDefault();
         onTogglePointEntry();
         return;
       }
       if (action.type === "move") {
-        if (readOnly || !onBatchMoveMarkers) return;
+        if (reviewMode !== "annotation" || readOnly || !onBatchMoveMarkers) return;
         e.preventDefault();
         handleToggleBatchMoveTool();
         return;
       }
       if (action.type === "review") {
-        if (readOnly || !onRunReview) return;
+        if (reviewMode !== "annotation" || readOnly || !onRunReview) return;
         e.preventDefault();
         handleToggleReviewTool();
         return;
       }
       if (action.type === "compare") {
-        if (readOnly || !onStartCompare) return;
+        if (reviewMode !== "annotation" || readOnly || !onStartCompare) return;
         e.preventDefault();
         setCompareMenuPos((prev) => {
           if (prev) return null;
@@ -1505,6 +1597,8 @@ export function PdfViewer({
   }, [
     isActive,
     readOnly,
+    reviewMode,
+    onSetGridAddAxis,
     switchViewerTool,
     onTogglePointEntry,
     onBatchMoveMarkers,
@@ -2499,11 +2593,48 @@ export function PdfViewer({
                   />
                 </button>
               </div>
+
+              {/* 4. Show Grid Overlay */}
+              <div className="flex items-center justify-between border-t border-neutral-800 pt-2.5">
+                <div className="flex items-center gap-2">
+                  <Grid3X3 className="h-3.5 w-3.5 text-neutral-400" />
+                  <div className="flex flex-col">
+                    <span className="text-[11px] font-medium text-neutral-200">
+                      {t("viewer.showGrid")}
+                    </span>
+                    <span className="text-[10px] text-neutral-500">
+                      {t("viewer.showGridDescription")}
+                    </span>
+                  </div>
+                </div>
+                <button
+                  type="button"
+                  role="switch"
+                  aria-label={t("viewer.showGrid")}
+                  aria-checked={displaySettings.showGrid}
+                  onClick={() =>
+                    setDisplaySettings((prev) => ({
+                      ...prev,
+                      showGrid: !prev.showGrid,
+                    }))
+                  }
+                  className={`relative h-5 w-9 rounded-full transition-colors ${
+                    displaySettings.showGrid ? "bg-blue-500" : "bg-neutral-700"
+                  }`}
+                >
+                  <span
+                    className={`absolute top-0.5 left-0.5 h-4 w-4 rounded-full bg-white transition-transform ${
+                      displaySettings.showGrid
+                        ? "translate-x-4"
+                        : "translate-x-0"
+                    }`}
+                  />
+                </button>
+              </div>
             </div>
           </FloatingMenu>
         )}
 
-        {!readOnly && (
         <div
           role="group"
           aria-label={t("viewer.toolsGroupAria")}
@@ -2511,10 +2642,16 @@ export function PdfViewer({
         >
           <button
             type="button"
-            onClick={() => switchViewerTool("hand")}
+            onClick={() => {
+              setGridToolOpen(false);
+              onSetGridAddAxis?.(null);
+              switchViewerTool("hand");
+            }}
             aria-label={t("viewer.toolPanAria")}
             aria-pressed={
               viewerTool === "hand" &&
+              !gridToolOpen &&
+              !gridAddAxis &&
               !pointEntrySession &&
               !batchMoveSession &&
               !reviewSession
@@ -2522,6 +2659,8 @@ export function PdfViewer({
             title={t("viewer.toolPanTitle")}
             className={`inline-flex items-center gap-1 rounded px-2 py-1 text-[11px] transition-colors ${
               viewerTool === "hand" &&
+              !gridToolOpen &&
+              !gridAddAxis &&
               !pointEntrySession &&
               !batchMoveSession &&
               !reviewSession
@@ -2535,10 +2674,16 @@ export function PdfViewer({
           </button>
           <button
             type="button"
-            onClick={() => switchViewerTool("text")}
+            onClick={() => {
+              setGridToolOpen(false);
+              onSetGridAddAxis?.(null);
+              switchViewerTool("text");
+            }}
             aria-label={t("viewer.toolTextAria")}
             aria-pressed={
               viewerTool === "text" &&
+              !gridToolOpen &&
+              !gridAddAxis &&
               !pointEntrySession &&
               !batchMoveSession &&
               !reviewSession
@@ -2546,6 +2691,8 @@ export function PdfViewer({
             title={t("viewer.toolTextTitle")}
             className={`inline-flex items-center gap-1 rounded px-2 py-1 text-[11px] transition-colors ${
               viewerTool === "text" &&
+              !gridToolOpen &&
+              !gridAddAxis &&
               !pointEntrySession &&
               !batchMoveSession &&
               !reviewSession
@@ -2557,7 +2704,33 @@ export function PdfViewer({
             <span className="font-medium">{t("viewer.toolText")}</span>
             <span className="font-mono text-[10px] opacity-65">V</span>
           </button>
-          {onTogglePointEntry && (
+
+          {/* Grid Mode Tool (opens floating Grid sub-toolbar like Points tool) */}
+          {reviewMode === "grid" && !readOnly && (
+            <button
+              type="button"
+              onClick={() => {
+                setGridToolOpen((prev) => {
+                  const next = !prev;
+                  if (!next) onSetGridAddAxis?.(null);
+                  return next;
+                });
+              }}
+              aria-pressed={gridToolOpen}
+              title={t("reviewModes.grid")}
+              className={`inline-flex items-center gap-1 rounded px-2 py-1 text-[11px] transition-colors ${
+                gridToolOpen
+                  ? "bg-amber-500/20 text-amber-200 ring-1 ring-amber-400/60"
+                  : "text-neutral-400 hover:bg-neutral-800 hover:text-neutral-200"
+              }`}
+            >
+              <Grid3X3 className="h-3.5 w-3.5" />
+              <span className="font-medium">{t("reviewModes.grid")}</span>
+            </button>
+          )}
+
+          {/* Annotation Mode Tools */}
+          {reviewMode === "annotation" && !readOnly && onTogglePointEntry && (
             <button
               type="button"
               onClick={onTogglePointEntry}
@@ -2575,7 +2748,7 @@ export function PdfViewer({
               <span className="font-mono text-[10px] opacity-65">P</span>
             </button>
           )}
-          {onBatchMoveMarkers && (
+          {reviewMode === "annotation" && !readOnly && onBatchMoveMarkers && (
             <button
               type="button"
               onClick={handleToggleBatchMoveTool}
@@ -2593,7 +2766,7 @@ export function PdfViewer({
               <span className="font-mono text-[10px] opacity-65">M</span>
             </button>
           )}
-          {onRunReview && (
+          {reviewMode === "annotation" && !readOnly && onRunReview && (
             <button
               type="button"
               onClick={handleToggleReviewTool}
@@ -2616,7 +2789,7 @@ export function PdfViewer({
               <span className="font-mono text-[10px] opacity-65">K</span>
             </button>
           )}
-          {onStartCompare && (
+          {reviewMode === "annotation" && !readOnly && onStartCompare && (
             <button
               ref={compareButtonRef}
               type="button"
@@ -2644,7 +2817,6 @@ export function PdfViewer({
             </button>
           )}
         </div>
-        )}
 
         {!readOnly && compareMenuPos && onStartCompare && (
           <FloatingMenu
@@ -2769,6 +2941,97 @@ export function PdfViewer({
           </div>
         </div>
       </div>
+
+      {reviewMode === "grid" && gridToolOpen && !readOnly && (
+        <div className="pointer-events-auto absolute left-1/2 top-12 z-30 w-max max-w-[calc(100%-24px)] -translate-x-1/2 rounded-lg border border-neutral-700/90 bg-neutral-950/95 px-3 py-2 text-xs shadow-2xl backdrop-blur-md">
+          <div className="flex flex-wrap items-center gap-1.5">
+            <span className="rounded bg-amber-500/20 px-1.5 py-0.5 font-mono text-[10px] font-semibold uppercase text-amber-300 ring-1 ring-amber-500/40">
+              {t("reviewModes.grid")} · P{currentPage}
+            </span>
+
+            <button
+              type="button"
+              onClick={() =>
+                onSetGridAddAxis?.(gridAddAxis === "x" ? null : "x")
+              }
+              aria-pressed={gridAddAxis === "x"}
+              className={`inline-flex items-center gap-1 rounded px-2 py-1 text-[11px] font-medium transition-colors ${
+                gridAddAxis === "x"
+                  ? "bg-blue-600 text-white"
+                  : "bg-neutral-800 text-neutral-300 hover:bg-neutral-700 hover:text-white"
+              }`}
+            >
+              <MoveVertical className="h-3.5 w-3.5" />
+              <span>{t("gridMode.addXLine")}</span>
+            </button>
+
+            <button
+              type="button"
+              onClick={() =>
+                onSetGridAddAxis?.(gridAddAxis === "y" ? null : "y")
+              }
+              aria-pressed={gridAddAxis === "y"}
+              className={`inline-flex items-center gap-1 rounded px-2 py-1 text-[11px] font-medium transition-colors ${
+                gridAddAxis === "y"
+                  ? "bg-blue-600 text-white"
+                  : "bg-neutral-800 text-neutral-300 hover:bg-neutral-700 hover:text-white"
+              }`}
+            >
+              <MoveHorizontal className="h-3.5 w-3.5" />
+              <span>{t("gridMode.addYLine")}</span>
+            </button>
+
+            <span className="mx-0.5 h-4 w-px bg-neutral-800" />
+
+            {onAutoGridCurrentPage && (
+              <button
+                type="button"
+                onClick={() => {
+                  onSetGridAddAxis?.(null);
+                  onAutoGridCurrentPage();
+                }}
+                className="inline-flex items-center gap-1 rounded bg-neutral-800 px-2 py-1 text-[11px] font-medium text-neutral-200 transition-colors hover:bg-neutral-700 hover:text-white"
+              >
+                <Sparkles className="h-3.5 w-3.5 text-amber-400" />
+                <span>{t("gridMode.autoGridCurrent", { page: currentPage })}</span>
+              </button>
+            )}
+
+            {onAutoGridAllPages && pageCount > 1 && (
+              <button
+                type="button"
+                onClick={() => {
+                  onSetGridAddAxis?.(null);
+                  onAutoGridAllPages();
+                }}
+                className="inline-flex items-center gap-1 rounded bg-neutral-800 px-2 py-1 text-[11px] font-medium text-neutral-200 transition-colors hover:bg-neutral-700 hover:text-white"
+              >
+                <Layers className="h-3.5 w-3.5 text-amber-400" />
+                <span>{t("gridMode.autoGridAll")}</span>
+              </button>
+            )}
+
+            <button
+              type="button"
+              aria-label={t("viewer.cancel")}
+              onClick={() => {
+                onCancelGridAddAxis?.();
+                setGridToolOpen(false);
+              }}
+              className="ml-1 inline-flex items-center justify-center rounded p-1 text-neutral-400 hover:bg-neutral-800 hover:text-white"
+            >
+              <X className="h-3.5 w-3.5" />
+            </button>
+          </div>
+          {gridAddAxis && (
+            <div className="mt-1.5 border-t border-neutral-800/80 pt-1 font-mono text-[10px] text-blue-300">
+              {gridAddAxis === "x"
+                ? t("gridMode.placeXBanner")
+                : t("gridMode.placeYBanner")}
+            </div>
+          )}
+        </div>
+      )}
 
       {pointEntrySession && (() => {
         const cal = pointEntrySession.calibration;
@@ -3501,6 +3764,21 @@ export function PdfViewer({
                 onPointEntryHover={setPointEntryHoverPos}
                 onSelectDimension={onSelectDimension}
                 onMoveMarker={onMoveMarker}
+                reviewMode={reviewMode}
+                readOnly={readOnly}
+                pageGrid={
+                  pageGrids.find((g) => g.page === idx + 1) ?? null
+                }
+                gridAddAxis={reviewMode === "grid" ? gridAddAxis : null}
+                highlightedGridZone={
+                  highlightedGridCell?.page === idx + 1
+                    ? highlightedGridCell.zone
+                    : null
+                }
+                isPageHighlighted={highlightedPage?.page === idx + 1}
+                onAddGridLine={onAddGridLine}
+                onMoveGridLine={onMoveGridLine}
+                onRemoveGridLine={onRemoveGridLine}
               />
             ))}
         </div>
