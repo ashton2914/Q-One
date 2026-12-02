@@ -342,6 +342,7 @@
   "grid.dragToFill": "Kéo để điền",
   "grid.copy": "Sao chép",
   "grid.copyWithHeaders": "Sao chép kèm tiêu đề",
+  "grid.copyWithSpecs": "Sao chép kèm tiêu đề & thông số",
   "grid.cut": "Cắt",
   "grid.paste": "Dán",
   "grid.clearCells": "Xóa ô",

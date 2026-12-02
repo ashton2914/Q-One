@@ -684,6 +684,91 @@ export function getMeasurementGridCellValue(
   return row.values[measSpec.key] ?? "";
 }
 
+export type MeasurementCopyHeaderMode = "none" | "headers" | "headers_and_specs";
+
+function formatCompactMeasurementSpec(spec: MeasurementColumnSpec): string {
+  const primary = spec.specPrimary !== "—" ? spec.specPrimary : "";
+  return [primary, spec.specSecondary, spec.unit]
+    .map((part) => part.trim())
+    .filter(Boolean)
+    .join(" ");
+}
+
+/**
+ * Builds 1-row (column names) or 2-row (column names + compact spec/tolerance/unit)
+ * header arrays aligned to `[...attributeColumns, ...measurementColumns]`.
+ */
+export function buildMeasurementHeaderLabels(
+  attributeColumns: readonly MeasurementAttributeColumn[],
+  measurementColumns: readonly MeasurementColumnSpec[],
+  includeSpecRow = false,
+): string[][] {
+  const nameRow = [
+    ...attributeColumns.map((col) => col.name),
+    ...measurementColumns.map((spec) => spec.headerId),
+  ];
+  if (!includeSpecRow) {
+    return [nameRow];
+  }
+  const specRow = [
+    ...attributeColumns.map(() => ""),
+    ...measurementColumns.map((spec) => formatCompactMeasurementSpec(spec)),
+  ];
+  return [nameRow, specRow];
+}
+
+/**
+ * Formats a measurement grid selection directly as TSV without materializing a full matrix,
+ * optionally prepending column name headers and spec rows.
+ */
+export function buildMeasurementSelectionTsv(params: {
+  rows: readonly MeasurementSampleRow[];
+  attributeColumns: readonly MeasurementAttributeColumn[];
+  measurementColumns: readonly MeasurementColumnSpec[];
+  rowIndices: readonly number[];
+  colIndices: readonly number[];
+  headerMode?: MeasurementCopyHeaderMode;
+}): string {
+  const {
+    rows,
+    attributeColumns,
+    measurementColumns,
+    rowIndices,
+    colIndices,
+    headerMode = "none",
+  } = params;
+  if (rowIndices.length === 0 || colIndices.length === 0) return "";
+
+  const lines: string[] = [];
+  if (headerMode !== "none") {
+    const headerRows = buildMeasurementHeaderLabels(
+      attributeColumns,
+      measurementColumns,
+      headerMode === "headers_and_specs",
+    );
+    for (const hdr of headerRows) {
+      lines.push(colIndices.map((c) => hdr[c] ?? "").join("\t"));
+    }
+  }
+  for (const r of rowIndices) {
+    const row = rows[r];
+    if (!row) continue;
+    lines.push(
+      colIndices
+        .map((c) =>
+          getMeasurementGridCellValue(
+            row,
+            c,
+            attributeColumns,
+            measurementColumns,
+          ),
+        )
+        .join("\t"),
+    );
+  }
+  return lines.join("\n");
+}
+
 export function nextMeasurementDatasetName(
   existing: readonly MeasurementDataset[],
   type: MeasurementType,

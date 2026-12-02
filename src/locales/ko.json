@@ -342,6 +342,7 @@
   "grid.dragToFill": "드래그하여 채우기",
   "grid.copy": "복사",
   "grid.copyWithHeaders": "머리글 포함 복사",
+  "grid.copyWithSpecs": "머리글 및 규격 포함 복사",
   "grid.cut": "잘라내기",
   "grid.paste": "붙여넣기",
   "grid.clearCells": "셀 지우기",

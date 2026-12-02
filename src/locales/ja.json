@@ -342,6 +342,7 @@
   "grid.dragToFill": "ドラッグしてフィル",
   "grid.copy": "コピー",
   "grid.copyWithHeaders": "ヘッダー付きでコピー",
+  "grid.copyWithSpecs": "ヘッダー・仕様付きでコピー",
   "grid.cut": "切り取り",
   "grid.paste": "貼り付け",
   "grid.clearCells": "セルのクリア",

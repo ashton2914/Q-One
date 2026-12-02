@@ -342,6 +342,7 @@
   "grid.dragToFill": "Glisser pour remplir",
   "grid.copy": "Copier",
   "grid.copyWithHeaders": "Copier avec les en-têtes",
+  "grid.copyWithSpecs": "Copier avec en-têtes et spécifications",
   "grid.cut": "Couper",
   "grid.paste": "Coller",
   "grid.clearCells": "Effacer les cellules",

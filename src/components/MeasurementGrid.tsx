@@ -28,8 +28,10 @@ import {
   type NormalizedGridRange,
 } from "../lib/annotationTable";
 import {
+  buildMeasurementSelectionTsv,
   getMeasurementGridCellValue,
   type MeasurementColumnSpec,
+  type MeasurementCopyHeaderMode,
 } from "../lib/measurements";
 import {
   areGridWindowsEqual,
@@ -810,40 +812,42 @@ export const MeasurementGrid = memo(function MeasurementGrid({
     [],
   );
 
-  const copySelectionToClipboard = useCallback(async () => {
-    if (!normalizedRange) return;
-    const lines: string[] = [];
-    for (let r = normalizedRange.r1; r <= normalizedRange.r2; r += 1) {
-      const rowObj = rows[r];
-      if (!rowObj) continue;
-      const cells: string[] = [];
-      for (let c = normalizedRange.c1; c <= normalizedRange.c2; c += 1) {
-        cells.push(
-          getMeasurementGridCellValue(
-            rowObj,
-            c,
-            attributeColumns,
-            measurementColumns,
-          ),
-        );
+  const copySelectionToClipboard = useCallback(
+    async (headerMode: MeasurementCopyHeaderMode = "none") => {
+      if (!normalizedRange) return;
+      const rowIndices: number[] = [];
+      for (let r = normalizedRange.r1; r <= normalizedRange.r2; r += 1) {
+        if (rows[r]) rowIndices.push(r);
       }
-      lines.push(cells.join("\t"));
-    }
-    const tsv = lines.join("\n");
-    try {
-      await navigator.clipboard.writeText(tsv);
-      onNotify?.("info", t("common.copied"));
-    } catch {
-      onNotify?.("error", t("grid.clipboardWriteFailed"));
-    }
-  }, [
-    normalizedRange,
-    rows,
-    attributeColumns,
-    measurementColumns,
-    onNotify,
-    t,
-  ]);
+      const colIndices: number[] = [];
+      for (let c = normalizedRange.c1; c <= normalizedRange.c2; c += 1) {
+        colIndices.push(c);
+      }
+      const tsv = buildMeasurementSelectionTsv({
+        rows,
+        attributeColumns,
+        measurementColumns,
+        rowIndices,
+        colIndices,
+        headerMode,
+      });
+      if (!tsv) return;
+      try {
+        await navigator.clipboard.writeText(tsv);
+        onNotify?.("info", t("common.copied"));
+      } catch {
+        onNotify?.("error", t("grid.clipboardWriteFailed"));
+      }
+    },
+    [
+      normalizedRange,
+      rows,
+      attributeColumns,
+      measurementColumns,
+      onNotify,
+      t,
+    ],
+  );
 
   const clearSelection = useCallback(() => {
     if (!normalizedRange) return;
@@ -1388,6 +1392,48 @@ export const MeasurementGrid = memo(function MeasurementGrid({
     };
   }, [attrDragPointerId]);
 
+  const handleSelectAllCells = useCallback(() => {
+    if (interactionStateRef.current.editCell) {
+      commitEditRef.current();
+    }
+    setMenu(null);
+    if (rowCount > 0 && totalCols > 0) {
+      setActiveCell({ row: 0, col: 0 });
+      setSelection(makeRange(0, 0, rowCount - 1, totalCols - 1));
+    }
+    containerRef.current?.focus({ preventScroll: true });
+  }, [rowCount, totalCols]);
+
+  const selectFullColumn = useCallback(
+    (colIdx: number, shiftKey: boolean) => {
+      if (interactionStateRef.current.editCell) {
+        commitEditRef.current();
+      }
+      setMenu(null);
+      if (rowCount === 0 || totalCols === 0) return;
+      const curActive = interactionStateRef.current.activeCell;
+      if (shiftKey && curActive) {
+        const c1 = Math.min(curActive.col, colIdx);
+        const c2 = Math.max(curActive.col, colIdx);
+        setSelection(makeRange(0, c1, rowCount - 1, c2));
+      } else {
+        setActiveCell({ row: 0, col: colIdx });
+        setSelection(makeRange(0, colIdx, rowCount - 1, colIdx));
+      }
+      containerRef.current?.focus({ preventScroll: true });
+    },
+    [rowCount, totalCols],
+  );
+
+  const handleColHeaderPointerDown = useCallback(
+    (e: React.PointerEvent, colIdx: number) => {
+      if (e.button !== 0) return;
+      const target = e.target as HTMLElement | null;
+      if (target?.closest("input, button, [data-mgrid-resize-handle]")) return;
+      selectFullColumn(colIdx, e.shiftKey);
+    },
+    [selectFullColumn],
+  );
   // Keyboard navigation & shortcuts on container
   const handleKeyDown = (e: React.KeyboardEvent<HTMLDivElement>) => {
     if (!isActive || editCell || editingAttrId) return;
@@ -1404,28 +1450,34 @@ export const MeasurementGrid = memo(function MeasurementGrid({
     }
 
     const mod = e.metaKey || e.ctrlKey;
-    if (mod && e.key.toLowerCase() === "z") {
+    const keyLower = e.key.toLowerCase();
+    if (mod && keyLower === "z") {
       e.preventDefault();
       if (e.shiftKey) onRedo?.();
       else onUndo?.();
       return;
     }
-    if (mod && e.key.toLowerCase() === "y") {
+    if (mod && keyLower === "y") {
       e.preventDefault();
       onRedo?.();
       return;
     }
-    if (mod && e.key.toLowerCase() === "c") {
+    if (mod && !e.shiftKey && keyLower === "a") {
       e.preventDefault();
-      void copySelectionToClipboard();
+      handleSelectAllCells();
       return;
     }
-    if (mod && e.key.toLowerCase() === "x") {
+    if (mod && keyLower === "c") {
+      e.preventDefault();
+      void copySelectionToClipboard(e.shiftKey ? "headers" : "none");
+      return;
+    }
+    if (mod && !e.shiftKey && keyLower === "x") {
       e.preventDefault();
       void cutSelection();
       return;
     }
-    if (mod && e.key.toLowerCase() === "d") {
+    if (mod && !e.shiftKey && keyLower === "d") {
       e.preventDefault();
       fillDownSelection();
       return;
@@ -1571,6 +1623,49 @@ export const MeasurementGrid = memo(function MeasurementGrid({
     attrDrag?.active === true &&
     activeAttrDragTargetIndex !== attrDrag.fromIndex;
 
+  const isAllSelected =
+    rowCount > 0 &&
+    totalCols > 0 &&
+    normalizedRange !== null &&
+    normalizedRange.r1 === 0 &&
+    normalizedRange.r2 === rowCount - 1 &&
+    normalizedRange.c1 === 0 &&
+    normalizedRange.c2 === totalCols - 1;
+
+  const isColFullySelected = (colIdx: number) =>
+    rowCount > 0 &&
+    normalizedRange !== null &&
+    normalizedRange.r1 === 0 &&
+    normalizedRange.r2 === rowCount - 1 &&
+    colIdx >= normalizedRange.c1 &&
+    colIdx <= normalizedRange.c2;
+
+  const handleMeasHeaderContextMenu = (
+    e: React.MouseEvent,
+    colIdx: number,
+  ) => {
+    if (rowCount === 0) return;
+    e.preventDefault();
+    e.stopPropagation();
+    const isAlreadyInCol =
+      normalizedRange !== null &&
+      normalizedRange.r1 === 0 &&
+      normalizedRange.r2 === rowCount - 1 &&
+      colIdx >= normalizedRange.c1 &&
+      colIdx <= normalizedRange.c2;
+    if (!isAlreadyInCol) {
+      setActiveCell({ row: 0, col: colIdx });
+      setSelection(makeRange(0, colIdx, rowCount - 1, colIdx));
+    }
+    setMenu({
+      kind: "cell",
+      x: e.clientX,
+      y: e.clientY,
+      row: 0,
+      col: colIdx,
+    });
+  };
+
   return (
     <div
       ref={containerRef}
@@ -1589,13 +1684,22 @@ export const MeasurementGrid = memo(function MeasurementGrid({
           <tr className="bg-surface-chrome text-[11px] font-medium text-ink-primary">
             <th
               rowSpan={2}
+              onPointerDown={(e) => {
+                if (e.button !== 0) return;
+                handleSelectAllCells();
+              }}
+              title={t("grid.selectAll")}
               style={{
                 width: ROW_HDR_WIDTH,
                 minWidth: ROW_HDR_WIDTH,
                 maxWidth: ROW_HDR_WIDTH,
                 left: 0,
               }}
-              className="sticky z-40 border-b-2 border-r border-border-subtle bg-surface-chrome px-1.5 py-1.5 text-center font-mono text-[10px] text-ink-subtle"
+              className={`sticky z-40 cursor-pointer border-b-2 border-r border-border-subtle px-1.5 py-1.5 text-center font-mono text-[10px] transition-colors ${
+                isAllSelected
+                  ? "bg-[color-mix(in_srgb,var(--color-surface-chrome)_82%,var(--color-accent-selection)_18%)] text-blue-300"
+                  : "bg-surface-chrome text-ink-subtle hover:bg-surface-raised"
+              }`}
             >
               #
             </th>
@@ -1612,6 +1716,7 @@ export const MeasurementGrid = memo(function MeasurementGrid({
                 showAttrDropIndicator &&
                 isLastAttr &&
                 attrDrag?.targetSlot === attributeColumns.length;
+              const isColSel = isColFullySelected(idx);
               return (
                 <th
                   key={col.id}
@@ -1633,7 +1738,14 @@ export const MeasurementGrid = memo(function MeasurementGrid({
                     if (suppressAttrClickRef.current) {
                       e.preventDefault();
                       e.stopPropagation();
+                      return;
                     }
+                    if (isEditingThis) return;
+                    const target = e.target as HTMLElement | null;
+                    if (target?.closest("input, button, [data-mgrid-resize-handle]")) {
+                      return;
+                    }
+                    selectFullColumn(idx, e.shiftKey);
                   }}
                   onDoubleClick={(e) => {
                     if (suppressAttrClickRef.current) {
@@ -1653,12 +1765,16 @@ export const MeasurementGrid = memo(function MeasurementGrid({
                       columnId: col.id,
                     });
                   }}
-                  className={`group/attr sticky z-40 border-b-2 border-b-border-subtle bg-surface-chrome px-2 py-1.5 text-left align-middle ${
+                  className={`group/attr sticky z-40 border-b-2 border-b-border-subtle px-2 py-1.5 text-left align-middle transition-colors ${
+                    isColSel
+                      ? "bg-[color-mix(in_srgb,var(--color-surface-chrome)_82%,var(--color-accent-selection)_18%)]"
+                      : "bg-surface-chrome hover:bg-surface-raised"
+                  } ${
                     attributeColumns.length > 1 && !isEditingThis
                       ? attrDrag?.active
                         ? "cursor-grabbing"
                         : "cursor-grab"
-                      : ""
+                      : "cursor-pointer"
                   } ${
                     isLastAttr
                       ? "border-r-2 border-r-border-control"
@@ -1772,11 +1888,19 @@ export const MeasurementGrid = memo(function MeasurementGrid({
 
             {visibleMeasurementColumns.map((spec, idx) => {
               const width = visibleMeasWidths[idx] ?? DEFAULT_MEAS_WIDTH;
+              const colIdx = attrCount + gridWindow.startCol + idx;
+              const isColSel = isColFullySelected(colIdx);
               return (
                 <th
                   key={spec.key}
                   style={{ width, minWidth: width }}
-                  className="relative border-b border-r border-border-subtle bg-surface-chrome px-2 py-1.5 text-left align-top"
+                  onPointerDown={(e) => handleColHeaderPointerDown(e, colIdx)}
+                  onContextMenu={(e) => handleMeasHeaderContextMenu(e, colIdx)}
+                  className={`relative cursor-pointer border-b border-r border-border-subtle px-2 py-1.5 text-left align-top transition-colors ${
+                    isColSel
+                      ? "bg-[color-mix(in_srgb,var(--color-surface-chrome)_82%,var(--color-accent-selection)_18%)]"
+                      : "bg-surface-chrome hover:bg-surface-raised"
+                  }`}
                 >
                   <div className="flex items-center justify-between gap-1">
                     <span className="truncate font-mono text-[11px] font-semibold text-ink-primary">
@@ -1796,6 +1920,7 @@ export const MeasurementGrid = memo(function MeasurementGrid({
                     </div>
                   </div>
                   <div
+                    data-mgrid-resize-handle="true"
                     onPointerDown={(e) =>
                       handleResizePointerDown(e, `meas:${spec.key}`, width)
                     }
@@ -1822,14 +1947,22 @@ export const MeasurementGrid = memo(function MeasurementGrid({
           <tr className="bg-surface-canvas text-[10px] text-ink-muted">
             {visibleMeasurementColumns.map((spec, idx) => {
               const width = visibleMeasWidths[idx] ?? DEFAULT_MEAS_WIDTH;
+              const colIdx = attrCount + gridWindow.startCol + idx;
+              const isColSel = isColFullySelected(colIdx);
               return (
                 <th
                   key={`${spec.key}-spec`}
                   style={{ width, minWidth: width }}
+                  onPointerDown={(e) => handleColHeaderPointerDown(e, colIdx)}
+                  onContextMenu={(e) => handleMeasHeaderContextMenu(e, colIdx)}
                   title={[spec.specPrimary, spec.specSecondary, spec.unit]
                     .filter(Boolean)
                     .join(" ")}
-                  className="border-b-2 border-r border-border-subtle bg-surface-canvas px-2 py-1 text-left font-normal"
+                  className={`cursor-pointer border-b-2 border-r border-border-subtle px-2 py-1 text-left font-normal transition-colors ${
+                    isColSel
+                      ? "bg-[color-mix(in_srgb,var(--color-surface-canvas)_85%,var(--color-accent-selection)_15%)]"
+                      : "bg-surface-canvas hover:bg-surface-raised/60"
+                  }`}
                 >
                   <div className="flex items-baseline justify-between gap-1">
                     <span className="truncate font-mono text-[11px] font-medium text-ink-secondary">
@@ -1945,19 +2078,53 @@ export const MeasurementGrid = memo(function MeasurementGrid({
               y={menu.y}
               role="menu"
               onPointerDown={(e) => e.stopPropagation()}
-              className="w-48 rounded-md border border-border-control bg-surface-chrome py-1 text-xs shadow-2xl"
+              className="min-w-[220px] rounded-md border border-border-control bg-surface-chrome py-1 text-xs shadow-2xl"
             >
               <button
                 type="button"
                 role="menuitem"
                 onClick={() => {
                   setMenu(null);
-                  void copySelectionToClipboard();
+                  void copySelectionToClipboard("none");
+                }}
+                className="flex w-full items-center justify-between gap-4 px-3 py-1.5 text-left text-ink-secondary hover:bg-surface-raised hover:text-ink-primary"
+              >
+                <span className="flex items-center gap-2">
+                  <ClipboardCopy className="h-3.5 w-3.5 text-ink-muted" />
+                  {t("grid.copy")}
+                </span>
+                <span className="font-mono text-[10px] text-ink-subtle">
+                  ⌘C
+                </span>
+              </button>
+              <button
+                type="button"
+                role="menuitem"
+                onClick={() => {
+                  setMenu(null);
+                  void copySelectionToClipboard("headers");
+                }}
+                className="flex w-full items-center justify-between gap-4 px-3 py-1.5 text-left text-ink-secondary hover:bg-surface-raised hover:text-ink-primary"
+              >
+                <span className="flex items-center gap-2">
+                  <ClipboardCopy className="h-3.5 w-3.5 text-ink-muted" />
+                  {t("grid.copyWithHeaders")}
+                </span>
+                <span className="font-mono text-[10px] text-ink-subtle">
+                  ⇧⌘C
+                </span>
+              </button>
+              <button
+                type="button"
+                role="menuitem"
+                onClick={() => {
+                  setMenu(null);
+                  void copySelectionToClipboard("headers_and_specs");
                 }}
                 className="flex w-full items-center gap-2 px-3 py-1.5 text-left text-ink-secondary hover:bg-surface-raised hover:text-ink-primary"
               >
                 <ClipboardCopy className="h-3.5 w-3.5 text-ink-muted" />
-                {t("grid.copy")}
+                {t("grid.copyWithSpecs")}
               </button>
               <button
                 type="button"
