@@ -556,6 +556,8 @@ mod tests {
                     locked: false,
                     locked_at: None,
                     review_results: HashMap::new(),
+                    page_grids: vec![],
+                    discussions: vec![],
                 }],
                 latest_annotation_revision_id: Some("rev-1".to_string()),
             }],

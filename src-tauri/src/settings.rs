@@ -9,6 +9,7 @@ pub struct PdfDisplaySettings {
     pub line_weight_mode: String,
     pub custom_line_width: f64,
     pub high_contrast: bool,
+    pub show_grid: bool,
 }
 
 impl Default for PdfDisplaySettings {
@@ -18,6 +19,7 @@ impl Default for PdfDisplaySettings {
             line_weight_mode: "original".to_string(),
             custom_line_width: 1.5,
             high_contrast: false,
+            show_grid: false,
         }
     }
 }
@@ -189,6 +191,7 @@ mod tests {
                 line_weight_mode: "custom".to_string(),
                 custom_line_width: 2.25,
                 high_contrast: true,
+                show_grid: true,
             },
             drawing_sort_mode: "alpha_desc".to_string(),
             auto_save_enabled: true,

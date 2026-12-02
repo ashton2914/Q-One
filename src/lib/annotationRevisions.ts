@@ -2,7 +2,9 @@ import type {
   AnnotationRevision,
   Dimension,
   DimensionReviewEntry,
+  DiscussionThread,
   DrawingEntry,
+  PageGridConfig,
   PointGroup,
 } from "../types/project";
 
@@ -98,6 +100,58 @@ export function updateAnnotationRevisionReviewResults(
             return {
               ...r,
               reviewResults: Object.keys(next).length > 0 ? next : undefined,
+            };
+          }),
+        }
+      : d,
+  );
+}
+
+export function updateAnnotationRevisionPageGrids(
+  drawings: readonly DrawingEntry[],
+  drawingId: string,
+  revisionId: string,
+  updater: (prev: PageGridConfig[]) => PageGridConfig[],
+  timestamp?: string,
+): DrawingEntry[] {
+  const now = timestamp ?? new Date().toISOString();
+  return drawings.map((d) =>
+    d.id === drawingId
+      ? {
+          ...d,
+          annotationRevisions: (d.annotationRevisions ?? []).map((r) => {
+            if (r.id !== revisionId) return r;
+            const next = updater(r.pageGrids ?? []);
+            return {
+              ...r,
+              updatedAt: now,
+              pageGrids: next.length > 0 ? next : undefined,
+            };
+          }),
+        }
+      : d,
+  );
+}
+
+export function updateAnnotationRevisionDiscussions(
+  drawings: readonly DrawingEntry[],
+  drawingId: string,
+  revisionId: string,
+  updater: (prev: DiscussionThread[]) => DiscussionThread[],
+  timestamp?: string,
+): DrawingEntry[] {
+  const now = timestamp ?? new Date().toISOString();
+  return drawings.map((d) =>
+    d.id === drawingId
+      ? {
+          ...d,
+          annotationRevisions: (d.annotationRevisions ?? []).map((r) => {
+            if (r.id !== revisionId) return r;
+            const next = updater(r.discussions ?? []);
+            return {
+              ...r,
+              updatedAt: now,
+              discussions: next.length > 0 ? next : undefined,
             };
           }),
         }

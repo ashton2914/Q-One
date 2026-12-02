@@ -71,17 +71,21 @@ import {
   type DimensionReviewEntry,
 } from "../lib/reviewDiff";
 import { computeContainedScrollTop } from "../lib/viewerState";
+import { formatMarkerLocation } from "../lib/drawingGrid";
 import { useI18n } from "../contexts/I18nContext";
 import type { Translator } from "../lib/i18n";
 import { FloatingMenu } from "./ui";
+import { ReviewModeMenu } from "./ReviewModeMenu";
 import type {
   AnnotationKind,
   Dimension,
+  DrawingReviewMode,
   GdtDatumRef,
   GdtSpec,
   GdtSymbol,
   LinkedPointSet,
   MaterialCondition,
+  PageGridConfig,
   PointGroup,
   PointSpec,
 } from "../types/project";
@@ -108,6 +112,10 @@ export interface DimensionSidebarProps {
     block?: ScrollLogicalPosition;
   } | null;
   activeDrawingFilename?: string | null;
+  pageGrids?: PageGridConfig[];
+  reviewMode?: DrawingReviewMode;
+  onSelectReviewMode?: (mode: DrawingReviewMode) => void;
+  openDiscussionCount?: number;
   onBackToDrawings?: () => void;
   onJumpToPage?: (page: number) => void;
   onVisiblePageChange?: (page: number) => void;
@@ -2322,6 +2330,10 @@ export function DimensionSidebar({
   pageCount = 1,
   scrollToDimensionRequest = null,
   activeDrawingFilename,
+  pageGrids,
+  reviewMode = "annotation",
+  onSelectReviewMode,
+  openDiscussionCount,
   onBackToDrawings,
   onJumpToPage,
   onVisiblePageChange,
@@ -2833,9 +2845,20 @@ export function DimensionSidebar({
 
       <div className="flex items-center justify-between border-b border-neutral-800 px-3 py-2.5">
         <div className="flex items-center gap-2">
-          <h2 className="text-xs font-semibold uppercase tracking-wider text-neutral-300">
-            {t("dimensions.panelTitle")}
-          </h2>
+          {onSelectReviewMode ? (
+            <ReviewModeMenu
+              activeMode={reviewMode}
+              onSelectMode={onSelectReviewMode}
+              pageCount={pageCount}
+              griddedPageCount={pageGrids?.length ?? 0}
+              annotationCount={dimensions.length}
+              openDiscussionCount={openDiscussionCount}
+            />
+          ) : (
+            <h2 className="text-xs font-semibold uppercase tracking-wider text-neutral-300">
+              {t("dimensions.panelTitle")}
+            </h2>
+          )}
           <span className="rounded-full bg-neutral-800 px-2 py-0.5 font-mono text-[11px] text-neutral-400">
             {dimensions.length}
           </span>
@@ -3165,7 +3188,8 @@ export function DimensionSidebar({
                             </span>
                           ) : dim.marker ? (
                             <span className="inline-flex items-center gap-0.5 text-emerald-400">
-                              <MapPin className="h-3 w-3" />P{dim.marker.page}
+                              <MapPin className="h-3 w-3" />
+                              {formatMarkerLocation(dim.marker, pageGrids)}
                             </span>
                           ) : (
                             <span className="inline-flex items-center gap-0.5 text-amber-400/90">
