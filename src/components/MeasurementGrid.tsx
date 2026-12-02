@@ -1961,7 +1961,7 @@ export const MeasurementGrid = memo(function MeasurementGrid({
                   className={`cursor-pointer border-b-2 border-r border-border-subtle px-2 py-1 text-left font-normal transition-colors ${
                     isColSel
                       ? "bg-[color-mix(in_srgb,var(--color-surface-canvas)_85%,var(--color-accent-selection)_15%)]"
-                      : "bg-surface-canvas hover:bg-surface-raised/60"
+                      : "bg-surface-canvas hover:bg-[color-mix(in_srgb,var(--color-surface-canvas)_40%,var(--color-surface-raised)_60%)]"
                   }`}
                 >
                   <div className="flex items-baseline justify-between gap-1">
