@@ -771,6 +771,8 @@
   "measurement.statusDuplicated": "측정 데이터셋 \"{name}\" 복제됨",
   "measurement.statusTypeChanged": "\"{name}\"의 유형을 {type}(으)로 변경함",
   "measurement.statusDeleted": "측정 데이터셋 \"{name}\" 삭제됨",
+  "measurement.expandPointAxesTooltip": "위치도 X / Y / Z 좌표 열 펼치기",
+  "measurement.collapsePointAxesTooltip": "X / Y / Z를 단일 포인트 열로 접기",
   "projectLock.conflictTitle": "프로젝트 파일이 잠겨 있습니다",
   "projectLock.conflictDescriptionLocal": "\"{name}\" 파일이 이 컴퓨터의 다른 Q-One 프로세스에서 열려 있습니다.",
   "projectLock.conflictDescriptionRemote": "\"{name}\" 파일이 다른 컴퓨터 또는 공유/동기화 폴더에서 열려 있는 것 같습니다.",

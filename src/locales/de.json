@@ -771,6 +771,8 @@
   "measurement.statusDuplicated": "Messdatensatz „{name}“ dupliziert",
   "measurement.statusTypeChanged": "Typ von „{name}“ in {type} geändert",
   "measurement.statusDeleted": "Messdatensatz „{name}“ gelöscht",
+  "measurement.expandPointAxesTooltip": "Positions-Koordinatenspalten X / Y / Z erweitern",
+  "measurement.collapsePointAxesTooltip": "X / Y / Z auf eine Punktspalte reduzieren",
   "projectLock.conflictTitle": "Projektdatei ist gesperrt",
   "projectLock.conflictDescriptionLocal": "\"{name}\" ist derzeit in einem anderen Q-One-Prozess auf diesem Computer geöffnet.",
   "projectLock.conflictDescriptionRemote": "\"{name}\" scheint auf einem anderen Computer oder in einem synchronisierten Ordner geöffnet zu sein.",

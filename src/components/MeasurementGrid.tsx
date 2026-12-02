@@ -65,6 +65,7 @@ export interface MeasurementGridProps {
   ) => void;
   onDuplicateRows: (rowIds: string[]) => void;
   onDeleteRows: (rowIds: string[]) => void;
+  onTogglePointAxes?: (pointDimensionId: string) => void;
   onNotify?: (kind: "info" | "error", text: string) => void;
 }
 
@@ -355,6 +356,7 @@ export const MeasurementGrid = memo(function MeasurementGrid({
   onInsertRows,
   onDuplicateRows,
   onDeleteRows,
+  onTogglePointAxes,
   onNotify,
 }: MeasurementGridProps) {
   const { t } = useI18n();
@@ -1783,6 +1785,34 @@ export const MeasurementGrid = memo(function MeasurementGrid({
                       {spec.headerId}
                     </span>
                     <div className="flex shrink-0 items-center gap-1">
+                      {spec.supportsAxisExpansion && onTogglePointAxes && (
+                        <button
+                          type="button"
+                          aria-pressed={Boolean(spec.axesExpanded)}
+                          title={
+                            spec.axesExpanded
+                              ? t("measurement.collapsePointAxesTooltip")
+                              : t("measurement.expandPointAxesTooltip")
+                          }
+                          aria-label={
+                            spec.axesExpanded
+                              ? t("measurement.collapsePointAxesTooltip")
+                              : t("measurement.expandPointAxesTooltip")
+                          }
+                          onPointerDown={(e) => e.stopPropagation()}
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            onTogglePointAxes(spec.dimensionId);
+                          }}
+                          className={`inline-flex shrink-0 items-center rounded border px-1 py-[1px] font-mono text-[9px] font-medium transition-colors ${
+                            spec.axesExpanded
+                              ? "border-border-focus bg-surface-raised text-ink-primary hover:bg-surface-hover"
+                              : "border-border-control bg-surface-canvas text-ink-muted hover:bg-surface-hover hover:text-ink-primary"
+                          }`}
+                        >
+                          XYZ
+                        </button>
+                      )}
                       {spec.instanceLabel && (
                         <span className="rounded bg-surface-raised px-1 py-[1px] font-mono text-[9px] text-ink-muted">
                           {spec.instanceLabel}

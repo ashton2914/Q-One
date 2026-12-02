@@ -57,6 +57,10 @@ export interface MeasurementColumnSpec {
   specSecondary: string;
   unit: string;
   isNumeric: boolean;
+  /** True when this Point column is linked to a Position GD&T dimension and can expand X/Y/Z */
+  supportsAxisExpansion?: boolean;
+  /** True when a Position-linked Point is currently expanded into X/Y/Z columns */
+  axesExpanded?: boolean;
   dimension: Dimension;
 }
 
@@ -226,46 +230,164 @@ function resolveInstanceLabels(
   return Array.from({ length: qty }, (_, idx) => `${idx + 1}/${qty}`);
 }
 
+function buildPointParentLinks(
+  dimensions: readonly Dimension[],
+  pointGroupsById: ReadonlyMap<string, PointGroup>,
+): Map<string, Dimension[]> {
+  const map = new Map<string, Dimension[]>();
+  for (const dim of dimensions) {
+    const dKind = getAnnotationKind(dim);
+    if (dKind === "point" || dKind === "note" || dKind === "datum") {
+      continue;
+    }
+    const referencedPointIds = new Set<string>();
+    for (const id of dim.linkedPointIds ?? []) {
+      const grp = pointGroupsById.get(id);
+      if (grp) {
+        for (const memberId of grp.pointIds) {
+          referencedPointIds.add(memberId);
+        }
+      } else {
+        referencedPointIds.add(id);
+      }
+    }
+    for (const set of dim.linkedPointSets ?? []) {
+      for (const pid of set.pointIds) {
+        referencedPointIds.add(pid);
+      }
+    }
+    for (const pid of referencedPointIds) {
+      let list = map.get(pid);
+      if (!list) {
+        list = [];
+        map.set(pid, list);
+      }
+      list.push(dim);
+    }
+  }
+  return map;
+}
+
+function getPointLinkPolicy(
+  dim: Dimension,
+  pointParentLinks: ReadonlyMap<string, Dimension[]>,
+): {
+  includeInPointTab: boolean;
+  supportsAxisExpansion: boolean;
+  parentRefs: string;
+} {
+  const parents = pointParentLinks.get(dim.id) ?? [];
+  if (
+    parents.length > 0 &&
+    parents.every((parent) => getAnnotationKind(parent) === "linear")
+  ) {
+    return {
+      includeInPointTab: false,
+      supportsAxisExpansion: false,
+      parentRefs: "",
+    };
+  }
+  const nonLinearParents = parents.filter(
+    (parent) => getAnnotationKind(parent) !== "linear",
+  );
+  const supportsAxisExpansion = nonLinearParents.some(
+    (parent) =>
+      getAnnotationKind(parent) === "gdt" &&
+      parent.gdt?.symbol === "position",
+  );
+  const parentRefs = Array.from(
+    new Set(
+      nonLinearParents.map(
+        (parent) => parent.name.trim() || `#${parent.balloonNumber}`,
+      ),
+    ),
+  ).join(", ");
+  return {
+    includeInPointTab: true,
+    supportsAxisExpansion,
+    parentRefs,
+  };
+}
+
 function appendDimensionMeasurementColumns(
   dim: Dimension,
   kind: MeasurableAnnotationKind,
   dimensionsById: ReadonlyMap<string, Dimension>,
   pointGroups: readonly PointGroup[],
   pointGroupsById: ReadonlyMap<string, PointGroup>,
+  pointParentLinks: ReadonlyMap<string, Dimension[]>,
+  expandedPointAxisSet: ReadonlySet<string>,
   cols: MeasurementColumnSpec[],
 ): void {
   const baseId = dim.name.trim() || `#${dim.balloonNumber}`;
   const dimType = (dim.dimensionType ?? "").trim();
 
   if (kind === "point") {
+    const policy = getPointLinkPolicy(dim, pointParentLinks);
+    if (!policy.includeInPointTab) {
+      return;
+    }
+
     const pt = dim.point;
-    const axes: Array<{ axis: "x" | "y" | "z"; value: string }> = [
-      { axis: "x", value: (pt?.x ?? "").trim() },
-      { axis: "y", value: (pt?.y ?? "").trim() },
-      { axis: "z", value: (pt?.z ?? "").trim() },
+    const axes: Array<{ axis: "x" | "y" | "z"; label: "X" | "Y" | "Z"; value: string }> = [
+      { axis: "x", label: "X", value: (pt?.x ?? "").trim() },
+      { axis: "y", label: "Y", value: (pt?.y ?? "").trim() },
+      { axis: "z", label: "Z", value: (pt?.z ?? "").trim() },
     ];
-    const populated = axes.filter((a) => a.value.length > 0);
-    const activeAxes = populated.length > 0 ? populated : axes;
     const datumStr = (pt?.datums ?? [])
       .map((d) => d.trim())
       .filter(Boolean)
       .join(" | ");
+    const specSecondary = [datumStr, policy.parentRefs]
+      .filter(Boolean)
+      .join(" · ");
 
-    for (const { axis, value } of activeAxes) {
-      cols.push({
-        key: `${dim.id}:${axis}`,
-        dimensionId: dim.id,
-        kind: "point",
-        headerId: baseId,
-        instanceLabel: axis.toUpperCase(),
-        dimensionType: dimType,
-        specPrimary: value || "—",
-        specSecondary: datumStr,
-        unit: dim.unit,
-        isNumeric: true,
-        dimension: dim,
-      });
+    const isExpanded =
+      policy.supportsAxisExpansion && expandedPointAxisSet.has(dim.id);
+
+    if (isExpanded) {
+      const populated = axes.filter((a) => a.value.length > 0);
+      const activeAxes = populated.length > 0 ? populated : axes;
+      for (const { axis, label, value } of activeAxes) {
+        cols.push({
+          key: `${dim.id}:${axis}`,
+          dimensionId: dim.id,
+          kind: "point",
+          headerId: baseId,
+          instanceLabel: label,
+          dimensionType: dimType,
+          specPrimary: value || "—",
+          specSecondary,
+          unit: dim.unit,
+          isNumeric: true,
+          supportsAxisExpansion: true,
+          axesExpanded: true,
+          dimension: dim,
+        });
+      }
+      return;
     }
+
+    const coordParts = axes
+      .filter((a) => a.value.length > 0)
+      .map((a) => `${a.label}:${a.value}`);
+    const compactCoords = coordParts.length > 0 ? coordParts.join(" ") : "—";
+
+    cols.push({
+      key: dim.id,
+      dimensionId: dim.id,
+      kind: "point",
+      headerId: baseId,
+      instanceLabel: "",
+      dimensionType: dimType,
+      specPrimary: compactCoords,
+      specSecondary,
+      unit: dim.unit,
+      isNumeric: true,
+      supportsAxisExpansion: policy.supportsAxisExpansion,
+      axesExpanded: false,
+      dimension: dim,
+    });
     return;
   }
 
@@ -389,16 +511,20 @@ function appendDimensionMeasurementColumns(
  * Generates horizontal measurement columns for a specific annotation kind from
  * an anchored (locked) review's dimensions.
  * - `linear`, `gdt`, `non_dimensional`: expands `quantity > 1` into `N` instance columns.
- * - `point`: expands each point into populated `X` / `Y` / `Z` axis columns (or all 3 if none populated).
+ * - `point`: excludes points linked ONLY to `linear` dimensions, defaults to 1 column per point,
+ *   and expands Position-linked points into `X` / `Y` / `Z` columns when listed in `expandedPointAxisIds`.
  * - `note` and `datum` are excluded.
  */
 export function buildMeasurementTemplateColumns(
   dimensions: readonly Dimension[],
   pointGroups: readonly PointGroup[],
   kind: MeasurableAnnotationKind,
+  expandedPointAxisIds: readonly string[] = [],
 ): MeasurementColumnSpec[] {
   const dimensionsById = new Map(dimensions.map((d) => [d.id, d]));
   const pointGroupsById = new Map(pointGroups.map((g) => [g.id, g]));
+  const pointParentLinks = buildPointParentLinks(dimensions, pointGroupsById);
+  const expandedPointAxisSet = new Set(expandedPointAxisIds);
   const cols: MeasurementColumnSpec[] = [];
   for (const dim of dimensions) {
     if (getAnnotationKind(dim) !== kind) continue;
@@ -408,6 +534,8 @@ export function buildMeasurementTemplateColumns(
       dimensionsById,
       pointGroups,
       pointGroupsById,
+      pointParentLinks,
+      expandedPointAxisSet,
       cols,
     );
   }
@@ -421,9 +549,12 @@ export function buildMeasurementTemplateColumns(
 export function buildMeasurementColumnsByKind(
   dimensions: readonly Dimension[],
   pointGroups: readonly PointGroup[],
+  expandedPointAxisIds: readonly string[] = [],
 ): Record<MeasurableAnnotationKind, MeasurementColumnSpec[]> {
   const dimensionsById = new Map(dimensions.map((d) => [d.id, d]));
   const pointGroupsById = new Map(pointGroups.map((g) => [g.id, g]));
+  const pointParentLinks = buildPointParentLinks(dimensions, pointGroupsById);
+  const expandedPointAxisSet = new Set(expandedPointAxisIds);
   const result: Record<MeasurableAnnotationKind, MeasurementColumnSpec[]> = {
     linear: [],
     gdt: [],
@@ -440,6 +571,8 @@ export function buildMeasurementColumnsByKind(
       dimensionsById,
       pointGroups,
       pointGroupsById,
+      pointParentLinks,
+      expandedPointAxisSet,
       result[kind],
     );
   }
@@ -449,8 +582,12 @@ export function buildMeasurementColumnsByKind(
 
 export function countMeasurementColumnsByKind(
   dimensions: readonly Dimension[],
-  _pointGroups: readonly PointGroup[] = [],
+  pointGroups: readonly PointGroup[] = [],
+  expandedPointAxisIds: readonly string[] = [],
 ): Record<MeasurableAnnotationKind, number> {
+  const pointGroupsById = new Map(pointGroups.map((g) => [g.id, g]));
+  const pointParentLinks = buildPointParentLinks(dimensions, pointGroupsById);
+  const expandedPointAxisSet = new Set(expandedPointAxisIds);
   const counts: Record<MeasurableAnnotationKind, number> = {
     linear: 0,
     gdt: 0,
@@ -461,17 +598,40 @@ export function countMeasurementColumnsByKind(
     const kind = getAnnotationKind(dim);
     if (!isMeasurableKind(kind)) continue;
     if (kind === "point") {
-      const pt = dim.point;
-      let populated = 0;
-      if ((pt?.x ?? "").trim().length > 0) populated += 1;
-      if ((pt?.y ?? "").trim().length > 0) populated += 1;
-      if ((pt?.z ?? "").trim().length > 0) populated += 1;
-      counts.point += populated > 0 ? populated : 3;
+      const policy = getPointLinkPolicy(dim, pointParentLinks);
+      if (!policy.includeInPointTab) continue;
+      if (policy.supportsAxisExpansion && expandedPointAxisSet.has(dim.id)) {
+        const pt = dim.point;
+        let populated = 0;
+        if ((pt?.x ?? "").trim().length > 0) populated += 1;
+        if ((pt?.y ?? "").trim().length > 0) populated += 1;
+        if ((pt?.z ?? "").trim().length > 0) populated += 1;
+        counts.point += populated > 0 ? populated : 3;
+      } else {
+        counts.point += 1;
+      }
     } else {
       counts[kind] += Math.max(1, Math.floor(dim.quantity || 1));
     }
   }
   return counts;
+}
+
+export function toggleMeasurementPointAxesExpansion(
+  dataset: MeasurementDataset,
+  pointDimensionId: string,
+  timestamp?: string,
+): MeasurementDataset {
+  const existing = dataset.expandedPointAxisIds ?? [];
+  const isExpanded = existing.includes(pointDimensionId);
+  const nextIds = isExpanded
+    ? existing.filter((id) => id !== pointDimensionId)
+    : [...existing, pointDimensionId];
+  return {
+    ...dataset,
+    updatedAt: timestamp ?? new Date().toISOString(),
+    expandedPointAxisIds: nextIds,
+  };
 }
 
 /** O(1) lookup for a measurement grid cell value without building an O(R*C) matrix. */
@@ -622,6 +782,9 @@ export function duplicateMeasurementDataset(
     updatedAt: now,
     attributeColumns,
     rows,
+    ...(source.expandedPointAxisIds && source.expandedPointAxisIds.length > 0
+      ? { expandedPointAxisIds: [...source.expandedPointAxisIds] }
+      : {}),
   };
 }
 

@@ -771,6 +771,8 @@
   "measurement.statusDuplicated": "測定データセット「{name}」を複製しました",
   "measurement.statusTypeChanged": "「{name}」の種別を {type} に変更しました",
   "measurement.statusDeleted": "測定データセット「{name}」を削除しました",
+  "measurement.expandPointAxesTooltip": "位置度 X / Y / Z 座標列を展開",
+  "measurement.collapsePointAxesTooltip": "X / Y / Z を単一ポイント列に折りたたむ",
   "projectLock.conflictTitle": "プロジェクトファイルはロックされています",
   "projectLock.conflictDescriptionLocal": "「{name}」はこのコンピューター上の別の Q-One プロセスで開かれています。",
   "projectLock.conflictDescriptionRemote": "「{name}」は別のコンピューターまたは共有/同期フォルダーで開かれているようです。",

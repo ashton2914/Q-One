@@ -771,6 +771,8 @@
   "measurement.statusDuplicated": "Duplicated measurement dataset \"{name}\"",
   "measurement.statusTypeChanged": "Changed \"{name}\" type to {type}",
   "measurement.statusDeleted": "Deleted measurement dataset \"{name}\"",
+  "measurement.expandPointAxesTooltip": "Expand Position X / Y / Z coordinate columns",
+  "measurement.collapsePointAxesTooltip": "Collapse X / Y / Z into single point column",
   "projectLock.conflictTitle": "Project File Is Locked",
   "projectLock.conflictDescriptionLocal": "\"{name}\" is currently open in another Q-One process on this computer.",
   "projectLock.conflictDescriptionRemote": "\"{name}\" appears to be open on another computer or synced folder.",

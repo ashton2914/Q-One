@@ -771,6 +771,8 @@
   "measurement.statusDuplicated": "Conjunto de medición \"{name}\" duplicado",
   "measurement.statusTypeChanged": "Tipo de \"{name}\" cambiado a {type}",
   "measurement.statusDeleted": "Conjunto de medición \"{name}\" eliminado",
+  "measurement.expandPointAxesTooltip": "Expandir columnas de coordenadas X / Y / Z de posición",
+  "measurement.collapsePointAxesTooltip": "Contraer X / Y / Z en una sola columna de punto",
   "projectLock.conflictTitle": "El archivo de proyecto está bloqueado",
   "projectLock.conflictDescriptionLocal": "\"{name}\" está abierto actualmente en otro proceso de Q-One en este equipo.",
   "projectLock.conflictDescriptionRemote": "\"{name}\" parece estar abierto en otro equipo o en una carpeta sincronizada.",

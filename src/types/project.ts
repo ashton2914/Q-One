@@ -28,6 +28,8 @@ export interface MeasurementDataset {
   updatedAt?: string;
   attributeColumns: MeasurementAttributeColumn[];
   rows: MeasurementSampleRow[];
+  /** Point dimension IDs expanded into X/Y/Z axis columns (e.g. for Position GD&T) */
+  expandedPointAxisIds?: string[];
 }
 
 export type AnnotationKind =
