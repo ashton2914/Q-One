@@ -760,7 +760,7 @@
   "measurement.confirmDeleteDataset": "确定删除量测数据集 “{name}”（共 {count} 行产品数据）？",
   "measurement.confirmDeleteAttrCol": "确定删除属性列 “{name}” 及其在所有产品行中的数据？",
   "measurement.deleteAttrCol": "删除列",
-  "measurement.renameAttrColTooltip": "双击重命名属性列",
+  "measurement.renameAttrColTooltip": "拖动调整顺序 · 双击重命名属性列",
   "measurement.duplicateRow": "复制行",
   "measurement.deleteRow": "删除行",
   "measurement.cannotDeleteLastRow": "至少需保留一行产品数据。",

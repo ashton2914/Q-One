@@ -760,7 +760,7 @@
   "measurement.confirmDeleteDataset": "Delete measurement dataset \"{name}\" ({count} sample row(s))?",
   "measurement.confirmDeleteAttrCol": "Delete attribute column \"{name}\" and its values from all sample rows?",
   "measurement.deleteAttrCol": "Delete Column",
-  "measurement.renameAttrColTooltip": "Double-click to rename attribute column",
+  "measurement.renameAttrColTooltip": "Drag to reorder · Double-click to rename",
   "measurement.duplicateRow": "Duplicate Row",
   "measurement.deleteRow": "Delete Row",
   "measurement.cannotDeleteLastRow": "At least one sample row is required.",
