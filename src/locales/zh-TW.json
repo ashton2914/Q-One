@@ -841,5 +841,6 @@
   "gridMode.rowNamesLabel": "列名稱（點擊重新命名）",
   "gridMode.colNamesLabel": "欄名稱（點擊重新命名）",
   "viewer.showGrid": "顯示網格",
-  "viewer.showGridDescription": "在標註與討論模式下顯示淡色參考網格"
+  "viewer.showGridDescription": "在標註與討論模式下顯示淡色參考網格",
+  "measurement.kindSupplemental": "附加量測"
 }

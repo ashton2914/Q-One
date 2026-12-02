@@ -841,5 +841,6 @@
   "gridMode.rowNamesLabel": "Row Names (click to rename)",
   "gridMode.colNamesLabel": "Column Names (click to rename)",
   "viewer.showGrid": "Show Grid",
-  "viewer.showGridDescription": "Subtle grid overlay in Annotation & Discussion"
+  "viewer.showGridDescription": "Subtle grid overlay in Annotation & Discussion",
+  "measurement.kindSupplemental": "Supplemental"
 }

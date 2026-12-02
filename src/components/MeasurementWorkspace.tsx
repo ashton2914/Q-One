@@ -288,7 +288,7 @@ export const MeasurementWorkspace = memo(function MeasurementWorkspace({
         case "non_dimensional":
           return t("annotations.kindNonDimensional");
         case "point":
-          return t("annotations.kindPoint");
+          return t("measurement.kindSupplemental");
       }
     },
     [t],

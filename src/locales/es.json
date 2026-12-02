@@ -841,5 +841,6 @@
   "gridMode.rowNamesLabel": "Nombres de filas (clic para renombrar)",
   "gridMode.colNamesLabel": "Nombres de columnas (clic para renombrar)",
   "viewer.showGrid": "Mostrar cuadrícula",
-  "viewer.showGridDescription": "Cuadrícula sutil en Anotación y Discusión"
+  "viewer.showGridDescription": "Cuadrícula sutil en Anotación y Discusión",
+  "measurement.kindSupplemental": "Adicional"
 }

@@ -841,5 +841,6 @@
   "gridMode.rowNamesLabel": "Noms des lignes (cliquer pour renommer)",
   "gridMode.colNamesLabel": "Noms des colonnes (cliquer pour renommer)",
   "viewer.showGrid": "Afficher la grille",
-  "viewer.showGridDescription": "Grille discrète dans Annotation et Discussion"
+  "viewer.showGridDescription": "Grille discrète dans Annotation et Discussion",
+  "measurement.kindSupplemental": "Supplémentaire"
 }

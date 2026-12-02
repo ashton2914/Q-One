@@ -135,26 +135,25 @@ describe("buildMeasurementTemplateColumns", () => {
     expect(nonDimCols[0].isNumeric).toBe(false);
 
     const pointCols = buildMeasurementTemplateColumns(allDims, pointGroups, "point");
-    // P1 has X,Y only; P2 has X,Y,Z; P3 has none -> fallback X,Y,Z
-    expect(pointCols.map((c) => c.key)).toEqual([
-      "pt-1:x",
-      "pt-1:y",
-      "pt-2:x",
-      "pt-2:y",
-      "pt-2:z",
-      "pt-3:x",
-      "pt-3:y",
-      "pt-3:z",
+    // Linear-linked (P1, P2) and unlinked (P3) points are excluded;
+    // unlinked Position GD&T (201, qty=2) emits fixed X/Y/Z (3 cols per instance = 6 cols).
+    expect(pointCols.map((c) => [c.key, c.headerId, c.instanceLabel])).toEqual([
+      ["gdt-1#1:x", "201-1", "X"],
+      ["gdt-1#1:y", "201-1", "Y"],
+      ["gdt-1#1:z", "201-1", "Z"],
+      ["gdt-1#2:x", "201-2", "X"],
+      ["gdt-1#2:y", "201-2", "Y"],
+      ["gdt-1#2:z", "201-2", "Z"],
     ]);
-    expect(pointCols[0].instanceLabel).toBe("X");
-    expect(pointCols[0].specPrimary).toBe("1.0");
-    expect(pointCols[0].specSecondary).toBe("A");
+    expect(pointCols[0].specPrimary).toContain("Ø0.05");
+    expect(pointCols[0].specSecondary).toContain("A | B");
+    expect(pointCols[0].isNumeric).toBe(true);
 
     expect(countMeasurementColumnsByKind(allDims, pointGroups)).toEqual({
       linear: 3,
       gdt: 2,
       non_dimensional: 1,
-      point: 8,
+      point: 6,
     });
 
     const grouped = buildMeasurementColumnsByKind(allDims, pointGroups);
@@ -463,6 +462,158 @@ describe("buildMeasurementTemplateColumns", () => {
       ["nd-2#1", "N2-1", "F3"],
       ["nd-2#2", "N2-2", "F4"],
     ]);
+  });
+
+  it("includes only GD&T-linked points and fixed Position X/Y/Z columns in Supplemental tab", () => {
+    const ptLinearOnly = makeDim({
+      id: "pt-lin",
+      kind: "point",
+      name: "L1",
+      point: { x: "10", y: "20", z: "", datums: [] },
+    });
+    const ptNonDimOnly = makeDim({
+      id: "pt-nd",
+      kind: "point",
+      name: "N1",
+      point: { x: "30", y: "40", z: "", datums: [] },
+    });
+    const ptForm = makeDim({
+      id: "pt-form",
+      kind: "point",
+      name: "F1",
+      point: { x: "260.65", y: "25", z: "", datums: ["A"] },
+    });
+    const ptPos = makeDim({
+      id: "pt-pos",
+      kind: "point",
+      name: "P1",
+      point: { x: "12.5", y: "34.0", z: "", datums: ["A", "B"] },
+    });
+    const ptDual = makeDim({
+      id: "pt-dual",
+      kind: "point",
+      name: "D1",
+      point: { x: "5.0", y: "6.0", z: "7.0", datums: [] },
+    });
+    const ptUnlinked = makeDim({
+      id: "pt-free",
+      kind: "point",
+      name: "U1",
+      point: { x: "100", y: "", z: "", datums: ["C"] },
+    });
+
+    const linDim = makeDim({
+      id: "dim-lin",
+      kind: "linear",
+      name: "101",
+      linkedPointIds: ["pt-lin", "pt-dual"],
+    });
+    const nonDim = makeDim({
+      id: "dim-nd",
+      kind: "non_dimensional",
+      name: "501",
+      notes: "Visual",
+      linkedPointIds: ["pt-nd"],
+    });
+    const formDim = makeDim({
+      id: "dim-form",
+      kind: "gdt",
+      name: "201",
+      linkedPointIds: ["pt-form"],
+      linkedPointSets: [{ id: "set-form", name: "Plane", pointIds: ["pt-form"] }],
+      gdt: {
+        symbol: "flatness",
+        diameterZone: false,
+        tolerance: "0.05",
+        materialCondition: "",
+        datums: [],
+      },
+    });
+    const posLinkedDim = makeDim({
+      id: "dim-pos-linked",
+      kind: "gdt",
+      name: "301",
+      linkedPointIds: ["pt-pos", "pt-dual"],
+      gdt: {
+        symbol: "position",
+        diameterZone: true,
+        tolerance: "0.10",
+        materialCondition: "MMC",
+        datums: [{ datum: "A", materialCondition: "" }],
+      },
+    });
+    const posUnlinkedSingle = makeDim({
+      id: "dim-pos-single",
+      kind: "gdt",
+      name: "302",
+      quantity: 1,
+      gdt: {
+        symbol: "position",
+        diameterZone: true,
+        tolerance: "0.08",
+        materialCondition: "",
+        datums: [{ datum: "B", materialCondition: "" }],
+      },
+    });
+
+    const dims = [
+      ptLinearOnly,
+      ptNonDimOnly,
+      ptForm,
+      ptPos,
+      ptDual,
+      ptUnlinked,
+      linDim,
+      nonDim,
+      formDim,
+      posLinkedDim,
+      posUnlinkedSingle,
+    ];
+
+    const supplemental = buildMeasurementTemplateColumns(dims, [], "point");
+    // Expected:
+    // - L1 (linear-only), N1 (non-dim-only), U1 (unlinked): excluded
+    // - F1 (flatness GD&T): 1 offset column
+    // - P1 (position GD&T, even with empty z): fixed 3 columns X, Y, Z
+    // - D1 (linear + position GD&T): fixed 3 columns X, Y, Z referencing only 301
+    // - 302 (unlinked position GD&T qty=1): fixed 3 columns X, Y, Z
+    expect(supplemental.map((c) => [c.key, c.headerId, c.instanceLabel])).toEqual([
+      ["pt-form", "F1", ""],
+      ["pt-pos:x", "P1", "X"],
+      ["pt-pos:y", "P1", "Y"],
+      ["pt-pos:z", "P1", "Z"],
+      ["pt-dual:x", "D1", "X"],
+      ["pt-dual:y", "D1", "Y"],
+      ["pt-dual:z", "D1", "Z"],
+      ["dim-pos-single:x", "302", "X"],
+      ["dim-pos-single:y", "302", "Y"],
+      ["dim-pos-single:z", "302", "Z"],
+    ]);
+
+    expect(supplemental[0]).toMatchObject({
+      specPrimary: "X:260.65 Y:25",
+      specSecondary: "A · 201",
+      isNumeric: true,
+    });
+    expect(supplemental[1]).toMatchObject({
+      specPrimary: "12.5",
+      specSecondary: "A | B · 301",
+    });
+    expect(supplemental[3]).toMatchObject({
+      specPrimary: "—",
+      specSecondary: "A | B · 301",
+    });
+    expect(supplemental[4]).toMatchObject({
+      specPrimary: "5.0",
+      specSecondary: "301",
+    });
+    expect(supplemental[7]).toMatchObject({
+      specPrimary: "⌖ Ø0.08",
+      specSecondary: "B",
+    });
+
+    expect(countMeasurementColumnsByKind(dims, []).point).toBe(10);
+    expect(buildMeasurementColumnsByKind(dims, []).point).toEqual(supplemental);
   });
 });
 

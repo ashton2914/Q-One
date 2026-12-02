@@ -841,5 +841,6 @@
   "gridMode.rowNamesLabel": "行名（クリックして変更）",
   "gridMode.colNamesLabel": "列名（クリックして変更）",
   "viewer.showGrid": "グリッド表示",
-  "viewer.showGridDescription": "注記・ディスカッションで薄いグリッドを表示"
+  "viewer.showGridDescription": "注記・ディスカッションで薄いグリッドを表示",
+  "measurement.kindSupplemental": "補助測定"
 }

@@ -841,5 +841,6 @@
   "gridMode.rowNamesLabel": "Tên hàng (nhấp để đổi tên)",
   "gridMode.colNamesLabel": "Tên cột (nhấp để đổi tên)",
   "viewer.showGrid": "Hiển thị lưới",
-  "viewer.showGridDescription": "Lưới mờ tham chiếu trong Chú thích & Thảo luận"
+  "viewer.showGridDescription": "Lưới mờ tham chiếu trong Chú thích & Thảo luận",
+  "measurement.kindSupplemental": "Đo bổ sung"
 }

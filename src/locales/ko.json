@@ -841,5 +841,6 @@
   "gridMode.rowNamesLabel": "행 이름 (클릭하여 변경)",
   "gridMode.colNamesLabel": "열 이름 (클릭하여 변경)",
   "viewer.showGrid": "그리드 표시",
-  "viewer.showGridDescription": "주석 및 토론 모드에서 은은한 그리드 표시"
+  "viewer.showGridDescription": "주석 및 토론 모드에서 은은한 그리드 표시",
+  "measurement.kindSupplemental": "보조 측정"
 }
