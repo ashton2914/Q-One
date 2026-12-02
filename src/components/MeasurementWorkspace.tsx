@@ -10,6 +10,7 @@ import {
   Pencil,
   Plus,
   Redo2,
+  RefreshCw,
   Ruler,
   Trash2,
   Undo2,
@@ -35,6 +36,7 @@ import {
   findLockedReviewsForPart,
   insertMeasurementSampleRows,
   nextMeasurementDatasetName,
+  previewMeasurementDatasetRebind,
   renameMeasurementAttributeColumn,
   reorderMeasurementAttributeColumns,
   type MeasurableAnnotationKind,
@@ -75,6 +77,12 @@ export interface MeasurementWorkspaceProps {
   onRenameDataset: (datasetId: string, name: string) => void;
   onDuplicateDataset: (datasetId: string) => void;
   onChangeDatasetType: (datasetId: string, nextType: MeasurementType) => void;
+  onRebindDataset: (params: {
+    sourceDatasetId: string;
+    targetDrawingId: string;
+    targetRevisionId: string;
+    name: string;
+  }) => void;
   onDeleteDataset: (datasetId: string) => void;
   onGoToProject: () => void;
   onGoToDrawing: (drawingId?: string, revisionId?: string) => void;
@@ -101,6 +109,7 @@ export const MeasurementWorkspace = memo(function MeasurementWorkspace({
   onRenameDataset,
   onDuplicateDataset,
   onChangeDatasetType,
+  onRebindDataset,
   onDeleteDataset,
   onGoToProject,
   onGoToDrawing,
@@ -115,6 +124,11 @@ export const MeasurementWorkspace = memo(function MeasurementWorkspace({
 
   const [addAttrModalOpen, setAddAttrModalOpen] = useState(false);
   const [newAttrName, setNewAttrName] = useState("");
+
+  const [rebindSourceId, setRebindSourceId] = useState<string | null>(null);
+  const [rebindTargetKey, setRebindTargetKey] = useState("");
+  const [rebindName, setRebindName] = useState("");
+  const [rebindNameDirty, setRebindNameDirty] = useState(false);
 
   const [editingDatasetId, setEditingDatasetId] = useState<string | null>(null);
   const [draftDatasetName, setDraftDatasetName] = useState("");
@@ -253,6 +267,58 @@ export const MeasurementWorkspace = memo(function MeasurementWorkspace({
     );
   }, [activeDataset, revisionMetaByKey]);
 
+  const activeDatasetOtherLockedReviews = useMemo(() => {
+    if (!activeDataset) return [];
+    return lockedReviewOptions.filter(
+      (opt) =>
+        !(
+          opt.drawingId === activeDataset.drawingId &&
+          opt.revisionId === activeDataset.annotationRevisionId
+        ),
+    );
+  }, [activeDataset, lockedReviewOptions]);
+
+  const rebindSourceDataset = useMemo(
+    () =>
+      rebindSourceId
+        ? partDatasets.find((d) => d.id === rebindSourceId) ?? null
+        : null,
+    [partDatasets, rebindSourceId],
+  );
+
+  const rebindSourceReviewMeta = useMemo(() => {
+    if (!rebindSourceDataset) return null;
+    return (
+      revisionMetaByKey.get(
+        `${rebindSourceDataset.drawingId}::${rebindSourceDataset.annotationRevisionId}`,
+      ) ?? null
+    );
+  }, [rebindSourceDataset, revisionMetaByKey]);
+
+  const rebindTargetOptions = useMemo(() => {
+    if (!rebindSourceDataset) return [];
+    return lockedReviewOptions.filter(
+      (opt) =>
+        !(
+          opt.drawingId === rebindSourceDataset.drawingId &&
+          opt.revisionId === rebindSourceDataset.annotationRevisionId
+        ),
+    );
+  }, [rebindSourceDataset, lockedReviewOptions]);
+
+  const rebindPreview = useMemo(() => {
+    if (!rebindSourceDataset || !rebindTargetKey) return null;
+    const [targetDrawingId, targetRevisionId] = rebindTargetKey.split("::");
+    if (!targetDrawingId || !targetRevisionId) return null;
+    return previewMeasurementDatasetRebind({
+      dataset: rebindSourceDataset,
+      dimensions,
+      pointGroups,
+      targetDrawingId,
+      targetRevisionId,
+    });
+  }, [rebindSourceDataset, rebindTargetKey, dimensions, pointGroups]);
+
   const getTypeLabel = useCallback(
     (type: MeasurementType): string => {
       switch (type) {
@@ -319,6 +385,38 @@ export const MeasurementWorkspace = memo(function MeasurementWorkspace({
         newName.trim() || nextMeasurementDatasetName(partDatasets, newType),
     });
     setCreateModalOpen(false);
+  };
+
+  const openRebindModal = (dataset: MeasurementDataset) => {
+    const candidates = lockedReviewOptions.filter(
+      (opt) =>
+        !(
+          opt.drawingId === dataset.drawingId &&
+          opt.revisionId === dataset.annotationRevisionId
+        ),
+    );
+    const first = candidates[0] ?? null;
+    setRebindSourceId(dataset.id);
+    setRebindTargetKey(first ? `${first.drawingId}::${first.revisionId}` : "");
+    setRebindName(
+      first
+        ? `${dataset.name} (${first.revisionName})`
+        : `${dataset.name} Rebound`,
+    );
+    setRebindNameDirty(false);
+  };
+
+  const handleRebindSubmit = () => {
+    if (!rebindSourceDataset || !rebindTargetKey) return;
+    const [targetDrawingId, targetRevisionId] = rebindTargetKey.split("::");
+    if (!targetDrawingId || !targetRevisionId) return;
+    onRebindDataset({
+      sourceDatasetId: rebindSourceDataset.id,
+      targetDrawingId,
+      targetRevisionId,
+      name: rebindName.trim() || `${rebindSourceDataset.name} Rebound`,
+    });
+    setRebindSourceId(null);
   };
 
   const activeDatasetRef = useRef(activeDataset);
@@ -804,24 +902,40 @@ export const MeasurementWorkspace = memo(function MeasurementWorkspace({
                   {activeDataset.name}
                 </span>
                 {anchoredReviewMeta && (
-                  <button
-                    type="button"
-                    onClick={() =>
-                      onGoToDrawing(
-                        activeDataset.drawingId,
-                        activeDataset.annotationRevisionId,
-                      )
-                    }
-                    title={t("measurement.openAnchoredReviewTooltip")}
-                    className="inline-flex shrink-0 items-center gap-1 rounded border border-amber-500/35 bg-amber-500/10 px-2 py-0.5 font-mono text-[10px] text-amber-200 transition-colors hover:bg-amber-500/20"
-                  >
-                    <Lock className="h-2.5 w-2.5 text-amber-400" />
-                    <span>
-                      {anchoredReviewMeta.drawing.version?.trim() ||
-                        anchoredReviewMeta.drawing.filename}{" "}
-                      · {anchoredReviewMeta.revision.name}
-                    </span>
-                  </button>
+                  <div className="flex shrink-0 items-center gap-1">
+                    <button
+                      type="button"
+                      onClick={() =>
+                        onGoToDrawing(
+                          activeDataset.drawingId,
+                          activeDataset.annotationRevisionId,
+                        )
+                      }
+                      title={t("measurement.openAnchoredReviewTooltip")}
+                      className="inline-flex shrink-0 items-center gap-1 rounded border border-amber-500/35 bg-amber-500/10 px-2 py-0.5 font-mono text-[10px] text-amber-200 transition-colors hover:bg-amber-500/20"
+                    >
+                      <Lock className="h-2.5 w-2.5 text-amber-400" />
+                      <span>
+                        {anchoredReviewMeta.drawing.version?.trim() ||
+                          anchoredReviewMeta.drawing.filename}{" "}
+                        · {anchoredReviewMeta.revision.name}
+                      </span>
+                    </button>
+                    <IconButton
+                      variant="ghost"
+                      size="xs"
+                      aria-label={t("measurement.rebindReview")}
+                      title={
+                        activeDatasetOtherLockedReviews.length === 0
+                          ? t("measurement.rebindNoOtherLockedTooltip")
+                          : t("measurement.rebindReviewTooltip")
+                      }
+                      disabled={activeDatasetOtherLockedReviews.length === 0}
+                      onClick={() => openRebindModal(activeDataset)}
+                    >
+                      <RefreshCw className="h-3 w-3" />
+                    </IconButton>
+                  </div>
                 )}
               </div>
 
@@ -1128,6 +1242,284 @@ export const MeasurementWorkspace = memo(function MeasurementWorkspace({
         </FloatingMenu>
       )}
 
+      {/* Rebind Review Modal */}
+      <Modal
+        open={Boolean(rebindSourceDataset)}
+        onClose={() => setRebindSourceId(null)}
+        title={t("measurement.rebindModalTitle")}
+        icon={<RefreshCw className="h-4 w-4 text-ink-muted" />}
+        size="md"
+      >
+        {rebindSourceDataset && (
+          <div className="space-y-4 p-4">
+            {/* Source Dataset Summary */}
+            <div className="flex flex-wrap items-center justify-between gap-2 rounded-md border border-border-subtle bg-surface-canvas/50 px-3 py-2 text-xs">
+              <div className="flex min-w-0 items-center gap-2">
+                <Badge tone={getTypeBadgeTone(rebindSourceDataset.type)}>
+                  {getTypeLabel(rebindSourceDataset.type)}
+                </Badge>
+                <span className="truncate font-semibold text-ink-primary">
+                  {rebindSourceDataset.name}
+                </span>
+              </div>
+              {rebindSourceReviewMeta && (
+                <span className="flex items-center gap-1 font-mono text-[11px] text-ink-muted">
+                  <Lock className="h-3 w-3 text-amber-400" />
+                  <span>
+                    {rebindSourceReviewMeta.drawing.version?.trim() ||
+                      rebindSourceReviewMeta.drawing.filename}{" "}
+                    · {rebindSourceReviewMeta.revision.name}
+                  </span>
+                </span>
+              )}
+            </div>
+
+            {/* Target Locked Review */}
+            <div className="space-y-1.5">
+              <label className="block text-[11px] font-medium text-ink-muted">
+                {t("measurement.rebindTargetReviewLabel")}
+              </label>
+              {rebindTargetOptions.length === 0 ? (
+                <div className="rounded-md border border-amber-500/30 bg-amber-500/10 p-3 text-xs text-amber-200">
+                  <div className="flex items-start gap-2">
+                    <Lock className="mt-0.5 h-3.5 w-3.5 shrink-0 text-amber-400" />
+                    <div className="space-y-2">
+                      <p className="leading-relaxed">
+                        {t("measurement.rebindNoOtherLockedHint")}
+                      </p>
+                      <Button
+                        variant="secondary"
+                        size="xs"
+                        onClick={() => {
+                          setRebindSourceId(null);
+                          onGoToDrawing();
+                        }}
+                      >
+                        <FileText className="h-3 w-3" />
+                        {t("measurement.goToDrawing")}
+                      </Button>
+                    </div>
+                  </div>
+                </div>
+              ) : (
+                <div className="max-h-36 space-y-1 overflow-y-auto rounded-md border border-border-control bg-surface-canvas p-1.5">
+                  {rebindTargetOptions.map((opt) => {
+                    const key = `${opt.drawingId}::${opt.revisionId}`;
+                    const selected = rebindTargetKey === key;
+                    return (
+                      <button
+                        key={key}
+                        type="button"
+                        onClick={() => {
+                          setRebindTargetKey(key);
+                          if (!rebindNameDirty) {
+                            setRebindName(
+                              `${rebindSourceDataset.name} (${opt.revisionName})`,
+                            );
+                          }
+                        }}
+                        className={`flex w-full items-center justify-between gap-2 rounded px-2.5 py-1.5 text-left text-xs transition-colors ${
+                          selected
+                            ? "bg-blue-500/15 text-ink-primary ring-1 ring-blue-500/60"
+                            : "text-ink-secondary hover:bg-surface-raised"
+                        }`}
+                      >
+                        <span className="flex min-w-0 items-center gap-1.5 font-mono">
+                          <Lock className="h-3 w-3 shrink-0 text-amber-400" />
+                          <span className="truncate">
+                            {opt.drawingLabel} · {opt.revisionName}
+                          </span>
+                        </span>
+                        <span className="shrink-0 font-mono text-[10px] text-ink-subtle">
+                          {t(
+                            opt.dimensionCount === 1
+                              ? "drawings.dimCountSingular"
+                              : "drawings.dimCountPlural",
+                            { count: opt.dimensionCount },
+                          )}
+                        </span>
+                      </button>
+                    );
+                  })}
+                </div>
+              )}
+            </div>
+
+            {/* Editable Copy Name */}
+            <div className="space-y-1.5">
+              <label className="block text-[11px] font-medium text-ink-muted">
+                {t("measurement.rebindCopyNameLabel")}
+              </label>
+              <Input
+                surface="on-chrome"
+                value={rebindName}
+                onChange={(e) => {
+                  setRebindName(e.target.value);
+                  setRebindNameDirty(true);
+                }}
+                placeholder={`${rebindSourceDataset.name} Rebound`}
+                onKeyDown={(e) => {
+                  if (e.nativeEvent.isComposing) return;
+                  if (e.key === "Enter" && rebindTargetKey) {
+                    e.preventDefault();
+                    handleRebindSubmit();
+                  }
+                }}
+              />
+            </div>
+
+            {/* Live Impact Preview */}
+            {rebindPreview && (
+              <div className="space-y-2.5 rounded-md border border-border-subtle bg-surface-canvas/60 p-3">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <span className="text-[11px] font-medium text-ink-secondary">
+                    {t("measurement.rebindImpactTitle")}
+                  </span>
+                  <div className="flex items-center gap-1.5 font-mono text-[10px]">
+                    <span className="rounded border border-emerald-500/35 bg-emerald-500/10 px-1.5 py-0.5 text-emerald-300">
+                      +{rebindPreview.addedCount}{" "}
+                      {t("measurement.rebindAddedShort")}
+                    </span>
+                    <span className="rounded border border-amber-500/35 bg-amber-500/10 px-1.5 py-0.5 text-amber-300">
+                      ~{rebindPreview.modifiedCount}{" "}
+                      {t("measurement.rebindModifiedShort")}
+                    </span>
+                    <span className="rounded border border-rose-500/35 bg-rose-500/10 px-1.5 py-0.5 text-rose-300">
+                      -{rebindPreview.removedCount}{" "}
+                      {t("measurement.rebindRemovedShort")}
+                    </span>
+                  </div>
+                </div>
+
+                <div className="flex flex-wrap items-center gap-3 font-mono text-[11px]">
+                  <span className="text-emerald-300">
+                    {t("measurement.rebindPreservedCells", {
+                      count: rebindPreview.preservedCellCount,
+                    })}
+                  </span>
+                  <span className="text-amber-300">
+                    {t("measurement.rebindAffectedCells", {
+                      count: rebindPreview.affectedCellCount,
+                    })}
+                  </span>
+                  <span className="text-rose-300">
+                    {t("measurement.rebindDeletedCells", {
+                      count: rebindPreview.deletedCellCount,
+                    })}
+                  </span>
+                </div>
+
+                {rebindPreview.addedCount === 0 &&
+                rebindPreview.modifiedCount === 0 &&
+                rebindPreview.removedCount === 0 ? (
+                  <p className="text-[11px] text-ink-subtle">
+                    {t("measurement.rebindNoChanges")}
+                  </p>
+                ) : (
+                  <div className="max-h-40 space-y-1 overflow-y-auto pr-1 text-[11px]">
+                    {rebindPreview.removedColumns.map((item) => (
+                      <div
+                        key={`rem-${item.oldCol.key}`}
+                        className="flex items-center justify-between gap-2 rounded border border-rose-500/30 bg-rose-500/10 px-2 py-1"
+                      >
+                        <div className="flex min-w-0 items-center gap-1.5">
+                          <span className="font-mono font-semibold text-rose-300">
+                            -
+                          </span>
+                          <span className="shrink-0 text-[10px] text-ink-muted">
+                            {getKindLabel(item.oldCol.kind)}
+                          </span>
+                          <span className="font-mono font-medium text-ink-primary">
+                            {item.oldCol.headerId}
+                          </span>
+                          <span className="truncate font-mono text-[10px] text-ink-muted">
+                            {item.oldCol.specPrimary}
+                          </span>
+                        </div>
+                        <span className="shrink-0 font-mono text-[10px] text-rose-300">
+                          {t("measurement.rebindCellCount", {
+                            count: item.populatedCellCount,
+                          })}
+                        </span>
+                      </div>
+                    ))}
+                    {rebindPreview.modifiedColumns.map((item) => (
+                      <div
+                        key={`mod-${item.oldCol.key}`}
+                        className="flex items-center justify-between gap-2 rounded border border-amber-500/30 bg-amber-500/10 px-2 py-1"
+                      >
+                        <div className="flex min-w-0 items-center gap-1.5">
+                          <span className="font-mono font-semibold text-amber-300">
+                            ~
+                          </span>
+                          <span className="shrink-0 text-[10px] text-ink-muted">
+                            {getKindLabel(item.newCol.kind)}
+                          </span>
+                          <span className="font-mono font-medium text-ink-primary">
+                            {item.newCol.headerId}
+                          </span>
+                          <span className="truncate font-mono text-[10px] text-amber-200/90">
+                            {item.changedFields.join(", ")}
+                          </span>
+                        </div>
+                        <span className="shrink-0 font-mono text-[10px] text-amber-300">
+                          {t("measurement.rebindCellCount", {
+                            count: item.populatedCellCount,
+                          })}
+                        </span>
+                      </div>
+                    ))}
+                    {rebindPreview.addedColumns.map((col) => (
+                      <div
+                        key={`add-${col.key}`}
+                        className="flex items-center justify-between gap-2 rounded border border-emerald-500/30 bg-emerald-500/10 px-2 py-1"
+                      >
+                        <div className="flex min-w-0 items-center gap-1.5">
+                          <span className="font-mono font-semibold text-emerald-300">
+                            +
+                          </span>
+                          <span className="shrink-0 text-[10px] text-ink-muted">
+                            {getKindLabel(col.kind)}
+                          </span>
+                          <span className="font-mono font-medium text-ink-primary">
+                            {col.headerId}
+                          </span>
+                          <span className="truncate font-mono text-[10px] text-ink-muted">
+                            {col.specPrimary}
+                          </span>
+                        </div>
+                      </div>
+                    ))}
+                  </div>
+                )}
+
+                <p className="text-[11px] text-ink-subtle">
+                  {t("measurement.rebindNonDestructiveNote")}
+                </p>
+              </div>
+            )}
+
+            <div className="flex items-center justify-end gap-2 pt-1">
+              <Button
+                variant="ghost"
+                size="sm"
+                onClick={() => setRebindSourceId(null)}
+              >
+                {t("common.cancel")}
+              </Button>
+              <Button
+                variant="primary"
+                size="sm"
+                disabled={!rebindTargetKey}
+                onClick={handleRebindSubmit}
+              >
+                {t("measurement.rebindConfirmAction")}
+              </Button>
+            </div>
+          </div>
+        )}
+      </Modal>
+
       {/* Dataset Context Menu */}
       {datasetMenu &&
         (() => {
@@ -1167,6 +1559,18 @@ export const MeasurementWorkspace = memo(function MeasurementWorkspace({
               >
                 <CopyPlus className="h-3.5 w-3.5 text-ink-muted" />
                 {t("measurement.duplicateDataset")}
+              </button>
+              <button
+                type="button"
+                role="menuitem"
+                onClick={() => {
+                  setDatasetMenu(null);
+                  openRebindModal(target);
+                }}
+                className="flex w-full items-center gap-2 px-3 py-1.5 text-left text-ink-secondary hover:bg-surface-raised hover:text-ink-primary"
+              >
+                <RefreshCw className="h-3.5 w-3.5 text-ink-muted" />
+                {t("measurement.rebindReviewEllipsis")}
               </button>
               <div className="my-1 border-t border-border-subtle" />
               {renderTypeMenuSection(target.id, target.type, () =>

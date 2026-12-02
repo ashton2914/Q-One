@@ -27,7 +27,7 @@ export interface ReviewCompareResult {
   summary: CompareDiffSummary;
 }
 
-function normId(val?: string | null): string {
+export function normId(val?: string | null): string {
   return (val ?? "")
     .replace(/[–—−]/g, "-")
     .replace(/\s+/g, "")

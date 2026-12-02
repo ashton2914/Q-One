@@ -109,6 +109,8 @@ import {
   findMeasurementDatasetsForDrawing,
   findMeasurementDatasetsForReview,
   isMeasurableKind,
+  previewMeasurementDatasetRebind,
+  rebindMeasurementDatasetToReview,
   resolveUniqueMeasurementDatasetName,
   type MeasurableAnnotationKind,
 } from "./lib/measurements";
@@ -2674,6 +2676,51 @@ export default function App() {
           type: typeLabel,
         }),
       );
+    },
+    [project, markDirty, showStatus, t],
+  );
+
+  const handleRebindMeasurementDataset = useCallback(
+    (params: {
+      sourceDatasetId: string;
+      targetDrawingId: string;
+      targetRevisionId: string;
+      name: string;
+    }) => {
+      if (!project) return;
+      const source = (project.measurements ?? []).find(
+        (m) => m.id === params.sourceDatasetId,
+      );
+      if (!source) return;
+      const preview = previewMeasurementDatasetRebind({
+        dataset: source,
+        dimensions: project.dimensions,
+        pointGroups: project.pointGroups ?? EMPTY_POINT_GROUPS,
+        targetDrawingId: params.targetDrawingId,
+        targetRevisionId: params.targetRevisionId,
+      });
+      const siblings = (project.measurements ?? []).filter(
+        (m) => m.partId === source.partId,
+      );
+      const rebound = rebindMeasurementDatasetToReview({
+        source,
+        targetDrawingId: params.targetDrawingId,
+        targetRevisionId: params.targetRevisionId,
+        preview,
+        existingDatasets: siblings,
+        name: params.name,
+      });
+      setProject((prev) =>
+        prev
+          ? {
+              ...prev,
+              measurements: [...(prev.measurements ?? []), rebound],
+            }
+          : prev,
+      );
+      setActiveMeasurementDatasetId(rebound.id);
+      markDirty();
+      showStatus("info", t("measurement.statusRebound", { name: rebound.name }));
     },
     [project, markDirty, showStatus, t],
   );
@@ -5594,6 +5641,7 @@ export default function App() {
                 onRenameDataset={handleRenameMeasurementDataset}
                 onDuplicateDataset={handleDuplicateMeasurementDataset}
                 onChangeDatasetType={handleChangeMeasurementDatasetType}
+                onRebindDataset={handleRebindMeasurementDataset}
                 onDeleteDataset={handleDeleteMeasurementDatasetCb}
                 onGoToProject={handleGoToProject}
                 onGoToDrawing={handleMeasurementGoToDrawing}

@@ -16,9 +16,10 @@ import {
   getGdtSymbolGlyph,
   getMaterialConditionGlyph,
 } from "./annotations";
-import { formatTolerance } from "./dimensions";
+import { formatTolerance, getAnnotationPage } from "./dimensions";
 import { evaluateFormulaInput } from "./mathEval";
 import { resolveLinkedPointDisplayTokens } from "./pointGroups";
+import { diffDimensionPair, normId } from "./reviewCompare";
 import type { CellEdit } from "./annotationTable";
 
 export type MeasurableAnnotationKind =
@@ -777,13 +778,14 @@ export function createMeasurementDataset(params: {
   };
 }
 
-export function duplicateMeasurementDataset(
+function cloneAttributesAndRemapRows(
   source: MeasurementDataset,
-  existingDatasets: readonly MeasurementDataset[],
-  idFactory: (prefix: string) => string = makeFreshId,
-  timestamp?: string,
-): MeasurementDataset {
-  const now = timestamp ?? new Date().toISOString();
+  idFactory: (prefix: string) => string,
+  mapRowValues: (values: Record<string, string>) => Record<string, string>,
+): {
+  attributeColumns: MeasurementAttributeColumn[];
+  rows: MeasurementSampleRow[];
+} {
   const attrIdMap = new Map<string, string>();
   const attributeColumns = source.attributeColumns.map((col) => {
     const freshId = idFactory("attr");
@@ -800,9 +802,25 @@ export function duplicateMeasurementDataset(
     return {
       id: idFactory("row"),
       attributes,
-      values: { ...row.values },
+      values: mapRowValues(row.values),
     };
   });
+
+  return { attributeColumns, rows };
+}
+
+export function duplicateMeasurementDataset(
+  source: MeasurementDataset,
+  existingDatasets: readonly MeasurementDataset[],
+  idFactory: (prefix: string) => string = makeFreshId,
+  timestamp?: string,
+): MeasurementDataset {
+  const now = timestamp ?? new Date().toISOString();
+  const { attributeColumns, rows } = cloneAttributesAndRemapRows(
+    source,
+    idFactory,
+    (values) => ({ ...values }),
+  );
 
   return {
     ...source,
@@ -833,6 +851,372 @@ export function changeMeasurementDatasetType(
     ...dataset,
     type: nextType,
     updatedAt: timestamp ?? new Date().toISOString(),
+  };
+}
+
+export interface MeasurementRebindModifiedColumn {
+  oldCol: MeasurementColumnSpec;
+  newCol: MeasurementColumnSpec;
+  changedFields: string[];
+  populatedCellCount: number;
+}
+
+export interface MeasurementRebindRemovedColumn {
+  oldCol: MeasurementColumnSpec;
+  populatedCellCount: number;
+}
+
+export interface MeasurementRebindPreview {
+  addedCount: number;
+  modifiedCount: number;
+  removedCount: number;
+  preservedCellCount: number;
+  affectedCellCount: number;
+  deletedCellCount: number;
+  addedColumns: MeasurementColumnSpec[];
+  modifiedColumns: MeasurementRebindModifiedColumn[];
+  removedColumns: MeasurementRebindRemovedColumn[];
+  keyMapping: Record<string, string>;
+}
+
+function getReviewDimensions(
+  dimensions: readonly Dimension[],
+  drawingId: string,
+  revisionId: string,
+): Dimension[] {
+  return dimensions.filter(
+    (d) =>
+      (d.drawingId ?? d.marker?.drawingId ?? null) === drawingId &&
+      d.annotationRevisionId === revisionId,
+  );
+}
+
+function getReviewPointGroups(
+  pointGroups: readonly PointGroup[],
+  drawingId: string,
+  revisionId: string,
+): PointGroup[] {
+  return pointGroups.filter(
+    (g) =>
+      g.drawingId === drawingId && g.annotationRevisionId === revisionId,
+  );
+}
+
+function getDimMatchNameKey(dim: Dimension): string {
+  return normId(dim.name) || `__BALLOON_${dim.balloonNumber}`;
+}
+
+function matchMeasurableDimensions(
+  sourceDims: readonly Dimension[],
+  targetDims: readonly Dimension[],
+): Map<string, Dimension> {
+  const srcMeasurable = sourceDims.filter((d) =>
+    isMeasurableKind(getAnnotationKind(d)),
+  );
+  const tgtMeasurable = targetDims.filter((d) =>
+    isMeasurableKind(getAnnotationKind(d)),
+  );
+
+  const matchedTargetBySourceId = new Map<string, Dimension>();
+  const usedTargetIds = new Set<string>();
+  const tgtById = new Map(tgtMeasurable.map((d) => [d.id, d]));
+
+  // Pass 1: exact ID match with same measurable kind
+  for (const src of srcMeasurable) {
+    const tgt = tgtById.get(src.id);
+    if (tgt && getAnnotationKind(tgt) === getAnnotationKind(src)) {
+      matchedTargetBySourceId.set(src.id, tgt);
+      usedTargetIds.add(tgt.id);
+    }
+  }
+
+  // Pass 2: occurrence-indexed (kind, page, normId(name)) match
+  const tgtByPrimaryKey = new Map<string, Dimension>();
+  const tgtCounts = new Map<string, number>();
+  for (const tgt of tgtMeasurable) {
+    if (usedTargetIds.has(tgt.id)) continue;
+    const baseKey = `${getAnnotationKind(tgt)}::p${getAnnotationPage(tgt) ?? -1}::${getDimMatchNameKey(tgt)}`;
+    const occ = (tgtCounts.get(baseKey) ?? 0) + 1;
+    tgtCounts.set(baseKey, occ);
+    tgtByPrimaryKey.set(`${baseKey}#${occ}`, tgt);
+  }
+
+  const srcCounts = new Map<string, number>();
+  for (const src of srcMeasurable) {
+    if (matchedTargetBySourceId.has(src.id)) continue;
+    const baseKey = `${getAnnotationKind(src)}::p${getAnnotationPage(src) ?? -1}::${getDimMatchNameKey(src)}`;
+    const occ = (srcCounts.get(baseKey) ?? 0) + 1;
+    srcCounts.set(baseKey, occ);
+    const tgt = tgtByPrimaryKey.get(`${baseKey}#${occ}`);
+    if (tgt && !usedTargetIds.has(tgt.id)) {
+      matchedTargetBySourceId.set(src.id, tgt);
+      usedTargetIds.add(tgt.id);
+    }
+  }
+
+  // Pass 3: unique (kind, normId(name)) fallback when page changed
+  const unmatchedSrcByName = new Map<string, Dimension[]>();
+  for (const src of srcMeasurable) {
+    if (matchedTargetBySourceId.has(src.id)) continue;
+    const key = `${getAnnotationKind(src)}::${getDimMatchNameKey(src)}`;
+    const list = unmatchedSrcByName.get(key) ?? [];
+    list.push(src);
+    unmatchedSrcByName.set(key, list);
+  }
+  const unmatchedTgtByName = new Map<string, Dimension[]>();
+  for (const tgt of tgtMeasurable) {
+    if (usedTargetIds.has(tgt.id)) continue;
+    const key = `${getAnnotationKind(tgt)}::${getDimMatchNameKey(tgt)}`;
+    const list = unmatchedTgtByName.get(key) ?? [];
+    list.push(tgt);
+    unmatchedTgtByName.set(key, list);
+  }
+  for (const [key, srcList] of unmatchedSrcByName.entries()) {
+    const tgtList = unmatchedTgtByName.get(key);
+    if (srcList.length === 1 && tgtList && tgtList.length === 1) {
+      matchedTargetBySourceId.set(srcList[0].id, tgtList[0]);
+      usedTargetIds.add(tgtList[0].id);
+    }
+  }
+
+  return matchedTargetBySourceId;
+}
+
+/**
+ * Computes a column-level and cell-level impact preview for rebinding an existing
+ * measurement dataset to a different Drawing Review snapshot.
+ */
+export function previewMeasurementDatasetRebind(params: {
+  dataset: MeasurementDataset;
+  dimensions: readonly Dimension[];
+  pointGroups: readonly PointGroup[];
+  targetDrawingId: string;
+  targetRevisionId: string;
+}): MeasurementRebindPreview {
+  const {
+    dataset,
+    dimensions,
+    pointGroups,
+    targetDrawingId,
+    targetRevisionId,
+  } = params;
+
+  const sourceDims = getReviewDimensions(
+    dimensions,
+    dataset.drawingId,
+    dataset.annotationRevisionId,
+  );
+  const sourcePointGroups = getReviewPointGroups(
+    pointGroups,
+    dataset.drawingId,
+    dataset.annotationRevisionId,
+  );
+  const targetDims = getReviewDimensions(
+    dimensions,
+    targetDrawingId,
+    targetRevisionId,
+  );
+  const targetPointGroups = getReviewPointGroups(
+    pointGroups,
+    targetDrawingId,
+    targetRevisionId,
+  );
+
+  const matchedDims = matchMeasurableDimensions(sourceDims, targetDims);
+
+  const sourceColsByKind = buildMeasurementColumnsByKind(
+    sourceDims,
+    sourcePointGroups,
+  );
+  const targetColsByKind = buildMeasurementColumnsByKind(
+    targetDims,
+    targetPointGroups,
+  );
+
+  const sourceFlatCols = MEASURABLE_ANNOTATION_KINDS.flatMap(
+    (k) => sourceColsByKind[k],
+  );
+  const targetFlatCols = MEASURABLE_ANNOTATION_KINDS.flatMap(
+    (k) => targetColsByKind[k],
+  );
+
+  const groupByDimId = (cols: readonly MeasurementColumnSpec[]) => {
+    const map = new Map<string, MeasurementColumnSpec[]>();
+    for (const col of cols) {
+      const list = map.get(col.dimensionId) ?? [];
+      list.push(col);
+      map.set(col.dimensionId, list);
+    }
+    return map;
+  };
+
+  const sourceColsByDimId = groupByDimId(sourceFlatCols);
+  const targetColsByDimId = groupByDimId(targetFlatCols);
+  const sourceById = new Map(sourceDims.map((d) => [d.id, d]));
+  const targetById = new Map(targetDims.map((d) => [d.id, d]));
+
+  const populatedCounts = new Map<string, number>();
+  for (const row of dataset.rows) {
+    for (const [key, val] of Object.entries(row.values)) {
+      if (val !== "") {
+        populatedCounts.set(key, (populatedCounts.get(key) ?? 0) + 1);
+      }
+    }
+  }
+
+  const keyMapping: Record<string, string> = {};
+  const claimedTargetKeys = new Set<string>();
+  const modifiedColumns: MeasurementRebindModifiedColumn[] = [];
+  const removedColumns: MeasurementRebindRemovedColumn[] = [];
+
+  for (const oldCol of sourceFlatCols) {
+    const populatedCellCount = populatedCounts.get(oldCol.key) ?? 0;
+    const matchedTargetDim = matchedDims.get(oldCol.dimensionId);
+    if (!matchedTargetDim) {
+      removedColumns.push({ oldCol, populatedCellCount });
+      continue;
+    }
+
+    const targetGroup = targetColsByDimId.get(matchedTargetDim.id) ?? [];
+    let newCol: MeasurementColumnSpec | undefined;
+
+    if (oldCol.kind === "point") {
+      newCol = targetGroup.find(
+        (c) =>
+          c.instanceLabel === oldCol.instanceLabel &&
+          !claimedTargetKeys.has(c.key),
+      );
+    } else {
+      const sourceGroup = sourceColsByDimId.get(oldCol.dimensionId) ?? [];
+      const idx = sourceGroup.indexOf(oldCol);
+      if (idx >= 0 && idx < targetGroup.length) {
+        const candidate = targetGroup[idx];
+        if (!claimedTargetKeys.has(candidate.key)) {
+          newCol = candidate;
+        }
+      }
+    }
+
+    if (!newCol) {
+      removedColumns.push({ oldCol, populatedCellCount });
+      continue;
+    }
+
+    claimedTargetKeys.add(newCol.key);
+    keyMapping[oldCol.key] = newCol.key;
+
+    const changedFields = diffDimensionPair(
+      oldCol.dimension,
+      newCol.dimension,
+      sourceById,
+      targetById,
+    );
+    const displayChanged =
+      oldCol.instanceLabel !== newCol.instanceLabel ||
+      oldCol.specPrimary !== newCol.specPrimary ||
+      oldCol.specSecondary !== newCol.specSecondary ||
+      oldCol.unit !== newCol.unit ||
+      oldCol.dimensionType !== newCol.dimensionType;
+
+    if (changedFields.length > 0 || displayChanged) {
+      modifiedColumns.push({
+        oldCol,
+        newCol,
+        changedFields:
+          changedFields.length > 0 ? changedFields : ["Spec"],
+        populatedCellCount,
+      });
+    }
+  }
+
+  const addedColumns = targetFlatCols.filter(
+    (c) => !claimedTargetKeys.has(c.key),
+  );
+
+  let preservedCellCount = 0;
+  let deletedCellCount = 0;
+  for (const [key, count] of populatedCounts.entries()) {
+    if (key in keyMapping) {
+      preservedCellCount += count;
+    } else {
+      deletedCellCount += count;
+    }
+  }
+  const affectedCellCount = modifiedColumns.reduce(
+    (sum, item) => sum + item.populatedCellCount,
+    0,
+  );
+
+  return {
+    addedCount: addedColumns.length,
+    modifiedCount: modifiedColumns.length,
+    removedCount: removedColumns.length,
+    preservedCellCount,
+    affectedCellCount,
+    deletedCellCount,
+    addedColumns,
+    modifiedColumns,
+    removedColumns,
+    keyMapping,
+  };
+}
+
+/**
+ * Creates a brand-new measurement dataset copy anchored to `(targetDrawingId, targetRevisionId)`
+ * with `row.values` remapped through `preview.keyMapping` and unmapped keys dropped.
+ * The original `source` dataset is never mutated.
+ */
+export function rebindMeasurementDatasetToReview(params: {
+  source: MeasurementDataset;
+  targetDrawingId: string;
+  targetRevisionId: string;
+  preview: MeasurementRebindPreview;
+  existingDatasets: readonly MeasurementDataset[];
+  name?: string;
+  idFactory?: (prefix: string) => string;
+  timestamp?: string;
+}): MeasurementDataset {
+  const {
+    source,
+    targetDrawingId,
+    targetRevisionId,
+    preview,
+    existingDatasets,
+  } = params;
+  const idFactory = params.idFactory ?? makeFreshId;
+  const now = params.timestamp ?? new Date().toISOString();
+  const preferredName = params.name?.trim() || `${source.name} Rebound`;
+  const uniqueName = resolveUniqueMeasurementDatasetName(
+    existingDatasets,
+    preferredName,
+  );
+
+  const { attributeColumns, rows } = cloneAttributesAndRemapRows(
+    source,
+    idFactory,
+    (oldValues) => {
+      const remapped: Record<string, string> = {};
+      for (const [oldKey, val] of Object.entries(oldValues)) {
+        const nextKey = preview.keyMapping[oldKey];
+        if (nextKey) {
+          remapped[nextKey] = val;
+        }
+      }
+      return remapped;
+    },
+  );
+
+  return {
+    id: idFactory("meas"),
+    partId: source.partId,
+    drawingId: targetDrawingId,
+    annotationRevisionId: targetRevisionId,
+    type: source.type,
+    name: uniqueName,
+    createdAt: now,
+    updatedAt: now,
+    attributeColumns,
+    rows,
   };
 }
 
