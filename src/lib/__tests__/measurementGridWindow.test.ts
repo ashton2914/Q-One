@@ -133,6 +133,31 @@ describe("computeMeasurementGridWindow", () => {
     expect(areGridWindowsEqual(a, b)).toBe(true);
     expect(areGridWindowsEqual(a, { ...b, startRow: 1 })).toBe(false);
   });
+
+  it("clamps stale scrollTop and scrollLeft when grid shrinks (e.g., switching to a narrower tab)", () => {
+    const colOffsets = buildMeasurementColOffsets(
+      Array.from({ length: 10 }, () => 100),
+    );
+    const win = computeMeasurementGridWindow({
+      rowCount: 8,
+      rowHeight: 28,
+      headerHeight: 66,
+      scrollTop: 4000,
+      viewportHeight: 400,
+      overscanRows: 2,
+      colOffsets,
+      stickyLeftWidth: 200,
+      scrollLeft: 6000,
+      viewportWidth: 800,
+      overscanCols: 2,
+    });
+    expect(win.startRow).toBe(0);
+    expect(win.endRow).toBe(8);
+    expect(win.startCol).toBe(2);
+    expect(win.endCol).toBe(10);
+    expect(win.leftSpacerWidth).toBe(200);
+    expect(win.rightSpacerWidth).toBe(0);
+  });
 });
 
 describe("computeCellScrollPosition", () => {

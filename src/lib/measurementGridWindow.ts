@@ -125,7 +125,13 @@ export function computeMeasurementGridWindow(
     if (viewportHeight <= 0) {
       endRow = Math.min(rowCount, INITIAL_FALLBACK_ROWS);
     } else {
-      const visibleBodyStart = Math.max(0, scrollTop);
+      const totalBodyHeight = rowCount * rowHeight;
+      const maxScrollTop = Math.max(
+        0,
+        totalBodyHeight + headerHeight - viewportHeight,
+      );
+      const clampedScrollTop = Math.max(0, Math.min(scrollTop, maxScrollTop));
+      const visibleBodyStart = clampedScrollTop;
       const visibleBodyHeight = Math.max(
         rowHeight,
         viewportHeight - headerHeight,
@@ -151,7 +157,13 @@ export function computeMeasurementGridWindow(
     if (viewportWidth <= 0) {
       endCol = Math.min(measColCount, INITIAL_FALLBACK_COLS);
     } else {
-      const measVisibleStart = Math.max(0, scrollLeft);
+      const totalTableWidth = stickyLeftWidth + totalMeasWidth;
+      const maxScrollLeft = Math.max(0, totalTableWidth - viewportWidth);
+      const clampedScrollLeft = Math.max(
+        0,
+        Math.min(scrollLeft, maxScrollLeft),
+      );
+      const measVisibleStart = clampedScrollLeft;
       const measVisibleWidth = Math.max(1, viewportWidth - stickyLeftWidth);
       const measVisibleEnd = measVisibleStart + measVisibleWidth;
       const rawStartCol = Math.min(

@@ -190,16 +190,18 @@ const MeasurementGridRow = memo(function MeasurementGridRow({
             }}
             className={`sticky ${
               showFillHandle || isEditing ? "z-[25]" : "z-20"
-            } box-border h-7 border-b px-2 py-0.5 text-left font-mono text-xs ${
+            } box-border h-7 border-b border-b-border-subtle px-2 py-0.5 text-left font-mono text-xs ${
               isLastAttr
-                ? "border-r-2 border-b-border-subtle border-r-border-control"
+                ? "border-r-2 border-r-border-control"
                 : "border-r border-border-subtle"
             } ${
               isSelected
                 ? "bg-[color-mix(in_srgb,var(--color-surface-chrome)_85%,var(--color-accent-selection)_15%)] text-ink-primary"
                 : "bg-surface-chrome text-ink-secondary"
             } ${isActiveCell ? "ring-1 ring-inset ring-blue-500" : ""} ${
-              isFillTarget ? "outline-1 outline-dashed outline-blue-400" : ""
+              isFillTarget
+                ? "outline-1 -outline-offset-1 outline-dashed outline-blue-400"
+                : ""
             }`}
           >
             {isEditing ? (
@@ -278,7 +280,9 @@ const MeasurementGridRow = memo(function MeasurementGridRow({
                 ? "bg-surface-canvas text-ink-primary shadow-[inset_0_0_0_9999px_rgba(59,130,246,0.15)]"
                 : "bg-surface-canvas text-ink-primary group-hover/row:bg-surface-raised/25"
             } ${isActiveCell ? "ring-1 ring-inset ring-blue-500" : ""} ${
-              isFillTarget ? "outline-1 outline-dashed outline-blue-400" : ""
+              isFillTarget
+                ? "outline-1 -outline-offset-1 outline-dashed outline-blue-400"
+                : ""
             }`}
           >
             {isEditing ? (
@@ -1333,6 +1337,17 @@ export const MeasurementGrid = memo(function MeasurementGrid({
   );
 
   const totalTableWidth = stickyLeftWidth + gridWindow.totalMeasWidth;
+
+  useLayoutEffect(() => {
+    syncScrollWindow();
+  }, [
+    rowCount,
+    totalTableWidth,
+    headerHeight,
+    viewportSize.width,
+    viewportSize.height,
+    syncScrollWindow,
+  ]);
   const renderedColCount =
     1 +
     (attrCount > 0 ? attrCount : 1) +
@@ -1361,7 +1376,7 @@ export const MeasurementGrid = memo(function MeasurementGrid({
     >
       <table
         style={{ tableLayout: "fixed", width: totalTableWidth }}
-        className="min-w-full border-separate border-spacing-0 text-xs"
+        className="border-separate border-spacing-0 text-xs"
       >
         <thead ref={theadRef} className="sticky top-0 z-30">
           {/* Header Row 1: Column Identifiers */}
@@ -1407,9 +1422,9 @@ export const MeasurementGrid = memo(function MeasurementGrid({
                       columnId: col.id,
                     });
                   }}
-                  className={`group/attr sticky z-40 border-b-2 bg-surface-chrome px-2 py-1.5 text-left align-middle ${
+                  className={`group/attr sticky z-40 border-b-2 border-b-border-subtle bg-surface-chrome px-2 py-1.5 text-left align-middle ${
                     isLastAttr
-                      ? "border-r-2 border-b-border-subtle border-r-border-control"
+                      ? "border-r-2 border-r-border-control"
                       : "border-r border-border-subtle"
                   }`}
                 >
@@ -1472,6 +1487,7 @@ export const MeasurementGrid = memo(function MeasurementGrid({
                 style={{
                   width: EMPTY_ATTR_WIDTH,
                   minWidth: EMPTY_ATTR_WIDTH,
+                  maxWidth: EMPTY_ATTR_WIDTH,
                   left: ROW_HDR_WIDTH,
                 }}
                 className="sticky z-40 border-b-2 border-r-2 border-b-border-subtle border-r-border-control bg-surface-chrome px-1 text-center"
