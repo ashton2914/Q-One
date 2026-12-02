@@ -650,10 +650,10 @@ export function MeasurementGrid({
       tabIndex={0}
       onKeyDown={handleKeyDown}
       onPaste={handlePaste}
-      className="relative flex min-h-0 min-w-0 flex-1 flex-col overflow-auto bg-surface-canvas outline-none select-none"
+      className="relative isolate flex min-h-0 min-w-0 flex-1 flex-col overflow-auto bg-surface-canvas outline-none select-none"
     >
-      <table className="w-max min-w-full border-collapse text-xs">
-        <thead className="sticky top-0 z-20">
+      <table className="w-max min-w-full border-separate border-spacing-0 text-xs">
+        <thead className="sticky top-0 z-30 bg-surface-chrome">
           {/* Header Row 1: Column Identifiers */}
           <tr className="bg-surface-chrome text-[11px] font-medium text-ink-primary">
             <th
@@ -661,9 +661,10 @@ export function MeasurementGrid({
               style={{
                 width: ROW_HDR_WIDTH,
                 minWidth: ROW_HDR_WIDTH,
+                maxWidth: ROW_HDR_WIDTH,
                 left: 0,
               }}
-              className="sticky z-30 border-b border-r border-border-subtle bg-surface-chrome px-1.5 py-1.5 text-center font-mono text-[10px] text-ink-subtle"
+              className="sticky z-40 border-b-2 border-b-border-subtle border-r border-r-border-subtle bg-surface-chrome px-1.5 py-1.5 text-center font-mono text-[10px] text-ink-subtle"
             >
               #
             </th>
@@ -679,6 +680,7 @@ export function MeasurementGrid({
                   style={{
                     width,
                     minWidth: width,
+                    maxWidth: width,
                     left: attrLeftOffsets[idx],
                   }}
                   onDoubleClick={() => {
@@ -695,10 +697,10 @@ export function MeasurementGrid({
                       columnId: col.id,
                     });
                   }}
-                  className={`group/attr sticky z-30 border-b bg-surface-chrome px-2 py-1.5 text-left align-middle ${
+                  className={`group/attr sticky z-40 border-b-2 border-b-border-subtle bg-surface-chrome px-2 py-1.5 text-left align-middle ${
                     isLastAttr
-                      ? "border-r-2 border-border-control"
-                      : "border-r border-border-subtle"
+                      ? "border-r-2 border-r-border-control"
+                      : "border-r border-r-border-subtle"
                   }`}
                 >
                   <div className="flex items-center justify-between gap-1">
@@ -757,8 +759,13 @@ export function MeasurementGrid({
             {attributeColumns.length === 0 && (
               <th
                 rowSpan={2}
-                style={{ width: 32, minWidth: 32, left: ROW_HDR_WIDTH }}
-                className="sticky z-30 border-b border-r-2 border-border-control bg-surface-chrome px-1 text-center"
+                style={{
+                  width: 32,
+                  minWidth: 32,
+                  maxWidth: 32,
+                  left: ROW_HDR_WIDTH,
+                }}
+                className="sticky z-40 border-b-2 border-b-border-subtle border-r-2 border-r-border-control bg-surface-chrome px-1 text-center"
               >
                 <button
                   type="button"
@@ -778,7 +785,7 @@ export function MeasurementGrid({
                 <th
                   key={spec.key}
                   style={{ width, minWidth: width }}
-                  className="relative border-b border-r border-border-subtle bg-surface-chrome px-2 py-1.5 text-left align-top"
+                  className="relative border-b border-b-border-subtle border-r border-r-border-subtle bg-surface-chrome px-2 py-1.5 text-left align-top"
                 >
                   <div className="flex items-center justify-between gap-1">
                     <span className="truncate font-mono text-[11px] font-semibold text-ink-primary">
@@ -809,7 +816,7 @@ export function MeasurementGrid({
           </tr>
 
           {/* Header Row 2: Dimension Specification Summary */}
-          <tr className="bg-surface-canvas/95 text-[10px] text-ink-muted">
+          <tr className="bg-surface-canvas text-[10px] text-ink-muted">
             {measurementColumns.map((spec) => {
               const width = getMeasWidth(spec.key);
               return (
@@ -819,7 +826,7 @@ export function MeasurementGrid({
                   title={[spec.specPrimary, spec.specSecondary, spec.unit]
                     .filter(Boolean)
                     .join(" ")}
-                  className="border-b-2 border-r border-border-subtle bg-surface-canvas/95 px-2 py-1 text-left font-normal"
+                  className="border-b-2 border-b-border-subtle border-r border-r-border-subtle bg-surface-canvas px-2 py-1 text-left font-normal"
                 >
                   <div className="flex items-baseline justify-between gap-1">
                     <span className="truncate font-mono text-[11px] font-medium text-ink-secondary">
@@ -840,7 +847,7 @@ export function MeasurementGrid({
           </tr>
         </thead>
 
-        <tbody className="divide-y divide-border-subtle/70">
+        <tbody>
           {rows.map((row, rowIdx) => {
             const isRowSelected =
               normalizedRange !== null &&
@@ -855,6 +862,7 @@ export function MeasurementGrid({
                   style={{
                     width: ROW_HDR_WIDTH,
                     minWidth: ROW_HDR_WIDTH,
+                    maxWidth: ROW_HDR_WIDTH,
                     left: 0,
                   }}
                   onClick={() => {
@@ -878,9 +886,9 @@ export function MeasurementGrid({
                       col: 0,
                     });
                   }}
-                  className={`sticky z-10 cursor-pointer border-r border-border-subtle px-1.5 py-1 text-center font-mono text-[10px] ${
+                  className={`sticky z-20 cursor-pointer border-b border-b-border-subtle border-r border-r-border-subtle px-1.5 py-1 text-center font-mono text-[10px] ${
                     isRowSelected
-                      ? "bg-blue-500/20 text-blue-300"
+                      ? "bg-[color-mix(in_srgb,var(--color-surface-chrome)_80%,var(--color-accent-selection))] text-blue-300"
                       : "bg-surface-chrome text-ink-subtle"
                   }`}
                 >
@@ -922,6 +930,7 @@ export function MeasurementGrid({
                       style={{
                         width,
                         minWidth: width,
+                        maxWidth: width,
                         left: attrLeftOffsets[colIdx],
                       }}
                       onPointerDown={(e) =>
@@ -948,17 +957,19 @@ export function MeasurementGrid({
                           col: colIdx,
                         });
                       }}
-                      className={`sticky z-10 h-7 px-2 py-0.5 text-left font-mono text-xs ${
+                      className={`sticky ${
+                        showFillHandle || isEditing ? "z-[25]" : "z-20"
+                      } h-7 border-b border-b-border-subtle px-2 py-0.5 text-left font-mono text-xs ${
                         isLastAttr
-                          ? "border-r-2 border-border-control"
-                          : "border-r border-border-subtle"
+                          ? "border-r-2 border-r-border-control"
+                          : "border-r border-r-border-subtle"
                       } ${
                         isSelected
-                          ? "bg-blue-500/15 text-ink-primary"
-                          : "bg-surface-chrome/95 text-ink-secondary"
+                          ? "bg-[color-mix(in_srgb,var(--color-surface-chrome)_85%,var(--color-accent-selection))] text-ink-primary"
+                          : "bg-surface-chrome text-ink-secondary"
                       } ${isActiveCell ? "ring-1 ring-inset ring-blue-500" : ""} ${
                         isFillTarget
-                          ? "outline-1 outline-dashed outline-blue-400"
+                          ? "outline-1 -outline-offset-1 outline-dashed outline-blue-400"
                           : ""
                       }`}
                     >
@@ -998,7 +1009,7 @@ export function MeasurementGrid({
                       {showFillHandle && (
                         <span
                           onPointerDown={handleFillHandlePointerDown}
-                          className="absolute -right-[3px] -bottom-[3px] z-20 h-2 w-2 cursor-crosshair border border-surface-chrome bg-blue-500"
+                          className="absolute -right-[3px] -bottom-[3px] z-30 h-2 w-2 cursor-crosshair border border-surface-chrome bg-blue-500"
                         />
                       )}
                     </td>
@@ -1007,8 +1018,13 @@ export function MeasurementGrid({
 
                 {attributeColumns.length === 0 && (
                   <td
-                    style={{ width: 32, minWidth: 32, left: ROW_HDR_WIDTH }}
-                    className="sticky z-10 border-r-2 border-border-control bg-surface-chrome/80"
+                    style={{
+                      width: 32,
+                      minWidth: 32,
+                      maxWidth: 32,
+                      left: ROW_HDR_WIDTH,
+                    }}
+                    className="sticky z-20 border-b border-b-border-subtle border-r-2 border-r-border-control bg-surface-chrome"
                   />
                 )}
 
@@ -1069,7 +1085,7 @@ export function MeasurementGrid({
                           col: colIdx,
                         });
                       }}
-                      className={`relative h-7 border-r border-border-subtle px-2 py-0.5 font-mono text-xs ${
+                      className={`relative h-7 border-b border-b-border-subtle border-r border-r-border-subtle px-2 py-0.5 font-mono text-xs ${
                         spec.isNumeric ? "text-right" : "text-left"
                       } ${
                         isSelected
@@ -1077,7 +1093,7 @@ export function MeasurementGrid({
                           : "text-ink-primary"
                       } ${isActiveCell ? "ring-1 ring-inset ring-blue-500" : ""} ${
                         isFillTarget
-                          ? "outline-1 outline-dashed outline-blue-400"
+                          ? "outline-1 -outline-offset-1 outline-dashed outline-blue-400"
                           : ""
                       }`}
                     >
@@ -1119,7 +1135,7 @@ export function MeasurementGrid({
                       {showFillHandle && (
                         <span
                           onPointerDown={handleFillHandlePointerDown}
-                          className="absolute -right-[3px] -bottom-[3px] z-20 h-2 w-2 cursor-crosshair border border-surface-chrome bg-blue-500"
+                          className="absolute -right-[3px] -bottom-[3px] z-10 h-2 w-2 cursor-crosshair border border-surface-chrome bg-blue-500"
                         />
                       )}
                     </td>
