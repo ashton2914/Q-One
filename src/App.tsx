@@ -103,6 +103,7 @@ import {
   toggleDiscussionResolved,
 } from "./lib/discussions";
 import {
+  changeMeasurementDatasetType,
   createMeasurementDataset,
   duplicateMeasurementDataset,
   findMeasurementDatasetsForDrawing,
@@ -2633,6 +2634,45 @@ export default function App() {
       showStatus(
         "info",
         t("measurement.statusDuplicated", { name: cloned.name }),
+      );
+    },
+    [project, markDirty, showStatus, t],
+  );
+
+  const handleChangeMeasurementDatasetType = useCallback(
+    (datasetId: string, nextType: MeasurementType) => {
+      if (!project) return;
+      const target = (project.measurements ?? []).find(
+        (m) => m.id === datasetId,
+      );
+      if (!target || target.type === nextType) return;
+      const now = new Date().toISOString();
+      setProject((prev) =>
+        prev
+          ? {
+              ...prev,
+              measurements: (prev.measurements ?? []).map((m) =>
+                m.id === datasetId
+                  ? changeMeasurementDatasetType(m, nextType, now)
+                  : m,
+              ),
+            }
+          : prev,
+      );
+      markDirty();
+      const typeLabel = t(
+        nextType === "fai"
+          ? "measurement.typeFai"
+          : nextType === "cpk"
+            ? "measurement.typeCpk"
+            : "measurement.typeGeneral",
+      );
+      showStatus(
+        "info",
+        t("measurement.statusTypeChanged", {
+          name: target.name,
+          type: typeLabel,
+        }),
       );
     },
     [project, markDirty, showStatus, t],
@@ -5553,6 +5593,7 @@ export default function App() {
                 onUpdateDataset={handleUpdateMeasurementDataset}
                 onRenameDataset={handleRenameMeasurementDataset}
                 onDuplicateDataset={handleDuplicateMeasurementDataset}
+                onChangeDatasetType={handleChangeMeasurementDatasetType}
                 onDeleteDataset={handleDeleteMeasurementDatasetCb}
                 onGoToProject={handleGoToProject}
                 onGoToDrawing={handleMeasurementGoToDrawing}

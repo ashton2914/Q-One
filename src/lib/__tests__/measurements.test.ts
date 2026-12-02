@@ -5,6 +5,7 @@ import {
   applyMeasurementCellEdits,
   buildMeasurementColumnsByKind,
   buildMeasurementTemplateColumns,
+  changeMeasurementDatasetType,
   countMeasurementColumnsByKind,
   createMeasurementDataset,
   deleteMeasurementAttributeColumn,
@@ -582,6 +583,63 @@ describe("MeasurementDataset lifecycle and grid edits", () => {
     const afterDeleteAttr = deleteMeasurementAttributeColumn(ndDataset, attrId);
     expect(afterDeleteAttr.attributeColumns).toHaveLength(0);
     expect(afterDeleteAttr.rows[0].attributes[attrId]).toBeUndefined();
+  });
+
+  it("changes dataset type while preserving rows, attribute columns, and metadata, and no-ops when unchanged", () => {
+    seq = 0;
+    const initial = createMeasurementDataset({
+      partId: "part-1",
+      drawingId: "drw-1",
+      annotationRevisionId: "rev-1",
+      type: "fai",
+      name: "First Article",
+      idFactory,
+      timestamp: "2026-12-01T00:00:00Z",
+    });
+    const withData = applyMeasurementCellEdits(
+      addMeasurementAttributeColumn(initial, "Cavity", idFactory, "2026-12-01T00:01:00Z"),
+      [
+        ...buildMeasurementTemplateColumns(
+          [makeDim({ id: "lin-1", kind: "linear", name: "101" })],
+          [],
+          "linear",
+        ),
+      ],
+      [
+        { row: 0, col: 0, value: "S-01" },
+        { row: 0, col: 1, value: "Cav-A" },
+        { row: 0, col: 2, value: "10.02" },
+      ],
+      idFactory,
+      "2026-12-01T00:02:00Z",
+    ).nextDataset;
+
+    // No-op when type is identical (returns exact same object reference)
+    const same = changeMeasurementDatasetType(withData, "fai", "2026-12-01T00:05:00Z");
+    expect(same).toBe(withData);
+
+    // fai -> cpk
+    const asCpk = changeMeasurementDatasetType(withData, "cpk", "2026-12-01T00:10:00Z");
+    expect(asCpk).not.toBe(withData);
+    expect(asCpk.type).toBe("cpk");
+    expect(asCpk.updatedAt).toBe("2026-12-01T00:10:00Z");
+    expect(asCpk.id).toBe(withData.id);
+    expect(asCpk.name).toBe("First Article");
+    expect(asCpk.drawingId).toBe("drw-1");
+    expect(asCpk.annotationRevisionId).toBe("rev-1");
+    expect(asCpk.createdAt).toBe("2026-12-01T00:00:00Z");
+    expect(asCpk.attributeColumns).toBe(withData.attributeColumns);
+    expect(asCpk.rows).toBe(withData.rows);
+
+    // cpk -> general
+    const asGeneral = changeMeasurementDatasetType(asCpk, "general", "2026-12-01T00:20:00Z");
+    expect(asGeneral.type).toBe("general");
+    expect(asGeneral.updatedAt).toBe("2026-12-01T00:20:00Z");
+    expect(asGeneral.id).toBe(withData.id);
+    expect(asGeneral.name).toBe("First Article");
+    expect(asGeneral.attributeColumns).toBe(withData.attributeColumns);
+    expect(asGeneral.rows).toBe(withData.rows);
+    expect(asGeneral.rows[0].values["lin-1"]).toBe("10.02");
   });
 
   it("finds locked reviews for a part and measurement references for reviews/drawings", () => {

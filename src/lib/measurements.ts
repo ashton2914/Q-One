@@ -625,6 +625,24 @@ export function duplicateMeasurementDataset(
   };
 }
 
+/**
+ * Updates a measurement dataset's type (`fai`, `cpk`, or `general`) while preserving
+ * its ID, name, anchored review reference, attribute columns, and sample rows.
+ * Returns the original reference unchanged if the type is already `nextType`.
+ */
+export function changeMeasurementDatasetType(
+  dataset: MeasurementDataset,
+  nextType: MeasurementType,
+  timestamp?: string,
+): MeasurementDataset {
+  if (dataset.type === nextType) return dataset;
+  return {
+    ...dataset,
+    type: nextType,
+    updatedAt: timestamp ?? new Date().toISOString(),
+  };
+}
+
 export function addMeasurementAttributeColumn(
   dataset: MeasurementDataset,
   name: string,
