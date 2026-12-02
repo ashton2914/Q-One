@@ -3,6 +3,7 @@ import type {
   AnnotationRevision,
   Dimension,
   DrawingEntry,
+  GdtSymbol,
   MeasurementAttributeColumn,
   MeasurementDataset,
   MeasurementSampleRow,
@@ -106,14 +107,25 @@ function formatGdtSummary(dim: Dimension): {
   return { primary, secondary: datums };
 }
 
-function resolveInstanceLabels(
+const FORM_OR_PROFILE_GDT_SYMBOLS = new Set<GdtSymbol>([
+  "straightness",
+  "flatness",
+  "circularity",
+  "cylindricity",
+  "profile_line",
+  "profile_surface",
+]);
+
+function isFormOrProfileGdt(dim: Dimension): boolean {
+  const symbol = dim.gdt?.symbol;
+  return symbol !== undefined && FORM_OR_PROFILE_GDT_SYMBOLS.has(symbol);
+}
+
+function collectLinkedSetLabels(
   dim: Dimension,
   dimensionsById: ReadonlyMap<string, Dimension>,
   pointGroups: readonly PointGroup[],
-): string[] {
-  const qty = Math.max(1, Math.floor(dim.quantity || 1));
-  if (qty <= 1) return [];
-
+): { labels: string[]; groupedPointIds: Set<string> } {
   const linkedSets = (dim.linkedPointSets ?? []).filter(
     (s) => s.pointIds.length > 0,
   );
@@ -136,6 +148,63 @@ function resolveInstanceLabels(
       if (tokenText) labels.push(tokenText);
     }
   }
+
+  return { labels, groupedPointIds };
+}
+
+function resolveLinearLinkedSlotLabels(
+  dim: Dimension,
+  dimensionsById: ReadonlyMap<string, Dimension>,
+  pointGroups: readonly PointGroup[],
+  pointGroupsById: ReadonlyMap<string, PointGroup>,
+): string[] {
+  const { labels, groupedPointIds } = collectLinkedSetLabels(
+    dim,
+    dimensionsById,
+    pointGroups,
+  );
+
+  const ungroupedIds = (dim.linkedPointIds ?? []).filter(
+    (pid) => !groupedPointIds.has(pid),
+  );
+  const seenPointIds = new Set<string>(groupedPointIds);
+
+  for (const id of ungroupedIds) {
+    if (seenPointIds.has(id)) continue;
+    const pt = dimensionsById.get(id);
+    if (pt) {
+      seenPointIds.add(id);
+      labels.push(pt.name.trim() || `#${pt.balloonNumber}`);
+      continue;
+    }
+    const grp = pointGroupsById.get(id);
+    if (grp) {
+      for (const memberId of grp.pointIds) {
+        if (seenPointIds.has(memberId)) continue;
+        const member = dimensionsById.get(memberId);
+        if (!member) continue;
+        seenPointIds.add(memberId);
+        labels.push(member.name.trim() || `#${member.balloonNumber}`);
+      }
+    }
+  }
+
+  return labels;
+}
+
+function resolveInstanceLabels(
+  dim: Dimension,
+  dimensionsById: ReadonlyMap<string, Dimension>,
+  pointGroups: readonly PointGroup[],
+): string[] {
+  const qty = Math.max(1, Math.floor(dim.quantity || 1));
+  if (qty <= 1) return [];
+
+  const { labels, groupedPointIds } = collectLinkedSetLabels(
+    dim,
+    dimensionsById,
+    pointGroups,
+  );
 
   const ungroupedIds = (dim.linkedPointIds ?? []).filter(
     (pid) => !groupedPointIds.has(pid),
@@ -162,6 +231,7 @@ function appendDimensionMeasurementColumns(
   kind: MeasurableAnnotationKind,
   dimensionsById: ReadonlyMap<string, Dimension>,
   pointGroups: readonly PointGroup[],
+  pointGroupsById: ReadonlyMap<string, PointGroup>,
   cols: MeasurementColumnSpec[],
 ): void {
   const baseId = dim.name.trim() || `#${dim.balloonNumber}`;
@@ -220,6 +290,63 @@ function appendDimensionMeasurementColumns(
   }
 
   const qty = Math.max(1, Math.floor(dim.quantity || 1));
+
+  if (kind === "linear") {
+    const linkedLabels = resolveLinearLinkedSlotLabels(
+      dim,
+      dimensionsById,
+      pointGroups,
+      pointGroupsById,
+    );
+    if (qty <= 1) {
+      cols.push({
+        key: dim.id,
+        dimensionId: dim.id,
+        kind,
+        headerId: linkedLabels.length > 0 ? `${baseId}-${linkedLabels[0]}` : baseId,
+        instanceLabel: "",
+        dimensionType: dimType,
+        specPrimary,
+        specSecondary,
+        unit: dim.unit,
+        isNumeric,
+        dimension: dim,
+      });
+      return;
+    }
+
+    const assignedLabels = linkedLabels.slice(0, qty);
+    let fallbackIndex = 0;
+    for (let i = 0; i < qty; i += 1) {
+      const slotNum = i + 1;
+      const linked = assignedLabels[i];
+      let headerId: string;
+      let instanceLabel: string;
+      if (linked !== undefined) {
+        headerId = `${baseId}-${linked}`;
+        instanceLabel = "";
+      } else {
+        fallbackIndex += 1;
+        headerId = `${baseId}-${fallbackIndex}`;
+        instanceLabel = `${slotNum}/${qty}`;
+      }
+      cols.push({
+        key: `${dim.id}#${slotNum}`,
+        dimensionId: dim.id,
+        kind,
+        headerId,
+        instanceLabel,
+        dimensionType: dimType,
+        specPrimary,
+        specSecondary,
+        unit: dim.unit,
+        isNumeric,
+        dimension: dim,
+      });
+    }
+    return;
+  }
+
   if (qty <= 1) {
     cols.push({
       key: dim.id,
@@ -234,27 +361,27 @@ function appendDimensionMeasurementColumns(
       isNumeric,
       dimension: dim,
     });
-  } else {
-    const instanceLabels = resolveInstanceLabels(
-      dim,
-      dimensionsById,
-      pointGroups,
-    );
-    for (let i = 1; i <= qty; i += 1) {
-      cols.push({
-        key: `${dim.id}#${i}`,
-        dimensionId: dim.id,
-        kind,
-        headerId: `${baseId}-${i}`,
-        instanceLabel: instanceLabels[i - 1] ?? `${i}/${qty}`,
-        dimensionType: dimType,
-        specPrimary,
-        specSecondary,
-        unit: dim.unit,
-        isNumeric,
-        dimension: dim,
-      });
-    }
+    return;
+  }
+
+  const skipPointLabels = kind === "gdt" && isFormOrProfileGdt(dim);
+  const instanceLabels = skipPointLabels
+    ? []
+    : resolveInstanceLabels(dim, dimensionsById, pointGroups);
+  for (let i = 1; i <= qty; i += 1) {
+    cols.push({
+      key: `${dim.id}#${i}`,
+      dimensionId: dim.id,
+      kind,
+      headerId: `${baseId}-${i}`,
+      instanceLabel: instanceLabels[i - 1] ?? `${i}/${qty}`,
+      dimensionType: dimType,
+      specPrimary,
+      specSecondary,
+      unit: dim.unit,
+      isNumeric,
+      dimension: dim,
+    });
   }
 }
 
@@ -271,6 +398,7 @@ export function buildMeasurementTemplateColumns(
   kind: MeasurableAnnotationKind,
 ): MeasurementColumnSpec[] {
   const dimensionsById = new Map(dimensions.map((d) => [d.id, d]));
+  const pointGroupsById = new Map(pointGroups.map((g) => [g.id, g]));
   const cols: MeasurementColumnSpec[] = [];
   for (const dim of dimensions) {
     if (getAnnotationKind(dim) !== kind) continue;
@@ -279,6 +407,7 @@ export function buildMeasurementTemplateColumns(
       kind,
       dimensionsById,
       pointGroups,
+      pointGroupsById,
       cols,
     );
   }
@@ -294,6 +423,7 @@ export function buildMeasurementColumnsByKind(
   pointGroups: readonly PointGroup[],
 ): Record<MeasurableAnnotationKind, MeasurementColumnSpec[]> {
   const dimensionsById = new Map(dimensions.map((d) => [d.id, d]));
+  const pointGroupsById = new Map(pointGroups.map((g) => [g.id, g]));
   const result: Record<MeasurableAnnotationKind, MeasurementColumnSpec[]> = {
     linear: [],
     gdt: [],
@@ -309,6 +439,7 @@ export function buildMeasurementColumnsByKind(
       kind,
       dimensionsById,
       pointGroups,
+      pointGroupsById,
       result[kind],
     );
   }
