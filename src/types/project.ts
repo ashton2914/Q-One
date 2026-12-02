@@ -4,6 +4,8 @@ export type ActiveModule = "project" | "drawing" | "annotations" | "measurement"
 
 export type MeasurementType = "fai" | "cpk" | "general";
 
+export type MeasurementNonDimInputMode = "text" | "numeric" | "boolean";
+
 export interface MeasurementAttributeColumn {
   id: string;
   name: string;
@@ -28,6 +30,8 @@ export interface MeasurementDataset {
   updatedAt?: string;
   attributeColumns: MeasurementAttributeColumn[];
   rows: MeasurementSampleRow[];
+  /** Per-dimension input mode overrides for non_dimensional columns (defaults to "text") */
+  nonDimColumnModes?: Record<string, MeasurementNonDimInputMode>;
 }
 
 export type AnnotationKind =

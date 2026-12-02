@@ -10,6 +10,7 @@ import React, {
 import {
   ArrowDownToLine,
   ArrowUpToLine,
+  Check,
   ClipboardCopy,
   ClipboardPaste,
   Copy,
@@ -30,6 +31,7 @@ import {
 import {
   buildMeasurementSelectionTsv,
   getMeasurementGridCellValue,
+  normalizeBooleanMeasurementValue,
   type MeasurementColumnSpec,
   type MeasurementCopyHeaderMode,
 } from "../lib/measurements";
@@ -42,6 +44,7 @@ import {
 } from "../lib/measurementGridWindow";
 import type {
   MeasurementAttributeColumn,
+  MeasurementNonDimInputMode,
   MeasurementSampleRow,
 } from "../types/project";
 import { useI18n } from "../contexts/I18nContext";
@@ -67,6 +70,10 @@ export interface MeasurementGridProps {
   ) => void;
   onDuplicateRows: (rowIds: string[]) => void;
   onDeleteRows: (rowIds: string[]) => void;
+  onSetNonDimColumnMode?: (
+    dimensionId: string,
+    mode: MeasurementNonDimInputMode,
+  ) => void;
   onNotify?: (kind: "info" | "error", text: string) => void;
 }
 
@@ -81,7 +88,14 @@ const OVERSCAN_COLS = 4;
 
 type MenuState =
   | { kind: "cell"; x: number; y: number; row: number; col: number }
-  | { kind: "attrHeader"; x: number; y: number; columnId: string };
+  | { kind: "attrHeader"; x: number; y: number; columnId: string }
+  | {
+      kind: "nonDimMode";
+      x: number;
+      y: number;
+      dimensionId: string;
+      currentMode: MeasurementNonDimInputMode;
+    };
 
 type AttrDragState = {
   columnId: string;
@@ -123,9 +137,14 @@ interface MeasurementGridRowProps {
   fillColEnd: number;
   fillHandleCol: number;
   editInputRef: React.RefObject<HTMLInputElement | null>;
-  onEditValueChange: (e: React.ChangeEvent<HTMLInputElement>) => void;
+  editSelectRef: React.RefObject<HTMLSelectElement | null>;
+  onEditValueChange: (
+    e: React.ChangeEvent<HTMLInputElement | HTMLSelectElement>,
+  ) => void;
   onEditBlur: () => void;
-  onEditKeyDown: (e: React.KeyboardEvent<HTMLInputElement>) => void;
+  onEditKeyDown: (
+    e: React.KeyboardEvent<HTMLInputElement | HTMLSelectElement>,
+  ) => void;
   onFillHandlePointerDown: (e: React.PointerEvent) => void;
 }
 
@@ -150,6 +169,7 @@ const MeasurementGridRow = memo(function MeasurementGridRow({
   fillColEnd,
   fillHandleCol,
   editInputRef,
+  editSelectRef,
   onEditValueChange,
   onEditBlur,
   onEditKeyDown,
@@ -279,6 +299,7 @@ const MeasurementGridRow = memo(function MeasurementGridRow({
           fillColStart !== -1 && colIdx >= fillColStart && colIdx <= fillColEnd;
         const isEditing = editCol === colIdx;
         const showFillHandle = fillHandleCol === colIdx;
+        const isBooleanMode = spec.inputMode === "boolean";
 
         return (
           <td
@@ -287,7 +308,11 @@ const MeasurementGridRow = memo(function MeasurementGridRow({
             data-mgrid-col={colIdx}
             style={{ width, minWidth: width, height: ROW_HEIGHT }}
             className={`relative box-border h-7 border-b border-r border-border-subtle px-2 py-0.5 font-mono text-xs ${
-              spec.isNumeric ? "text-right" : "text-left"
+              isBooleanMode
+                ? "text-center"
+                : spec.isNumeric
+                  ? "text-right"
+                  : "text-left"
             } ${
               isSelected
                 ? "bg-surface-canvas text-ink-primary shadow-[inset_0_0_0_9999px_rgba(59,130,246,0.15)]"
@@ -299,17 +324,46 @@ const MeasurementGridRow = memo(function MeasurementGridRow({
             }`}
           >
             {isEditing ? (
-              <input
-                ref={editInputRef}
-                type="text"
-                value={editValue}
-                onChange={onEditValueChange}
-                onBlur={onEditBlur}
-                onKeyDown={onEditKeyDown}
-                className={`h-full w-full bg-surface-chrome px-1 font-mono text-xs text-ink-primary focus:outline-none ${
-                  spec.isNumeric ? "text-right" : "text-left"
-                }`}
-              />
+              isBooleanMode ? (
+                <select
+                  ref={editSelectRef}
+                  value={editValue}
+                  onChange={onEditValueChange}
+                  onBlur={onEditBlur}
+                  onKeyDown={onEditKeyDown}
+                  className="h-full w-full rounded border border-blue-500/70 bg-surface-chrome px-1 font-mono text-xs text-ink-primary focus:outline-none"
+                >
+                  <option value="">—</option>
+                  <option value="PASS">PASS</option>
+                  <option value="FAIL">FAIL</option>
+                </select>
+              ) : (
+                <input
+                  ref={editInputRef}
+                  type="text"
+                  value={editValue}
+                  onChange={onEditValueChange}
+                  onBlur={onEditBlur}
+                  onKeyDown={onEditKeyDown}
+                  className={`h-full w-full bg-surface-chrome px-1 font-mono text-xs text-ink-primary focus:outline-none ${
+                    spec.isNumeric ? "text-right" : "text-left"
+                  }`}
+                />
+              )
+            ) : isBooleanMode ? (
+              val === "PASS" ? (
+                <span className="inline-flex items-center rounded border border-emerald-500/40 bg-emerald-500/15 px-1.5 py-[1px] font-mono text-[10px] font-medium text-emerald-300">
+                  PASS
+                </span>
+              ) : val === "FAIL" ? (
+                <span className="inline-flex items-center rounded border border-rose-500/40 bg-rose-500/15 px-1.5 py-[1px] font-mono text-[10px] font-medium text-rose-300">
+                  FAIL
+                </span>
+              ) : (
+                <span className="block truncate text-ink-muted">
+                  {val || <span className="text-ink-disabled">—</span>}
+                </span>
+              )
             ) : (
               <span className="block truncate">
                 {val || <span className="text-ink-disabled">—</span>}
@@ -357,12 +411,14 @@ export const MeasurementGrid = memo(function MeasurementGrid({
   onInsertRows,
   onDuplicateRows,
   onDeleteRows,
+  onSetNonDimColumnMode,
   onNotify,
 }: MeasurementGridProps) {
   const { t } = useI18n();
   const containerRef = useRef<HTMLDivElement>(null);
   const theadRef = useRef<HTMLTableSectionElement>(null);
   const editInputRef = useRef<HTMLInputElement>(null);
+  const editSelectRef = useRef<HTMLSelectElement>(null);
   const attrInputRef = useRef<HTMLInputElement>(null);
   const skipNextBlurCommitRef = useRef(false);
 
@@ -656,6 +712,11 @@ export const MeasurementGrid = memo(function MeasurementGrid({
   // Focus inline cell editor
   useEffect(() => {
     if (!editCell) return;
+    const select = editSelectRef.current;
+    if (select) {
+      select.focus();
+      return;
+    }
     const input = editInputRef.current;
     if (input) {
       input.focus();
@@ -720,9 +781,23 @@ export const MeasurementGrid = memo(function MeasurementGrid({
       if (row < 0 || row >= rowCount || col < 0 || col >= totalCols) return;
       scrollCellIntoView(row, col);
       setEditCell({ row, col });
-      setEditValue(initialValue !== undefined ? initialValue : readCell(row, col));
+      const measSpec =
+        col >= attrCount ? measurementColumns[col - attrCount] : undefined;
+      if (measSpec?.inputMode === "boolean") {
+        const raw = initialValue !== undefined ? initialValue : readCell(row, col);
+        setEditValue(normalizeBooleanMeasurementValue(raw) ?? "");
+      } else {
+        setEditValue(initialValue !== undefined ? initialValue : readCell(row, col));
+      }
     },
-    [rowCount, totalCols, scrollCellIntoView, readCell],
+    [
+      rowCount,
+      totalCols,
+      scrollCellIntoView,
+      readCell,
+      attrCount,
+      measurementColumns,
+    ],
   );
 
   const commitEdit = useCallback(
@@ -781,7 +856,7 @@ export const MeasurementGrid = memo(function MeasurementGrid({
   cancelEditRef.current = cancelEdit;
 
   const handleEditValueChange = useCallback(
-    (e: React.ChangeEvent<HTMLInputElement>) => {
+    (e: React.ChangeEvent<HTMLInputElement | HTMLSelectElement>) => {
       setEditValue(e.target.value);
     },
     [],
@@ -796,7 +871,7 @@ export const MeasurementGrid = memo(function MeasurementGrid({
   }, []);
 
   const handleEditKeyDown = useCallback(
-    (e: React.KeyboardEvent<HTMLInputElement>) => {
+    (e: React.KeyboardEvent<HTMLInputElement | HTMLSelectElement>) => {
       if (e.nativeEvent.isComposing) return;
       if (e.key === "Enter") {
         e.preventDefault();
@@ -1550,6 +1625,55 @@ export const MeasurementGrid = memo(function MeasurementGrid({
       setMenu(null);
       return;
     }
+    const activeSpec =
+      activeCell.col >= attrCount
+        ? measurementColumns[activeCell.col - attrCount]
+        : undefined;
+    if (activeSpec?.inputMode === "boolean" && !mod && !e.altKey) {
+      if (e.key === " ") {
+        e.preventDefault();
+        startEditingCell(activeCell.row, activeCell.col);
+        return;
+      }
+      const lowerKey = e.key.toLowerCase();
+      const quickBool =
+        lowerKey === "p" || e.key === "1"
+          ? "PASS"
+          : lowerKey === "f" || e.key === "0"
+            ? "FAIL"
+            : null;
+      if (quickBool) {
+        e.preventDefault();
+        const norm = normalizedRange;
+        if (norm) {
+          const allBool = Array.from(
+            { length: norm.c2 - norm.c1 + 1 },
+            (_, idx) => norm.c1 + idx,
+          ).every(
+            (c) =>
+              c >= attrCount &&
+              measurementColumns[c - attrCount]?.inputMode === "boolean",
+          );
+          if (allBool) {
+            const edits: CellEdit[] = [];
+            for (let r = norm.r1; r <= norm.r2; r += 1) {
+              for (let c = norm.c1; c <= norm.c2; c += 1) {
+                edits.push({ row: r, col: c, value: quickBool });
+              }
+            }
+            if (edits.length > 0) onApplyEdits(edits);
+            return;
+          }
+        }
+        onApplyEdits([
+          { row: activeCell.row, col: activeCell.col, value: quickBool },
+        ]);
+        return;
+      }
+      if (e.key.length === 1) {
+        return;
+      }
+    }
     if (!mod && !e.altKey && e.key.length === 1) {
       e.preventDefault();
       startEditingCell(activeCell.row, activeCell.col, e.key);
@@ -1907,6 +2031,47 @@ export const MeasurementGrid = memo(function MeasurementGrid({
                       {spec.headerId}
                     </span>
                     <div className="flex shrink-0 items-center gap-1">
+                      {spec.kind === "non_dimensional" &&
+                        onSetNonDimColumnMode &&
+                        (() => {
+                          const mode = spec.inputMode ?? "text";
+                          const shortLabel =
+                            mode === "boolean"
+                              ? t("measurement.nonDimModeShortBoolean")
+                              : mode === "numeric"
+                                ? t("measurement.nonDimModeShortNumeric")
+                                : t("measurement.nonDimModeShortText");
+                          const toneClass =
+                            mode === "boolean"
+                              ? "border-emerald-500/40 bg-emerald-500/15 text-emerald-300 hover:bg-emerald-500/25"
+                              : mode === "numeric"
+                                ? "border-blue-500/40 bg-blue-500/15 text-blue-300 hover:bg-blue-500/25"
+                                : "border-border-control bg-surface-canvas text-ink-muted hover:bg-surface-hover hover:text-ink-primary";
+                          return (
+                            <button
+                              type="button"
+                              aria-haspopup="menu"
+                              title={t("measurement.nonDimModeTooltip")}
+                              aria-label={t("measurement.nonDimModeTooltip")}
+                              onPointerDown={(e) => e.stopPropagation()}
+                              onClick={(e) => {
+                                e.stopPropagation();
+                                const rect =
+                                  e.currentTarget.getBoundingClientRect();
+                                setMenu({
+                                  kind: "nonDimMode",
+                                  x: rect.left,
+                                  y: rect.bottom + 4,
+                                  dimensionId: spec.dimensionId,
+                                  currentMode: mode,
+                                });
+                              }}
+                              className={`inline-flex shrink-0 items-center rounded border px-1 py-[1px] font-mono text-[9px] font-medium transition-colors ${toneClass}`}
+                            >
+                              {shortLabel}
+                            </button>
+                          );
+                        })()}
                       {spec.instanceLabel && (
                         <span className="rounded bg-surface-raised px-1 py-[1px] font-mono text-[9px] text-ink-muted">
                           {spec.instanceLabel}
@@ -2039,6 +2204,7 @@ export const MeasurementGrid = memo(function MeasurementGrid({
                     : -1
                 }
                 editInputRef={editInputRef}
+                editSelectRef={editSelectRef}
                 onEditValueChange={handleEditValueChange}
                 onEditBlur={handleEditBlur}
                 onEditKeyDown={handleEditKeyDown}
@@ -2264,6 +2430,47 @@ export const MeasurementGrid = memo(function MeasurementGrid({
             </FloatingMenu>
           );
         })()}
+
+      {menu?.kind === "nonDimMode" && onSetNonDimColumnMode && (
+        <FloatingMenu
+          x={menu.x}
+          y={menu.y}
+          role="menu"
+          onPointerDown={(e) => e.stopPropagation()}
+          className="w-40 rounded-md border border-border-control bg-surface-chrome py-1 text-xs shadow-2xl"
+        >
+          {(
+            [
+              { mode: "text", label: t("measurement.nonDimModeText") },
+              { mode: "numeric", label: t("measurement.nonDimModeNumeric") },
+              { mode: "boolean", label: t("measurement.nonDimModeBoolean") },
+            ] as const
+          ).map(({ mode, label }) => {
+            const active = menu.currentMode === mode;
+            return (
+              <button
+                key={mode}
+                type="button"
+                role="menuitemradio"
+                aria-checked={active}
+                onClick={() => {
+                  const dimId = menu.dimensionId;
+                  setMenu(null);
+                  onSetNonDimColumnMode(dimId, mode);
+                }}
+                className={`flex w-full items-center justify-between gap-2 px-3 py-1.5 text-left transition-colors ${
+                  active
+                    ? "bg-surface-raised text-ink-primary"
+                    : "text-ink-secondary hover:bg-surface-raised hover:text-ink-primary"
+                }`}
+              >
+                <span>{label}</span>
+                {active && <Check className="h-3.5 w-3.5 text-blue-400" />}
+              </button>
+            );
+          })}
+        </FloatingMenu>
+      )}
     </div>
   );
 });
