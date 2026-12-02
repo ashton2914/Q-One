@@ -157,6 +157,107 @@ function resolveInstanceLabels(
   return Array.from({ length: qty }, (_, idx) => `${idx + 1}/${qty}`);
 }
 
+function appendDimensionMeasurementColumns(
+  dim: Dimension,
+  kind: MeasurableAnnotationKind,
+  dimensionsById: ReadonlyMap<string, Dimension>,
+  pointGroups: readonly PointGroup[],
+  cols: MeasurementColumnSpec[],
+): void {
+  const baseId = dim.name.trim() || `#${dim.balloonNumber}`;
+  const dimType = (dim.dimensionType ?? "").trim();
+
+  if (kind === "point") {
+    const pt = dim.point;
+    const axes: Array<{ axis: "x" | "y" | "z"; value: string }> = [
+      { axis: "x", value: (pt?.x ?? "").trim() },
+      { axis: "y", value: (pt?.y ?? "").trim() },
+      { axis: "z", value: (pt?.z ?? "").trim() },
+    ];
+    const populated = axes.filter((a) => a.value.length > 0);
+    const activeAxes = populated.length > 0 ? populated : axes;
+    const datumStr = (pt?.datums ?? [])
+      .map((d) => d.trim())
+      .filter(Boolean)
+      .join(" | ");
+
+    for (const { axis, value } of activeAxes) {
+      cols.push({
+        key: `${dim.id}:${axis}`,
+        dimensionId: dim.id,
+        kind: "point",
+        headerId: baseId,
+        instanceLabel: axis.toUpperCase(),
+        dimensionType: dimType,
+        specPrimary: value || "—",
+        specSecondary: datumStr,
+        unit: dim.unit,
+        isNumeric: true,
+        dimension: dim,
+      });
+    }
+    return;
+  }
+
+  let specPrimary = "—";
+  let specSecondary = "";
+  let isNumeric = true;
+
+  if (kind === "linear") {
+    specPrimary = dim.nominal.trim() || "—";
+    const tol = formatTolerance(dim.upperTol, dim.lowerTol);
+    specSecondary = tol === "—" ? "" : tol;
+    isNumeric = true;
+  } else if (kind === "gdt") {
+    const gdtSummary = formatGdtSummary(dim);
+    specPrimary = gdtSummary.primary;
+    specSecondary = gdtSummary.secondary;
+    isNumeric = true;
+  } else if (kind === "non_dimensional") {
+    specPrimary = dim.notes.trim() || dim.nominal.trim() || "—";
+    specSecondary = "";
+    isNumeric = false;
+  }
+
+  const qty = Math.max(1, Math.floor(dim.quantity || 1));
+  if (qty <= 1) {
+    cols.push({
+      key: dim.id,
+      dimensionId: dim.id,
+      kind,
+      headerId: baseId,
+      instanceLabel: "",
+      dimensionType: dimType,
+      specPrimary,
+      specSecondary,
+      unit: dim.unit,
+      isNumeric,
+      dimension: dim,
+    });
+  } else {
+    const instanceLabels = resolveInstanceLabels(
+      dim,
+      dimensionsById,
+      pointGroups,
+    );
+    for (let i = 1; i <= qty; i += 1) {
+      cols.push({
+        key: `${dim.id}#${i}`,
+        dimensionId: dim.id,
+        kind,
+        headerId: `${baseId}-${i}`,
+        instanceLabel: instanceLabels[i - 1] ?? `${i}/${qty}`,
+        dimensionType: dimType,
+        specPrimary,
+        specSecondary,
+        unit: dim.unit,
+        isNumeric,
+        dimension: dim,
+      });
+    }
+  }
+}
+
 /**
  * Generates horizontal measurement columns for a specific annotation kind from
  * an anchored (locked) review's dimensions.
@@ -170,123 +271,92 @@ export function buildMeasurementTemplateColumns(
   kind: MeasurableAnnotationKind,
 ): MeasurementColumnSpec[] {
   const dimensionsById = new Map(dimensions.map((d) => [d.id, d]));
-  const filtered = dimensions.filter((d) => getAnnotationKind(d) === kind);
   const cols: MeasurementColumnSpec[] = [];
+  for (const dim of dimensions) {
+    if (getAnnotationKind(dim) !== kind) continue;
+    appendDimensionMeasurementColumns(
+      dim,
+      kind,
+      dimensionsById,
+      pointGroups,
+      cols,
+    );
+  }
+  return cols;
+}
 
-  for (const dim of filtered) {
-    const baseId = dim.name.trim() || `#${dim.balloonNumber}`;
-    const dimType = (dim.dimensionType ?? "").trim();
+/**
+ * Generates horizontal measurement columns for all measurable annotation kinds
+ * in a single pass over `dimensions`.
+ */
+export function buildMeasurementColumnsByKind(
+  dimensions: readonly Dimension[],
+  pointGroups: readonly PointGroup[],
+): Record<MeasurableAnnotationKind, MeasurementColumnSpec[]> {
+  const dimensionsById = new Map(dimensions.map((d) => [d.id, d]));
+  const result: Record<MeasurableAnnotationKind, MeasurementColumnSpec[]> = {
+    linear: [],
+    gdt: [],
+    non_dimensional: [],
+    point: [],
+  };
 
-    if (kind === "point") {
-      const pt = dim.point;
-      const axes: Array<{ axis: "x" | "y" | "z"; value: string }> = [
-        { axis: "x", value: (pt?.x ?? "").trim() },
-        { axis: "y", value: (pt?.y ?? "").trim() },
-        { axis: "z", value: (pt?.z ?? "").trim() },
-      ];
-      const populated = axes.filter((a) => a.value.length > 0);
-      const activeAxes = populated.length > 0 ? populated : axes;
-      const datumStr = (pt?.datums ?? [])
-        .map((d) => d.trim())
-        .filter(Boolean)
-        .join(" | ");
-
-      for (const { axis, value } of activeAxes) {
-        cols.push({
-          key: `${dim.id}:${axis}`,
-          dimensionId: dim.id,
-          kind: "point",
-          headerId: baseId,
-          instanceLabel: axis.toUpperCase(),
-          dimensionType: dimType,
-          specPrimary: value || "—",
-          specSecondary: datumStr,
-          unit: dim.unit,
-          isNumeric: true,
-          dimension: dim,
-        });
-      }
-      continue;
-    }
-
-    let specPrimary = "—";
-    let specSecondary = "";
-    let isNumeric = true;
-
-    if (kind === "linear") {
-      specPrimary = dim.nominal.trim() || "—";
-      const tol = formatTolerance(dim.upperTol, dim.lowerTol);
-      specSecondary = tol === "—" ? "" : tol;
-      isNumeric = true;
-    } else if (kind === "gdt") {
-      const gdtSummary = formatGdtSummary(dim);
-      specPrimary = gdtSummary.primary;
-      specSecondary = gdtSummary.secondary;
-      isNumeric = true;
-    } else if (kind === "non_dimensional") {
-      specPrimary = dim.notes.trim() || dim.nominal.trim() || "—";
-      specSecondary = "";
-      isNumeric = false;
-    }
-
-    const qty = Math.max(1, Math.floor(dim.quantity || 1));
-    if (qty <= 1) {
-      cols.push({
-        key: dim.id,
-        dimensionId: dim.id,
-        kind,
-        headerId: baseId,
-        instanceLabel: "",
-        dimensionType: dimType,
-        specPrimary,
-        specSecondary,
-        unit: dim.unit,
-        isNumeric,
-        dimension: dim,
-      });
-    } else {
-      const instanceLabels = resolveInstanceLabels(
-        dim,
-        dimensionsById,
-        pointGroups,
-      );
-      for (let i = 1; i <= qty; i += 1) {
-        cols.push({
-          key: `${dim.id}#${i}`,
-          dimensionId: dim.id,
-          kind,
-          headerId: `${baseId}-${i}`,
-          instanceLabel: instanceLabels[i - 1] ?? `${i}/${qty}`,
-          dimensionType: dimType,
-          specPrimary,
-          specSecondary,
-          unit: dim.unit,
-          isNumeric,
-          dimension: dim,
-        });
-      }
-    }
+  for (const dim of dimensions) {
+    const kind = getAnnotationKind(dim);
+    if (!isMeasurableKind(kind)) continue;
+    appendDimensionMeasurementColumns(
+      dim,
+      kind,
+      dimensionsById,
+      pointGroups,
+      result[kind],
+    );
   }
 
-  return cols;
+  return result;
 }
 
 export function countMeasurementColumnsByKind(
   dimensions: readonly Dimension[],
-  pointGroups: readonly PointGroup[],
+  _pointGroups: readonly PointGroup[] = [],
 ): Record<MeasurableAnnotationKind, number> {
-  return {
-    linear: buildMeasurementTemplateColumns(dimensions, pointGroups, "linear")
-      .length,
-    gdt: buildMeasurementTemplateColumns(dimensions, pointGroups, "gdt").length,
-    non_dimensional: buildMeasurementTemplateColumns(
-      dimensions,
-      pointGroups,
-      "non_dimensional",
-    ).length,
-    point: buildMeasurementTemplateColumns(dimensions, pointGroups, "point")
-      .length,
+  const counts: Record<MeasurableAnnotationKind, number> = {
+    linear: 0,
+    gdt: 0,
+    non_dimensional: 0,
+    point: 0,
   };
+  for (const dim of dimensions) {
+    const kind = getAnnotationKind(dim);
+    if (!isMeasurableKind(kind)) continue;
+    if (kind === "point") {
+      const pt = dim.point;
+      let populated = 0;
+      if ((pt?.x ?? "").trim().length > 0) populated += 1;
+      if ((pt?.y ?? "").trim().length > 0) populated += 1;
+      if ((pt?.z ?? "").trim().length > 0) populated += 1;
+      counts.point += populated > 0 ? populated : 3;
+    } else {
+      counts[kind] += Math.max(1, Math.floor(dim.quantity || 1));
+    }
+  }
+  return counts;
+}
+
+/** O(1) lookup for a measurement grid cell value without building an O(R*C) matrix. */
+export function getMeasurementGridCellValue(
+  row: MeasurementSampleRow | undefined,
+  col: number,
+  attributeColumns: readonly MeasurementAttributeColumn[],
+  measurementColumns: readonly MeasurementColumnSpec[],
+): string {
+  if (!row || col < 0) return "";
+  if (col < attributeColumns.length) {
+    return row.attributes[attributeColumns[col].id] ?? "";
+  }
+  const measSpec = measurementColumns[col - attributeColumns.length];
+  if (!measSpec) return "";
+  return row.values[measSpec.key] ?? "";
 }
 
 export function nextMeasurementDatasetName(

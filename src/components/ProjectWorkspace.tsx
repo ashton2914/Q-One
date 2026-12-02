@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from "react";
+import { memo, useEffect, useMemo, useRef, useState } from "react";
 import {
   ArrowUpToLine,
   Box,
@@ -353,7 +353,7 @@ function InPlacePartEditor({
   );
 }
 
-export function ProjectWorkspace({
+export const ProjectWorkspace = memo(function ProjectWorkspace({
   project,
   selectedPartId,
   activePartId,
@@ -1294,4 +1294,4 @@ export function ProjectWorkspace({
       </div>
     </div>
   );
-}
+});

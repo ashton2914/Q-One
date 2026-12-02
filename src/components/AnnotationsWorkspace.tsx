@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import {
   Copy,
   CopyPlus,
@@ -130,7 +130,7 @@ function matchesSearch(
   return false;
 }
 
-export function AnnotationsWorkspace({
+export const AnnotationsWorkspace = memo(function AnnotationsWorkspace({
   isActive = true,
   readOnly = false,
   onDuplicateToEdit,
@@ -1269,4 +1269,4 @@ export function AnnotationsWorkspace({
       )}
     </div>
   );
-}
+});

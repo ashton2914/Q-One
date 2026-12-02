@@ -3,6 +3,7 @@ import type { Dimension, DrawingEntry, Part, PointGroup } from "../../types/proj
 import {
   addMeasurementAttributeColumn,
   applyMeasurementCellEdits,
+  buildMeasurementColumnsByKind,
   buildMeasurementTemplateColumns,
   countMeasurementColumnsByKind,
   createMeasurementDataset,
@@ -13,6 +14,7 @@ import {
   findLockedReviewsForPart,
   findMeasurementDatasetsForDrawing,
   findMeasurementDatasetsForReview,
+  getMeasurementGridCellValue,
   insertMeasurementSampleRows,
   renameMeasurementAttributeColumn,
   resolveRevisionById,
@@ -152,6 +154,23 @@ describe("buildMeasurementTemplateColumns", () => {
       non_dimensional: 1,
       point: 8,
     });
+
+    const grouped = buildMeasurementColumnsByKind(allDims, pointGroups);
+    expect(grouped.linear).toEqual(linearCols);
+    expect(grouped.gdt).toEqual(gdtCols);
+    expect(grouped.non_dimensional).toEqual(nonDimCols);
+    expect(grouped.point).toEqual(pointCols);
+
+    const sampleRow = {
+      id: "row-1",
+      attributes: { "attr-1": "S01" },
+      values: { "lin-1": "25.02" },
+    };
+    const attrCols = [{ id: "attr-1", name: "Sample ID" }];
+    expect(getMeasurementGridCellValue(sampleRow, 0, attrCols, linearCols)).toBe("S01");
+    expect(getMeasurementGridCellValue(sampleRow, 1, attrCols, linearCols)).toBe("25.02");
+    expect(getMeasurementGridCellValue(sampleRow, 2, attrCols, linearCols)).toBe("");
+    expect(getMeasurementGridCellValue(sampleRow, 99, attrCols, linearCols)).toBe("");
   });
 });
 

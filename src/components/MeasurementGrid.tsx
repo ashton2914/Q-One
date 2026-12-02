@@ -1,6 +1,8 @@
 import React, {
+  memo,
   useCallback,
   useEffect,
+  useLayoutEffect,
   useMemo,
   useRef,
   useState,
@@ -18,7 +20,6 @@ import {
   Trash2,
 } from "lucide-react";
 import {
-  buildGridTsv,
   normalizeGridRange,
   parseClipboardTsv,
   type CellEdit,
@@ -26,7 +27,17 @@ import {
   type GridRange,
   type NormalizedGridRange,
 } from "../lib/annotationTable";
-import type { MeasurementColumnSpec } from "../lib/measurements";
+import {
+  getMeasurementGridCellValue,
+  type MeasurementColumnSpec,
+} from "../lib/measurements";
+import {
+  areGridWindowsEqual,
+  buildMeasurementColOffsets,
+  computeCellScrollPosition,
+  computeMeasurementGridWindow,
+  type MeasurementGridWindow,
+} from "../lib/measurementGridWindow";
 import type {
   MeasurementAttributeColumn,
   MeasurementSampleRow,
@@ -35,6 +46,7 @@ import { useI18n } from "../contexts/I18nContext";
 import { FloatingMenu } from "./ui";
 
 export interface MeasurementGridProps {
+  datasetId?: string;
   isActive?: boolean;
   attributeColumns: readonly MeasurementAttributeColumn[];
   measurementColumns: readonly MeasurementColumnSpec[];
@@ -56,8 +68,13 @@ export interface MeasurementGridProps {
 }
 
 const ROW_HDR_WIDTH = 44;
+const EMPTY_ATTR_WIDTH = 32;
 const DEFAULT_ATTR_WIDTH = 128;
 const DEFAULT_MEAS_WIDTH = 124;
+const ROW_HEIGHT = 28;
+const DEFAULT_HEADER_HEIGHT = 66;
+const OVERSCAN_ROWS = 6;
+const OVERSCAN_COLS = 4;
 
 type MenuState =
   | { kind: "cell"; x: number; y: number; row: number; col: number }
@@ -72,7 +89,243 @@ function makeRange(
   return { startRow, startCol, endRow, endCol };
 }
 
-export function MeasurementGrid({
+interface MeasurementGridRowProps {
+  row: MeasurementSampleRow;
+  rowIdx: number;
+  attributeColumns: readonly MeasurementAttributeColumn[];
+  attrWidths: readonly number[];
+  attrLeftOffsets: readonly number[];
+  visibleMeasurementColumns: readonly MeasurementColumnSpec[];
+  visibleMeasWidths: readonly number[];
+  startMeasCol: number;
+  leftSpacerWidth: number;
+  rightSpacerWidth: number;
+  isRowSelected: boolean;
+  selColStart: number;
+  selColEnd: number;
+  activeCol: number;
+  editCol: number;
+  editValue: string;
+  fillColStart: number;
+  fillColEnd: number;
+  fillHandleCol: number;
+  editInputRef: React.RefObject<HTMLInputElement | null>;
+  onEditValueChange: (e: React.ChangeEvent<HTMLInputElement>) => void;
+  onEditBlur: () => void;
+  onEditKeyDown: (e: React.KeyboardEvent<HTMLInputElement>) => void;
+  onFillHandlePointerDown: (e: React.PointerEvent) => void;
+}
+
+const MeasurementGridRow = memo(function MeasurementGridRow({
+  row,
+  rowIdx,
+  attributeColumns,
+  attrWidths,
+  attrLeftOffsets,
+  visibleMeasurementColumns,
+  visibleMeasWidths,
+  startMeasCol,
+  leftSpacerWidth,
+  rightSpacerWidth,
+  isRowSelected,
+  selColStart,
+  selColEnd,
+  activeCol,
+  editCol,
+  editValue,
+  fillColStart,
+  fillColEnd,
+  fillHandleCol,
+  editInputRef,
+  onEditValueChange,
+  onEditBlur,
+  onEditKeyDown,
+  onFillHandlePointerDown,
+}: MeasurementGridRowProps) {
+  const attrCount = attributeColumns.length;
+
+  return (
+    <tr className="group/row bg-surface-canvas">
+      <td
+        data-mgrid-rowhdr={rowIdx}
+        style={{
+          width: ROW_HDR_WIDTH,
+          minWidth: ROW_HDR_WIDTH,
+          maxWidth: ROW_HDR_WIDTH,
+          height: ROW_HEIGHT,
+          left: 0,
+        }}
+        className={`sticky z-20 box-border cursor-pointer border-b border-r border-border-subtle px-1.5 py-0.5 text-center font-mono text-[10px] ${
+          isRowSelected
+            ? "bg-[color-mix(in_srgb,var(--color-surface-chrome)_80%,var(--color-accent-selection)_20%)] text-blue-300"
+            : "bg-surface-chrome text-ink-subtle"
+        }`}
+      >
+        {rowIdx + 1}
+      </td>
+
+      {attributeColumns.map((attrCol, colIdx) => {
+        const width = attrWidths[colIdx] ?? DEFAULT_ATTR_WIDTH;
+        const isLastAttr = colIdx === attrCount - 1;
+        const val = row.attributes[attrCol.id] ?? "";
+        const isActiveCell = activeCol === colIdx;
+        const isSelected =
+          selColStart !== -1 && colIdx >= selColStart && colIdx <= selColEnd;
+        const isFillTarget =
+          fillColStart !== -1 && colIdx >= fillColStart && colIdx <= fillColEnd;
+        const isEditing = editCol === colIdx;
+        const showFillHandle = fillHandleCol === colIdx;
+
+        return (
+          <td
+            key={attrCol.id}
+            data-mgrid-row={rowIdx}
+            data-mgrid-col={colIdx}
+            style={{
+              width,
+              minWidth: width,
+              maxWidth: width,
+              height: ROW_HEIGHT,
+              left: attrLeftOffsets[colIdx],
+            }}
+            className={`sticky ${
+              showFillHandle || isEditing ? "z-[25]" : "z-20"
+            } box-border h-7 border-b px-2 py-0.5 text-left font-mono text-xs ${
+              isLastAttr
+                ? "border-r-2 border-b-border-subtle border-r-border-control"
+                : "border-r border-border-subtle"
+            } ${
+              isSelected
+                ? "bg-[color-mix(in_srgb,var(--color-surface-chrome)_85%,var(--color-accent-selection)_15%)] text-ink-primary"
+                : "bg-surface-chrome text-ink-secondary"
+            } ${isActiveCell ? "ring-1 ring-inset ring-blue-500" : ""} ${
+              isFillTarget ? "outline-1 outline-dashed outline-blue-400" : ""
+            }`}
+          >
+            {isEditing ? (
+              <input
+                ref={editInputRef}
+                type="text"
+                value={editValue}
+                onChange={onEditValueChange}
+                onBlur={onEditBlur}
+                onKeyDown={onEditKeyDown}
+                className="h-full w-full bg-surface-canvas px-0.5 font-mono text-xs text-ink-primary focus:outline-none"
+              />
+            ) : (
+              <span className="block truncate">
+                {val || <span className="text-ink-disabled">—</span>}
+              </span>
+            )}
+            {showFillHandle && (
+              <span
+                data-mgrid-fill-handle="true"
+                onPointerDown={onFillHandlePointerDown}
+                className="absolute -right-[3px] -bottom-[3px] z-30 h-2 w-2 cursor-crosshair border border-surface-chrome bg-blue-500"
+              />
+            )}
+          </td>
+        );
+      })}
+
+      {attrCount === 0 && (
+        <td
+          style={{
+            width: EMPTY_ATTR_WIDTH,
+            minWidth: EMPTY_ATTR_WIDTH,
+            maxWidth: EMPTY_ATTR_WIDTH,
+            height: ROW_HEIGHT,
+            left: ROW_HDR_WIDTH,
+          }}
+          className="sticky z-20 box-border h-7 border-b border-r-2 border-b-border-subtle border-r-border-control bg-surface-chrome"
+        />
+      )}
+
+      {leftSpacerWidth > 0 && (
+        <td
+          aria-hidden="true"
+          style={{
+            width: leftSpacerWidth,
+            minWidth: leftSpacerWidth,
+            height: ROW_HEIGHT,
+          }}
+          className="box-border h-7 border-b border-border-subtle bg-surface-canvas p-0"
+        />
+      )}
+
+      {visibleMeasurementColumns.map((spec, idx) => {
+        const colIdx = attrCount + startMeasCol + idx;
+        const width = visibleMeasWidths[idx] ?? DEFAULT_MEAS_WIDTH;
+        const val = row.values[spec.key] ?? "";
+        const isActiveCell = activeCol === colIdx;
+        const isSelected =
+          selColStart !== -1 && colIdx >= selColStart && colIdx <= selColEnd;
+        const isFillTarget =
+          fillColStart !== -1 && colIdx >= fillColStart && colIdx <= fillColEnd;
+        const isEditing = editCol === colIdx;
+        const showFillHandle = fillHandleCol === colIdx;
+
+        return (
+          <td
+            key={spec.key}
+            data-mgrid-row={rowIdx}
+            data-mgrid-col={colIdx}
+            style={{ width, minWidth: width, height: ROW_HEIGHT }}
+            className={`relative box-border h-7 border-b border-r border-border-subtle px-2 py-0.5 font-mono text-xs ${
+              spec.isNumeric ? "text-right" : "text-left"
+            } ${
+              isSelected
+                ? "bg-surface-canvas text-ink-primary shadow-[inset_0_0_0_9999px_rgba(59,130,246,0.15)]"
+                : "bg-surface-canvas text-ink-primary group-hover/row:bg-surface-raised/25"
+            } ${isActiveCell ? "ring-1 ring-inset ring-blue-500" : ""} ${
+              isFillTarget ? "outline-1 outline-dashed outline-blue-400" : ""
+            }`}
+          >
+            {isEditing ? (
+              <input
+                ref={editInputRef}
+                type="text"
+                value={editValue}
+                onChange={onEditValueChange}
+                onBlur={onEditBlur}
+                onKeyDown={onEditKeyDown}
+                className={`h-full w-full bg-surface-chrome px-1 font-mono text-xs text-ink-primary focus:outline-none ${
+                  spec.isNumeric ? "text-right" : "text-left"
+                }`}
+              />
+            ) : (
+              <span className="block truncate">
+                {val || <span className="text-ink-disabled">—</span>}
+              </span>
+            )}
+            {showFillHandle && (
+              <span
+                data-mgrid-fill-handle="true"
+                onPointerDown={onFillHandlePointerDown}
+                className="absolute -right-[3px] -bottom-[3px] z-10 h-2 w-2 cursor-crosshair border border-surface-chrome bg-blue-500"
+              />
+            )}
+          </td>
+        );
+      })}
+
+      {rightSpacerWidth > 0 && (
+        <td
+          aria-hidden="true"
+          style={{
+            width: rightSpacerWidth,
+            minWidth: rightSpacerWidth,
+            height: ROW_HEIGHT,
+          }}
+          className="box-border h-7 border-b border-border-subtle bg-surface-canvas p-0"
+        />
+      )}
+    </tr>
+  );
+});
+
+export const MeasurementGrid = memo(function MeasurementGrid({
+  datasetId,
   isActive = true,
   attributeColumns,
   measurementColumns,
@@ -90,6 +343,7 @@ export function MeasurementGrid({
 }: MeasurementGridProps) {
   const { t } = useI18n();
   const containerRef = useRef<HTMLDivElement>(null);
+  const theadRef = useRef<HTMLTableSectionElement>(null);
   const editInputRef = useRef<HTMLInputElement>(null);
   const attrInputRef = useRef<HTMLInputElement>(null);
   const skipNextBlurCommitRef = useRef(false);
@@ -110,6 +364,65 @@ export function MeasurementGrid({
   const [editingAttrId, setEditingAttrId] = useState<string | null>(null);
   const [draftAttrName, setDraftAttrName] = useState<string>("");
 
+  const [viewportSize, setViewportSize] = useState<{
+    width: number;
+    height: number;
+  }>({ width: 0, height: 0 });
+  const [headerHeight, setHeaderHeight] = useState<number>(
+    DEFAULT_HEADER_HEIGHT,
+  );
+  const [scrollAnchor, setScrollAnchor] = useState<{
+    scrollTop: number;
+    scrollLeft: number;
+  }>({ scrollTop: 0, scrollLeft: 0 });
+
+  // Reset scroll and selection cleanly when switching datasets
+  const prevDatasetIdRef = useRef<string | undefined>(datasetId);
+  useLayoutEffect(() => {
+    if (prevDatasetIdRef.current === datasetId) return;
+    prevDatasetIdRef.current = datasetId;
+    setEditCell(null);
+    setMenu(null);
+    setFillPreview(null);
+    setEditingAttrId(null);
+    setActiveCell(rowCount > 0 && totalCols > 0 ? { row: 0, col: 0 } : null);
+    setSelection(null);
+    if (containerRef.current) {
+      containerRef.current.scrollTop = 0;
+      containerRef.current.scrollLeft = 0;
+    }
+    setScrollAnchor({ scrollTop: 0, scrollLeft: 0 });
+  }, [datasetId, rowCount, totalCols]);
+
+  // Measure viewport size and header height without layout thrash
+  useLayoutEffect(() => {
+    const container = containerRef.current;
+    if (!container) return;
+
+    const measure = () => {
+      const nextW = container.clientWidth;
+      const nextH = container.clientHeight;
+      setViewportSize((prev) =>
+        prev.width === nextW && prev.height === nextH
+          ? prev
+          : { width: nextW, height: nextH },
+      );
+      const theadH = theadRef.current?.offsetHeight;
+      if (theadH && theadH > 0) {
+        setHeaderHeight((prev) => (prev === theadH ? prev : theadH));
+      }
+    };
+
+    measure();
+    if (typeof ResizeObserver !== "undefined") {
+      const observer = new ResizeObserver(measure);
+      observer.observe(container);
+      return () => observer.disconnect();
+    }
+    window.addEventListener("resize", measure);
+    return () => window.removeEventListener("resize", measure);
+  }, []);
+
   // Close floating menu on outside pointerdown or Escape
   useEffect(() => {
     if (!menu) return;
@@ -126,39 +439,156 @@ export function MeasurementGrid({
     };
   }, [menu]);
 
-  // Flatten matrix for fast cell reads and TSV export
-  const matrix = useMemo<string[][]>(() => {
-    return rows.map((row) => {
-      const cells: string[] = [];
-      for (const attr of attributeColumns) {
-        cells.push(row.attributes[attr.id] ?? "");
-      }
-      for (const spec of measurementColumns) {
-        cells.push(row.values[spec.key] ?? "");
-      }
-      return cells;
-    });
-  }, [rows, attributeColumns, measurementColumns]);
-
-  const getAttrWidth = useCallback(
-    (colId: string) => colWidths[`attr:${colId}`] ?? DEFAULT_ATTR_WIDTH,
-    [colWidths],
+  const attrWidths = useMemo(
+    () =>
+      attributeColumns.map(
+        (col) => colWidths[`attr:${col.id}`] ?? DEFAULT_ATTR_WIDTH,
+      ),
+    [attributeColumns, colWidths],
   );
 
-  const getMeasWidth = useCallback(
-    (key: string) => colWidths[`meas:${key}`] ?? DEFAULT_MEAS_WIDTH,
-    [colWidths],
+  const measWidths = useMemo(
+    () =>
+      measurementColumns.map(
+        (spec) => colWidths[`meas:${spec.key}`] ?? DEFAULT_MEAS_WIDTH,
+      ),
+    [measurementColumns, colWidths],
   );
 
-  const attrLeftOffsets = useMemo(() => {
+  const { attrLeftOffsets, stickyLeftWidth } = useMemo(() => {
     const offsets: number[] = [];
     let left = ROW_HDR_WIDTH;
-    for (const col of attributeColumns) {
+    for (let i = 0; i < attributeColumns.length; i += 1) {
       offsets.push(left);
-      left += getAttrWidth(col.id);
+      left += attrWidths[i] ?? DEFAULT_ATTR_WIDTH;
     }
-    return offsets;
-  }, [attributeColumns, getAttrWidth]);
+    const totalLeft =
+      attributeColumns.length > 0 ? left : ROW_HDR_WIDTH + EMPTY_ATTR_WIDTH;
+    return { attrLeftOffsets: offsets, stickyLeftWidth: totalLeft };
+  }, [attributeColumns, attrWidths]);
+
+  const measColOffsets = useMemo(
+    () => buildMeasurementColOffsets(measWidths),
+    [measWidths],
+  );
+
+  const gridWindow = useMemo<MeasurementGridWindow>(
+    () =>
+      computeMeasurementGridWindow({
+        rowCount,
+        rowHeight: ROW_HEIGHT,
+        headerHeight,
+        scrollTop: scrollAnchor.scrollTop,
+        viewportHeight: viewportSize.height,
+        overscanRows: OVERSCAN_ROWS,
+        colOffsets: measColOffsets,
+        stickyLeftWidth,
+        scrollLeft: scrollAnchor.scrollLeft,
+        viewportWidth: viewportSize.width,
+        overscanCols: OVERSCAN_COLS,
+      }),
+    [
+      rowCount,
+      headerHeight,
+      scrollAnchor.scrollTop,
+      scrollAnchor.scrollLeft,
+      viewportSize.height,
+      viewportSize.width,
+      measColOffsets,
+      stickyLeftWidth,
+    ],
+  );
+
+  const lastWindowRef = useRef<MeasurementGridWindow>(gridWindow);
+  lastWindowRef.current = gridWindow;
+
+  const windowParamsRef = useRef({
+    rowCount,
+    headerHeight,
+    viewportSize,
+    measColOffsets,
+    stickyLeftWidth,
+  });
+  windowParamsRef.current = {
+    rowCount,
+    headerHeight,
+    viewportSize,
+    measColOffsets,
+    stickyLeftWidth,
+  };
+
+  const scrollRafRef = useRef<number | null>(null);
+  useEffect(() => {
+    return () => {
+      if (scrollRafRef.current !== null) {
+        cancelAnimationFrame(scrollRafRef.current);
+      }
+    };
+  }, []);
+
+  const syncScrollWindow = useCallback(() => {
+    const container = containerRef.current;
+    if (!container) return;
+    const p = windowParamsRef.current;
+    const nextScrollTop = container.scrollTop;
+    const nextScrollLeft = container.scrollLeft;
+    const nextWin = computeMeasurementGridWindow({
+      rowCount: p.rowCount,
+      rowHeight: ROW_HEIGHT,
+      headerHeight: p.headerHeight,
+      scrollTop: nextScrollTop,
+      viewportHeight: p.viewportSize.height,
+      overscanRows: OVERSCAN_ROWS,
+      colOffsets: p.measColOffsets,
+      stickyLeftWidth: p.stickyLeftWidth,
+      scrollLeft: nextScrollLeft,
+      viewportWidth: p.viewportSize.width,
+      overscanCols: OVERSCAN_COLS,
+    });
+    if (!areGridWindowsEqual(lastWindowRef.current, nextWin)) {
+      setScrollAnchor({
+        scrollTop: nextScrollTop,
+        scrollLeft: nextScrollLeft,
+      });
+    }
+  }, []);
+
+  const handleContainerScroll = useCallback(() => {
+    if (scrollRafRef.current !== null) return;
+    scrollRafRef.current = requestAnimationFrame(() => {
+      scrollRafRef.current = null;
+      syncScrollWindow();
+    });
+  }, [syncScrollWindow]);
+
+  const scrollCellIntoView = useCallback(
+    (row: number, col: number) => {
+      const container = containerRef.current;
+      if (!container) return;
+      const p = windowParamsRef.current;
+      const { nextScrollTop, nextScrollLeft } = computeCellScrollPosition({
+        row,
+        col,
+        attrCount,
+        rowHeight: ROW_HEIGHT,
+        headerHeight: p.headerHeight,
+        colOffsets: p.measColOffsets,
+        stickyLeftWidth: p.stickyLeftWidth,
+        scrollTop: container.scrollTop,
+        viewportHeight: container.clientHeight || p.viewportSize.height,
+        scrollLeft: container.scrollLeft,
+        viewportWidth: container.clientWidth || p.viewportSize.width,
+      });
+      if (nextScrollTop !== container.scrollTop) {
+        container.scrollTop = nextScrollTop;
+      }
+      if (nextScrollLeft !== container.scrollLeft) {
+        container.scrollLeft = nextScrollLeft;
+      }
+      syncScrollWindow();
+    },
+    [attrCount, syncScrollWindow],
+  );
 
   // Clamp selection when grid dimensions shrink
   useEffect(() => {
@@ -171,19 +601,26 @@ export function MeasurementGrid({
     }
     setActiveCell((prev) => {
       if (!prev) return { row: 0, col: 0 };
-      return {
-        row: Math.min(prev.row, rowCount - 1),
-        col: Math.min(prev.col, totalCols - 1),
-      };
+      const nextRow = Math.min(prev.row, rowCount - 1);
+      const nextCol = Math.min(prev.col, totalCols - 1);
+      if (nextRow === prev.row && nextCol === prev.col) return prev;
+      return { row: nextRow, col: nextCol };
     });
     setSelection((prev) => {
       if (!prev) return null;
-      return makeRange(
-        Math.min(prev.startRow, rowCount - 1),
-        Math.min(prev.startCol, totalCols - 1),
-        Math.min(prev.endRow, rowCount - 1),
-        Math.min(prev.endCol, totalCols - 1),
-      );
+      const sr = Math.min(prev.startRow, rowCount - 1);
+      const sc = Math.min(prev.startCol, totalCols - 1);
+      const er = Math.min(prev.endRow, rowCount - 1);
+      const ec = Math.min(prev.endCol, totalCols - 1);
+      if (
+        sr === prev.startRow &&
+        sc === prev.startCol &&
+        er === prev.endRow &&
+        ec === prev.endCol
+      ) {
+        return prev;
+      }
+      return makeRange(sr, sc, er, ec);
     });
   }, [rowCount, totalCols]);
 
@@ -196,6 +633,20 @@ export function MeasurementGrid({
       input.setSelectionRange(input.value.length, input.value.length);
     }
   }, [editCell]);
+
+  // Commit active edit if user scrolls the edited cell completely out of the virtual window
+  useEffect(() => {
+    if (!editCell) return;
+    const rowInWindow =
+      editCell.row >= gridWindow.startRow && editCell.row < gridWindow.endRow;
+    const colInWindow =
+      editCell.col < attrCount ||
+      (editCell.col - attrCount >= gridWindow.startCol &&
+        editCell.col - attrCount < gridWindow.endCol);
+    if (!rowInWindow || !colInWindow) {
+      commitEditRef.current();
+    }
+  }, [editCell, gridWindow, attrCount]);
 
   useEffect(() => {
     if (!editingAttrId) return;
@@ -224,22 +675,32 @@ export function MeasurementGrid({
     [effectiveRange],
   );
 
+  const readCell = useCallback(
+    (row: number, col: number) =>
+      getMeasurementGridCellValue(
+        rows[row],
+        col,
+        attributeColumns,
+        measurementColumns,
+      ),
+    [rows, attributeColumns, measurementColumns],
+  );
+
   const startEditingCell = useCallback(
     (row: number, col: number, initialValue?: string) => {
       if (row < 0 || row >= rowCount || col < 0 || col >= totalCols) return;
+      scrollCellIntoView(row, col);
       setEditCell({ row, col });
-      setEditValue(
-        initialValue !== undefined ? initialValue : (matrix[row]?.[col] ?? ""),
-      );
+      setEditValue(initialValue !== undefined ? initialValue : readCell(row, col));
     },
-    [rowCount, totalCols, matrix],
+    [rowCount, totalCols, scrollCellIntoView, readCell],
   );
 
   const commitEdit = useCallback(
     (moveDir?: "down" | "up" | "right" | "left") => {
       if (!editCell) return;
       const { row, col } = editCell;
-      const prev = matrix[row]?.[col] ?? "";
+      const prev = readCell(row, col);
       setEditCell(null);
       if (editValue !== prev) {
         onApplyEdits([{ row, col, value: editValue }]);
@@ -259,36 +720,103 @@ export function MeasurementGrid({
               : col;
         setActiveCell({ row: nextRow, col: nextCol });
         setSelection(makeRange(nextRow, nextCol, nextRow, nextCol));
+        scrollCellIntoView(nextRow, nextCol);
       }
-      requestAnimationFrame(() => containerRef.current?.focus());
+      requestAnimationFrame(() =>
+        containerRef.current?.focus({ preventScroll: true }),
+      );
     },
-    [editCell, editValue, matrix, onApplyEdits, rowCount, totalCols],
+    [
+      editCell,
+      editValue,
+      readCell,
+      onApplyEdits,
+      rowCount,
+      totalCols,
+      scrollCellIntoView,
+    ],
   );
 
   const cancelEdit = useCallback(() => {
     skipNextBlurCommitRef.current = true;
     setEditCell(null);
-    requestAnimationFrame(() => containerRef.current?.focus());
+    requestAnimationFrame(() =>
+      containerRef.current?.focus({ preventScroll: true }),
+    );
   }, []);
+
+  // Stable edit input handlers for memoized rows
+  const commitEditRef = useRef(commitEdit);
+  commitEditRef.current = commitEdit;
+  const cancelEditRef = useRef(cancelEdit);
+  cancelEditRef.current = cancelEdit;
+
+  const handleEditValueChange = useCallback(
+    (e: React.ChangeEvent<HTMLInputElement>) => {
+      setEditValue(e.target.value);
+    },
+    [],
+  );
+
+  const handleEditBlur = useCallback(() => {
+    if (skipNextBlurCommitRef.current) {
+      skipNextBlurCommitRef.current = false;
+      return;
+    }
+    commitEditRef.current();
+  }, []);
+
+  const handleEditKeyDown = useCallback(
+    (e: React.KeyboardEvent<HTMLInputElement>) => {
+      if (e.nativeEvent.isComposing) return;
+      if (e.key === "Enter") {
+        e.preventDefault();
+        commitEditRef.current(e.shiftKey ? "up" : "down");
+      } else if (e.key === "Tab") {
+        e.preventDefault();
+        commitEditRef.current(e.shiftKey ? "left" : "right");
+      } else if (e.key === "Escape") {
+        e.preventDefault();
+        cancelEditRef.current();
+      }
+    },
+    [],
+  );
 
   const copySelectionToClipboard = useCallback(async () => {
     if (!normalizedRange) return;
-    const rowIndices: number[] = [];
+    const lines: string[] = [];
     for (let r = normalizedRange.r1; r <= normalizedRange.r2; r += 1) {
-      rowIndices.push(r);
+      const rowObj = rows[r];
+      if (!rowObj) continue;
+      const cells: string[] = [];
+      for (let c = normalizedRange.c1; c <= normalizedRange.c2; c += 1) {
+        cells.push(
+          getMeasurementGridCellValue(
+            rowObj,
+            c,
+            attributeColumns,
+            measurementColumns,
+          ),
+        );
+      }
+      lines.push(cells.join("\t"));
     }
-    const colIndices: number[] = [];
-    for (let c = normalizedRange.c1; c <= normalizedRange.c2; c += 1) {
-      colIndices.push(c);
-    }
-    const tsv = buildGridTsv(matrix, rowIndices, colIndices);
+    const tsv = lines.join("\n");
     try {
       await navigator.clipboard.writeText(tsv);
       onNotify?.("info", t("common.copied"));
     } catch {
       onNotify?.("error", t("grid.clipboardWriteFailed"));
     }
-  }, [normalizedRange, matrix, onNotify, t]);
+  }, [
+    normalizedRange,
+    rows,
+    attributeColumns,
+    measurementColumns,
+    onNotify,
+    t,
+  ]);
 
   const clearSelection = useCallback(() => {
     if (!normalizedRange) return;
@@ -358,46 +886,191 @@ export function MeasurementGrid({
     }
     const edits: CellEdit[] = [];
     for (let c = normalizedRange.c1; c <= normalizedRange.c2; c += 1) {
-      const sourceVal = matrix[normalizedRange.r1]?.[c] ?? "";
+      const sourceVal = readCell(normalizedRange.r1, c);
       for (let r = normalizedRange.r1 + 1; r <= normalizedRange.r2; r += 1) {
         edits.push({ row: r, col: c, value: sourceVal });
       }
     }
     if (edits.length > 0) onApplyEdits(edits);
-  }, [normalizedRange, matrix, onApplyEdits]);
+  }, [normalizedRange, readCell, onApplyEdits]);
 
-  // Pointer drag selection
+  // Delegated pointer drag selection on <tbody>
   const dragAnchorRef = useRef<GridPosition | null>(null);
-  const handleCellPointerDown = (
-    e: React.PointerEvent,
-    row: number,
-    col: number,
-  ) => {
-    if (e.button !== 0) return;
-    if (editCell && editCell.row === row && editCell.col === col) return;
-    if (editCell) commitEdit();
-    setMenu(null);
+  const lastDragCellRef = useRef<GridPosition | null>(null);
 
-    if (e.shiftKey && activeCell) {
-      setSelection(makeRange(activeCell.row, activeCell.col, row, col));
-    } else {
-      setActiveCell({ row, col });
-      setSelection(makeRange(row, col, row, col));
-      dragAnchorRef.current = { row, col };
-    }
-    containerRef.current?.focus();
+  const interactionStateRef = useRef({
+    totalCols,
+    editCell,
+    activeCell,
+    normalizedRange,
+    readCell,
+    onApplyEdits,
+  });
+  interactionStateRef.current = {
+    totalCols,
+    editCell,
+    activeCell,
+    normalizedRange,
+    readCell,
+    onApplyEdits,
   };
 
-  const handleCellPointerEnter = (row: number, col: number) => {
-    if (!dragAnchorRef.current) return;
-    setSelection(
-      makeRange(dragAnchorRef.current.row, dragAnchorRef.current.col, row, col),
-    );
-  };
+  const handleTbodyPointerDown = useCallback(
+    (e: React.PointerEvent<HTMLTableSectionElement>) => {
+      if (e.button !== 0) return;
+      const target = e.target as HTMLElement | null;
+      if (!target) return;
+      if (target.closest("[data-mgrid-fill-handle]")) return;
+
+      const rowHdr = target.closest<HTMLElement>("[data-mgrid-rowhdr]");
+      if (rowHdr) {
+        const rowIdx = Number(rowHdr.dataset.mgridRowhdr);
+        if (!Number.isFinite(rowIdx)) return;
+        const { totalCols: cols, editCell: curEdit } =
+          interactionStateRef.current;
+        if (curEdit) commitEditRef.current();
+        setMenu(null);
+        if (cols > 0) {
+          setActiveCell({ row: rowIdx, col: 0 });
+          setSelection(makeRange(rowIdx, 0, rowIdx, cols - 1));
+        }
+        containerRef.current?.focus({ preventScroll: true });
+        return;
+      }
+
+      const cellEl = target.closest<HTMLElement>(
+        "[data-mgrid-row][data-mgrid-col]",
+      );
+      if (!cellEl) return;
+      const row = Number(cellEl.dataset.mgridRow);
+      const col = Number(cellEl.dataset.mgridCol);
+      if (!Number.isFinite(row) || !Number.isFinite(col)) return;
+
+      const { editCell: curEdit, activeCell: curActive } =
+        interactionStateRef.current;
+      if (curEdit && curEdit.row === row && curEdit.col === col) return;
+      if (curEdit) commitEditRef.current();
+      setMenu(null);
+
+      if (e.shiftKey && curActive) {
+        setSelection(makeRange(curActive.row, curActive.col, row, col));
+      } else {
+        setActiveCell({ row, col });
+        setSelection(makeRange(row, col, row, col));
+        dragAnchorRef.current = { row, col };
+        lastDragCellRef.current = { row, col };
+      }
+      containerRef.current?.focus({ preventScroll: true });
+    },
+    [],
+  );
+
+  const handleTbodyPointerOver = useCallback(
+    (e: React.PointerEvent<HTMLTableSectionElement>) => {
+      const anchor = dragAnchorRef.current;
+      if (!anchor) return;
+      const target = e.target as HTMLElement | null;
+      const cellEl = target?.closest<HTMLElement>(
+        "[data-mgrid-row][data-mgrid-col]",
+      );
+      if (!cellEl) return;
+      const row = Number(cellEl.dataset.mgridRow);
+      const col = Number(cellEl.dataset.mgridCol);
+      if (!Number.isFinite(row) || !Number.isFinite(col)) return;
+      if (
+        lastDragCellRef.current?.row === row &&
+        lastDragCellRef.current?.col === col
+      ) {
+        return;
+      }
+      lastDragCellRef.current = { row, col };
+      setSelection(makeRange(anchor.row, anchor.col, row, col));
+    },
+    [],
+  );
+
+  const startEditingCellRef = useRef(startEditingCell);
+  startEditingCellRef.current = startEditingCell;
+
+  const handleTbodyDoubleClick = useCallback(
+    (e: React.MouseEvent<HTMLTableSectionElement>) => {
+      const target = e.target as HTMLElement | null;
+      const cellEl = target?.closest<HTMLElement>(
+        "[data-mgrid-row][data-mgrid-col]",
+      );
+      if (!cellEl) return;
+      const row = Number(cellEl.dataset.mgridRow);
+      const col = Number(cellEl.dataset.mgridCol);
+      if (!Number.isFinite(row) || !Number.isFinite(col)) return;
+      startEditingCellRef.current(row, col);
+    },
+    [],
+  );
+
+  const handleTbodyContextMenu = useCallback(
+    (e: React.MouseEvent<HTMLTableSectionElement>) => {
+      const target = e.target as HTMLElement | null;
+      if (!target) return;
+
+      const rowHdr = target.closest<HTMLElement>("[data-mgrid-rowhdr]");
+      if (rowHdr) {
+        e.preventDefault();
+        e.stopPropagation();
+        const rowIdx = Number(rowHdr.dataset.mgridRowhdr);
+        if (!Number.isFinite(rowIdx)) return;
+        const { normalizedRange: norm, totalCols: cols } =
+          interactionStateRef.current;
+        const isRowSel =
+          norm !== null && rowIdx >= norm.r1 && rowIdx <= norm.r2;
+        if (!isRowSel && cols > 0) {
+          setActiveCell({ row: rowIdx, col: 0 });
+          setSelection(makeRange(rowIdx, 0, rowIdx, cols - 1));
+        }
+        setMenu({
+          kind: "cell",
+          x: e.clientX,
+          y: e.clientY,
+          row: rowIdx,
+          col: 0,
+        });
+        return;
+      }
+
+      const cellEl = target.closest<HTMLElement>(
+        "[data-mgrid-row][data-mgrid-col]",
+      );
+      if (!cellEl) return;
+      e.preventDefault();
+      e.stopPropagation();
+      const row = Number(cellEl.dataset.mgridRow);
+      const col = Number(cellEl.dataset.mgridCol);
+      if (!Number.isFinite(row) || !Number.isFinite(col)) return;
+      const { normalizedRange: norm } = interactionStateRef.current;
+      const isSelected =
+        norm !== null &&
+        row >= norm.r1 &&
+        row <= norm.r2 &&
+        col >= norm.c1 &&
+        col <= norm.c2;
+      if (!isSelected) {
+        setActiveCell({ row, col });
+        setSelection(makeRange(row, col, row, col));
+      }
+      setMenu({
+        kind: "cell",
+        x: e.clientX,
+        y: e.clientY,
+        row,
+        col,
+      });
+    },
+    [],
+  );
 
   useEffect(() => {
     const onPointerUp = () => {
       dragAnchorRef.current = null;
+      lastDragCellRef.current = null;
     };
     window.addEventListener("pointerup", onPointerUp);
     window.addEventListener("pointercancel", onPointerUp);
@@ -412,19 +1085,14 @@ export function MeasurementGrid({
   const fillPreviewRef = useRef<GridRange | null>(null);
   fillPreviewRef.current = fillPreview;
 
-  const handleFillHandlePointerDown = (e: React.PointerEvent) => {
+  const handleFillHandlePointerDown = useCallback((e: React.PointerEvent) => {
     e.preventDefault();
     e.stopPropagation();
-    if (!normalizedRange) return;
-    fillSourceRef.current = normalizedRange;
-    setFillPreview(
-      makeRange(
-        normalizedRange.r1,
-        normalizedRange.c1,
-        normalizedRange.r2,
-        normalizedRange.c2,
-      ),
-    );
+    const norm = interactionStateRef.current.normalizedRange;
+    if (!norm) return;
+    fillSourceRef.current = norm;
+    let lastFillTarget: GridPosition | null = null;
+    setFillPreview(makeRange(norm.r1, norm.c1, norm.r2, norm.c2));
 
     const onMove = (ev: PointerEvent) => {
       const target = document.elementFromPoint(ev.clientX, ev.clientY);
@@ -435,6 +1103,8 @@ export function MeasurementGrid({
       const r = Number(cellEl.dataset.mgridRow);
       const c = Number(cellEl.dataset.mgridCol);
       if (!Number.isFinite(r) || !Number.isFinite(c)) return;
+      if (lastFillTarget?.row === r && lastFillTarget?.col === c) return;
+      lastFillTarget = { row: r, col: c };
       const src = fillSourceRef.current;
       setFillPreview(
         makeRange(Math.min(src.r1, r), src.c1, Math.max(src.r2, r), src.c2),
@@ -452,6 +1122,8 @@ export function MeasurementGrid({
       if (!src || !preview) return;
       const pNorm = normalizeGridRange(preview);
       const srcHeight = src.r2 - src.r1 + 1;
+      const { readCell: read, onApplyEdits: apply } =
+        interactionStateRef.current;
       const edits: CellEdit[] = [];
       for (let r = pNorm.r1; r <= pNorm.r2; r += 1) {
         if (r >= src.r1 && r <= src.r2) continue;
@@ -459,11 +1131,11 @@ export function MeasurementGrid({
           (((r - src.r1) % srcHeight) + srcHeight) % srcHeight;
         const srcRow = src.r1 + srcRowOffset;
         for (let c = src.c1; c <= src.c2; c += 1) {
-          edits.push({ row: r, col: c, value: matrix[srcRow]?.[c] ?? "" });
+          edits.push({ row: r, col: c, value: read(srcRow, c) });
         }
       }
       if (edits.length > 0) {
-        onApplyEdits(edits);
+        apply(edits);
         setSelection(preview);
       }
     };
@@ -471,33 +1143,50 @@ export function MeasurementGrid({
     window.addEventListener("pointermove", onMove);
     window.addEventListener("pointerup", onUp);
     window.addEventListener("pointercancel", onUp);
-  };
+  }, []);
 
-  // Pointer column resize
-  const handleResizePointerDown = (
-    e: React.PointerEvent,
-    widthKey: string,
-    currentWidth: number,
-  ) => {
-    e.preventDefault();
-    e.stopPropagation();
-    const startX = e.clientX;
-    const onMove = (ev: PointerEvent) => {
-      const next = Math.max(
-        76,
-        Math.min(360, currentWidth + (ev.clientX - startX)),
-      );
-      setColWidths((prev) => ({ ...prev, [widthKey]: next }));
-    };
-    const onUp = () => {
-      window.removeEventListener("pointermove", onMove);
-      window.removeEventListener("pointerup", onUp);
-      window.removeEventListener("pointercancel", onUp);
-    };
-    window.addEventListener("pointermove", onMove);
-    window.addEventListener("pointerup", onUp);
-    window.addEventListener("pointercancel", onUp);
-  };
+  // Pointer column resize (rAF-throttled)
+  const handleResizePointerDown = useCallback(
+    (e: React.PointerEvent, widthKey: string, currentWidth: number) => {
+      e.preventDefault();
+      e.stopPropagation();
+      const startX = e.clientX;
+      let pendingWidth: number | null = null;
+      let rafId: number | null = null;
+
+      const flushWidth = () => {
+        rafId = null;
+        if (pendingWidth === null) return;
+        const w = pendingWidth;
+        setColWidths((prev) =>
+          prev[widthKey] === w ? prev : { ...prev, [widthKey]: w },
+        );
+      };
+
+      const onMove = (ev: PointerEvent) => {
+        pendingWidth = Math.max(
+          76,
+          Math.min(360, currentWidth + (ev.clientX - startX)),
+        );
+        if (rafId === null) {
+          rafId = requestAnimationFrame(flushWidth);
+        }
+      };
+      const onUp = () => {
+        window.removeEventListener("pointermove", onMove);
+        window.removeEventListener("pointerup", onUp);
+        window.removeEventListener("pointercancel", onUp);
+        if (rafId !== null) {
+          cancelAnimationFrame(rafId);
+          flushWidth();
+        }
+      };
+      window.addEventListener("pointermove", onMove);
+      window.addEventListener("pointerup", onUp);
+      window.addEventListener("pointercancel", onUp);
+    },
+    [],
+  );
 
   // Keyboard navigation & shortcuts on container
   const handleKeyDown = (e: React.KeyboardEvent<HTMLDivElement>) => {
@@ -560,6 +1249,7 @@ export function MeasurementGrid({
         setActiveCell({ row: r, col: c });
         setSelection(makeRange(r, c, r, c));
       }
+      scrollCellIntoView(r, c);
     };
 
     const curEndRow = e.shiftKey
@@ -622,17 +1312,33 @@ export function MeasurementGrid({
     pasteFromText(text);
   };
 
-  const selectedRowIds = useMemo(() => {
-    if (!normalizedRange) return [];
-    const ids: string[] = [];
-    for (let r = normalizedRange.r1; r <= normalizedRange.r2; r += 1) {
-      const row = rows[r];
-      if (row) ids.push(row.id);
-    }
-    return ids;
-  }, [normalizedRange, rows]);
+  const fillNorm = useMemo(
+    () => (fillPreview ? normalizeGridRange(fillPreview) : null),
+    [fillPreview],
+  );
 
-  const fillNorm = fillPreview ? normalizeGridRange(fillPreview) : null;
+  const visibleMeasurementColumns = useMemo(
+    () => measurementColumns.slice(gridWindow.startCol, gridWindow.endCol),
+    [measurementColumns, gridWindow.startCol, gridWindow.endCol],
+  );
+
+  const visibleMeasWidths = useMemo(
+    () => measWidths.slice(gridWindow.startCol, gridWindow.endCol),
+    [measWidths, gridWindow.startCol, gridWindow.endCol],
+  );
+
+  const visibleRows = useMemo(
+    () => rows.slice(gridWindow.startRow, gridWindow.endRow),
+    [rows, gridWindow.startRow, gridWindow.endRow],
+  );
+
+  const totalTableWidth = stickyLeftWidth + gridWindow.totalMeasWidth;
+  const renderedColCount =
+    1 +
+    (attrCount > 0 ? attrCount : 1) +
+    (gridWindow.leftSpacerWidth > 0 ? 1 : 0) +
+    visibleMeasurementColumns.length +
+    (gridWindow.rightSpacerWidth > 0 ? 1 : 0);
 
   const commitAttrRename = () => {
     if (!editingAttrId) return;
@@ -648,12 +1354,16 @@ export function MeasurementGrid({
     <div
       ref={containerRef}
       tabIndex={0}
+      onScroll={handleContainerScroll}
       onKeyDown={handleKeyDown}
       onPaste={handlePaste}
-      className="relative flex min-h-0 min-w-0 flex-1 flex-col overflow-auto bg-surface-canvas outline-none select-none"
+      className="relative isolate flex min-h-0 min-w-0 flex-1 flex-col overflow-auto bg-surface-canvas outline-none select-none"
     >
-      <table className="w-max min-w-full border-collapse text-xs">
-        <thead className="sticky top-0 z-20">
+      <table
+        style={{ tableLayout: "fixed", width: totalTableWidth }}
+        className="min-w-full border-separate border-spacing-0 text-xs"
+      >
+        <thead ref={theadRef} className="sticky top-0 z-30">
           {/* Header Row 1: Column Identifiers */}
           <tr className="bg-surface-chrome text-[11px] font-medium text-ink-primary">
             <th
@@ -661,15 +1371,16 @@ export function MeasurementGrid({
               style={{
                 width: ROW_HDR_WIDTH,
                 minWidth: ROW_HDR_WIDTH,
+                maxWidth: ROW_HDR_WIDTH,
                 left: 0,
               }}
-              className="sticky z-30 border-b border-r border-border-subtle bg-surface-chrome px-1.5 py-1.5 text-center font-mono text-[10px] text-ink-subtle"
+              className="sticky z-40 border-b-2 border-r border-border-subtle bg-surface-chrome px-1.5 py-1.5 text-center font-mono text-[10px] text-ink-subtle"
             >
               #
             </th>
 
             {attributeColumns.map((col, idx) => {
-              const width = getAttrWidth(col.id);
+              const width = attrWidths[idx] ?? DEFAULT_ATTR_WIDTH;
               const isLastAttr = idx === attributeColumns.length - 1;
               const isEditingThis = editingAttrId === col.id;
               return (
@@ -679,6 +1390,7 @@ export function MeasurementGrid({
                   style={{
                     width,
                     minWidth: width,
+                    maxWidth: width,
                     left: attrLeftOffsets[idx],
                   }}
                   onDoubleClick={() => {
@@ -695,9 +1407,9 @@ export function MeasurementGrid({
                       columnId: col.id,
                     });
                   }}
-                  className={`group/attr sticky z-30 border-b bg-surface-chrome px-2 py-1.5 text-left align-middle ${
+                  className={`group/attr sticky z-40 border-b-2 bg-surface-chrome px-2 py-1.5 text-left align-middle ${
                     isLastAttr
-                      ? "border-r-2 border-border-control"
+                      ? "border-r-2 border-b-border-subtle border-r-border-control"
                       : "border-r border-border-subtle"
                   }`}
                 >
@@ -757,8 +1469,12 @@ export function MeasurementGrid({
             {attributeColumns.length === 0 && (
               <th
                 rowSpan={2}
-                style={{ width: 32, minWidth: 32, left: ROW_HDR_WIDTH }}
-                className="sticky z-30 border-b border-r-2 border-border-control bg-surface-chrome px-1 text-center"
+                style={{
+                  width: EMPTY_ATTR_WIDTH,
+                  minWidth: EMPTY_ATTR_WIDTH,
+                  left: ROW_HDR_WIDTH,
+                }}
+                className="sticky z-40 border-b-2 border-r-2 border-b-border-subtle border-r-border-control bg-surface-chrome px-1 text-center"
               >
                 <button
                   type="button"
@@ -772,8 +1488,20 @@ export function MeasurementGrid({
               </th>
             )}
 
-            {measurementColumns.map((spec) => {
-              const width = getMeasWidth(spec.key);
+            {gridWindow.leftSpacerWidth > 0 && (
+              <th
+                rowSpan={2}
+                aria-hidden="true"
+                style={{
+                  width: gridWindow.leftSpacerWidth,
+                  minWidth: gridWindow.leftSpacerWidth,
+                }}
+                className="border-b-2 border-border-subtle bg-surface-chrome p-0"
+              />
+            )}
+
+            {visibleMeasurementColumns.map((spec, idx) => {
+              const width = visibleMeasWidths[idx] ?? DEFAULT_MEAS_WIDTH;
               return (
                 <th
                   key={spec.key}
@@ -806,12 +1534,24 @@ export function MeasurementGrid({
                 </th>
               );
             })}
+
+            {gridWindow.rightSpacerWidth > 0 && (
+              <th
+                rowSpan={2}
+                aria-hidden="true"
+                style={{
+                  width: gridWindow.rightSpacerWidth,
+                  minWidth: gridWindow.rightSpacerWidth,
+                }}
+                className="border-b-2 border-border-subtle bg-surface-chrome p-0"
+              />
+            )}
           </tr>
 
           {/* Header Row 2: Dimension Specification Summary */}
-          <tr className="bg-surface-canvas/95 text-[10px] text-ink-muted">
-            {measurementColumns.map((spec) => {
-              const width = getMeasWidth(spec.key);
+          <tr className="bg-surface-canvas text-[10px] text-ink-muted">
+            {visibleMeasurementColumns.map((spec, idx) => {
+              const width = visibleMeasWidths[idx] ?? DEFAULT_MEAS_WIDTH;
               return (
                 <th
                   key={`${spec.key}-spec`}
@@ -819,7 +1559,7 @@ export function MeasurementGrid({
                   title={[spec.specPrimary, spec.specSecondary, spec.unit]
                     .filter(Boolean)
                     .join(" ")}
-                  className="border-b-2 border-r border-border-subtle bg-surface-canvas/95 px-2 py-1 text-left font-normal"
+                  className="border-b-2 border-r border-border-subtle bg-surface-canvas px-2 py-1 text-left font-normal"
                 >
                   <div className="flex items-baseline justify-between gap-1">
                     <span className="truncate font-mono text-[11px] font-medium text-ink-secondary">
@@ -840,424 +1580,212 @@ export function MeasurementGrid({
           </tr>
         </thead>
 
-        <tbody className="divide-y divide-border-subtle/70">
-          {rows.map((row, rowIdx) => {
-            const isRowSelected =
+        <tbody
+          onPointerDown={handleTbodyPointerDown}
+          onPointerOver={handleTbodyPointerOver}
+          onDoubleClick={handleTbodyDoubleClick}
+          onContextMenu={handleTbodyContextMenu}
+        >
+          {gridWindow.topSpacerHeight > 0 && (
+            <tr
+              aria-hidden="true"
+              style={{ height: gridWindow.topSpacerHeight }}
+            >
+              <td colSpan={renderedColCount} className="border-0 p-0" />
+            </tr>
+          )}
+
+          {visibleRows.map((row, offset) => {
+            const rowIdx = gridWindow.startRow + offset;
+            const inSelRow =
               normalizedRange !== null &&
               rowIdx >= normalizedRange.r1 &&
               rowIdx <= normalizedRange.r2;
+            const inFillRow =
+              fillNorm !== null &&
+              rowIdx >= fillNorm.r1 &&
+              rowIdx <= fillNorm.r2;
+            const isEditRow = editCell?.row === rowIdx;
+
             return (
-              <tr
+              <MeasurementGridRow
                 key={row.id}
-                className="bg-surface-canvas hover:bg-surface-raised/25"
-              >
-                <td
-                  style={{
-                    width: ROW_HDR_WIDTH,
-                    minWidth: ROW_HDR_WIDTH,
-                    left: 0,
-                  }}
-                  onClick={() => {
-                    if (totalCols === 0) return;
-                    setActiveCell({ row: rowIdx, col: 0 });
-                    setSelection(makeRange(rowIdx, 0, rowIdx, totalCols - 1));
-                    containerRef.current?.focus();
-                  }}
-                  onContextMenu={(e) => {
-                    e.preventDefault();
-                    e.stopPropagation();
-                    if (!isRowSelected && totalCols > 0) {
-                      setActiveCell({ row: rowIdx, col: 0 });
-                      setSelection(makeRange(rowIdx, 0, rowIdx, totalCols - 1));
-                    }
-                    setMenu({
-                      kind: "cell",
-                      x: e.clientX,
-                      y: e.clientY,
-                      row: rowIdx,
-                      col: 0,
-                    });
-                  }}
-                  className={`sticky z-10 cursor-pointer border-r border-border-subtle px-1.5 py-1 text-center font-mono text-[10px] ${
-                    isRowSelected
-                      ? "bg-blue-500/20 text-blue-300"
-                      : "bg-surface-chrome text-ink-subtle"
-                  }`}
-                >
-                  {rowIdx + 1}
-                </td>
-
-                {/* Sticky Attribute Cells */}
-                {attributeColumns.map((attrCol, colIdx) => {
-                  const width = getAttrWidth(attrCol.id);
-                  const isLastAttr = colIdx === attributeColumns.length - 1;
-                  const val = matrix[rowIdx]?.[colIdx] ?? "";
-                  const isActiveCell =
-                    activeCell?.row === rowIdx && activeCell?.col === colIdx;
-                  const isSelected =
-                    normalizedRange !== null &&
-                    rowIdx >= normalizedRange.r1 &&
-                    rowIdx <= normalizedRange.r2 &&
-                    colIdx >= normalizedRange.c1 &&
-                    colIdx <= normalizedRange.c2;
-                  const isFillTarget =
-                    fillNorm !== null &&
-                    rowIdx >= fillNorm.r1 &&
-                    rowIdx <= fillNorm.r2 &&
-                    colIdx >= fillNorm.c1 &&
-                    colIdx <= fillNorm.c2;
-                  const isEditing =
-                    editCell?.row === rowIdx && editCell?.col === colIdx;
-                  const showFillHandle =
-                    !editCell &&
-                    normalizedRange !== null &&
-                    rowIdx === normalizedRange.r2 &&
-                    colIdx === normalizedRange.c2;
-
-                  return (
-                    <td
-                      key={attrCol.id}
-                      data-mgrid-row={rowIdx}
-                      data-mgrid-col={colIdx}
-                      style={{
-                        width,
-                        minWidth: width,
-                        left: attrLeftOffsets[colIdx],
-                      }}
-                      onPointerDown={(e) =>
-                        handleCellPointerDown(e, rowIdx, colIdx)
-                      }
-                      onPointerEnter={() =>
-                        handleCellPointerEnter(rowIdx, colIdx)
-                      }
-                      onDoubleClick={() => startEditingCell(rowIdx, colIdx)}
-                      onContextMenu={(e) => {
-                        e.preventDefault();
-                        e.stopPropagation();
-                        if (!isSelected) {
-                          setActiveCell({ row: rowIdx, col: colIdx });
-                          setSelection(
-                            makeRange(rowIdx, colIdx, rowIdx, colIdx),
-                          );
-                        }
-                        setMenu({
-                          kind: "cell",
-                          x: e.clientX,
-                          y: e.clientY,
-                          row: rowIdx,
-                          col: colIdx,
-                        });
-                      }}
-                      className={`sticky z-10 h-7 px-2 py-0.5 text-left font-mono text-xs ${
-                        isLastAttr
-                          ? "border-r-2 border-border-control"
-                          : "border-r border-border-subtle"
-                      } ${
-                        isSelected
-                          ? "bg-blue-500/15 text-ink-primary"
-                          : "bg-surface-chrome/95 text-ink-secondary"
-                      } ${isActiveCell ? "ring-1 ring-inset ring-blue-500" : ""} ${
-                        isFillTarget
-                          ? "outline-1 outline-dashed outline-blue-400"
-                          : ""
-                      }`}
-                    >
-                      {isEditing ? (
-                        <input
-                          ref={editInputRef}
-                          type="text"
-                          value={editValue}
-                          onChange={(e) => setEditValue(e.target.value)}
-                          onBlur={() => {
-                            if (skipNextBlurCommitRef.current) {
-                              skipNextBlurCommitRef.current = false;
-                              return;
-                            }
-                            commitEdit();
-                          }}
-                          onKeyDown={(e) => {
-                            if (e.nativeEvent.isComposing) return;
-                            if (e.key === "Enter") {
-                              e.preventDefault();
-                              commitEdit(e.shiftKey ? "up" : "down");
-                            } else if (e.key === "Tab") {
-                              e.preventDefault();
-                              commitEdit(e.shiftKey ? "left" : "right");
-                            } else if (e.key === "Escape") {
-                              e.preventDefault();
-                              cancelEdit();
-                            }
-                          }}
-                          className="h-full w-full bg-surface-canvas px-0.5 font-mono text-xs text-ink-primary focus:outline-none"
-                        />
-                      ) : (
-                        <span className="block truncate">
-                          {val || <span className="text-ink-disabled">—</span>}
-                        </span>
-                      )}
-                      {showFillHandle && (
-                        <span
-                          onPointerDown={handleFillHandlePointerDown}
-                          className="absolute -right-[3px] -bottom-[3px] z-20 h-2 w-2 cursor-crosshair border border-surface-chrome bg-blue-500"
-                        />
-                      )}
-                    </td>
-                  );
-                })}
-
-                {attributeColumns.length === 0 && (
-                  <td
-                    style={{ width: 32, minWidth: 32, left: ROW_HDR_WIDTH }}
-                    className="sticky z-10 border-r-2 border-border-control bg-surface-chrome/80"
-                  />
-                )}
-
-                {/* Horizontally Scrollable Measurement Cells */}
-                {measurementColumns.map((spec, measIdx) => {
-                  const colIdx = attrCount + measIdx;
-                  const width = getMeasWidth(spec.key);
-                  const val = matrix[rowIdx]?.[colIdx] ?? "";
-                  const isActiveCell =
-                    activeCell?.row === rowIdx && activeCell?.col === colIdx;
-                  const isSelected =
-                    normalizedRange !== null &&
-                    rowIdx >= normalizedRange.r1 &&
-                    rowIdx <= normalizedRange.r2 &&
-                    colIdx >= normalizedRange.c1 &&
-                    colIdx <= normalizedRange.c2;
-                  const isFillTarget =
-                    fillNorm !== null &&
-                    rowIdx >= fillNorm.r1 &&
-                    rowIdx <= fillNorm.r2 &&
-                    colIdx >= fillNorm.c1 &&
-                    colIdx <= fillNorm.c2;
-                  const isEditing =
-                    editCell?.row === rowIdx && editCell?.col === colIdx;
-                  const showFillHandle =
-                    !editCell &&
-                    normalizedRange !== null &&
-                    rowIdx === normalizedRange.r2 &&
-                    colIdx === normalizedRange.c2;
-
-                  return (
-                    <td
-                      key={spec.key}
-                      data-mgrid-row={rowIdx}
-                      data-mgrid-col={colIdx}
-                      style={{ width, minWidth: width }}
-                      onPointerDown={(e) =>
-                        handleCellPointerDown(e, rowIdx, colIdx)
-                      }
-                      onPointerEnter={() =>
-                        handleCellPointerEnter(rowIdx, colIdx)
-                      }
-                      onDoubleClick={() => startEditingCell(rowIdx, colIdx)}
-                      onContextMenu={(e) => {
-                        e.preventDefault();
-                        e.stopPropagation();
-                        if (!isSelected) {
-                          setActiveCell({ row: rowIdx, col: colIdx });
-                          setSelection(
-                            makeRange(rowIdx, colIdx, rowIdx, colIdx),
-                          );
-                        }
-                        setMenu({
-                          kind: "cell",
-                          x: e.clientX,
-                          y: e.clientY,
-                          row: rowIdx,
-                          col: colIdx,
-                        });
-                      }}
-                      className={`relative h-7 border-r border-border-subtle px-2 py-0.5 font-mono text-xs ${
-                        spec.isNumeric ? "text-right" : "text-left"
-                      } ${
-                        isSelected
-                          ? "bg-blue-500/15 text-ink-primary"
-                          : "text-ink-primary"
-                      } ${isActiveCell ? "ring-1 ring-inset ring-blue-500" : ""} ${
-                        isFillTarget
-                          ? "outline-1 outline-dashed outline-blue-400"
-                          : ""
-                      }`}
-                    >
-                      {isEditing ? (
-                        <input
-                          ref={editInputRef}
-                          type="text"
-                          value={editValue}
-                          onChange={(e) => setEditValue(e.target.value)}
-                          onBlur={() => {
-                            if (skipNextBlurCommitRef.current) {
-                              skipNextBlurCommitRef.current = false;
-                              return;
-                            }
-                            commitEdit();
-                          }}
-                          onKeyDown={(e) => {
-                            if (e.nativeEvent.isComposing) return;
-                            if (e.key === "Enter") {
-                              e.preventDefault();
-                              commitEdit(e.shiftKey ? "up" : "down");
-                            } else if (e.key === "Tab") {
-                              e.preventDefault();
-                              commitEdit(e.shiftKey ? "left" : "right");
-                            } else if (e.key === "Escape") {
-                              e.preventDefault();
-                              cancelEdit();
-                            }
-                          }}
-                          className={`h-full w-full bg-surface-chrome px-1 font-mono text-xs text-ink-primary focus:outline-none ${
-                            spec.isNumeric ? "text-right" : "text-left"
-                          }`}
-                        />
-                      ) : (
-                        <span className="block truncate">
-                          {val || <span className="text-ink-disabled">—</span>}
-                        </span>
-                      )}
-                      {showFillHandle && (
-                        <span
-                          onPointerDown={handleFillHandlePointerDown}
-                          className="absolute -right-[3px] -bottom-[3px] z-20 h-2 w-2 cursor-crosshair border border-surface-chrome bg-blue-500"
-                        />
-                      )}
-                    </td>
-                  );
-                })}
-              </tr>
+                row={row}
+                rowIdx={rowIdx}
+                attributeColumns={attributeColumns}
+                attrWidths={attrWidths}
+                attrLeftOffsets={attrLeftOffsets}
+                visibleMeasurementColumns={visibleMeasurementColumns}
+                visibleMeasWidths={visibleMeasWidths}
+                startMeasCol={gridWindow.startCol}
+                leftSpacerWidth={gridWindow.leftSpacerWidth}
+                rightSpacerWidth={gridWindow.rightSpacerWidth}
+                isRowSelected={inSelRow}
+                selColStart={inSelRow ? normalizedRange.c1 : -1}
+                selColEnd={inSelRow ? normalizedRange.c2 : -1}
+                activeCol={activeCell?.row === rowIdx ? activeCell.col : -1}
+                editCol={isEditRow ? editCell.col : -1}
+                editValue={isEditRow ? editValue : ""}
+                fillColStart={inFillRow ? fillNorm.c1 : -1}
+                fillColEnd={inFillRow ? fillNorm.c2 : -1}
+                fillHandleCol={
+                  !editCell &&
+                  normalizedRange !== null &&
+                  rowIdx === normalizedRange.r2
+                    ? normalizedRange.c2
+                    : -1
+                }
+                editInputRef={editInputRef}
+                onEditValueChange={handleEditValueChange}
+                onEditBlur={handleEditBlur}
+                onEditKeyDown={handleEditKeyDown}
+                onFillHandlePointerDown={handleFillHandlePointerDown}
+              />
             );
           })}
+
+          {gridWindow.bottomSpacerHeight > 0 && (
+            <tr
+              aria-hidden="true"
+              style={{ height: gridWindow.bottomSpacerHeight }}
+            >
+              <td colSpan={renderedColCount} className="border-0 p-0" />
+            </tr>
+          )}
         </tbody>
       </table>
 
       {/* Context Menu */}
-      {menu?.kind === "cell" && (
-        <FloatingMenu
-          x={menu.x}
-          y={menu.y}
-          role="menu"
-          onPointerDown={(e) => e.stopPropagation()}
-          className="w-48 rounded-md border border-border-control bg-surface-chrome py-1 text-xs shadow-2xl"
-        >
-          <button
-            type="button"
-            role="menuitem"
-            onClick={() => {
-              setMenu(null);
-              void copySelectionToClipboard();
-            }}
-            className="flex w-full items-center gap-2 px-3 py-1.5 text-left text-ink-secondary hover:bg-surface-raised hover:text-ink-primary"
-          >
-            <ClipboardCopy className="h-3.5 w-3.5 text-ink-muted" />
-            {t("grid.copy")}
-          </button>
-          <button
-            type="button"
-            role="menuitem"
-            onClick={() => {
-              setMenu(null);
-              void cutSelection();
-            }}
-            className="flex w-full items-center gap-2 px-3 py-1.5 text-left text-ink-secondary hover:bg-surface-raised hover:text-ink-primary"
-          >
-            <Scissors className="h-3.5 w-3.5 text-ink-muted" />
-            {t("grid.cut")}
-          </button>
-          <button
-            type="button"
-            role="menuitem"
-            onClick={() => {
-              setMenu(null);
-              void pasteFromClipboard();
-            }}
-            className="flex w-full items-center gap-2 px-3 py-1.5 text-left text-ink-secondary hover:bg-surface-raised hover:text-ink-primary"
-          >
-            <ClipboardPaste className="h-3.5 w-3.5 text-ink-muted" />
-            {t("grid.paste")}
-          </button>
-          <button
-            type="button"
-            role="menuitem"
-            onClick={() => {
-              setMenu(null);
-              clearSelection();
-            }}
-            className="flex w-full items-center gap-2 px-3 py-1.5 text-left text-ink-secondary hover:bg-surface-raised hover:text-ink-primary"
-          >
-            <Eraser className="h-3.5 w-3.5 text-ink-muted" />
-            {t("grid.clearCells")}
-          </button>
-          <div className="my-1 border-t border-border-subtle" />
-          <button
-            type="button"
-            role="menuitem"
-            onClick={() => {
-              const anchorId = rows[menu.row]?.id ?? null;
-              setMenu(null);
-              onInsertRows(anchorId, "above", 1);
-            }}
-            className="flex w-full items-center gap-2 px-3 py-1.5 text-left text-ink-secondary hover:bg-surface-raised hover:text-ink-primary"
-          >
-            <ArrowUpToLine className="h-3.5 w-3.5 text-ink-muted" />
-            {t("grid.insertRowAbove")}
-          </button>
-          <button
-            type="button"
-            role="menuitem"
-            onClick={() => {
-              const anchorId = rows[menu.row]?.id ?? null;
-              setMenu(null);
-              onInsertRows(anchorId, "below", 1);
-            }}
-            className="flex w-full items-center gap-2 px-3 py-1.5 text-left text-ink-secondary hover:bg-surface-raised hover:text-ink-primary"
-          >
-            <ArrowDownToLine className="h-3.5 w-3.5 text-ink-muted" />
-            {t("grid.insertRowBelow")}
-          </button>
-          <button
-            type="button"
-            role="menuitem"
-            onClick={() => {
-              const ids =
-                selectedRowIds.length > 0
-                  ? selectedRowIds
-                  : rows[menu.row]
-                    ? [rows[menu.row].id]
-                    : [];
-              setMenu(null);
-              if (ids.length > 0) onDuplicateRows(ids);
-            }}
-            className="flex w-full items-center gap-2 px-3 py-1.5 text-left text-ink-secondary hover:bg-surface-raised hover:text-ink-primary"
-          >
-            <Copy className="h-3.5 w-3.5 text-ink-muted" />
-            {t("measurement.duplicateRow")}
-          </button>
-          {rows.length > 1 && (
-            <>
+      {menu?.kind === "cell" &&
+        (() => {
+          const getTargetRowIds = (): string[] => {
+            if (normalizedRange) {
+              const ids: string[] = [];
+              for (let r = normalizedRange.r1; r <= normalizedRange.r2; r += 1) {
+                const row = rows[r];
+                if (row) ids.push(row.id);
+              }
+              if (ids.length > 0) return ids;
+            }
+            return rows[menu.row] ? [rows[menu.row].id] : [];
+          };
+          return (
+            <FloatingMenu
+              x={menu.x}
+              y={menu.y}
+              role="menu"
+              onPointerDown={(e) => e.stopPropagation()}
+              className="w-48 rounded-md border border-border-control bg-surface-chrome py-1 text-xs shadow-2xl"
+            >
+              <button
+                type="button"
+                role="menuitem"
+                onClick={() => {
+                  setMenu(null);
+                  void copySelectionToClipboard();
+                }}
+                className="flex w-full items-center gap-2 px-3 py-1.5 text-left text-ink-secondary hover:bg-surface-raised hover:text-ink-primary"
+              >
+                <ClipboardCopy className="h-3.5 w-3.5 text-ink-muted" />
+                {t("grid.copy")}
+              </button>
+              <button
+                type="button"
+                role="menuitem"
+                onClick={() => {
+                  setMenu(null);
+                  void cutSelection();
+                }}
+                className="flex w-full items-center gap-2 px-3 py-1.5 text-left text-ink-secondary hover:bg-surface-raised hover:text-ink-primary"
+              >
+                <Scissors className="h-3.5 w-3.5 text-ink-muted" />
+                {t("grid.cut")}
+              </button>
+              <button
+                type="button"
+                role="menuitem"
+                onClick={() => {
+                  setMenu(null);
+                  void pasteFromClipboard();
+                }}
+                className="flex w-full items-center gap-2 px-3 py-1.5 text-left text-ink-secondary hover:bg-surface-raised hover:text-ink-primary"
+              >
+                <ClipboardPaste className="h-3.5 w-3.5 text-ink-muted" />
+                {t("grid.paste")}
+              </button>
+              <button
+                type="button"
+                role="menuitem"
+                onClick={() => {
+                  setMenu(null);
+                  clearSelection();
+                }}
+                className="flex w-full items-center gap-2 px-3 py-1.5 text-left text-ink-secondary hover:bg-surface-raised hover:text-ink-primary"
+              >
+                <Eraser className="h-3.5 w-3.5 text-ink-muted" />
+                {t("grid.clearCells")}
+              </button>
               <div className="my-1 border-t border-border-subtle" />
               <button
                 type="button"
                 role="menuitem"
                 onClick={() => {
-                  const ids =
-                    selectedRowIds.length > 0
-                      ? selectedRowIds
-                      : rows[menu.row]
-                        ? [rows[menu.row].id]
-                        : [];
+                  const anchorId = rows[menu.row]?.id ?? null;
                   setMenu(null);
-                  if (ids.length > 0) onDeleteRows(ids);
+                  onInsertRows(anchorId, "above", 1);
                 }}
-                className="flex w-full items-center gap-2 px-3 py-1.5 text-left text-rose-400 hover:bg-rose-950/60 hover:text-rose-300"
+                className="flex w-full items-center gap-2 px-3 py-1.5 text-left text-ink-secondary hover:bg-surface-raised hover:text-ink-primary"
               >
-                <Trash2 className="h-3.5 w-3.5" />
-                {t("measurement.deleteRow")}
+                <ArrowUpToLine className="h-3.5 w-3.5 text-ink-muted" />
+                {t("grid.insertRowAbove")}
               </button>
-            </>
-          )}
-        </FloatingMenu>
-      )}
+              <button
+                type="button"
+                role="menuitem"
+                onClick={() => {
+                  const anchorId = rows[menu.row]?.id ?? null;
+                  setMenu(null);
+                  onInsertRows(anchorId, "below", 1);
+                }}
+                className="flex w-full items-center gap-2 px-3 py-1.5 text-left text-ink-secondary hover:bg-surface-raised hover:text-ink-primary"
+              >
+                <ArrowDownToLine className="h-3.5 w-3.5 text-ink-muted" />
+                {t("grid.insertRowBelow")}
+              </button>
+              <button
+                type="button"
+                role="menuitem"
+                onClick={() => {
+                  const ids = getTargetRowIds();
+                  setMenu(null);
+                  if (ids.length > 0) onDuplicateRows(ids);
+                }}
+                className="flex w-full items-center gap-2 px-3 py-1.5 text-left text-ink-secondary hover:bg-surface-raised hover:text-ink-primary"
+              >
+                <Copy className="h-3.5 w-3.5 text-ink-muted" />
+                {t("measurement.duplicateRow")}
+              </button>
+              {rows.length > 1 && (
+                <>
+                  <div className="my-1 border-t border-border-subtle" />
+                  <button
+                    type="button"
+                    role="menuitem"
+                    onClick={() => {
+                      const ids = getTargetRowIds();
+                      setMenu(null);
+                      if (ids.length > 0) onDeleteRows(ids);
+                    }}
+                    className="flex w-full items-center gap-2 px-3 py-1.5 text-left text-rose-400 hover:bg-rose-950/60 hover:text-rose-300"
+                  >
+                    <Trash2 className="h-3.5 w-3.5" />
+                    {t("measurement.deleteRow")}
+                  </button>
+                </>
+              )}
+            </FloatingMenu>
+          );
+        })()}
 
       {menu?.kind === "attrHeader" &&
         (() => {
@@ -1301,4 +1829,4 @@ export function MeasurementGrid({
         })()}
     </div>
   );
-}
+});
