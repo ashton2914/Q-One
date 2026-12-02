@@ -771,8 +771,6 @@
   "measurement.statusDuplicated": "Đã nhân bản bộ dữ liệu đo \"{name}\"",
   "measurement.statusTypeChanged": "Đã đổi loại của \"{name}\" sang {type}",
   "measurement.statusDeleted": "Đã xóa bộ dữ liệu đo \"{name}\"",
-  "measurement.expandPointAxesTooltip": "Mở rộng các cột tọa độ X / Y / Z vị trí",
-  "measurement.collapsePointAxesTooltip": "Thu gọn X / Y / Z thành một cột điểm",
   "projectLock.conflictTitle": "Tệp dự án đang bị khóa",
   "projectLock.conflictDescriptionLocal": "\"{name}\" hiện đang được mở trong một tiến trình Q-One khác trên máy tính này.",
   "projectLock.conflictDescriptionRemote": "\"{name}\" có vẻ đang được mở trên máy tính khác hoặc thư mục đồng bộ.",
@@ -843,5 +841,6 @@
   "gridMode.rowNamesLabel": "Tên hàng (nhấp để đổi tên)",
   "gridMode.colNamesLabel": "Tên cột (nhấp để đổi tên)",
   "viewer.showGrid": "Hiển thị lưới",
-  "viewer.showGridDescription": "Lưới mờ tham chiếu trong Chú thích & Thảo luận"
+  "viewer.showGridDescription": "Lưới mờ tham chiếu trong Chú thích & Thảo luận",
+  "measurement.kindSupplemental": "Đo bổ sung"
 }

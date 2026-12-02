@@ -771,8 +771,6 @@
   "measurement.statusDuplicated": "已复制量测数据集 “{name}”",
   "measurement.statusTypeChanged": "已将 “{name}” 的类型修改为 {type}",
   "measurement.statusDeleted": "已删除量测数据集 “{name}”",
-  "measurement.expandPointAxesTooltip": "展开位置度 X / Y / Z 坐标列",
-  "measurement.collapsePointAxesTooltip": "折叠 X / Y / Z 为单一点位列",
   "projectLock.conflictTitle": "项目文件已被占用",
   "projectLock.conflictDescriptionLocal": "“{name}”当前正在本机的另一个 Q-One 进程中打开。",
   "projectLock.conflictDescriptionRemote": "“{name}”当前似乎正在另一台电脑或共享/同步目录中被打开。",
@@ -843,5 +841,6 @@
   "gridMode.rowNamesLabel": "行名称（点击重命名）",
   "gridMode.colNamesLabel": "列名称（点击重命名）",
   "viewer.showGrid": "显示网格",
-  "viewer.showGridDescription": "在标注与讨论模式下显示淡色参考网格"
+  "viewer.showGridDescription": "在标注与讨论模式下显示淡色参考网格",
+  "measurement.kindSupplemental": "附加测量"
 }

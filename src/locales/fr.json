@@ -771,8 +771,6 @@
   "measurement.statusDuplicated": "Jeu de mesures « {name} » dupliqué",
   "measurement.statusTypeChanged": "Type de « {name} » modifié en {type}",
   "measurement.statusDeleted": "Jeu de mesures « {name} » supprimé",
-  "measurement.expandPointAxesTooltip": "Développer les colonnes de coordonnées X / Y / Z de localisation",
-  "measurement.collapsePointAxesTooltip": "Réduire X / Y / Z en une colonne de point unique",
   "projectLock.conflictTitle": "Le fichier de projet est verrouillé",
   "projectLock.conflictDescriptionLocal": "« {name} » est actuellement ouvert dans un autre processus Q-One sur cet ordinateur.",
   "projectLock.conflictDescriptionRemote": "« {name} » semble être ouvert sur un autre ordinateur ou dans un dossier synchronisé.",
@@ -843,5 +841,6 @@
   "gridMode.rowNamesLabel": "Noms des lignes (cliquer pour renommer)",
   "gridMode.colNamesLabel": "Noms des colonnes (cliquer pour renommer)",
   "viewer.showGrid": "Afficher la grille",
-  "viewer.showGridDescription": "Grille discrète dans Annotation et Discussion"
+  "viewer.showGridDescription": "Grille discrète dans Annotation et Discussion",
+  "measurement.kindSupplemental": "Supplémentaire"
 }

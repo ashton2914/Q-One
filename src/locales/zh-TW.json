@@ -771,8 +771,6 @@
   "measurement.statusDuplicated": "已複製量測資料集「{name}」",
   "measurement.statusTypeChanged": "已將「{name}」的類型修改為 {type}",
   "measurement.statusDeleted": "已刪除量測資料集「{name}」",
-  "measurement.expandPointAxesTooltip": "展開位置度 X / Y / Z 座標欄",
-  "measurement.collapsePointAxesTooltip": "折疊 X / Y / Z 為單一點位欄",
   "projectLock.conflictTitle": "專案檔案已被佔用",
   "projectLock.conflictDescriptionLocal": "「{name}」目前正在本機的另一個 Q-One 程序中開啟。",
   "projectLock.conflictDescriptionRemote": "「{name}」目前似乎正在另一台電腦或共用/同步資料夾中開啟。",
@@ -843,5 +841,6 @@
   "gridMode.rowNamesLabel": "列名稱（點擊重新命名）",
   "gridMode.colNamesLabel": "欄名稱（點擊重新命名）",
   "viewer.showGrid": "顯示網格",
-  "viewer.showGridDescription": "在標註與討論模式下顯示淡色參考網格"
+  "viewer.showGridDescription": "在標註與討論模式下顯示淡色參考網格",
+  "measurement.kindSupplemental": "附加量測"
 }

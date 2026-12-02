@@ -37,7 +37,6 @@ import {
   nextMeasurementDatasetName,
   renameMeasurementAttributeColumn,
   reorderMeasurementAttributeColumns,
-  toggleMeasurementPointAxesExpansion,
   type MeasurableAnnotationKind,
 } from "../lib/measurements";
 import type { CellEdit } from "../lib/annotationTable";
@@ -216,16 +215,8 @@ export const MeasurementWorkspace = memo(function MeasurementWorkspace({
 
   const columnsByKind = useMemo(
     () =>
-      buildMeasurementColumnsByKind(
-        anchoredDimensions,
-        anchoredPointGroups,
-        activeDataset?.expandedPointAxisIds,
-      ),
-    [
-      anchoredDimensions,
-      anchoredPointGroups,
-      activeDataset?.expandedPointAxisIds,
-    ],
+      buildMeasurementColumnsByKind(anchoredDimensions, anchoredPointGroups),
+    [anchoredDimensions, anchoredPointGroups],
   );
 
   const columnCounts = useMemo(
@@ -297,7 +288,7 @@ export const MeasurementWorkspace = memo(function MeasurementWorkspace({
         case "non_dimensional":
           return t("annotations.kindNonDimensional");
         case "point":
-          return t("annotations.kindPoint");
+          return t("measurement.kindSupplemental");
       }
     },
     [t],
@@ -425,17 +416,6 @@ export const MeasurementWorkspace = memo(function MeasurementWorkspace({
       if (next !== current) {
         commitDatasetChange(next);
       }
-    },
-    [commitDatasetChange],
-  );
-
-  const handleTogglePointAxes = useCallback(
-    (pointDimensionId: string) => {
-      const current = activeDatasetRef.current;
-      if (!current) return;
-      commitDatasetChange(
-        toggleMeasurementPointAxesExpansion(current, pointDimensionId),
-      );
     },
     [commitDatasetChange],
   );
@@ -949,7 +929,6 @@ export const MeasurementWorkspace = memo(function MeasurementWorkspace({
                 onInsertRows={handleInsertRows}
                 onDuplicateRows={handleDuplicateRows}
                 onDeleteRows={handleDeleteRows}
-                onTogglePointAxes={handleTogglePointAxes}
                 onNotify={onNotify}
               />
             )}

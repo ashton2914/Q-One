@@ -20,7 +20,6 @@ import {
   renameMeasurementAttributeColumn,
   reorderMeasurementAttributeColumns,
   resolveRevisionById,
-  toggleMeasurementPointAxesExpansion,
 } from "../measurements";
 import { renameAnnotationRevision } from "../annotationRevisions";
 
@@ -136,20 +135,25 @@ describe("buildMeasurementTemplateColumns", () => {
     expect(nonDimCols[0].isNumeric).toBe(false);
 
     const pointCols = buildMeasurementTemplateColumns(allDims, pointGroups, "point");
-    // P1 and P2 are linked only to linear dim 102 -> excluded from Point tab;
-    // P3 is unlinked -> 1 compact summary column.
-    expect(pointCols.map((c) => c.key)).toEqual(["pt-3"]);
-    expect(pointCols[0].headerId).toBe("P3");
-    expect(pointCols[0].instanceLabel).toBe("");
-    expect(pointCols[0].specPrimary).toBe("—");
-    expect(pointCols[0].specSecondary).toBe("");
-    expect(pointCols[0].supportsAxisExpansion).toBe(false);
+    // Linear-linked (P1, P2) and unlinked (P3) points are excluded;
+    // unlinked Position GD&T (201, qty=2) emits fixed X/Y/Z (3 cols per instance = 6 cols).
+    expect(pointCols.map((c) => [c.key, c.headerId, c.instanceLabel])).toEqual([
+      ["gdt-1#1:x", "201-1", "X"],
+      ["gdt-1#1:y", "201-1", "Y"],
+      ["gdt-1#1:z", "201-1", "Z"],
+      ["gdt-1#2:x", "201-2", "X"],
+      ["gdt-1#2:y", "201-2", "Y"],
+      ["gdt-1#2:z", "201-2", "Z"],
+    ]);
+    expect(pointCols[0].specPrimary).toContain("Ø0.05");
+    expect(pointCols[0].specSecondary).toContain("A | B");
+    expect(pointCols[0].isNumeric).toBe(true);
 
     expect(countMeasurementColumnsByKind(allDims, pointGroups)).toEqual({
       linear: 3,
       gdt: 2,
       non_dimensional: 1,
-      point: 1,
+      point: 6,
     });
 
     const grouped = buildMeasurementColumnsByKind(allDims, pointGroups);
@@ -460,12 +464,18 @@ describe("buildMeasurementTemplateColumns", () => {
     ]);
   });
 
-  it("excludes linear-only points, renders Form/unlinked points as 1 column, and supports Position XYZ expansion", () => {
+  it("includes only GD&T-linked points and fixed Position X/Y/Z columns in Supplemental tab", () => {
     const ptLinearOnly = makeDim({
       id: "pt-lin",
       kind: "point",
       name: "L1",
       point: { x: "10", y: "20", z: "", datums: [] },
+    });
+    const ptNonDimOnly = makeDim({
+      id: "pt-nd",
+      kind: "point",
+      name: "N1",
+      point: { x: "30", y: "40", z: "", datums: [] },
     });
     const ptForm = makeDim({
       id: "pt-form",
@@ -498,6 +508,13 @@ describe("buildMeasurementTemplateColumns", () => {
       name: "101",
       linkedPointIds: ["pt-lin", "pt-dual"],
     });
+    const nonDim = makeDim({
+      id: "dim-nd",
+      kind: "non_dimensional",
+      name: "501",
+      notes: "Visual",
+      linkedPointIds: ["pt-nd"],
+    });
     const formDim = makeDim({
       id: "dim-form",
       kind: "gdt",
@@ -512,8 +529,8 @@ describe("buildMeasurementTemplateColumns", () => {
         datums: [],
       },
     });
-    const posDim = makeDim({
-      id: "dim-pos",
+    const posLinkedDim = makeDim({
+      id: "dim-pos-linked",
       kind: "gdt",
       name: "301",
       linkedPointIds: ["pt-pos", "pt-dual"],
@@ -525,108 +542,78 @@ describe("buildMeasurementTemplateColumns", () => {
         datums: [{ datum: "A", materialCondition: "" }],
       },
     });
+    const posUnlinkedSingle = makeDim({
+      id: "dim-pos-single",
+      kind: "gdt",
+      name: "302",
+      quantity: 1,
+      gdt: {
+        symbol: "position",
+        diameterZone: true,
+        tolerance: "0.08",
+        materialCondition: "",
+        datums: [{ datum: "B", materialCondition: "" }],
+      },
+    });
 
     const dims = [
       ptLinearOnly,
+      ptNonDimOnly,
       ptForm,
       ptPos,
       ptDual,
       ptUnlinked,
       linDim,
+      nonDim,
       formDim,
-      posDim,
+      posLinkedDim,
+      posUnlinkedSingle,
     ];
 
-    // Collapsed by default: L1 excluded; F1, P1, D1, U1 each 1 column
-    const collapsed = buildMeasurementTemplateColumns(dims, [], "point");
-    expect(collapsed.map((c) => c.key)).toEqual([
-      "pt-form",
-      "pt-pos",
-      "pt-dual",
-      "pt-free",
-    ]);
-    expect(collapsed[0]).toMatchObject({
-      headerId: "F1",
-      instanceLabel: "",
-      isNumeric: true,
-      specPrimary: "X:260.65 Y:25",
-      specSecondary: "A · 201",
-      supportsAxisExpansion: false,
-      axesExpanded: false,
-    });
-    expect(collapsed[1]).toMatchObject({
-      headerId: "P1",
-      instanceLabel: "",
-      isNumeric: true,
-      specPrimary: "X:12.5 Y:34.0",
-      specSecondary: "A | B · 301",
-      supportsAxisExpansion: true,
-      axesExpanded: false,
-    });
-    expect(collapsed[2]).toMatchObject({
-      headerId: "D1",
-      specPrimary: "X:5.0 Y:6.0 Z:7.0",
-      specSecondary: "301",
-      supportsAxisExpansion: true,
-      axesExpanded: false,
-    });
-    expect(collapsed[3]).toMatchObject({
-      headerId: "U1",
-      specPrimary: "X:100",
-      specSecondary: "C",
-      supportsAxisExpansion: false,
-      axesExpanded: false,
-    });
-    expect(countMeasurementColumnsByKind(dims, []).point).toBe(4);
-
-    // Toggle Position X/Y/Z expansion on pt-pos
-    const ds0 = createMeasurementDataset({
-      partId: "part-1",
-      drawingId: "drw-1",
-      annotationRevisionId: "rev-1",
-      type: "fai",
-    });
-    const dsExpanded = toggleMeasurementPointAxesExpansion(
-      ds0,
-      "pt-pos",
-      "2026-12-02T00:00:00Z",
-    );
-    expect(dsExpanded.expandedPointAxisIds).toEqual(["pt-pos"]);
-
-    const expanded = buildMeasurementColumnsByKind(
-      dims,
-      [],
-      dsExpanded.expandedPointAxisIds,
-    ).point;
-    expect(expanded.map((c) => [c.key, c.headerId, c.instanceLabel])).toEqual([
+    const supplemental = buildMeasurementTemplateColumns(dims, [], "point");
+    // Expected:
+    // - L1 (linear-only), N1 (non-dim-only), U1 (unlinked): excluded
+    // - F1 (flatness GD&T): 1 offset column
+    // - P1 (position GD&T, even with empty z): fixed 3 columns X, Y, Z
+    // - D1 (linear + position GD&T): fixed 3 columns X, Y, Z referencing only 301
+    // - 302 (unlinked position GD&T qty=1): fixed 3 columns X, Y, Z
+    expect(supplemental.map((c) => [c.key, c.headerId, c.instanceLabel])).toEqual([
       ["pt-form", "F1", ""],
       ["pt-pos:x", "P1", "X"],
       ["pt-pos:y", "P1", "Y"],
-      ["pt-dual", "D1", ""],
-      ["pt-free", "U1", ""],
+      ["pt-pos:z", "P1", "Z"],
+      ["pt-dual:x", "D1", "X"],
+      ["pt-dual:y", "D1", "Y"],
+      ["pt-dual:z", "D1", "Z"],
+      ["dim-pos-single:x", "302", "X"],
+      ["dim-pos-single:y", "302", "Y"],
+      ["dim-pos-single:z", "302", "Z"],
     ]);
-    expect(expanded[1]).toMatchObject({
+
+    expect(supplemental[0]).toMatchObject({
+      specPrimary: "X:260.65 Y:25",
+      specSecondary: "A · 201",
+      isNumeric: true,
+    });
+    expect(supplemental[1]).toMatchObject({
       specPrimary: "12.5",
       specSecondary: "A | B · 301",
-      supportsAxisExpansion: true,
-      axesExpanded: true,
     });
-    expect(
-      countMeasurementColumnsByKind(dims, [], dsExpanded.expandedPointAxisIds)
-        .point,
-    ).toBe(5);
+    expect(supplemental[3]).toMatchObject({
+      specPrimary: "—",
+      specSecondary: "A | B · 301",
+    });
+    expect(supplemental[4]).toMatchObject({
+      specPrimary: "5.0",
+      specSecondary: "301",
+    });
+    expect(supplemental[7]).toMatchObject({
+      specPrimary: "⌖ Ø0.08",
+      specSecondary: "B",
+    });
 
-    // Toggle again collapses pt-pos back to 1 column
-    const dsCollapsed = toggleMeasurementPointAxesExpansion(
-      dsExpanded,
-      "pt-pos",
-      "2026-12-02T00:01:00Z",
-    );
-    expect(dsCollapsed.expandedPointAxisIds).toEqual([]);
-    expect(
-      buildMeasurementColumnsByKind(dims, [], dsCollapsed.expandedPointAxisIds)
-        .point,
-    ).toEqual(collapsed);
+    expect(countMeasurementColumnsByKind(dims, []).point).toBe(10);
+    expect(buildMeasurementColumnsByKind(dims, []).point).toEqual(supplemental);
   });
 });
 

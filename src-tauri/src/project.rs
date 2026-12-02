@@ -341,8 +341,6 @@ pub struct MeasurementDataset {
     pub attribute_columns: Vec<MeasurementAttributeColumn>,
     #[serde(default)]
     pub rows: Vec<MeasurementSampleRow>,
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub expanded_point_axis_ids: Vec<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Default)]
@@ -1006,7 +1004,6 @@ mod tests {
                     ]),
                     values: HashMap::from([("dim-1".to_string(), "25.02".to_string())]),
                 }],
-                expanded_point_axis_ids: vec!["pt-pos-1".to_string()],
             }],
         };
         (project, map)
@@ -1203,29 +1200,5 @@ mod tests {
         let (project, mut map) = sample_multi_drawing_project();
         map.remove("drw-2");
         assert!(write_qone_atomic(&out, &project, &map).is_err());
-    }
-
-    #[test]
-    fn test_measurement_dataset_expanded_point_axis_ids_serde() {
-        let legacy_json = r#"{
-            "id": "meas-legacy",
-            "partId": "part-1",
-            "drawingId": "drw-1",
-            "annotationRevisionId": "rev-1",
-            "type": "fai",
-            "name": "FAI 1",
-            "createdAt": "2026-12-01T00:00:00Z",
-            "attributeColumns": [],
-            "rows": []
-        }"#;
-        let parsed: MeasurementDataset = serde_json::from_str(legacy_json).unwrap();
-        assert!(parsed.expanded_point_axis_ids.is_empty());
-        let reserialized = serde_json::to_string(&parsed).unwrap();
-        assert!(!reserialized.contains("expandedPointAxisIds"));
-
-        let mut with_expanded = parsed;
-        with_expanded.expanded_point_axis_ids = vec!["pt-1".to_string()];
-        let json_with = serde_json::to_string(&with_expanded).unwrap();
-        assert!(json_with.contains("\"expandedPointAxisIds\":[\"pt-1\"]"));
     }
 }

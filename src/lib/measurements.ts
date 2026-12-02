@@ -57,10 +57,6 @@ export interface MeasurementColumnSpec {
   specSecondary: string;
   unit: string;
   isNumeric: boolean;
-  /** True when this Point column is linked to a Position GD&T dimension and can expand X/Y/Z */
-  supportsAxisExpansion?: boolean;
-  /** True when a Position-linked Point is currently expanded into X/Y/Z columns */
-  axesExpanded?: boolean;
   dimension: Dimension;
 }
 
@@ -230,14 +226,23 @@ function resolveInstanceLabels(
   return Array.from({ length: qty }, (_, idx) => `${idx + 1}/${qty}`);
 }
 
-function buildPointParentLinks(
+function buildPointGdtParentLinks(
   dimensions: readonly Dimension[],
   pointGroupsById: ReadonlyMap<string, PointGroup>,
-): Map<string, Dimension[]> {
-  const map = new Map<string, Dimension[]>();
+): {
+  pointGdtParents: Map<string, Dimension[]>;
+  positionGdtIdsWithPoints: Set<string>;
+} {
+  const pointGdtParents = new Map<string, Dimension[]>();
+  const existingPointIds = new Set(
+    dimensions
+      .filter((d) => getAnnotationKind(d) === "point")
+      .map((d) => d.id),
+  );
+  const positionGdtIdsWithPoints = new Set<string>();
+
   for (const dim of dimensions) {
-    const dKind = getAnnotationKind(dim);
-    if (dKind === "point" || dKind === "note" || dKind === "datum") {
+    if (getAnnotationKind(dim) !== "gdt") {
       continue;
     }
     const referencedPointIds = new Set<string>();
@@ -245,132 +250,118 @@ function buildPointParentLinks(
       const grp = pointGroupsById.get(id);
       if (grp) {
         for (const memberId of grp.pointIds) {
-          referencedPointIds.add(memberId);
+          if (existingPointIds.has(memberId)) referencedPointIds.add(memberId);
         }
-      } else {
+      } else if (existingPointIds.has(id)) {
         referencedPointIds.add(id);
       }
     }
     for (const set of dim.linkedPointSets ?? []) {
       for (const pid of set.pointIds) {
-        referencedPointIds.add(pid);
+        if (existingPointIds.has(pid)) referencedPointIds.add(pid);
       }
     }
+    if (dim.gdt?.symbol === "position" && referencedPointIds.size > 0) {
+      positionGdtIdsWithPoints.add(dim.id);
+    }
     for (const pid of referencedPointIds) {
-      let list = map.get(pid);
+      let list = pointGdtParents.get(pid);
       if (!list) {
         list = [];
-        map.set(pid, list);
+        pointGdtParents.set(pid, list);
       }
       list.push(dim);
     }
   }
-  return map;
+  return { pointGdtParents, positionGdtIdsWithPoints };
 }
 
-function getPointLinkPolicy(
-  dim: Dimension,
-  pointParentLinks: ReadonlyMap<string, Dimension[]>,
-): {
-  includeInPointTab: boolean;
-  supportsAxisExpansion: boolean;
-  parentRefs: string;
-} {
-  const parents = pointParentLinks.get(dim.id) ?? [];
-  if (
-    parents.length > 0 &&
-    parents.every((parent) => getAnnotationKind(parent) === "linear")
-  ) {
-    return {
-      includeInPointTab: false,
-      supportsAxisExpansion: false,
-      parentRefs: "",
-    };
+function appendPositionAxisColumns(params: {
+  keyPrefix: string;
+  dimension: Dimension;
+  headerId: string;
+  specPrimaryByAxis: { x: string; y: string; z: string };
+  specSecondary: string;
+  cols: MeasurementColumnSpec[];
+}): void {
+  const { keyPrefix, dimension, headerId, specPrimaryByAxis, specSecondary, cols } =
+    params;
+  const dimType = (dimension.dimensionType ?? "").trim();
+  const axes: ReadonlyArray<{ axis: "x" | "y" | "z"; label: "X" | "Y" | "Z" }> = [
+    { axis: "x", label: "X" },
+    { axis: "y", label: "Y" },
+    { axis: "z", label: "Z" },
+  ];
+  for (const { axis, label } of axes) {
+    cols.push({
+      key: `${keyPrefix}:${axis}`,
+      dimensionId: dimension.id,
+      kind: "point",
+      headerId,
+      instanceLabel: label,
+      dimensionType: dimType,
+      specPrimary: specPrimaryByAxis[axis] || "—",
+      specSecondary,
+      unit: dimension.unit,
+      isNumeric: true,
+      dimension,
+    });
   }
-  const nonLinearParents = parents.filter(
-    (parent) => getAnnotationKind(parent) !== "linear",
-  );
-  const supportsAxisExpansion = nonLinearParents.some(
-    (parent) =>
-      getAnnotationKind(parent) === "gdt" &&
-      parent.gdt?.symbol === "position",
-  );
-  const parentRefs = Array.from(
-    new Set(
-      nonLinearParents.map(
-        (parent) => parent.name.trim() || `#${parent.balloonNumber}`,
-      ),
-    ),
-  ).join(", ");
-  return {
-    includeInPointTab: true,
-    supportsAxisExpansion,
-    parentRefs,
-  };
 }
 
-function appendDimensionMeasurementColumns(
+function appendSupplementalColumns(
   dim: Dimension,
   kind: MeasurableAnnotationKind,
-  dimensionsById: ReadonlyMap<string, Dimension>,
-  pointGroups: readonly PointGroup[],
-  pointGroupsById: ReadonlyMap<string, PointGroup>,
-  pointParentLinks: ReadonlyMap<string, Dimension[]>,
-  expandedPointAxisSet: ReadonlySet<string>,
+  pointGdtParents: ReadonlyMap<string, Dimension[]>,
+  positionGdtIdsWithPoints: ReadonlySet<string>,
   cols: MeasurementColumnSpec[],
 ): void {
   const baseId = dim.name.trim() || `#${dim.balloonNumber}`;
   const dimType = (dim.dimensionType ?? "").trim();
 
   if (kind === "point") {
-    const policy = getPointLinkPolicy(dim, pointParentLinks);
-    if (!policy.includeInPointTab) {
+    const gdtParents = pointGdtParents.get(dim.id) ?? [];
+    if (gdtParents.length === 0) {
       return;
     }
 
     const pt = dim.point;
-    const axes: Array<{ axis: "x" | "y" | "z"; label: "X" | "Y" | "Z"; value: string }> = [
-      { axis: "x", label: "X", value: (pt?.x ?? "").trim() },
-      { axis: "y", label: "Y", value: (pt?.y ?? "").trim() },
-      { axis: "z", label: "Z", value: (pt?.z ?? "").trim() },
-    ];
+    const xVal = (pt?.x ?? "").trim();
+    const yVal = (pt?.y ?? "").trim();
+    const zVal = (pt?.z ?? "").trim();
     const datumStr = (pt?.datums ?? [])
       .map((d) => d.trim())
       .filter(Boolean)
       .join(" | ");
-    const specSecondary = [datumStr, policy.parentRefs]
-      .filter(Boolean)
-      .join(" · ");
+    const parentRefs = Array.from(
+      new Set(
+        gdtParents.map(
+          (parent) => parent.name.trim() || `#${parent.balloonNumber}`,
+        ),
+      ),
+    ).join(", ");
+    const specSecondary = [datumStr, parentRefs].filter(Boolean).join(" · ");
 
-    const isExpanded =
-      policy.supportsAxisExpansion && expandedPointAxisSet.has(dim.id);
-
-    if (isExpanded) {
-      const populated = axes.filter((a) => a.value.length > 0);
-      const activeAxes = populated.length > 0 ? populated : axes;
-      for (const { axis, label, value } of activeAxes) {
-        cols.push({
-          key: `${dim.id}:${axis}`,
-          dimensionId: dim.id,
-          kind: "point",
-          headerId: baseId,
-          instanceLabel: label,
-          dimensionType: dimType,
-          specPrimary: value || "—",
-          specSecondary,
-          unit: dim.unit,
-          isNumeric: true,
-          supportsAxisExpansion: true,
-          axesExpanded: true,
-          dimension: dim,
-        });
-      }
+    const hasPositionParent = gdtParents.some(
+      (parent) => parent.gdt?.symbol === "position",
+    );
+    if (hasPositionParent) {
+      appendPositionAxisColumns({
+        keyPrefix: dim.id,
+        dimension: dim,
+        headerId: baseId,
+        specPrimaryByAxis: { x: xVal, y: yVal, z: zVal },
+        specSecondary,
+        cols,
+      });
       return;
     }
 
-    const coordParts = axes
-      .filter((a) => a.value.length > 0)
-      .map((a) => `${a.label}:${a.value}`);
+    const coordParts = [
+      xVal ? `X:${xVal}` : "",
+      yVal ? `Y:${yVal}` : "",
+      zVal ? `Z:${zVal}` : "",
+    ].filter(Boolean);
     const compactCoords = coordParts.length > 0 ? coordParts.join(" ") : "—";
 
     cols.push({
@@ -384,12 +375,47 @@ function appendDimensionMeasurementColumns(
       specSecondary,
       unit: dim.unit,
       isNumeric: true,
-      supportsAxisExpansion: policy.supportsAxisExpansion,
-      axesExpanded: false,
       dimension: dim,
     });
     return;
   }
+
+  if (
+    kind === "gdt" &&
+    dim.gdt?.symbol === "position" &&
+    !positionGdtIdsWithPoints.has(dim.id)
+  ) {
+    const qty = Math.max(1, Math.floor(dim.quantity || 1));
+    const gdtSummary = formatGdtSummary(dim);
+    for (let i = 1; i <= qty; i += 1) {
+      const keyPrefix = qty <= 1 ? dim.id : `${dim.id}#${i}`;
+      const headerId = qty <= 1 ? baseId : `${baseId}-${i}`;
+      appendPositionAxisColumns({
+        keyPrefix,
+        dimension: dim,
+        headerId,
+        specPrimaryByAxis: {
+          x: gdtSummary.primary,
+          y: gdtSummary.primary,
+          z: gdtSummary.primary,
+        },
+        specSecondary: gdtSummary.secondary,
+        cols,
+      });
+    }
+  }
+}
+
+function appendDimensionMeasurementColumns(
+  dim: Dimension,
+  kind: Exclude<MeasurableAnnotationKind, "point">,
+  dimensionsById: ReadonlyMap<string, Dimension>,
+  pointGroups: readonly PointGroup[],
+  pointGroupsById: ReadonlyMap<string, PointGroup>,
+  cols: MeasurementColumnSpec[],
+): void {
+  const baseId = dim.name.trim() || `#${dim.balloonNumber}`;
+  const dimType = (dim.dimensionType ?? "").trim();
 
   let specPrimary = "—";
   let specSecondary = "";
@@ -511,21 +537,38 @@ function appendDimensionMeasurementColumns(
  * Generates horizontal measurement columns for a specific annotation kind from
  * an anchored (locked) review's dimensions.
  * - `linear`, `gdt`, `non_dimensional`: expands `quantity > 1` into `N` instance columns.
- * - `point`: excludes points linked ONLY to `linear` dimensions, defaults to 1 column per point,
- *   and expands Position-linked points into `X` / `Y` / `Z` columns when listed in `expandedPointAxisIds`.
+ * - `point` (Supplemental): includes only GD&T-linked points (1 offset column for non-position
+ *   GD&T, fixed X/Y/Z columns for position GD&T) plus fixed X/Y/Z columns for position GD&T
+ *   dimensions without linked points.
  * - `note` and `datum` are excluded.
  */
 export function buildMeasurementTemplateColumns(
   dimensions: readonly Dimension[],
   pointGroups: readonly PointGroup[],
   kind: MeasurableAnnotationKind,
-  expandedPointAxisIds: readonly string[] = [],
 ): MeasurementColumnSpec[] {
   const dimensionsById = new Map(dimensions.map((d) => [d.id, d]));
   const pointGroupsById = new Map(pointGroups.map((g) => [g.id, g]));
-  const pointParentLinks = buildPointParentLinks(dimensions, pointGroupsById);
-  const expandedPointAxisSet = new Set(expandedPointAxisIds);
   const cols: MeasurementColumnSpec[] = [];
+
+  if (kind === "point") {
+    const { pointGdtParents, positionGdtIdsWithPoints } =
+      buildPointGdtParentLinks(dimensions, pointGroupsById);
+    for (const dim of dimensions) {
+      const dimKind = getAnnotationKind(dim);
+      if (dimKind === "point" || dimKind === "gdt") {
+        appendSupplementalColumns(
+          dim,
+          dimKind,
+          pointGdtParents,
+          positionGdtIdsWithPoints,
+          cols,
+        );
+      }
+    }
+    return cols;
+  }
+
   for (const dim of dimensions) {
     if (getAnnotationKind(dim) !== kind) continue;
     appendDimensionMeasurementColumns(
@@ -534,8 +577,6 @@ export function buildMeasurementTemplateColumns(
       dimensionsById,
       pointGroups,
       pointGroupsById,
-      pointParentLinks,
-      expandedPointAxisSet,
       cols,
     );
   }
@@ -549,12 +590,11 @@ export function buildMeasurementTemplateColumns(
 export function buildMeasurementColumnsByKind(
   dimensions: readonly Dimension[],
   pointGroups: readonly PointGroup[],
-  expandedPointAxisIds: readonly string[] = [],
 ): Record<MeasurableAnnotationKind, MeasurementColumnSpec[]> {
   const dimensionsById = new Map(dimensions.map((d) => [d.id, d]));
   const pointGroupsById = new Map(pointGroups.map((g) => [g.id, g]));
-  const pointParentLinks = buildPointParentLinks(dimensions, pointGroupsById);
-  const expandedPointAxisSet = new Set(expandedPointAxisIds);
+  const { pointGdtParents, positionGdtIdsWithPoints } =
+    buildPointGdtParentLinks(dimensions, pointGroupsById);
   const result: Record<MeasurableAnnotationKind, MeasurementColumnSpec[]> = {
     linear: [],
     gdt: [],
@@ -565,16 +605,25 @@ export function buildMeasurementColumnsByKind(
   for (const dim of dimensions) {
     const kind = getAnnotationKind(dim);
     if (!isMeasurableKind(kind)) continue;
-    appendDimensionMeasurementColumns(
-      dim,
-      kind,
-      dimensionsById,
-      pointGroups,
-      pointGroupsById,
-      pointParentLinks,
-      expandedPointAxisSet,
-      result[kind],
-    );
+    if (kind !== "point") {
+      appendDimensionMeasurementColumns(
+        dim,
+        kind,
+        dimensionsById,
+        pointGroups,
+        pointGroupsById,
+        result[kind],
+      );
+    }
+    if (kind === "point" || kind === "gdt") {
+      appendSupplementalColumns(
+        dim,
+        kind,
+        pointGdtParents,
+        positionGdtIdsWithPoints,
+        result.point,
+      );
+    }
   }
 
   return result;
@@ -583,11 +632,10 @@ export function buildMeasurementColumnsByKind(
 export function countMeasurementColumnsByKind(
   dimensions: readonly Dimension[],
   pointGroups: readonly PointGroup[] = [],
-  expandedPointAxisIds: readonly string[] = [],
 ): Record<MeasurableAnnotationKind, number> {
   const pointGroupsById = new Map(pointGroups.map((g) => [g.id, g]));
-  const pointParentLinks = buildPointParentLinks(dimensions, pointGroupsById);
-  const expandedPointAxisSet = new Set(expandedPointAxisIds);
+  const { pointGdtParents, positionGdtIdsWithPoints } =
+    buildPointGdtParentLinks(dimensions, pointGroupsById);
   const counts: Record<MeasurableAnnotationKind, number> = {
     linear: 0,
     gdt: 0,
@@ -598,40 +646,25 @@ export function countMeasurementColumnsByKind(
     const kind = getAnnotationKind(dim);
     if (!isMeasurableKind(kind)) continue;
     if (kind === "point") {
-      const policy = getPointLinkPolicy(dim, pointParentLinks);
-      if (!policy.includeInPointTab) continue;
-      if (policy.supportsAxisExpansion && expandedPointAxisSet.has(dim.id)) {
-        const pt = dim.point;
-        let populated = 0;
-        if ((pt?.x ?? "").trim().length > 0) populated += 1;
-        if ((pt?.y ?? "").trim().length > 0) populated += 1;
-        if ((pt?.z ?? "").trim().length > 0) populated += 1;
-        counts.point += populated > 0 ? populated : 3;
-      } else {
-        counts.point += 1;
-      }
+      const gdtParents = pointGdtParents.get(dim.id) ?? [];
+      if (gdtParents.length === 0) continue;
+      const hasPositionParent = gdtParents.some(
+        (parent) => parent.gdt?.symbol === "position",
+      );
+      counts.point += hasPositionParent ? 3 : 1;
     } else {
-      counts[kind] += Math.max(1, Math.floor(dim.quantity || 1));
+      const qty = Math.max(1, Math.floor(dim.quantity || 1));
+      counts[kind] += qty;
+      if (
+        kind === "gdt" &&
+        dim.gdt?.symbol === "position" &&
+        !positionGdtIdsWithPoints.has(dim.id)
+      ) {
+        counts.point += qty * 3;
+      }
     }
   }
   return counts;
-}
-
-export function toggleMeasurementPointAxesExpansion(
-  dataset: MeasurementDataset,
-  pointDimensionId: string,
-  timestamp?: string,
-): MeasurementDataset {
-  const existing = dataset.expandedPointAxisIds ?? [];
-  const isExpanded = existing.includes(pointDimensionId);
-  const nextIds = isExpanded
-    ? existing.filter((id) => id !== pointDimensionId)
-    : [...existing, pointDimensionId];
-  return {
-    ...dataset,
-    updatedAt: timestamp ?? new Date().toISOString(),
-    expandedPointAxisIds: nextIds,
-  };
 }
 
 /** O(1) lookup for a measurement grid cell value without building an O(R*C) matrix. */
@@ -782,9 +815,6 @@ export function duplicateMeasurementDataset(
     updatedAt: now,
     attributeColumns,
     rows,
-    ...(source.expandedPointAxisIds && source.expandedPointAxisIds.length > 0
-      ? { expandedPointAxisIds: [...source.expandedPointAxisIds] }
-      : {}),
   };
 }
 
