@@ -1,9 +1,11 @@
+use crate::mcp::compare::{build_review_comparison, CompareDiffStatus};
+use crate::mcp::grid::format_marker_location;
 use crate::mcp::validation::{
-    build_validated_review, current_iso_timestamp, CreateReviewInput, McpCreatedReviewPayload,
-    AI_REVIEW_PREFIX, VALID_ANNOTATION_KINDS, VALID_GDT_SYMBOLS, VALID_MATERIAL_CONDITIONS,
-    VALID_UNITS,
+    build_cloned_review_with_discussions, build_validated_review, current_iso_timestamp,
+    AddReviewDiscussionsInput, CreateReviewInput, McpCreatedReviewPayload, AI_REVIEW_PREFIX,
+    VALID_ANNOTATION_KINDS, VALID_GDT_SYMBOLS, VALID_MATERIAL_CONDITIONS, VALID_UNITS,
 };
-use crate::project::{Dimension, DrawingEntry, ProjectData};
+use crate::project::{Dimension, DiscussionThread, DrawingEntry, PageGridConfig, ProjectData};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use std::collections::HashMap;
@@ -20,6 +22,18 @@ pub struct RenderPageRequest {
     pub review_id: Option<String>,
     pub review_name: Option<String>,
     pub dimensions: Vec<Dimension>,
+    #[serde(default)]
+    pub page_grid: Option<PageGridConfig>,
+}
+
+#[derive(Debug, Clone)]
+pub struct PreparedRenderPage {
+    pub request: RenderPageRequest,
+    pub review_dimensions: Vec<Dimension>,
+    pub all_page_grids: Vec<PageGridConfig>,
+    pub discussions: Vec<DiscussionThread>,
+    pub include_all_review_annotations: bool,
+    pub total_review_dimensions: usize,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -29,6 +43,8 @@ pub struct RenderPageResult {
     pub width: u32,
     pub height: u32,
     pub rendered_marker_count: usize,
+    #[serde(default)]
+    pub rendered_grid: bool,
 }
 
 pub fn encode_base64(input: &[u8]) -> String {
@@ -337,7 +353,7 @@ pub fn list_tool_definitions() -> Vec<Value> {
         }),
         json!({
             "name": "render_drawing_page",
-            "description": "Render a specific page of a drawing as a native MCP PNG image. When reviewId or reviewName is omitted, returns the clean original drawing page; when provided, overlays all markers, balloon numbers, and point labels from that Review onto the rendered page.",
+            "description": "Render a specific page of a drawing as a native MCP PNG image. When reviewId or reviewName is omitted, returns the clean original drawing page; when provided, overlays all markers, balloon numbers, point labels, and the page Grid lines/zone labels from that Review onto the rendered page, and returns the page's annotations (with grid zone locations), pageGrid config, and the Review's discussions in the accompanying JSON.",
             "inputSchema": {
                 "type": "object",
                 "properties": {
@@ -352,11 +368,11 @@ pub fn list_tool_definitions() -> Vec<Value> {
                     },
                     "reviewId": {
                         "type": "string",
-                        "description": "Optional Review ID whose markers/balloons should be overlaid onto the rendered page."
+                        "description": "Optional Review ID whose markers/balloons, Grid lines, annotations, and discussions should be included."
                     },
                     "reviewName": {
                         "type": "string",
-                        "description": "Optional case-insensitive Review name whose markers/balloons should be overlaid (ignored if reviewId is provided)."
+                        "description": "Optional case-insensitive Review name whose markers/balloons, Grid lines, annotations, and discussions should be included (ignored if reviewId is provided)."
                     },
                     "scale": {
                         "type": "number",
@@ -364,6 +380,11 @@ pub fn list_tool_definitions() -> Vec<Value> {
                         "maximum": 4.0,
                         "default": 2.0,
                         "description": "Render scale factor (0.5 to 4.0, default 2.0 for crisp CAD dimension legibility)."
+                    },
+                    "includeAllReviewAnnotations": {
+                        "type": "boolean",
+                        "default": false,
+                        "description": "When true, include all annotations across every page of the Review instead of only the requested page (plus datums)."
                     }
                 },
                 "required": ["drawingId", "page"],
@@ -377,8 +398,57 @@ pub fn list_tool_definitions() -> Vec<Value> {
             }
         }),
         json!({
+            "name": "compare_reviews",
+            "description": "Compare two Reviews (same drawing or across different drawings/revisions) using Q-One's canonical annotation diffing logic, returning summary counts and per-row diffs (same, modified, added, removed) with changedFields.",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "baseDrawingId": {
+                        "type": "string",
+                        "description": "Drawing ID containing the baseline Review."
+                    },
+                    "baseReviewId": {
+                        "type": "string",
+                        "description": "Baseline Review ID. Provide either baseReviewId or baseReviewName."
+                    },
+                    "baseReviewName": {
+                        "type": "string",
+                        "description": "Case-insensitive baseline Review name. Provide either baseReviewId or baseReviewName."
+                    },
+                    "currentDrawingId": {
+                        "type": "string",
+                        "description": "Drawing ID containing the current Review (defaults to baseDrawingId when omitted)."
+                    },
+                    "currentReviewId": {
+                        "type": "string",
+                        "description": "Current Review ID. Provide either currentReviewId or currentReviewName."
+                    },
+                    "currentReviewName": {
+                        "type": "string",
+                        "description": "Case-insensitive current Review name. Provide either currentReviewId or currentReviewName."
+                    },
+                    "statusFilter": {
+                        "type": "array",
+                        "items": {
+                            "type": "string",
+                            "enum": ["same", "modified", "added", "removed"]
+                        },
+                        "description": "Optional filter to return only rows matching these statuses (e.g. ['modified', 'added', 'removed'])."
+                    }
+                },
+                "required": ["baseDrawingId"],
+                "additionalProperties": false
+            },
+            "annotations": {
+                "readOnlyHint": true,
+                "destructiveHint": false,
+                "idempotentHint": true,
+                "openWorldHint": false
+            }
+        }),
+        json!({
             "name": "create_review",
-            "description": "Atomically create a brand-new Review with its complete set of annotations and optional point groups on a target drawing. Append-only: NEVER modifies or deletes any existing review (including prior AI-generated reviews) and never changes the drawing's Selected review. The review title is automatically prefixed with 'AI Generate - ' and deduplicated if needed.",
+            "description": "Atomically create a brand-new Review with its complete set of annotations, optional point groups, and optional discussions on a target drawing. Append-only: NEVER modifies or deletes any existing review (including prior AI-generated reviews) and never changes the drawing's Selected review. The review title is automatically prefixed with 'AI Generate - ' and deduplicated if needed.",
             "inputSchema": {
                 "type": "object",
                 "properties": {
@@ -407,9 +477,67 @@ pub fn list_tool_definitions() -> Vec<Value> {
                             },
                             "required": ["page", "name", "pointRefs"]
                         }
+                    },
+                    "discussions": {
+                        "type": "array",
+                        "description": "Optional discussion threads (e.g. compliance findings). Supports @P1, @P1-A1, and @#101 mentions.",
+                        "items": {
+                            "type": "object",
+                            "properties": {
+                                "content": { "type": "string" },
+                                "status": { "type": "string", "enum": ["open", "resolved"], "default": "open" }
+                            },
+                            "required": ["content"]
+                        }
                     }
                 },
                 "required": ["drawingId", "title", "dimensions"],
+                "additionalProperties": false
+            },
+            "annotations": {
+                "readOnlyHint": false,
+                "destructiveHint": false,
+                "idempotentHint": false,
+                "openWorldHint": false
+            }
+        }),
+        json!({
+            "name": "add_review_discussions",
+            "description": "Record compliance findings or review notes as Discussions based on an existing Review. STRICTLY IMMUTABLE: NEVER modifies the source Review (locked or unlocked, user or AI). Instead, clones the source Review (annotations, pointGroups, pageGrids, and existing discussions) into a brand-new 'AI Generate - ' Review copy and appends the new discussions to that copy.",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "drawingId": {
+                        "type": "string",
+                        "description": "Drawing ID containing the source Review."
+                    },
+                    "baseReviewId": {
+                        "type": "string",
+                        "description": "Source Review ID to clone. Provide either baseReviewId or baseReviewName."
+                    },
+                    "baseReviewName": {
+                        "type": "string",
+                        "description": "Case-insensitive source Review name to clone. Provide either baseReviewId or baseReviewName."
+                    },
+                    "title": {
+                        "type": "string",
+                        "description": "Optional title for the new cloned Review (automatically prefixed with 'AI Generate - ')."
+                    },
+                    "discussions": {
+                        "type": "array",
+                        "minItems": 1,
+                        "description": "One or more discussion threads to add to the new Review copy. Supports @P1, @P1-A1, @#101, @Pt:P1, @Datum:A, @Note:N1 mentions.",
+                        "items": {
+                            "type": "object",
+                            "properties": {
+                                "content": { "type": "string" },
+                                "status": { "type": "string", "enum": ["open", "resolved"], "default": "open" }
+                            },
+                            "required": ["content"]
+                        }
+                    }
+                },
+                "required": ["drawingId", "discussions"],
                 "additionalProperties": false
             },
             "annotations": {
@@ -520,6 +648,21 @@ struct RenderDrawingPageArgs {
     review_id: Option<String>,
     review_name: Option<String>,
     scale: Option<f64>,
+    #[serde(default)]
+    include_all_review_annotations: bool,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct CompareReviewsArgs {
+    base_drawing_id: String,
+    base_review_id: Option<String>,
+    base_review_name: Option<String>,
+    current_drawing_id: Option<String>,
+    current_review_id: Option<String>,
+    current_review_name: Option<String>,
+    #[serde(default)]
+    status_filter: Vec<String>,
 }
 
 pub fn execute_get_drawing_pdf(
@@ -579,7 +722,7 @@ pub fn execute_get_drawing_pdf(
 pub fn prepare_render_page_request(
     project_opt: Option<&ProjectData>,
     args: Value,
-) -> Result<RenderPageRequest, String> {
+) -> Result<PreparedRenderPage, String> {
     let Some(project) = project_opt else {
         return Err(
             "No project is currently open in Q-One. Open a .qone project in Q-One first."
@@ -608,51 +751,96 @@ pub fn prepare_render_page_request(
         .unwrap_or(2.0)
         .clamp(0.5, 4.0);
 
-    let (review_id, review_name, dimensions) =
-        if parsed.review_id.is_some() || parsed.review_name.is_some() {
-            let target_rev = if let Some(ref rid) = parsed.review_id {
-                drawing.annotation_revisions.iter().find(|r| r.id == *rid)
-            } else if let Some(ref rname) = parsed.review_name {
-                let needle = rname.trim().to_lowercase();
-                drawing
-                    .annotation_revisions
-                    .iter()
-                    .find(|r| r.name.trim().to_lowercase() == needle)
-            } else {
-                None
-            };
-            let Some(rev) = target_rev else {
-                return Err(format!(
-                    "Review not found on drawing '{}'.",
-                    drawing.id
-                ));
-            };
-            let dims: Vec<Dimension> = project
-                .dimensions
+    if parsed.review_id.is_some() || parsed.review_name.is_some() {
+        let target_rev = if let Some(ref rid) = parsed.review_id {
+            drawing.annotation_revisions.iter().find(|r| r.id == *rid)
+        } else if let Some(ref rname) = parsed.review_name {
+            let needle = rname.trim().to_lowercase();
+            drawing
+                .annotation_revisions
                 .iter()
+                .find(|r| r.name.trim().to_lowercase() == needle)
+        } else {
+            None
+        };
+        let Some(rev) = target_rev else {
+            return Err(format!("Review not found on drawing '{}'.", drawing.id));
+        };
+
+        let all_rev_dims: Vec<Dimension> = project
+            .dimensions
+            .iter()
+            .filter(|dim| dim_belongs_to_review(dim, drawing, &rev.id))
+            .cloned()
+            .collect();
+        let total_review_dimensions = all_rev_dims.len();
+
+        let page_marker_dims: Vec<Dimension> = all_rev_dims
+            .iter()
+            .filter(|dim| {
+                let dim_page = dim.marker.as_ref().map(|m| m.page).or(dim.page);
+                dim_page == Some(parsed.page)
+            })
+            .cloned()
+            .collect();
+
+        let review_dimensions = if parsed.include_all_review_annotations {
+            all_rev_dims
+        } else {
+            all_rev_dims
+                .into_iter()
                 .filter(|dim| {
-                    if !dim_belongs_to_review(dim, drawing, &rev.id) {
-                        return false;
+                    if dim.kind == "datum" {
+                        return true;
                     }
                     let dim_page = dim.marker.as_ref().map(|m| m.page).or(dim.page);
                     dim_page == Some(parsed.page)
                 })
-                .cloned()
-                .collect();
-            (Some(rev.id.clone()), Some(rev.name.clone()), dims)
-        } else {
-            (None, None, Vec::new())
+                .collect()
         };
 
-    Ok(RenderPageRequest {
-        request_id: Uuid::new_v4().to_string(),
-        drawing_id: drawing.id.clone(),
-        page: parsed.page,
-        scale,
-        review_id,
-        review_name,
-        dimensions,
-    })
+        let page_grid = rev
+            .page_grids
+            .iter()
+            .find(|g| g.page == parsed.page)
+            .cloned();
+
+        Ok(PreparedRenderPage {
+            request: RenderPageRequest {
+                request_id: Uuid::new_v4().to_string(),
+                drawing_id: drawing.id.clone(),
+                page: parsed.page,
+                scale,
+                review_id: Some(rev.id.clone()),
+                review_name: Some(rev.name.clone()),
+                dimensions: page_marker_dims,
+                page_grid,
+            },
+            review_dimensions,
+            all_page_grids: rev.page_grids.clone(),
+            discussions: rev.discussions.clone(),
+            include_all_review_annotations: parsed.include_all_review_annotations,
+            total_review_dimensions,
+        })
+    } else {
+        Ok(PreparedRenderPage {
+            request: RenderPageRequest {
+                request_id: Uuid::new_v4().to_string(),
+                drawing_id: drawing.id.clone(),
+                page: parsed.page,
+                scale,
+                review_id: None,
+                review_name: None,
+                dimensions: Vec::new(),
+                page_grid: None,
+            },
+            review_dimensions: Vec::new(),
+            all_page_grids: Vec::new(),
+            discussions: Vec::new(),
+            include_all_review_annotations: parsed.include_all_review_annotations,
+            total_review_dimensions: 0,
+        })
+    }
 }
 
 pub fn execute_tool(
@@ -736,6 +924,11 @@ pub fn execute_tool(
                                 && g.annotation_revision_id.as_deref() == Some(rev.id.as_str())
                         })
                         .count();
+                    let open_discussion_count = rev
+                        .discussions
+                        .iter()
+                        .filter(|d| d.status != "resolved")
+                        .count();
                     reviews.push(json!({
                         "drawingId": drawing.id,
                         "drawingFilename": drawing.filename,
@@ -743,10 +936,15 @@ pub fn execute_tool(
                         "reviewId": rev.id,
                         "name": rev.name,
                         "isSelected": drawing.latest_annotation_revision_id.as_deref() == Some(rev.id.as_str()),
+                        "locked": rev.locked,
+                        "lockedAt": rev.locked_at,
                         "createdAt": rev.created_at,
                         "updatedAt": rev.updated_at,
                         "dimensionCount": dim_count,
                         "pointGroupCount": pg_count,
+                        "pageGridCount": rev.page_grids.len(),
+                        "discussionCount": rev.discussions.len(),
+                        "openDiscussionCount": open_discussion_count,
                         "countsByKind": counts
                     }));
                 }
@@ -807,6 +1005,15 @@ pub fn execute_tool(
                         && g.annotation_revision_id.as_deref() == Some(rev.id.as_str())
                 })
                 .collect();
+            let mut dimension_locations: HashMap<String, String> = HashMap::new();
+            for dim in &dims {
+                if let Some(ref marker) = dim.marker {
+                    dimension_locations.insert(
+                        dim.id.clone(),
+                        format_marker_location(marker, &rev.page_grids),
+                    );
+                }
+            }
             ToolExecutionOutcome::ok_json(json!({
                 "drawing": {
                     "id": drawing.id,
@@ -819,11 +1026,16 @@ pub fn execute_tool(
                     "name": rev.name,
                     "createdAt": rev.created_at,
                     "updatedAt": rev.updated_at,
+                    "locked": rev.locked,
+                    "lockedAt": rev.locked_at,
                     "isSelected": drawing.latest_annotation_revision_id.as_deref() == Some(rev.id.as_str()),
                     "reviewResults": rev.review_results
                 },
                 "dimensions": dims,
-                "pointGroups": groups
+                "dimensionLocations": dimension_locations,
+                "pointGroups": groups,
+                "pageGrids": rev.page_grids,
+                "discussions": rev.discussions
             }))
         }
         "search_reviews" => {
@@ -894,6 +1106,117 @@ pub fn execute_tool(
                 "matches": matches
             }))
         }
+        "compare_reviews" => {
+            let parsed: CompareReviewsArgs = match serde_json::from_value(args) {
+                Ok(v) => v,
+                Err(e) => return ToolExecutionOutcome::err(format!("Invalid arguments: {e}")),
+            };
+            let Some(base_drawing) = project.drawings.iter().find(|d| d.id == parsed.base_drawing_id) else {
+                return ToolExecutionOutcome::err(format!(
+                    "Base drawing '{}' not found in the currently open project.",
+                    parsed.base_drawing_id
+                ));
+            };
+            let base_rev = if let Some(ref rid) = parsed.base_review_id {
+                base_drawing.annotation_revisions.iter().find(|r| r.id == *rid)
+            } else if let Some(ref rname) = parsed.base_review_name {
+                let needle = rname.trim().to_lowercase();
+                base_drawing
+                    .annotation_revisions
+                    .iter()
+                    .find(|r| r.name.trim().to_lowercase() == needle)
+            } else {
+                return ToolExecutionOutcome::err(
+                    "Provide either baseReviewId or baseReviewName.",
+                );
+            };
+            let Some(base_rev) = base_rev else {
+                return ToolExecutionOutcome::err(format!(
+                    "Base review not found on drawing '{}'.",
+                    base_drawing.id
+                ));
+            };
+
+            let cur_drawing_id = parsed
+                .current_drawing_id
+                .as_deref()
+                .unwrap_or(&parsed.base_drawing_id);
+            let Some(cur_drawing) = project.drawings.iter().find(|d| d.id == cur_drawing_id) else {
+                return ToolExecutionOutcome::err(format!(
+                    "Current drawing '{}' not found in the currently open project.",
+                    cur_drawing_id
+                ));
+            };
+            let cur_rev = if let Some(ref rid) = parsed.current_review_id {
+                cur_drawing.annotation_revisions.iter().find(|r| r.id == *rid)
+            } else if let Some(ref rname) = parsed.current_review_name {
+                let needle = rname.trim().to_lowercase();
+                cur_drawing
+                    .annotation_revisions
+                    .iter()
+                    .find(|r| r.name.trim().to_lowercase() == needle)
+            } else {
+                return ToolExecutionOutcome::err(
+                    "Provide either currentReviewId or currentReviewName.",
+                );
+            };
+            let Some(cur_rev) = cur_rev else {
+                return ToolExecutionOutcome::err(format!(
+                    "Current review not found on drawing '{}'.",
+                    cur_drawing.id
+                ));
+            };
+
+            let base_dims: Vec<Dimension> = project
+                .dimensions
+                .iter()
+                .filter(|dim| dim_belongs_to_review(dim, base_drawing, &base_rev.id))
+                .cloned()
+                .collect();
+            let cur_dims: Vec<Dimension> = project
+                .dimensions
+                .iter()
+                .filter(|dim| dim_belongs_to_review(dim, cur_drawing, &cur_rev.id))
+                .cloned()
+                .collect();
+
+            let mut comparison = build_review_comparison(&base_dims, &cur_dims);
+            if !parsed.status_filter.is_empty() {
+                let allowed: std::collections::HashSet<String> = parsed
+                    .status_filter
+                    .iter()
+                    .map(|s| s.trim().to_lowercase())
+                    .collect();
+                comparison.rows.retain(|row| {
+                    let s = match row.status {
+                        CompareDiffStatus::Same => "same",
+                        CompareDiffStatus::Modified => "modified",
+                        CompareDiffStatus::Added => "added",
+                        CompareDiffStatus::Removed => "removed",
+                    };
+                    allowed.contains(s)
+                });
+            }
+
+            ToolExecutionOutcome::ok_json(json!({
+                "base": {
+                    "drawingId": base_drawing.id,
+                    "drawingFilename": base_drawing.filename,
+                    "drawingVersion": base_drawing.version,
+                    "reviewId": base_rev.id,
+                    "reviewName": base_rev.name
+                },
+                "current": {
+                    "drawingId": cur_drawing.id,
+                    "drawingFilename": cur_drawing.filename,
+                    "drawingVersion": cur_drawing.version,
+                    "reviewId": cur_rev.id,
+                    "reviewName": cur_rev.name
+                },
+                "summary": comparison.summary,
+                "rows": comparison.rows
+            }))
+        }
         "create_review" => {
             let parsed: CreateReviewInput = match serde_json::from_value(args) {
                 Ok(v) => v,
@@ -933,6 +1256,7 @@ pub fn execute_tool(
                 "createdAt": payload.revision.created_at,
                 "dimensionCount": payload.dimensions.len(),
                 "pointGroupCount": payload.point_groups.len(),
+                "discussionCount": payload.revision.discussions.len(),
                 "tempIdMap": temp_id_map
             });
             ToolExecutionOutcome {
@@ -941,8 +1265,58 @@ pub fn execute_tool(
                 created_review: Some(payload),
             }
         }
+        "add_review_discussions" => {
+            let parsed: AddReviewDiscussionsInput = match serde_json::from_value(args) {
+                Ok(v) => v,
+                Err(e) => {
+                    return ToolExecutionOutcome::err(format!(
+                        "Invalid add_review_discussions payload: {e}"
+                    ))
+                }
+            };
+            let (payload, base_review_id, added_discussion_count) =
+                match build_cloned_review_with_discussions(project, parsed) {
+                    Ok(res) => res,
+                    Err(errs) => {
+                        return ToolExecutionOutcome::err(format!(
+                            "Validation failed ({} error{}):\n- {}",
+                            errs.len(),
+                            if errs.len() == 1 { "" } else { "s" },
+                            errs.join("\n- ")
+                        ));
+                    }
+                };
+
+            if let Some(drawing) = project
+                .drawings
+                .iter_mut()
+                .find(|d| d.id == payload.drawing_id)
+            {
+                drawing.annotation_revisions.push(payload.revision.clone());
+            }
+            project.dimensions.extend(payload.dimensions.clone());
+            project.point_groups.extend(payload.point_groups.clone());
+            project.updated_at = current_iso_timestamp();
+
+            let summary = json!({
+                "drawingId": payload.drawing_id,
+                "sourceReviewId": base_review_id,
+                "reviewId": payload.revision.id,
+                "reviewName": payload.revision.name,
+                "createdAt": payload.revision.created_at,
+                "dimensionCount": payload.dimensions.len(),
+                "pointGroupCount": payload.point_groups.len(),
+                "addedDiscussionCount": added_discussion_count,
+                "totalDiscussionCount": payload.revision.discussions.len()
+            });
+            ToolExecutionOutcome {
+                text: serde_json::to_string_pretty(&summary).unwrap_or_else(|_| "{}".to_string()),
+                is_error: false,
+                created_review: Some(payload),
+            }
+        }
         unknown => ToolExecutionOutcome::err(format!(
-            "Unknown tool '{unknown}'. Available tools: get_project_overview, list_reviews, get_review, search_reviews, create_review."
+            "Unknown tool '{unknown}'. Available tools: get_project_overview, list_reviews, get_review, search_reviews, get_drawing_pdf, render_drawing_page, compare_reviews, create_review, add_review_discussions."
         )),
     }
 }
@@ -1032,7 +1406,7 @@ mod tests {
     }
 
     #[test]
-    fn exposes_only_the_five_read_and_create_tools() {
+    fn exposes_all_nine_mcp_tools() {
         let defs = list_tool_definitions();
         let names: Vec<&str> = defs
             .iter()
@@ -1047,7 +1421,9 @@ mod tests {
                 "search_reviews",
                 "get_drawing_pdf",
                 "render_drawing_page",
-                "create_review"
+                "compare_reviews",
+                "create_review",
+                "add_review_discussions"
             ]
         );
     }
@@ -1089,8 +1465,18 @@ mod tests {
 
     #[test]
     fn prepare_render_page_request_filters_review_dimensions_for_page() {
-        let proj = sample_project();
-        let req = prepare_render_page_request(
+        let mut proj = sample_project();
+        proj.drawings[0].annotation_revisions[0].page_grids.push(PageGridConfig {
+            page: 1,
+            x_lines: vec![0.5],
+            y_lines: vec![0.5],
+            bounds: None,
+            row_direction: None,
+            col_direction: None,
+            row_labels: vec![],
+            col_labels: vec![],
+        });
+        let prepared = prepare_render_page_request(
             Some(&proj),
             json!({
                 "drawingId": "drw-1",
@@ -1100,6 +1486,7 @@ mod tests {
             }),
         )
         .unwrap();
+        let req = &prepared.request;
         assert_eq!(req.drawing_id, "drw-1");
         assert_eq!(req.page, 1);
         assert_eq!(req.review_id.as_deref(), Some("rev-1"));
@@ -1107,6 +1494,8 @@ mod tests {
         assert_eq!(req.scale, 2.5);
         assert_eq!(req.dimensions.len(), 1);
         assert_eq!(req.dimensions[0].id, "dim-1");
+        assert!(req.page_grid.is_some());
+        assert_eq!(prepared.review_dimensions.len(), 1);
 
         // Clean page without review returns empty dimensions
         let clean = prepare_render_page_request(
@@ -1114,8 +1503,9 @@ mod tests {
             json!({ "drawingId": "drw-1", "page": 2 }),
         )
         .unwrap();
-        assert!(clean.review_id.is_none());
-        assert!(clean.dimensions.is_empty());
+        assert!(clean.request.review_id.is_none());
+        assert!(clean.request.dimensions.is_empty());
+        assert!(clean.request.page_grid.is_none());
 
         // Out-of-range page rejected
         assert!(prepare_render_page_request(
@@ -1297,5 +1687,73 @@ mod tests {
         let ai_val: Value = serde_json::from_str(&ai_got.text).unwrap();
         assert_eq!(ai_val["dimensions"].as_array().unwrap().len(), 1);
         assert_eq!(ai_val["dimensions"][0]["name"], "C");
+    }
+
+    #[test]
+    fn compare_reviews_and_add_review_discussions_follow_strict_immutability() {
+        let mut proj = Some(sample_project());
+        // Create a second AI review with a modified nominal and added datum
+        let created = execute_tool(
+            &mut proj,
+            "create_review",
+            json!({
+                "drawingId": "drw-1",
+                "title": "Second Pass",
+                "dimensions": [
+                    {
+                        "kind": "linear",
+                        "name": "101",
+                        "page": 1,
+                        "nominal": "13.00",
+                        "upperTol": "+0.05",
+                        "lowerTol": "-0.05"
+                    },
+                    { "kind": "datum", "name": "A" }
+                ]
+            }),
+        );
+        assert!(!created.is_error);
+        let second_rev_id = created.created_review.unwrap().revision.id;
+
+        let cmp = execute_tool(
+            &mut proj,
+            "compare_reviews",
+            json!({
+                "baseDrawingId": "drw-1",
+                "baseReviewId": "rev-1",
+                "currentReviewId": second_rev_id,
+                "statusFilter": ["modified", "added"]
+            }),
+        );
+        assert!(!cmp.is_error, "compare failed: {}", cmp.text);
+        let cmp_val: Value = serde_json::from_str(&cmp.text).unwrap();
+        assert_eq!(cmp_val["summary"]["modified"], 1);
+        assert_eq!(cmp_val["summary"]["added"], 1);
+        assert_eq!(cmp_val["rows"].as_array().unwrap().len(), 2);
+
+        // Add discussion based on rev-1: must create a NEW AI review and leave rev-1 untouched
+        let disc_out = execute_tool(
+            &mut proj,
+            "add_review_discussions",
+            json!({
+                "drawingId": "drw-1",
+                "baseReviewId": "rev-1",
+                "discussions": [
+                    { "content": "Non-compliant pitch on @#101 at @P1" }
+                ]
+            }),
+        );
+        assert!(!disc_out.is_error, "add_review_discussions failed: {}", disc_out.text);
+        let disc_payload = disc_out.created_review.unwrap();
+        assert_ne!(disc_payload.revision.id, "rev-1");
+        assert_eq!(disc_payload.revision.discussions.len(), 1);
+
+        let p = proj.as_ref().unwrap();
+        assert_eq!(p.drawings[0].annotation_revisions.len(), 3);
+        assert!(p.drawings[0].annotation_revisions[0].discussions.is_empty());
+        assert_eq!(
+            p.drawings[0].latest_annotation_revision_id.as_deref(),
+            Some("rev-1")
+        );
     }
 }

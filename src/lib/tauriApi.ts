@@ -325,6 +325,7 @@ export async function completeMcpRenderRequest(payload: {
   width?: number;
   height?: number;
   renderedMarkerCount?: number;
+  renderedGrid?: boolean;
   error?: string;
 }): Promise<void> {
   try {

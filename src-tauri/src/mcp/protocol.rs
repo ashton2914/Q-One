@@ -6,21 +6,22 @@ use serde_json::{json, Value};
 pub const MCP_PROTOCOL_VERSION: &str = "2025-03-26";
 
 pub const MCP_SERVER_INSTRUCTIONS: &str = "\
-Q-One Built-in MCP Server (Read + Append-Only Review Creation).
+Q-One Built-in MCP Server (Read + Immutable Append-Only Review Creation).
 
 Data Model:
 - An open Q-One project contains BOM Parts, Drawings (PDFs with pageCount), and per-drawing Reviews (AnnotationRevisions).
-- Each Review owns isolated Dimensions (6 kinds: 'linear', 'gdt', 'non_dimensional', 'note', 'point', 'datum') and optional PointGroups.
+- Each Review owns isolated Dimensions (6 kinds: 'linear', 'gdt', 'non_dimensional', 'note', 'point', 'datum'), optional PointGroups, per-page Grid configurations (pageGrids), and Discussion threads (discussions).
 
 Recommended Workflow:
 1. Call 'get_project_overview' to inspect the open project and obtain valid drawingId and pageCount values.
-2. Call 'get_drawing_pdf' to export the original PDF file (or base64) for local analysis, or 'render_drawing_page' to view a drawing page as a PNG image (optionally overlaid with all markers/balloons from a specific Review).
-3. Call 'list_reviews', 'get_review', or 'search_reviews' to inspect existing reviews and annotations.
-4. Call 'create_review' once with the complete list of annotations to create a new Review.
+2. Call 'get_drawing_pdf' to export the original PDF file (or base64) for local analysis, or 'render_drawing_page' to view a drawing page as a PNG image (when reviewId/reviewName is provided, overlays markers/balloons and page Grid lines/zone labels, and returns page annotations with grid zones, pageGrid, and review discussions).
+3. Call 'list_reviews', 'get_review', or 'search_reviews' to inspect existing reviews, annotations, pageGrids, and discussions.
+4. Call 'compare_reviews' to diff any two Reviews (same drawing or cross-drawing) and obtain same/modified/added/removed rows.
+5. Call 'create_review' to create a brand-new Review (with optional discussions), or 'add_review_discussions' to clone an existing Review into a new 'AI Generate - ' copy with new Discussions (e.g. compliance findings).
 
-Strict Rules:
-- Append-only: You CANNOT modify, rename, or delete any existing review (including reviews previously created by AI), nor change the drawing's Selected review.
-- Title convention: Every created review is automatically prefixed with 'AI Generate - ' and deduplicated if needed.
+Strict Immutability Rules:
+- You CANNOT modify, rename, append to, or delete ANY existing review (locked or unlocked, user-created or previously AI-created), nor change the drawing's Selected review.
+- Any write ('create_review' or 'add_review_discussions') always creates a brand-new Review automatically prefixed with 'AI Generate - ' and deduplicated if needed.
 - Required fields per kind: 'linear' requires nominal; 'gdt' requires gdt.{symbol, tolerance}; 'non_dimensional' and 'note' require notes; 'point' requires point.{x|y|z}; all kinds except 'datum' require page (1..=pageCount).
 - Cross-references: Assign local 'tempId' values to 'point' and 'note' dimensions to link them via linkedPointRefs, linkedPointSets, linkedNoteRefs, and pointGroups.";
 

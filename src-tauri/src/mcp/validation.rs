@@ -1,6 +1,7 @@
+use crate::mcp::grid::extract_discussion_mentions;
 use crate::project::{
-    AnnotationRevision, Dimension, GdtDatumRef, GdtSpec, LinkedPointSet, MarkerPosition,
-    PointGroup, PointSpec, ProjectData,
+    AnnotationRevision, Dimension, DiscussionComment, DiscussionMention, DiscussionThread,
+    GdtDatumRef, GdtSpec, LinkedPointSet, MarkerPosition, PointGroup, PointSpec, ProjectData,
 };
 use serde::{Deserialize, Serialize};
 use std::collections::{HashMap, HashSet};
@@ -106,12 +107,31 @@ pub struct CreatePointGroupInput {
 
 #[derive(Debug, Clone, Deserialize)]
 #[serde(rename_all = "camelCase")]
+pub struct CreateDiscussionInput {
+    pub content: String,
+    pub status: Option<String>,
+}
+
+#[derive(Debug, Clone, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct AddReviewDiscussionsInput {
+    pub drawing_id: String,
+    pub base_review_id: Option<String>,
+    pub base_review_name: Option<String>,
+    pub title: Option<String>,
+    pub discussions: Vec<CreateDiscussionInput>,
+}
+
+#[derive(Debug, Clone, Deserialize)]
+#[serde(rename_all = "camelCase")]
 pub struct CreateReviewInput {
     pub drawing_id: String,
     pub title: String,
     pub dimensions: Vec<CreateDimensionInput>,
     #[serde(default)]
     pub point_groups: Vec<CreatePointGroupInput>,
+    #[serde(default)]
+    pub discussions: Vec<CreateDiscussionInput>,
 }
 
 pub fn current_iso_timestamp() -> String {
@@ -600,6 +620,43 @@ pub fn build_validated_review(
         });
     }
 
+    let mut discussions: Vec<DiscussionThread> = Vec::with_capacity(input.discussions.len());
+    for (d_idx, disc_in) in input.discussions.iter().enumerate() {
+        let trimmed = disc_in.content.trim();
+        if trimmed.is_empty() {
+            errors.push(format!(
+                "discussions[{d_idx}].content: must be a non-empty string"
+            ));
+            continue;
+        }
+        let status = match disc_in.status.as_deref().map(str::trim) {
+            None | Some("") | Some("open") => "open".to_string(),
+            Some("resolved") => "resolved".to_string(),
+            Some(other) => {
+                errors.push(format!(
+                    "discussions[{d_idx}].status: invalid value '{other}'; expected 'open' or 'resolved'"
+                ));
+                continue;
+            }
+        };
+        let mentions = extract_discussion_mentions(trimmed, max_page, &[], &dimensions);
+        let resolved_at = if status == "resolved" {
+            Some(timestamp.clone())
+        } else {
+            None
+        };
+        discussions.push(DiscussionThread {
+            id: format!("disc-{}", Uuid::new_v4()),
+            content: trimmed.to_string(),
+            mentions,
+            status,
+            created_at: timestamp.clone(),
+            updated_at: Some(timestamp.clone()),
+            resolved_at,
+            comments: vec![],
+        });
+    }
+
     if !errors.is_empty() {
         return Err(errors);
     }
@@ -613,7 +670,7 @@ pub fn build_validated_review(
         locked_at: None,
         review_results: HashMap::new(),
         page_grids: vec![],
-        discussions: vec![],
+        discussions,
     };
 
     Ok((
@@ -624,6 +681,288 @@ pub fn build_validated_review(
             point_groups,
         },
         temp_id_map,
+    ))
+}
+
+fn clone_dim_belongs_to_review(
+    dim: &Dimension,
+    drawing: &crate::project::DrawingEntry,
+    review_id: &str,
+) -> bool {
+    let did = dim
+        .drawing_id
+        .as_deref()
+        .or_else(|| dim.marker.as_ref().map(|m| m.drawing_id.as_str()));
+    if did != Some(drawing.id.as_str()) {
+        return false;
+    }
+    match dim.annotation_revision_id.as_deref() {
+        Some(rid) => rid == review_id,
+        None => {
+            let fallback_rev_id = drawing.latest_annotation_revision_id.as_deref().or_else(|| {
+                drawing
+                    .annotation_revisions
+                    .iter()
+                    .find(|r| !r.name.starts_with(AI_REVIEW_PREFIX))
+                    .map(|r| r.id.as_str())
+            });
+            fallback_rev_id == Some(review_id)
+        }
+    }
+}
+
+fn remap_mentions(
+    mentions: &[DiscussionMention],
+    dim_id_map: &HashMap<String, String>,
+) -> Vec<DiscussionMention> {
+    mentions
+        .iter()
+        .map(|m| {
+            let mut cloned = m.clone();
+            if let Some(ref old_id) = cloned.dimension_id {
+                if let Some(new_id) = dim_id_map.get(old_id) {
+                    cloned.dimension_id = Some(new_id.clone());
+                }
+            }
+            cloned
+        })
+        .collect()
+}
+
+/// Strictly immutable Scheme A: clones `base_review` (whether locked or unlocked, user or AI)
+/// into a brand-new `AI Generate - ` AnnotationRevision with fresh UUIDs and attaches the new
+/// discussions to the cloned copy, leaving the original review 100% untouched.
+pub fn build_cloned_review_with_discussions(
+    project: &ProjectData,
+    input: AddReviewDiscussionsInput,
+) -> Result<(McpCreatedReviewPayload, String, usize), Vec<String>> {
+    let mut errors: Vec<String> = Vec::new();
+
+    let drawing = match project.drawings.iter().find(|d| d.id == input.drawing_id) {
+        Some(d) => d,
+        None => {
+            return Err(vec![format!(
+                "drawingId: drawing '{}' not found in the currently open project",
+                input.drawing_id
+            )]);
+        }
+    };
+
+    let base_rev = if let Some(ref rid) = input.base_review_id {
+        drawing.annotation_revisions.iter().find(|r| r.id == *rid)
+    } else if let Some(ref rname) = input.base_review_name {
+        let needle = rname.trim().to_lowercase();
+        drawing
+            .annotation_revisions
+            .iter()
+            .find(|r| r.name.trim().to_lowercase() == needle)
+    } else {
+        return Err(vec![
+            "Provide either baseReviewId or baseReviewName.".to_string()
+        ]);
+    };
+
+    let Some(base_rev) = base_rev else {
+        return Err(vec![format!(
+            "Base review not found on drawing '{}'.",
+            drawing.id
+        )]);
+    };
+
+    if input.discussions.is_empty() {
+        errors.push("discussions: must contain at least one discussion".to_string());
+    }
+
+    let mut validated_new_inputs: Vec<(String, String)> = Vec::new();
+    for (idx, d) in input.discussions.iter().enumerate() {
+        let trimmed = d.content.trim();
+        if trimmed.is_empty() {
+            errors.push(format!(
+                "discussions[{idx}].content: must be a non-empty string"
+            ));
+            continue;
+        }
+        let status = match d.status.as_deref().map(str::trim) {
+            None | Some("") | Some("open") => "open".to_string(),
+            Some("resolved") => "resolved".to_string(),
+            Some(other) => {
+                errors.push(format!(
+                    "discussions[{idx}].status: invalid value '{other}'; expected 'open' or 'resolved'"
+                ));
+                continue;
+            }
+        };
+        validated_new_inputs.push((trimmed.to_string(), status));
+    }
+
+    if !errors.is_empty() {
+        return Err(errors);
+    }
+
+    let new_rev_id = format!("rev-{}", Uuid::new_v4());
+    let timestamp = current_iso_timestamp();
+    let raw_title = input
+        .title
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(str::to_string)
+        .unwrap_or_else(|| format!("{} - Discussion", base_rev.name));
+    let review_name = normalize_ai_review_title(&raw_title, &drawing.annotation_revisions);
+
+    // Clone all dimensions belonging to base_rev with fresh UUIDs
+    let base_dims: Vec<&Dimension> = project
+        .dimensions
+        .iter()
+        .filter(|dim| clone_dim_belongs_to_review(dim, drawing, &base_rev.id))
+        .collect();
+
+    let mut dim_id_map: HashMap<String, String> = HashMap::with_capacity(base_dims.len());
+    for dim in &base_dims {
+        dim_id_map.insert(dim.id.clone(), format!("dim-{}", Uuid::new_v4()));
+    }
+
+    let cloned_dimensions: Vec<Dimension> = base_dims
+        .iter()
+        .map(|dim| {
+            let mut cloned = (*dim).clone();
+            cloned.id = dim_id_map[&dim.id].clone();
+            cloned.drawing_id = Some(drawing.id.clone());
+            cloned.annotation_revision_id = Some(new_rev_id.clone());
+            cloned.linked_point_ids = dim
+                .linked_point_ids
+                .iter()
+                .map(|pid| dim_id_map.get(pid).cloned().unwrap_or_else(|| pid.clone()))
+                .collect();
+            cloned.linked_point_sets = dim
+                .linked_point_sets
+                .iter()
+                .map(|lps| LinkedPointSet {
+                    id: format!("lps-{}", Uuid::new_v4()),
+                    name: lps.name.clone(),
+                    point_ids: lps
+                        .point_ids
+                        .iter()
+                        .map(|pid| dim_id_map.get(pid).cloned().unwrap_or_else(|| pid.clone()))
+                        .collect(),
+                })
+                .collect();
+            cloned.linked_note_ids = dim
+                .linked_note_ids
+                .iter()
+                .map(|nid| dim_id_map.get(nid).cloned().unwrap_or_else(|| nid.clone()))
+                .collect();
+            cloned
+        })
+        .collect();
+
+    let cloned_point_groups: Vec<PointGroup> = project
+        .point_groups
+        .iter()
+        .filter(|g| {
+            g.drawing_id == drawing.id
+                && g.annotation_revision_id.as_deref() == Some(base_rev.id.as_str())
+        })
+        .map(|g| {
+            let mut cloned = g.clone();
+            cloned.id = format!("pg-{}", Uuid::new_v4());
+            cloned.annotation_revision_id = Some(new_rev_id.clone());
+            cloned.point_ids = g
+                .point_ids
+                .iter()
+                .map(|pid| dim_id_map.get(pid).cloned().unwrap_or_else(|| pid.clone()))
+                .collect();
+            cloned
+        })
+        .collect();
+
+    let cloned_review_results = base_rev
+        .review_results
+        .iter()
+        .map(|(old_id, entry)| {
+            let new_id = dim_id_map
+                .get(old_id)
+                .cloned()
+                .unwrap_or_else(|| old_id.clone());
+            let mut cloned_entry = entry.clone();
+            cloned_entry.dimension_id = new_id.clone();
+            (new_id, cloned_entry)
+        })
+        .collect();
+
+    let cloned_page_grids = base_rev.page_grids.clone();
+
+    let mut discussions: Vec<DiscussionThread> = base_rev
+        .discussions
+        .iter()
+        .map(|t| DiscussionThread {
+            id: format!("disc-{}", Uuid::new_v4()),
+            content: t.content.clone(),
+            mentions: remap_mentions(&t.mentions, &dim_id_map),
+            status: t.status.clone(),
+            created_at: t.created_at.clone(),
+            updated_at: t.updated_at.clone(),
+            resolved_at: t.resolved_at.clone(),
+            comments: t
+                .comments
+                .iter()
+                .map(|c| DiscussionComment {
+                    id: format!("cmt-{}", Uuid::new_v4()),
+                    content: c.content.clone(),
+                    mentions: remap_mentions(&c.mentions, &dim_id_map),
+                    created_at: c.created_at.clone(),
+                })
+                .collect(),
+        })
+        .collect();
+
+    let max_page = drawing.page_count.max(1);
+    let added_count = validated_new_inputs.len();
+    for (content, status) in validated_new_inputs {
+        let mentions = extract_discussion_mentions(
+            &content,
+            max_page,
+            &cloned_page_grids,
+            &cloned_dimensions,
+        );
+        let resolved_at = if status == "resolved" {
+            Some(timestamp.clone())
+        } else {
+            None
+        };
+        discussions.push(DiscussionThread {
+            id: format!("disc-{}", Uuid::new_v4()),
+            content,
+            mentions,
+            status,
+            created_at: timestamp.clone(),
+            updated_at: Some(timestamp.clone()),
+            resolved_at,
+            comments: vec![],
+        });
+    }
+
+    let revision = AnnotationRevision {
+        id: new_rev_id,
+        name: review_name,
+        created_at: timestamp.clone(),
+        updated_at: Some(timestamp),
+        locked: false,
+        locked_at: None,
+        review_results: cloned_review_results,
+        page_grids: cloned_page_grids,
+        discussions,
+    };
+
+    Ok((
+        McpCreatedReviewPayload {
+            drawing_id: drawing.id.clone(),
+            revision,
+            dimensions: cloned_dimensions,
+            point_groups: cloned_point_groups,
+        },
+        base_rev.id.clone(),
+        added_count,
     ))
 }
 
@@ -882,6 +1221,7 @@ mod tests {
                 name: "P1".to_string(),
                 point_refs: vec!["pt-1".to_string()],
             }],
+            discussions: vec![],
         };
 
         let (payload, id_map) = build_validated_review(&project, input).unwrap();
@@ -958,6 +1298,7 @@ mod tests {
                 name: "BadGroup".to_string(),
                 point_refs: vec!["missing".to_string()],
             }],
+            discussions: vec![],
         };
 
         let errs = build_validated_review(&project, input).unwrap_err();
@@ -1026,6 +1367,7 @@ mod tests {
                 },
             ],
             point_groups: vec![],
+            discussions: vec![],
         };
         let (payload, id_map) = build_validated_review(&project, valid_input).unwrap();
         let p1_id = id_map.get("p1").unwrap();
@@ -1059,10 +1401,105 @@ mod tests {
                 marker: None,
             }],
             point_groups: vec![],
+            discussions: vec![],
         };
         let errs = build_validated_review(&project, empty_set_input).unwrap_err();
         assert!(errs
             .iter()
             .any(|e| e.contains("dimensions[0].linkedPointSets[0].pointRefs")));
+    }
+
+    #[test]
+    fn cloned_review_with_discussions_never_mutates_source_even_when_locked_or_ai() {
+        let mut project = sample_project();
+        project.drawings[0].annotation_revisions[0].locked = true;
+        project.drawings[0].annotation_revisions[0].locked_at =
+            Some("2026-12-01T00:00:00Z".to_string());
+        project.drawings[0].annotation_revisions[0].page_grids = vec![crate::project::PageGridConfig {
+            page: 1,
+            x_lines: vec![0.5],
+            y_lines: vec![0.5],
+            bounds: None,
+            row_direction: None,
+            col_direction: None,
+            row_labels: vec![],
+            col_labels: vec![],
+        }];
+        project.dimensions.push(Dimension {
+            id: "orig-dim-1".to_string(),
+            drawing_id: Some("drw-1".to_string()),
+            annotation_revision_id: Some("rev-1".to_string()),
+            page: Some(1),
+            kind: "linear".to_string(),
+            balloon_number: 1,
+            dimension_type: String::new(),
+            name: "101".to_string(),
+            quantity: 1,
+            nominal: "10.0".to_string(),
+            upper_tol: "+0.1".to_string(),
+            lower_tol: "-0.1".to_string(),
+            unit: "mm".to_string(),
+            notes: String::new(),
+            gdt: None,
+            point: None,
+            linked_point_ids: vec![],
+            linked_point_sets: vec![],
+            linked_note_ids: vec![],
+            marker: None,
+        });
+
+        let (payload, base_id, added_count) = build_cloned_review_with_discussions(
+            &project,
+            AddReviewDiscussionsInput {
+                drawing_id: "drw-1".to_string(),
+                base_review_id: Some("rev-1".to_string()),
+                base_review_name: None,
+                title: None,
+                discussions: vec![CreateDiscussionInput {
+                    content: "Check @P1-A1 and @#101 tolerance stack".to_string(),
+                    status: None,
+                }],
+            },
+        )
+        .unwrap();
+
+        assert_eq!(base_id, "rev-1");
+        assert_eq!(added_count, 1);
+        assert_ne!(payload.revision.id, "rev-1");
+        assert_eq!(payload.revision.name, "AI Generate - Review 1 - Discussion");
+        assert!(!payload.revision.locked);
+        assert_eq!(payload.revision.page_grids.len(), 1);
+        assert_eq!(payload.dimensions.len(), 1);
+        assert_ne!(payload.dimensions[0].id, "orig-dim-1");
+        assert_eq!(payload.revision.discussions.len(), 1);
+        let mentions = &payload.revision.discussions[0].mentions;
+        assert_eq!(mentions.len(), 2);
+        assert_eq!(mentions[0].token, "@P1-A1");
+        assert_eq!(
+            mentions[1].dimension_id.as_deref(),
+            Some(payload.dimensions[0].id.as_str())
+        );
+
+        // Original review in project remains completely untouched
+        assert_eq!(project.drawings[0].annotation_revisions.len(), 1);
+        assert!(project.drawings[0].annotation_revisions[0].discussions.is_empty());
+        assert!(project.drawings[0].annotation_revisions[0].locked);
+    }
+
+    #[test]
+    fn cloned_review_rejects_empty_or_blank_discussions() {
+        let project = sample_project();
+        let errs = build_cloned_review_with_discussions(
+            &project,
+            AddReviewDiscussionsInput {
+                drawing_id: "drw-1".to_string(),
+                base_review_id: Some("rev-1".to_string()),
+                base_review_name: None,
+                title: None,
+                discussions: vec![],
+            },
+        )
+        .unwrap_err();
+        assert!(errs.iter().any(|e| e.contains("at least one discussion")));
     }
 }

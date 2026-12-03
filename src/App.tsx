@@ -580,6 +580,7 @@ export default function App() {
               width: result.width,
               height: result.height,
               renderedMarkerCount: result.renderedMarkerCount,
+              renderedGrid: result.renderedGrid,
             }),
           )
           .catch((err) =>

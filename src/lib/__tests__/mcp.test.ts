@@ -250,4 +250,54 @@ describe("MCP frontend helpers", () => {
       isPoint: true,
     });
   });
+
+  it("computes pixel grid lines and zone labels for page grid overlays", async () => {
+    const { computeRenderedGridLines } = await import("../mcp");
+    const spec = computeRenderedGridLines(
+      {
+        page: 1,
+        xLines: [0.5],
+        yLines: [0.5],
+      },
+      1000,
+      800,
+    );
+    expect(spec.bounds).toEqual({ x: 0, y: 0, width: 1000, height: 800 });
+    expect(spec.verticalLines).toEqual([{ x: 500, y1: 0, y2: 800 }]);
+    expect(spec.horizontalLines).toEqual([{ y: 400, x1: 0, x2: 1000 }]);
+    expect(spec.labels.map((l) => l.zone)).toEqual(["A1", "A2", "B1", "B2"]);
+    expect(spec.labels[0]).toEqual({ zone: "A1", x: 0, y: 0 });
+    expect(spec.labels[3]).toEqual({ zone: "B2", x: 500, y: 400 });
+  });
+
+  it("preserves pageGrids and discussions when merging MCP created reviews", () => {
+    const base = makeSampleProject();
+    const payload: McpCreatedReviewPayload = {
+      drawingId: "drw-1",
+      revision: {
+        id: "rev-ai-disc",
+        name: "AI Generate - Review 1 - Discussion",
+        createdAt: "2026-12-03T00:00:00Z",
+        pageGrids: [{ page: 1, xLines: [0.5], yLines: [0.5] }],
+        discussions: [
+          {
+            id: "disc-1",
+            content: "Check @P1-A1",
+            status: "open",
+            createdAt: "2026-12-03T00:00:00Z",
+            comments: [],
+          },
+        ],
+      },
+      dimensions: [],
+      pointGroups: [],
+    };
+    const res = mergeMcpCreatedReview(base, payload);
+    expect(res?.merged).toBe(true);
+    const mergedRev = res!.project.drawings[0].annotationRevisions?.[1];
+    expect(mergedRev).toBeDefined();
+    expect(mergedRev!.pageGrids).toHaveLength(1);
+    expect(mergedRev!.discussions).toHaveLength(1);
+    expect(mergedRev!.discussions![0].content).toBe("Check @P1-A1");
+  });
 });

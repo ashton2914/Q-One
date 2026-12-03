@@ -1,3 +1,4 @@
+use crate::mcp::grid::format_marker_location;
 use crate::mcp::protocol::{handle_jsonrpc_message, JsonRpcOutcome};
 use crate::mcp::tools::{
     execute_get_drawing_pdf, prepare_render_page_request, RenderPageRequest, RenderPageResult,
@@ -280,23 +281,50 @@ async fn handle_post_mcp(
                         "content": [{ "type": "text", "text": msg }],
                         "isError": true
                     }),
-                    Ok(render_req) => {
-                        let meta_drawing_id = render_req.drawing_id.clone();
-                        let meta_page = render_req.page;
-                        let meta_review_id = render_req.review_id.clone();
-                        let meta_review_name = render_req.review_name.clone();
-                        match (state.on_render_page)(render_req).await {
+                    Ok(prep) => {
+                        let meta_drawing_id = prep.request.drawing_id.clone();
+                        let meta_page = prep.request.page;
+                        let meta_review_id = prep.request.review_id.clone();
+                        let meta_review_name = prep.request.review_name.clone();
+                        let meta_page_grid = prep.request.page_grid.clone();
+                        let meta_dims = prep.review_dimensions;
+                        let meta_all_grids = prep.all_page_grids;
+                        let meta_discussions = prep.discussions;
+                        let meta_include_all = prep.include_all_review_annotations;
+                        let meta_total_dims = prep.total_review_dimensions;
+                        match (state.on_render_page)(prep.request).await {
                             Ok(rendered) => {
-                                let meta_text = serde_json::to_string_pretty(&json!({
+                                let mut meta_obj = json!({
                                     "drawingId": meta_drawing_id,
                                     "page": meta_page,
                                     "width": rendered.width,
                                     "height": rendered.height,
                                     "reviewId": meta_review_id,
                                     "reviewName": meta_review_name,
-                                    "renderedMarkerCount": rendered.rendered_marker_count
-                                }))
-                                .unwrap_or_else(|_| "{}".to_string());
+                                    "renderedMarkerCount": rendered.rendered_marker_count,
+                                    "renderedGrid": rendered.rendered_grid
+                                });
+                                if meta_review_id.is_some() {
+                                    let mut dimension_locations: HashMap<String, String> =
+                                        HashMap::new();
+                                    for dim in &meta_dims {
+                                        if let Some(ref marker) = dim.marker {
+                                            dimension_locations.insert(
+                                                dim.id.clone(),
+                                                format_marker_location(marker, &meta_all_grids),
+                                            );
+                                        }
+                                    }
+                                    meta_obj["totalReviewDimensions"] = json!(meta_total_dims);
+                                    meta_obj["includeAllReviewAnnotations"] =
+                                        json!(meta_include_all);
+                                    meta_obj["pageGrid"] = json!(meta_page_grid);
+                                    meta_obj["dimensions"] = json!(meta_dims);
+                                    meta_obj["dimensionLocations"] = json!(dimension_locations);
+                                    meta_obj["discussions"] = json!(meta_discussions);
+                                }
+                                let meta_text = serde_json::to_string_pretty(&meta_obj)
+                                    .unwrap_or_else(|_| "{}".to_string());
                                 json!({
                                     "content": [
                                         { "type": "text", "text": meta_text },
@@ -528,6 +556,7 @@ mod tests {
                     width: 800,
                     height: 600,
                     rendered_marker_count: req.dimensions.len(),
+                    rendered_grid: req.page_grid.is_some(),
                 })
             })
         })
