@@ -1,5 +1,11 @@
 import { describe, expect, it } from "vitest";
-import type { Dimension, DrawingEntry, Part, PointGroup } from "../../types/project";
+import type {
+  Dimension,
+  DrawingEntry,
+  MeasurementDataset,
+  Part,
+  PointGroup,
+} from "../../types/project";
 import {
   addMeasurementAttributeColumn,
   applyMeasurementCellEdits,
@@ -17,6 +23,8 @@ import {
   findMeasurementDatasetsForReview,
   getMeasurementGridCellValue,
   insertMeasurementSampleRows,
+  previewMeasurementDatasetRebind,
+  rebindMeasurementDatasetToReview,
   renameMeasurementAttributeColumn,
   reorderMeasurementAttributeColumns,
   resolveRevisionById,
@@ -931,5 +939,165 @@ describe("MeasurementDataset lifecycle and grid edits", () => {
       );
       expect(meta?.revision.name).toBe("FAI Golden Rev");
     }
+  });
+
+  it("previews review rebinding across cloned IDs and creates a non-destructive rebound copy", () => {
+    let localSeq = 0;
+    const idFactory = (prefix: string) => `${prefix}-${++localSeq}`;
+
+    // Source review (rev-1 on drw-1):
+    // - 101: linear 10.00 ±0.05 (unchanged in target, fresh id)
+    // - 102: linear 20.00 ±0.10, qty 2 (modified nominal 20.50 and qty reduced to 1 in target)
+    // - 103: linear 5.00 ±0.02 (removed in target, has 2 populated sample cells)
+    // - P1: point (x=1, y=2) (unchanged on page 1, fresh id; moved to page 2 in fallback test too)
+    // - G1: GD&T flatness 0.05 (unchanged)
+    const srcDims: Dimension[] = [
+      makeDim({ id: "s-101", drawingId: "drw-1", annotationRevisionId: "rev-1", page: 1, name: "101", nominal: "10.00", upperTol: "0.05", lowerTol: "0.05" }),
+      makeDim({ id: "s-102", drawingId: "drw-1", annotationRevisionId: "rev-1", page: 1, name: "102", quantity: 2, nominal: "20.00", upperTol: "0.10", lowerTol: "0.10" }),
+      makeDim({ id: "s-103", drawingId: "drw-1", annotationRevisionId: "rev-1", page: 1, name: "103", nominal: "5.00", upperTol: "0.02", lowerTol: "0.02" }),
+      makeDim({ id: "s-p1", drawingId: "drw-1", annotationRevisionId: "rev-1", page: 1, kind: "point", name: "P1", point: { x: "1.0", y: "2.0", z: "", datums: ["A"] } }),
+      makeDim({ id: "s-g1", drawingId: "drw-1", annotationRevisionId: "rev-1", page: 1, kind: "gdt", name: "G1", gdt: { symbol: "flatness", diameterZone: false, tolerance: "0.05", materialCondition: "", datums: [] } }),
+      makeDim({ id: "s-pos", drawingId: "drw-1", annotationRevisionId: "rev-1", page: 1, kind: "gdt", name: "G2", linkedPointIds: ["s-p1"], gdt: { symbol: "position", diameterZone: true, tolerance: "0.10", materialCondition: "", datums: [{ datum: "A", materialCondition: "" }] } }),
+    ];
+
+    // Target review (rev-2 on drw-2, simulating cloned fresh dim IDs + spec edits):
+    // - t-101 matches s-101 (same)
+    // - t-102 matches s-102 (modified Nominal & Qty; 102-1 mapped, 102-2 removed)
+    // - s-103 removed
+    // - t-104 added (new linear dim)
+    // - t-p1 matches s-p1 via unique (kind, normId(name)) fallback even though page changed 1 -> 2, and Z target changed "" -> "3.0"
+    // - t-g1 matches s-g1 (modified tolerance 0.05 -> 0.03)
+    // - t-pos matches s-pos (unchanged)
+    const tgtDims: Dimension[] = [
+      makeDim({ id: "t-101", drawingId: "drw-2", annotationRevisionId: "rev-2", page: 1, name: "101", nominal: "10.00", upperTol: "0.05", lowerTol: "0.05" }),
+      makeDim({ id: "t-102", drawingId: "drw-2", annotationRevisionId: "rev-2", page: 1, name: " 102 ", quantity: 1, nominal: "20.50", upperTol: "0.10", lowerTol: "0.10" }),
+      makeDim({ id: "t-104", drawingId: "drw-2", annotationRevisionId: "rev-2", page: 1, name: "104", nominal: "12.00", upperTol: "0.05", lowerTol: "0.05" }),
+      makeDim({ id: "t-p1", drawingId: "drw-2", annotationRevisionId: "rev-2", page: 2, kind: "point", name: "P1", point: { x: "1.0", y: "2.0", z: "3.0", datums: ["A"] } }),
+      makeDim({ id: "t-g1", drawingId: "drw-2", annotationRevisionId: "rev-2", page: 1, kind: "gdt", name: "G1", gdt: { symbol: "flatness", diameterZone: false, tolerance: "0.03", materialCondition: "", datums: [] } }),
+      makeDim({ id: "t-pos", drawingId: "drw-2", annotationRevisionId: "rev-2", page: 1, kind: "gdt", name: "G2", linkedPointIds: ["t-p1"], gdt: { symbol: "position", diameterZone: true, tolerance: "0.10", materialCondition: "", datums: [{ datum: "A", materialCondition: "" }] } }),
+    ];
+
+    const allDims = [...srcDims, ...tgtDims];
+    const baseDs = createMeasurementDataset({
+      partId: "part-1",
+      drawingId: "drw-1",
+      annotationRevisionId: "rev-1",
+      type: "fai",
+      name: "FAI 1",
+      initialRowCount: 2,
+      idFactory,
+      timestamp: "2026-12-01T00:00:00Z",
+    });
+    const attrId = baseDs.attributeColumns[0].id;
+    const sourceDataset: MeasurementDataset = {
+      ...baseDs,
+      rows: [
+        {
+          id: baseDs.rows[0].id,
+          attributes: { [attrId]: "S-01" },
+          values: {
+            "s-101": "10.01",
+            "s-102#1": "20.02",
+            "s-102#2": "20.03",
+            "s-103": "5.01",
+            "s-p1:x": "1.02",
+            "s-g1": "0.02",
+          },
+        },
+        {
+          id: baseDs.rows[1].id,
+          attributes: { [attrId]: "S-02" },
+          values: {
+            "s-101": "10.02",
+            "s-103": "4.99",
+          },
+        },
+      ],
+    };
+
+    const preview = previewMeasurementDatasetRebind({
+      dataset: sourceDataset,
+      dimensions: allDims,
+      pointGroups: [],
+      targetDrawingId: "drw-2",
+      targetRevisionId: "rev-2",
+    });
+
+    // Key mapping: s-101 -> t-101, s-102#1 -> t-102, s-p1:x/y/z -> t-p1:x/y/z, s-g1 -> t-g1, s-pos -> t-pos
+    expect(preview.keyMapping).toEqual({
+      "s-101": "t-101",
+      "s-102#1": "t-102",
+      "s-p1:x": "t-p1:x",
+      "s-p1:y": "t-p1:y",
+      "s-p1:z": "t-p1:z",
+      "s-g1": "t-g1",
+      "s-pos": "t-pos",
+    });
+
+    // Added: t-104 (linear) => 1
+    expect(preview.addedCount).toBe(1);
+    expect(preview.addedColumns.map((c) => c.key)).toEqual(["t-104"]);
+
+    // Modified: 102-1 -> 102 (Nominal/Qty), P1:X/Y/Z (Page / Target), G1 (GD&T)
+    expect(preview.modifiedCount).toBe(5);
+    const mod102 = preview.modifiedColumns.find((m) => m.newCol.key === "t-102");
+    expect(mod102).toBeDefined();
+    expect(mod102?.changedFields).toEqual(expect.arrayContaining(["Nominal", "Qty"]));
+    expect(mod102?.populatedCellCount).toBe(1);
+
+    const modG1 = preview.modifiedColumns.find((m) => m.newCol.key === "t-g1");
+    expect(modG1?.changedFields).toContain("GD&T");
+    expect(modG1?.populatedCellCount).toBe(1);
+
+    // Removed: s-102#2 (1 cell), s-103 (2 cells) => 2 columns, 3 deleted cells
+    expect(preview.removedCount).toBe(2);
+    expect(preview.removedColumns.map((r) => r.oldCol.key)).toEqual(["s-102#2", "s-103"]);
+    expect(preview.removedColumns.find((r) => r.oldCol.key === "s-103")?.populatedCellCount).toBe(2);
+
+    // Cells:
+    // Preserved (in keyMapping): s-101 (2) + s-102#1 (1) + s-p1:x (1) + s-g1 (1) = 5
+    // Affected (subset of preserved on modified columns): s-102#1 (1) + s-p1:x (1) + s-g1 (1) = 3
+    // Deleted: s-102#2 (1) + s-103 (2) = 3
+    expect(preview.preservedCellCount).toBe(5);
+    expect(preview.affectedCellCount).toBe(3);
+    expect(preview.deletedCellCount).toBe(3);
+
+    // Non-destructive rebound copy
+    const rebound = rebindMeasurementDatasetToReview({
+      source: sourceDataset,
+      targetDrawingId: "drw-2",
+      targetRevisionId: "rev-2",
+      preview,
+      existingDatasets: [sourceDataset],
+      name: "FAI 1",
+      idFactory,
+      timestamp: "2026-12-02T00:00:00Z",
+    });
+
+    expect(rebound.id).not.toBe(sourceDataset.id);
+    expect(rebound.name).toBe("FAI 1 (2)");
+    expect(rebound.drawingId).toBe("drw-2");
+    expect(rebound.annotationRevisionId).toBe("rev-2");
+    expect(rebound.type).toBe("fai");
+    expect(rebound.attributeColumns).toHaveLength(1);
+    expect(rebound.attributeColumns[0].id).not.toBe(attrId);
+    expect(rebound.attributeColumns[0].name).toBe("Sample ID");
+    expect(rebound.rows).toHaveLength(2);
+    expect(rebound.rows[0].id).not.toBe(sourceDataset.rows[0].id);
+    expect(rebound.rows[0].attributes[rebound.attributeColumns[0].id]).toBe("S-01");
+    expect(rebound.rows[0].values).toEqual({
+      "t-101": "10.01",
+      "t-102": "20.02",
+      "t-p1:x": "1.02",
+      "t-g1": "0.02",
+    });
+    expect(rebound.rows[1].values).toEqual({
+      "t-101": "10.02",
+    });
+
+    // Source dataset remains completely untouched
+    expect(sourceDataset.drawingId).toBe("drw-1");
+    expect(sourceDataset.annotationRevisionId).toBe("rev-1");
+    expect(sourceDataset.rows[0].values["s-103"]).toBe("5.01");
   });
 });
