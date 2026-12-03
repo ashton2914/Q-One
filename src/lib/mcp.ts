@@ -2,10 +2,16 @@ import type {
   AnnotationKind,
   AnnotationRevision,
   Dimension,
+  PageGridConfig,
   PointGroup,
   ProjectData,
 } from "../types/project";
 import { getAnnotationKind } from "./annotations";
+import {
+  getGridCells,
+  normalizePageGrid,
+  resolveGridBounds,
+} from "./drawingGrid";
 
 export interface McpRenderPageRequest {
   requestId: string;
@@ -15,6 +21,20 @@ export interface McpRenderPageRequest {
   reviewId: string | null;
   reviewName: string | null;
   dimensions: Dimension[];
+  pageGrid?: PageGridConfig | null;
+}
+
+export interface RenderedGridCellLabel {
+  zone: string;
+  x: number;
+  y: number;
+}
+
+export interface RenderedGridSpec {
+  bounds: { x: number; y: number; width: number; height: number };
+  verticalLines: Array<{ x: number; y1: number; y2: number }>;
+  horizontalLines: Array<{ y: number; x1: number; x2: number }>;
+  labels: RenderedGridCellLabel[];
 }
 
 export interface RenderedMarkerSpec {
@@ -231,4 +251,44 @@ export function computeRenderedMarkers(
     });
   }
   return specs;
+}
+
+/**
+ * Computes pixel coordinates for drawing a page Grid overlay (bounds, dashed axis lines, and zone labels).
+ */
+export function computeRenderedGridLines(
+  grid: PageGridConfig,
+  canvasWidth: number,
+  canvasHeight: number,
+): RenderedGridSpec {
+  const norm = normalizePageGrid(grid);
+  const b = resolveGridBounds(norm.bounds);
+  const bx = b.left * canvasWidth;
+  const by = b.top * canvasHeight;
+  const bw = (b.right - b.left) * canvasWidth;
+  const bh = (b.bottom - b.top) * canvasHeight;
+
+  const verticalLines = norm.xLines.map((xv) => ({
+    x: xv * canvasWidth,
+    y1: by,
+    y2: by + bh,
+  }));
+  const horizontalLines = norm.yLines.map((yv) => ({
+    y: yv * canvasHeight,
+    x1: bx,
+    x2: bx + bw,
+  }));
+
+  const labels = getGridCells(norm).map((cell) => ({
+    zone: cell.zone,
+    x: cell.x * canvasWidth,
+    y: cell.y * canvasHeight,
+  }));
+
+  return {
+    bounds: { x: bx, y: by, width: bw, height: bh },
+    verticalLines,
+    horizontalLines,
+    labels,
+  };
 }

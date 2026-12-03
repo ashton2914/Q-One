@@ -1,11 +1,12 @@
 import { GlobalWorkerOptions, getDocument } from "pdfjs-dist";
 import pdfWorkerUrl from "pdfjs-dist/build/pdf.worker.min.mjs?url";
 import {
+  computeRenderedGridLines,
   computeRenderedMarkers,
   type McpRenderPageRequest,
 } from "./mcp";
 import { getDrawingBytes } from "./tauriApi";
-import type { Dimension } from "../types/project";
+import type { Dimension, PageGridConfig } from "../types/project";
 
 export type { McpRenderPageRequest };
 
@@ -70,6 +71,58 @@ export function drawReviewMarkersOnCanvas(
   return markers.length;
 }
 
+export function drawPageGridOnCanvas(
+  ctx: CanvasRenderingContext2D,
+  canvasWidth: number,
+  canvasHeight: number,
+  grid: PageGridConfig,
+): boolean {
+  const spec = computeRenderedGridLines(grid, canvasWidth, canvasHeight);
+  const baseFontSize = Math.max(11, Math.round(Math.min(canvasWidth, canvasHeight) * 0.011));
+  const lineWidth = Math.max(1.25, baseFontSize * 0.11);
+
+  ctx.save();
+  ctx.strokeStyle = "rgba(217, 119, 6, 0.55)";
+  ctx.lineWidth = lineWidth;
+  ctx.setLineDash([Math.round(lineWidth * 4), Math.round(lineWidth * 3)]);
+
+  ctx.strokeRect(spec.bounds.x, spec.bounds.y, spec.bounds.width, spec.bounds.height);
+
+  for (const v of spec.verticalLines) {
+    ctx.beginPath();
+    ctx.moveTo(v.x, v.y1);
+    ctx.lineTo(v.x, v.y2);
+    ctx.stroke();
+  }
+  for (const h of spec.horizontalLines) {
+    ctx.beginPath();
+    ctx.moveTo(h.x1, h.y);
+    ctx.lineTo(h.x2, h.y);
+    ctx.stroke();
+  }
+
+  ctx.setLineDash([]);
+  ctx.font = `700 ${baseFontSize}px ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace`;
+  ctx.textBaseline = "top";
+  const padX = Math.round(baseFontSize * 0.35);
+  const padY = Math.round(baseFontSize * 0.2);
+
+  for (const lbl of spec.labels) {
+    const textW = ctx.measureText(lbl.zone).width;
+    const boxW = Math.ceil(textW + padX * 2);
+    const boxH = Math.ceil(baseFontSize + padY * 2);
+    const lx = lbl.x + 4;
+    const ly = lbl.y + 4;
+    ctx.fillStyle = "rgba(255, 251, 235, 0.85)";
+    ctx.fillRect(lx, ly, boxW, boxH);
+    ctx.fillStyle = "rgba(180, 83, 9, 0.92)";
+    ctx.fillText(lbl.zone, lx + padX, ly + padY);
+  }
+
+  ctx.restore();
+  return true;
+}
+
 export async function renderDrawingPageToPng(
   request: McpRenderPageRequest,
 ): Promise<{
@@ -77,6 +130,7 @@ export async function renderDrawingPageToPng(
   width: number;
   height: number;
   renderedMarkerCount: number;
+  renderedGrid: boolean;
 }> {
   if (!GlobalWorkerOptions.workerSrc) {
     GlobalWorkerOptions.workerSrc = pdfWorkerUrl;
@@ -114,6 +168,10 @@ export async function renderDrawingPageToPng(
       viewport,
     }).promise;
 
+    const renderedGrid = request.pageGrid
+      ? drawPageGridOnCanvas(ctx, canvas.width, canvas.height, request.pageGrid)
+      : false;
+
     const renderedMarkerCount =
       request.dimensions.length > 0
         ? drawReviewMarkersOnCanvas(
@@ -135,6 +193,7 @@ export async function renderDrawingPageToPng(
       width: canvas.width,
       height: canvas.height,
       renderedMarkerCount,
+      renderedGrid,
     };
   } finally {
     await pdfDoc.destroy();

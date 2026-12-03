@@ -1,3 +1,5 @@
+pub mod compare;
+pub mod grid;
 pub mod protocol;
 pub mod server;
 pub mod tools;
@@ -283,6 +285,8 @@ pub struct CompleteRenderRequestPayload {
     pub width: Option<u32>,
     pub height: Option<u32>,
     pub rendered_marker_count: Option<usize>,
+    #[serde(default)]
+    pub rendered_grid: bool,
     pub error: Option<String>,
 }
 
@@ -307,6 +311,7 @@ pub fn complete_mcp_render_request(
                 width: payload.width.unwrap_or(0),
                 height: payload.height.unwrap_or(0),
                 rendered_marker_count: payload.rendered_marker_count.unwrap_or(0),
+                rendered_grid: payload.rendered_grid,
             })
         } else {
             Err("Frontend render completed without PNG data.".to_string())
