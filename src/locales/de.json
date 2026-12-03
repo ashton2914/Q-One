@@ -342,6 +342,7 @@
   "grid.dragToFill": "Zum Ausfüllen ziehen",
   "grid.copy": "Kopieren",
   "grid.copyWithHeaders": "Mit Kopfzeilen kopieren",
+  "grid.copyWithSpecs": "Mit Kopfzeilen & Spezifikation kopieren",
   "grid.cut": "Ausschneiden",
   "grid.paste": "Einfügen",
   "grid.clearCells": "Zellen leeren",

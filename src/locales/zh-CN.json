@@ -342,6 +342,7 @@
   "grid.dragToFill": "拖动填充",
   "grid.copy": "复制",
   "grid.copyWithHeaders": "连同表头复制",
+  "grid.copyWithSpecs": "连同表头和规格复制",
   "grid.cut": "剪切",
   "grid.paste": "粘贴",
   "grid.clearCells": "清除单元格",

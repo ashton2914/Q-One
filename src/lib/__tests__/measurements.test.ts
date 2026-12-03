@@ -10,6 +10,8 @@ import {
   addMeasurementAttributeColumn,
   applyMeasurementCellEdits,
   buildMeasurementColumnsByKind,
+  buildMeasurementHeaderLabels,
+  buildMeasurementSelectionTsv,
   buildMeasurementTemplateColumns,
   changeMeasurementDatasetType,
   countMeasurementColumnsByKind,
@@ -1099,5 +1101,122 @@ describe("MeasurementDataset lifecycle and grid edits", () => {
     expect(sourceDataset.drawingId).toBe("drw-1");
     expect(sourceDataset.annotationRevisionId).toBe("rev-1");
     expect(sourceDataset.rows[0].values["s-103"]).toBe("5.01");
+  });
+
+  it("builds 1-row and 2-row measurement header labels and TSV exports for partial or full selections", () => {
+    seq = 0;
+    let ds = createMeasurementDataset({
+      partId: "part-1",
+      drawingId: "drw-1",
+      annotationRevisionId: "rev-1",
+      type: "cpk",
+      idFactory,
+    });
+    const gdtDim = makeDim({
+      id: "gdt-1",
+      kind: "gdt",
+      name: "201",
+      unit: "",
+      gdt: {
+        symbol: "position",
+        diameterZone: true,
+        tolerance: "0.05",
+        materialCondition: "MMC",
+        datums: [{ datum: "A", materialCondition: "" }],
+      },
+    });
+    const measCols = buildMeasurementTemplateColumns(
+      [
+        makeDim({
+          id: "lin-1",
+          kind: "linear",
+          name: "101",
+          nominal: "25.00",
+          upperTol: "0.10",
+          lowerTol: "0.10",
+          unit: "mm",
+        }),
+      ],
+      [],
+      "linear",
+    ).concat(buildMeasurementTemplateColumns([gdtDim], [], "gdt"));
+
+    const { nextDataset } = applyMeasurementCellEdits(
+      ds,
+      measCols,
+      [
+        { row: 0, col: 0, value: "S-01" },
+        { row: 0, col: 1, value: "LOT-A" },
+        { row: 0, col: 2, value: "25.02" },
+        { row: 0, col: 3, value: "0.03" },
+        { row: 1, col: 0, value: "S-02" },
+        { row: 1, col: 1, value: "LOT-B" },
+        { row: 1, col: 2, value: "24.98" },
+        { row: 1, col: 3, value: "0.02" },
+      ],
+      idFactory,
+    );
+    ds = nextDataset;
+
+    // 1-row header labels
+    expect(buildMeasurementHeaderLabels(ds.attributeColumns, measCols, false)).toEqual([
+      ["Sample ID", "Lot / Batch", "101", "201"],
+    ]);
+
+    // 2-row header + spec labels (attribute columns get empty spec cell in row 2)
+    expect(buildMeasurementHeaderLabels(ds.attributeColumns, measCols, true)).toEqual([
+      ["Sample ID", "Lot / Batch", "101", "201"],
+      ["", "", "25.00 ±0.10 mm", "⌖ Ø0.05Ⓜ A"],
+    ]);
+
+    // Values only ("none")
+    expect(
+      buildMeasurementSelectionTsv({
+        rows: ds.rows,
+        attributeColumns: ds.attributeColumns,
+        measurementColumns: measCols,
+        rowIndices: [0, 1],
+        colIndices: [1, 2],
+        headerMode: "none",
+      }),
+    ).toBe("LOT-A\t25.02\nLOT-B\t24.98");
+
+    // Partial slice spanning last attribute column + first measurement column with 1-row headers
+    expect(
+      buildMeasurementSelectionTsv({
+        rows: ds.rows,
+        attributeColumns: ds.attributeColumns,
+        measurementColumns: measCols,
+        rowIndices: [0, 1],
+        colIndices: [1, 2],
+        headerMode: "headers",
+      }),
+    ).toBe("Lot / Batch\t101\nLOT-A\t25.02\nLOT-B\t24.98");
+
+    // Partial slice spanning attribute + both measurement columns with 2-row headers & specs
+    expect(
+      buildMeasurementSelectionTsv({
+        rows: ds.rows,
+        attributeColumns: ds.attributeColumns,
+        measurementColumns: measCols,
+        rowIndices: [1],
+        colIndices: [1, 2, 3],
+        headerMode: "headers_and_specs",
+      }),
+    ).toBe(
+      "Lot / Batch\t101\t201\n\t25.00 ±0.10 mm\t⌖ Ø0.05Ⓜ A\nLOT-B\t24.98\t0.02",
+    );
+
+    // Empty selection returns empty string
+    expect(
+      buildMeasurementSelectionTsv({
+        rows: ds.rows,
+        attributeColumns: ds.attributeColumns,
+        measurementColumns: measCols,
+        rowIndices: [],
+        colIndices: [0],
+        headerMode: "headers",
+      }),
+    ).toBe("");
   });
 });

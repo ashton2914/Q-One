@@ -342,6 +342,7 @@
   "grid.dragToFill": "Drag to fill",
   "grid.copy": "Copy",
   "grid.copyWithHeaders": "Copy with Headers",
+  "grid.copyWithSpecs": "Copy with Headers & Specs",
   "grid.cut": "Cut",
   "grid.paste": "Paste",
   "grid.clearCells": "Clear Cells",
