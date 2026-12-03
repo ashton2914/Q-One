@@ -25,11 +25,13 @@ import {
   findMeasurementDatasetsForReview,
   getMeasurementGridCellValue,
   insertMeasurementSampleRows,
+  normalizeBooleanMeasurementValue,
   previewMeasurementDatasetRebind,
   rebindMeasurementDatasetToReview,
   renameMeasurementAttributeColumn,
   reorderMeasurementAttributeColumns,
   resolveRevisionById,
+  setMeasurementNonDimColumnMode,
 } from "../measurements";
 import { renameAnnotationRevision } from "../annotationRevisions";
 
@@ -1218,5 +1220,103 @@ describe("MeasurementDataset lifecycle and grid edits", () => {
         headerMode: "headers",
       }),
     ).toBe("");
+  });
+
+  it("supports text, numeric, and boolean input modes on non_dimensional columns", () => {
+    expect(normalizeBooleanMeasurementValue("")).toBe("");
+    expect(normalizeBooleanMeasurementValue("  ")).toBe("");
+    for (const token of ["true", "1", "yes", "Y", "PASS", "ok", "✓", "合格", "是"]) {
+      expect(normalizeBooleanMeasurementValue(token)).toBe("PASS");
+    }
+    for (const token of ["false", "0", "no", "N", "FAIL", "ng", "✗", "不合格", "否"]) {
+      expect(normalizeBooleanMeasurementValue(token)).toBe("FAIL");
+    }
+    expect(normalizeBooleanMeasurementValue("maybe")).toBeNull();
+    expect(normalizeBooleanMeasurementValue("12.5")).toBeNull();
+
+    const ndText = makeDim({
+      id: "nd-text",
+      kind: "non_dimensional",
+      name: "N1",
+      notes: "Visual Finish",
+    });
+    const ndNum = makeDim({
+      id: "nd-num",
+      kind: "non_dimensional",
+      name: "N2",
+      notes: "Roughness Ra",
+    });
+    const ndBool = makeDim({
+      id: "nd-bool",
+      kind: "non_dimensional",
+      name: "N3",
+      notes: "Go/No-Go Gauge",
+    });
+
+    const ds0 = createMeasurementDataset({
+      partId: "part-1",
+      drawingId: "drw-1",
+      annotationRevisionId: "rev-1",
+      type: "general",
+    });
+    const ds1 = setMeasurementNonDimColumnMode(ds0, "nd-num", "numeric", "2026-12-02T00:00:00Z");
+    const ds2 = setMeasurementNonDimColumnMode(ds1, "nd-bool", "boolean", "2026-12-02T00:01:00Z");
+    expect(ds2.nonDimColumnModes).toEqual({
+      "nd-num": "numeric",
+      "nd-bool": "boolean",
+    });
+
+    const cols = buildMeasurementColumnsByKind(
+      [ndText, ndNum, ndBool],
+      [],
+      ds2.nonDimColumnModes,
+    ).non_dimensional;
+    expect(cols.map((c) => [c.key, c.inputMode, c.isNumeric])).toEqual([
+      ["nd-text", "text", false],
+      ["nd-num", "numeric", true],
+      ["nd-bool", "boolean", false],
+    ]);
+    expect(
+      buildMeasurementTemplateColumns(
+        [ndText, ndNum, ndBool],
+        [],
+        "non_dimensional",
+        ds2.nonDimColumnModes,
+      ),
+    ).toEqual(cols);
+
+    // Apply edits: attr col is 0, nd-text is 1, nd-num is 2, nd-bool is 3
+    const { nextDataset: edited } = applyMeasurementCellEdits(ds2, cols, [
+      { row: 0, col: 1, value: "=PASS" },
+      { row: 0, col: 2, value: "=1.6+0.2" },
+      { row: 0, col: 3, value: "合格" },
+      { row: 1, col: 3, value: "ng" },
+      { row: 2, col: 3, value: "invalid-token" },
+    ]);
+
+    expect(edited.rows[0].values["nd-text"]).toBe("=PASS");
+    expect(edited.rows[0].values["nd-num"]).toBe("1.8");
+    expect(edited.rows[0].values["nd-bool"]).toBe("PASS");
+    expect(edited.rows[1].values["nd-bool"]).toBe("FAIL");
+    expect(edited.rows[2].values["nd-bool"]).toBeUndefined();
+
+    // Clear boolean cell
+    const { nextDataset: cleared } = applyMeasurementCellEdits(edited, cols, [
+      { row: 0, col: 3, value: "" },
+    ]);
+    expect(cleared.rows[0].values["nd-bool"]).toBeUndefined();
+
+    // Duplicate clones nonDimColumnModes cleanly
+    const dup = duplicateMeasurementDataset(cleared, [cleared]);
+    expect(dup.nonDimColumnModes).toEqual({
+      "nd-num": "numeric",
+      "nd-bool": "boolean",
+    });
+    expect(dup.nonDimColumnModes).not.toBe(cleared.nonDimColumnModes);
+
+    // Reverting to "text" removes the key and clears nonDimColumnModes when empty
+    const dsBack1 = setMeasurementNonDimColumnMode(ds2, "nd-num", "text");
+    const dsBack2 = setMeasurementNonDimColumnMode(dsBack1, "nd-bool", "text");
+    expect(dsBack2.nonDimColumnModes).toBeUndefined();
   });
 });

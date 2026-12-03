@@ -6,6 +6,7 @@ import type {
   GdtSymbol,
   MeasurementAttributeColumn,
   MeasurementDataset,
+  MeasurementNonDimInputMode,
   MeasurementSampleRow,
   MeasurementType,
   Part,
@@ -58,6 +59,8 @@ export interface MeasurementColumnSpec {
   specSecondary: string;
   unit: string;
   isNumeric: boolean;
+  /** Input mode for non_dimensional columns ("text" | "numeric" | "boolean") */
+  inputMode?: MeasurementNonDimInputMode;
   dimension: Dimension;
 }
 
@@ -225,6 +228,68 @@ function resolveInstanceLabels(
     return labels;
   }
   return Array.from({ length: qty }, (_, idx) => `${idx + 1}/${qty}`);
+}
+
+const BOOLEAN_PASS_TOKENS = new Set([
+  "true",
+  "1",
+  "yes",
+  "y",
+  "pass",
+  "ok",
+  "✓",
+  "✔",
+  "合格",
+  "是",
+]);
+
+const BOOLEAN_FAIL_TOKENS = new Set([
+  "false",
+  "0",
+  "no",
+  "n",
+  "fail",
+  "ng",
+  "✗",
+  "✘",
+  "不合格",
+  "否",
+]);
+
+export function normalizeBooleanMeasurementValue(
+  raw: string,
+): "PASS" | "FAIL" | "" | null {
+  const trimmed = raw.trim();
+  if (trimmed === "") return "";
+  const lower = trimmed.toLowerCase();
+  if (BOOLEAN_PASS_TOKENS.has(lower)) return "PASS";
+  if (BOOLEAN_FAIL_TOKENS.has(lower)) return "FAIL";
+  return null;
+}
+
+export function setMeasurementNonDimColumnMode(
+  dataset: MeasurementDataset,
+  dimensionId: string,
+  mode: MeasurementNonDimInputMode,
+  timestamp?: string,
+): MeasurementDataset {
+  const currentModes = dataset.nonDimColumnModes ?? {};
+  const current = currentModes[dimensionId] ?? "text";
+  if (current === mode) return dataset;
+  const nextModes: Record<string, MeasurementNonDimInputMode> = {
+    ...currentModes,
+  };
+  if (mode === "text") {
+    delete nextModes[dimensionId];
+  } else {
+    nextModes[dimensionId] = mode;
+  }
+  return {
+    ...dataset,
+    updatedAt: timestamp ?? new Date().toISOString(),
+    nonDimColumnModes:
+      Object.keys(nextModes).length > 0 ? nextModes : undefined,
+  };
 }
 
 function buildPointGdtParentLinks(
@@ -413,6 +478,9 @@ function appendDimensionMeasurementColumns(
   dimensionsById: ReadonlyMap<string, Dimension>,
   pointGroups: readonly PointGroup[],
   pointGroupsById: ReadonlyMap<string, PointGroup>,
+  nonDimColumnModes:
+    | Readonly<Record<string, MeasurementNonDimInputMode>>
+    | undefined,
   cols: MeasurementColumnSpec[],
 ): void {
   const baseId = dim.name.trim() || `#${dim.balloonNumber}`;
@@ -421,6 +489,7 @@ function appendDimensionMeasurementColumns(
   let specPrimary = "—";
   let specSecondary = "";
   let isNumeric = true;
+  let inputMode: MeasurementNonDimInputMode | undefined;
 
   if (kind === "linear") {
     specPrimary = dim.nominal.trim() || "—";
@@ -435,7 +504,8 @@ function appendDimensionMeasurementColumns(
   } else if (kind === "non_dimensional") {
     specPrimary = dim.notes.trim() || dim.nominal.trim() || "—";
     specSecondary = "";
-    isNumeric = false;
+    inputMode = nonDimColumnModes?.[dim.id] ?? "text";
+    isNumeric = inputMode === "numeric";
   }
 
   const qty = Math.max(1, Math.floor(dim.quantity || 1));
@@ -508,6 +578,7 @@ function appendDimensionMeasurementColumns(
       specSecondary,
       unit: dim.unit,
       isNumeric,
+      ...(inputMode !== undefined ? { inputMode } : {}),
       dimension: dim,
     });
     return;
@@ -529,6 +600,7 @@ function appendDimensionMeasurementColumns(
       specSecondary,
       unit: dim.unit,
       isNumeric,
+      ...(inputMode !== undefined ? { inputMode } : {}),
       dimension: dim,
     });
   }
@@ -547,6 +619,7 @@ export function buildMeasurementTemplateColumns(
   dimensions: readonly Dimension[],
   pointGroups: readonly PointGroup[],
   kind: MeasurableAnnotationKind,
+  nonDimColumnModes?: Readonly<Record<string, MeasurementNonDimInputMode>>,
 ): MeasurementColumnSpec[] {
   const dimensionsById = new Map(dimensions.map((d) => [d.id, d]));
   const pointGroupsById = new Map(pointGroups.map((g) => [g.id, g]));
@@ -578,6 +651,7 @@ export function buildMeasurementTemplateColumns(
       dimensionsById,
       pointGroups,
       pointGroupsById,
+      nonDimColumnModes,
       cols,
     );
   }
@@ -591,6 +665,7 @@ export function buildMeasurementTemplateColumns(
 export function buildMeasurementColumnsByKind(
   dimensions: readonly Dimension[],
   pointGroups: readonly PointGroup[],
+  nonDimColumnModes?: Readonly<Record<string, MeasurementNonDimInputMode>>,
 ): Record<MeasurableAnnotationKind, MeasurementColumnSpec[]> {
   const dimensionsById = new Map(dimensions.map((d) => [d.id, d]));
   const pointGroupsById = new Map(pointGroups.map((g) => [g.id, g]));
@@ -613,6 +688,7 @@ export function buildMeasurementColumnsByKind(
         dimensionsById,
         pointGroups,
         pointGroupsById,
+        nonDimColumnModes,
         result[kind],
       );
     }
@@ -918,6 +994,10 @@ export function duplicateMeasurementDataset(
     updatedAt: now,
     attributeColumns,
     rows,
+    ...(source.nonDimColumnModes &&
+    Object.keys(source.nonDimColumnModes).length > 0
+      ? { nonDimColumnModes: { ...source.nonDimColumnModes } }
+      : {}),
   };
 }
 
@@ -1530,7 +1610,11 @@ export function applyMeasurementCellEdits(
     } else {
       const spec = measurementColumns[edit.col - attrCount];
       let nextVal = edit.value;
-      if (spec.isNumeric && nextVal.trim().startsWith("=")) {
+      if (spec.inputMode === "boolean") {
+        const normalized = normalizeBooleanMeasurementValue(nextVal);
+        if (normalized === null) continue;
+        nextVal = normalized;
+      } else if (spec.isNumeric && nextVal.trim().startsWith("=")) {
         const evaluated = evaluateFormulaInput(nextVal);
         if (evaluated !== null) {
           nextVal = evaluated;

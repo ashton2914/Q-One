@@ -20,6 +20,7 @@ import type {
   Dimension,
   DrawingEntry,
   MeasurementDataset,
+  MeasurementNonDimInputMode,
   MeasurementType,
   Part,
   PointGroup,
@@ -39,6 +40,7 @@ import {
   previewMeasurementDatasetRebind,
   renameMeasurementAttributeColumn,
   reorderMeasurementAttributeColumns,
+  setMeasurementNonDimColumnMode,
   type MeasurableAnnotationKind,
 } from "../lib/measurements";
 import type { CellEdit } from "../lib/annotationTable";
@@ -229,8 +231,16 @@ export const MeasurementWorkspace = memo(function MeasurementWorkspace({
 
   const columnsByKind = useMemo(
     () =>
-      buildMeasurementColumnsByKind(anchoredDimensions, anchoredPointGroups),
-    [anchoredDimensions, anchoredPointGroups],
+      buildMeasurementColumnsByKind(
+        anchoredDimensions,
+        anchoredPointGroups,
+        activeDataset?.nonDimColumnModes,
+      ),
+    [
+      anchoredDimensions,
+      anchoredPointGroups,
+      activeDataset?.nonDimColumnModes,
+    ],
   );
 
   const columnCounts = useMemo(
@@ -514,6 +524,17 @@ export const MeasurementWorkspace = memo(function MeasurementWorkspace({
       if (next !== current) {
         commitDatasetChange(next);
       }
+    },
+    [commitDatasetChange],
+  );
+
+  const handleSetNonDimColumnMode = useCallback(
+    (dimensionId: string, mode: MeasurementNonDimInputMode) => {
+      const current = activeDatasetRef.current;
+      if (!current) return;
+      commitDatasetChange(
+        setMeasurementNonDimColumnMode(current, dimensionId, mode),
+      );
     },
     [commitDatasetChange],
   );
@@ -1043,6 +1064,7 @@ export const MeasurementWorkspace = memo(function MeasurementWorkspace({
                 onInsertRows={handleInsertRows}
                 onDuplicateRows={handleDuplicateRows}
                 onDeleteRows={handleDeleteRows}
+                onSetNonDimColumnMode={handleSetNonDimColumnMode}
                 onNotify={onNotify}
               />
             )}
