@@ -114,6 +114,8 @@ pub struct Dimension {
     pub lower_tol: String,
     pub unit: String,
     pub notes: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub non_dim_input_mode: Option<String>,
     #[serde(default)]
     pub gdt: Option<GdtSpec>,
     #[serde(default)]
@@ -343,6 +345,8 @@ pub struct MeasurementDataset {
     pub rows: Vec<MeasurementSampleRow>,
     #[serde(default, skip_serializing_if = "HashMap::is_empty")]
     pub non_dim_column_modes: HashMap<String, String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub excluded_dimension_ids: Vec<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Default)]
@@ -370,6 +374,10 @@ pub struct ProjectWorkspaceState {
     pub annotations_scroll_top: Option<f64>,
     pub active_measurement_dataset_id: Option<String>,
     pub measurement_kind_tab: Option<String>,
+    #[serde(default)]
+    pub measurement_scroll_left: Option<f64>,
+    #[serde(default)]
+    pub measurement_scroll_top: Option<f64>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
@@ -887,6 +895,7 @@ mod tests {
                     lower_tol: "-0.05".to_string(),
                     unit: "mm".to_string(),
                     notes: "Critical mating surface".to_string(),
+                    non_dim_input_mode: None,
                     gdt: None,
                     point: None,
                     linked_point_ids: vec![],
@@ -916,6 +925,7 @@ mod tests {
                     lower_tol: String::new(),
                     unit: "mm".to_string(),
                     notes: "True position".to_string(),
+                    non_dim_input_mode: None,
                     gdt: Some(GdtSpec {
                         symbol: "position".to_string(),
                         diameter_zone: true,
@@ -978,6 +988,8 @@ mod tests {
                 annotations_scroll_top: Some(150.0),
                 active_measurement_dataset_id: Some("meas-1".to_string()),
                 measurement_kind_tab: Some("linear".to_string()),
+                measurement_scroll_left: Some(240.0),
+                measurement_scroll_top: Some(84.0),
             }),
             measurements: vec![MeasurementDataset {
                 id: "meas-1".to_string(),
@@ -1010,6 +1022,7 @@ mod tests {
                     "nd-1".to_string(),
                     "boolean".to_string(),
                 )]),
+                excluded_dimension_ids: vec![],
             }],
         };
         (project, map)
@@ -1232,5 +1245,62 @@ mod tests {
             .insert("nd-1".to_string(), "numeric".to_string());
         let json_with = serde_json::to_string(&with_modes).unwrap();
         assert!(json_with.contains("\"nonDimColumnModes\":{\"nd-1\":\"numeric\"}"));
+    }
+
+    #[test]
+    fn test_dimension_non_dim_input_mode_serde() {
+        let legacy_json = r#"{
+            "id": "dim-nd-1",
+            "drawingId": "drw-1",
+            "kind": "non_dimensional",
+            "balloonNumber": 1,
+            "name": "101",
+            "nominal": "",
+            "upperTol": "",
+            "lowerTol": "",
+            "unit": "mm",
+            "notes": "Torque",
+            "marker": null
+        }"#;
+        let parsed: Dimension = serde_json::from_str(legacy_json).unwrap();
+        assert_eq!(parsed.non_dim_input_mode, None);
+        let reserialized = serde_json::to_string(&parsed).unwrap();
+        assert!(!reserialized.contains("nonDimInputMode"));
+
+        let mut with_mode = parsed;
+        with_mode.non_dim_input_mode = Some("boolean".to_string());
+        let json_with = serde_json::to_string(&with_mode).unwrap();
+        assert!(json_with.contains("\"nonDimInputMode\":\"boolean\""));
+        let roundtrip: Dimension = serde_json::from_str(&json_with).unwrap();
+        assert_eq!(roundtrip.non_dim_input_mode.as_deref(), Some("boolean"));
+    }
+
+    #[test]
+    fn test_measurement_dataset_excluded_dimension_ids_serde() {
+        let legacy_json = r#"{
+            "id": "meas-legacy",
+            "partId": "part-1",
+            "drawingId": "drw-1",
+            "annotationRevisionId": "rev-1",
+            "type": "fai",
+            "name": "FAI 1",
+            "createdAt": "2026-12-01T00:00:00Z",
+            "attributeColumns": [],
+            "rows": []
+        }"#;
+        let parsed: MeasurementDataset = serde_json::from_str(legacy_json).unwrap();
+        assert!(parsed.excluded_dimension_ids.is_empty());
+        let reserialized = serde_json::to_string(&parsed).unwrap();
+        assert!(!reserialized.contains("excludedDimensionIds"));
+
+        let mut with_excluded = parsed;
+        with_excluded.excluded_dimension_ids = vec!["dim-1".to_string(), "dim-2".to_string()];
+        let json_with = serde_json::to_string(&with_excluded).unwrap();
+        assert!(json_with.contains("\"excludedDimensionIds\":[\"dim-1\",\"dim-2\"]"));
+        let roundtrip: MeasurementDataset = serde_json::from_str(&json_with).unwrap();
+        assert_eq!(
+            roundtrip.excluded_dimension_ids,
+            vec!["dim-1".to_string(), "dim-2".to_string()]
+        );
     }
 }

@@ -14,6 +14,7 @@ export interface ComputeMeasurementGridWindowParams {
   rowCount: number;
   rowHeight: number;
   headerHeight: number;
+  summaryHeight?: number;
   scrollTop: number;
   viewportHeight: number;
   overscanRows?: number;
@@ -30,6 +31,8 @@ export interface ComputeCellScrollParams {
   attrCount: number;
   rowHeight: number;
   headerHeight: number;
+  summaryHeight?: number;
+  pinnedSummaryHeight?: number;
   colOffsets: readonly number[];
   stickyLeftWidth: number;
   scrollTop: number;
@@ -106,6 +109,7 @@ export function computeMeasurementGridWindow(
     rowCount,
     rowHeight,
     headerHeight,
+    summaryHeight = 0,
     scrollTop,
     viewportHeight,
     overscanRows = 6,
@@ -128,15 +132,18 @@ export function computeMeasurementGridWindow(
       const totalBodyHeight = rowCount * rowHeight;
       const maxScrollTop = Math.max(
         0,
-        totalBodyHeight + headerHeight - viewportHeight,
+        totalBodyHeight + summaryHeight + headerHeight - viewportHeight,
       );
       const clampedScrollTop = Math.max(0, Math.min(scrollTop, maxScrollTop));
-      const visibleBodyStart = clampedScrollTop;
       const visibleBodyHeight = Math.max(
         rowHeight,
         viewportHeight - headerHeight,
       );
-      const visibleBodyEnd = visibleBodyStart + visibleBodyHeight;
+      const visibleBodyStart = Math.max(0, clampedScrollTop - summaryHeight);
+      const visibleBodyEnd = Math.max(
+        0,
+        clampedScrollTop + visibleBodyHeight - summaryHeight,
+      );
       const rawStart = Math.floor(visibleBodyStart / rowHeight);
       const rawEnd = Math.ceil(visibleBodyEnd / rowHeight);
       startRow = Math.max(0, Math.min(rowCount, rawStart - overscanRows));
@@ -228,6 +235,8 @@ export function computeCellScrollPosition(params: ComputeCellScrollParams): {
     attrCount,
     rowHeight,
     headerHeight,
+    summaryHeight = 0,
+    pinnedSummaryHeight = 0,
     colOffsets,
     stickyLeftWidth,
     scrollTop,
@@ -239,10 +248,10 @@ export function computeCellScrollPosition(params: ComputeCellScrollParams): {
   let nextScrollTop = scrollTop;
   if (viewportHeight > 0 && rowHeight > 0 && row >= 0) {
     const visibleBodyHeight = Math.max(rowHeight, viewportHeight - headerHeight);
-    const rowTop = row * rowHeight;
+    const rowTop = summaryHeight + row * rowHeight;
     const rowBottom = rowTop + rowHeight;
-    if (rowTop < scrollTop) {
-      nextScrollTop = rowTop;
+    if (rowTop < scrollTop + pinnedSummaryHeight) {
+      nextScrollTop = Math.max(0, rowTop - pinnedSummaryHeight);
     } else if (rowBottom > scrollTop + visibleBodyHeight) {
       nextScrollTop = Math.max(0, rowBottom - visibleBodyHeight);
     }

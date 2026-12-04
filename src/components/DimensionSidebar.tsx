@@ -1385,31 +1385,73 @@ function InlineEditCard({
           <>
             {idError && <p className="text-[11px] text-rose-400">{idError}</p>}
 
-            <div className="w-[68px]">
-              <label className="mb-1 block text-[11px] text-neutral-400">
-                {t("dimensions.fieldQty")}
-              </label>
-              <div className="flex items-center gap-0.5">
-                <input
-                  type="text"
-                  inputMode="numeric"
-                  value={qtyText}
-                  placeholder="1"
-                  onChange={(e) => {
-                    const digits = e.target.value
-                      .replace(/\D/g, "")
-                      .slice(0, 3);
-                    setQtyText(digits);
-                    const parsed = digits
-                      ? Math.max(1, parseInt(digits, 10))
-                      : 1;
-                    onUpdate(dimension.id, { quantity: parsed });
-                  }}
-                  className="w-full min-w-0 rounded border border-neutral-700 bg-neutral-950 px-1.5 py-1 text-center font-mono text-xs text-neutral-100 placeholder:text-neutral-600 focus:border-neutral-400 focus:outline-none"
-                />
-                <span className="shrink-0 font-mono text-[11px] font-semibold text-neutral-400">
-                  X
-                </span>
+            <div className="flex items-end gap-2">
+              <div className="w-[68px] shrink-0">
+                <label className="mb-1 block text-[11px] text-neutral-400">
+                  {t("dimensions.fieldQty")}
+                </label>
+                <div className="flex items-center gap-0.5">
+                  <input
+                    type="text"
+                    inputMode="numeric"
+                    value={qtyText}
+                    placeholder="1"
+                    onChange={(e) => {
+                      const digits = e.target.value
+                        .replace(/\D/g, "")
+                        .slice(0, 3);
+                      setQtyText(digits);
+                      const parsed = digits
+                        ? Math.max(1, parseInt(digits, 10))
+                        : 1;
+                      onUpdate(dimension.id, { quantity: parsed });
+                    }}
+                    className="w-full min-w-0 rounded border border-neutral-700 bg-neutral-950 px-1.5 py-1 text-center font-mono text-xs text-neutral-100 placeholder:text-neutral-600 focus:border-neutral-400 focus:outline-none"
+                  />
+                  <span className="shrink-0 font-mono text-[11px] font-semibold text-neutral-400">
+                    X
+                  </span>
+                </div>
+              </div>
+
+              <div className="min-w-0 flex-1">
+                <label className="mb-1 block text-[11px] text-neutral-400">
+                  {t("dimensions.fieldInputMode")}
+                </label>
+                <div
+                  role="group"
+                  aria-label={t("dimensions.fieldInputMode")}
+                  className="grid grid-cols-3 rounded border border-border-control bg-surface-chrome p-0.5 font-mono text-[11px]"
+                >
+                  {(
+                    [
+                      { mode: "numeric", label: t("measurement.nonDimModeNumeric") },
+                      { mode: "text", label: t("measurement.nonDimModeText") },
+                      { mode: "boolean", label: t("measurement.nonDimModeBoolean") },
+                    ] as const
+                  ).map(({ mode, label }) => {
+                    const active = (dimension.nonDimInputMode ?? "numeric") === mode;
+                    return (
+                      <button
+                        key={mode}
+                        type="button"
+                        aria-pressed={active}
+                        onClick={() =>
+                          onUpdate(dimension.id, {
+                            nonDimInputMode: mode === "numeric" ? undefined : mode,
+                          })
+                        }
+                        className={`truncate rounded px-1.5 py-0.5 text-center transition-colors ${
+                          active
+                            ? "bg-surface-hover font-medium text-ink-primary"
+                            : "text-ink-muted hover:text-ink-primary"
+                        }`}
+                      >
+                        {label}
+                      </button>
+                    );
+                  })}
+                </div>
               </div>
             </div>
 
@@ -3475,6 +3517,28 @@ export const DimensionSidebar = memo(function DimensionSidebar({
                                 </div>
                               )}
                               <div className="flex items-center gap-2">
+                                {(() => {
+                                  const mode = dim.nonDimInputMode ?? "numeric";
+                                  const badgeLabel =
+                                    mode === "boolean"
+                                      ? t("measurement.nonDimModeShortBoolean")
+                                      : mode === "text"
+                                        ? t("measurement.nonDimModeShortText")
+                                        : t("measurement.nonDimModeShortNumeric");
+                                  const badgeTone =
+                                    mode === "boolean"
+                                      ? "border-emerald-500/40 bg-emerald-500/15 text-emerald-300"
+                                      : mode === "text"
+                                        ? "border-border-control bg-surface-canvas text-ink-muted"
+                                        : "border-blue-500/40 bg-blue-500/15 text-blue-300";
+                                  return (
+                                    <span
+                                      className={`rounded border px-1 py-[1px] font-mono text-[9px] font-medium ${badgeTone}`}
+                                    >
+                                      {badgeLabel}
+                                    </span>
+                                  );
+                                })()}
                                 {dim.quantity > 1 && (
                                   <span className="font-mono font-semibold text-neutral-300">
                                     {dim.quantity}X

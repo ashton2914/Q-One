@@ -10,6 +10,7 @@ import {
   addMeasurementAttributeColumn,
   applyMeasurementCellEdits,
   buildMeasurementColumnsByKind,
+  buildMeasurementColumnsByTab,
   buildMeasurementHeaderLabels,
   buildMeasurementSelectionTsv,
   buildMeasurementTemplateColumns,
@@ -23,9 +24,11 @@ import {
   findLockedReviewsForPart,
   findMeasurementDatasetsForDrawing,
   findMeasurementDatasetsForReview,
+  findSupplementalColumnKeysForDimension,
   getMeasurementGridCellValue,
   insertMeasurementSampleRows,
   normalizeBooleanMeasurementValue,
+  normalizeMeasurementViewTab,
   previewMeasurementDatasetRebind,
   rebindMeasurementDatasetToReview,
   renameMeasurementAttributeColumn,
@@ -144,7 +147,7 @@ describe("buildMeasurementTemplateColumns", () => {
     const nonDimCols = buildMeasurementTemplateColumns(allDims, pointGroups, "non_dimensional");
     expect(nonDimCols).toHaveLength(1);
     expect(nonDimCols[0].specPrimary).toBe("Anodize Black Matte");
-    expect(nonDimCols[0].isNumeric).toBe(false);
+    expect(nonDimCols[0].isNumeric).toBe(true);
 
     const pointCols = buildMeasurementTemplateColumns(allDims, pointGroups, "point");
     // Linear-linked (P1, P2) and unlinked (P3) points are excluded;
@@ -590,13 +593,13 @@ describe("buildMeasurementTemplateColumns", () => {
     // - D1 (linear + position GD&T): fixed 3 columns X, Y, Z referencing only 301
     // - 302 (unlinked position GD&T qty=1): fixed 3 columns X, Y, Z
     expect(supplemental.map((c) => [c.key, c.headerId, c.instanceLabel])).toEqual([
-      ["pt-form", "F1", ""],
-      ["pt-pos:x", "P1", "X"],
-      ["pt-pos:y", "P1", "Y"],
-      ["pt-pos:z", "P1", "Z"],
-      ["pt-dual:x", "D1", "X"],
-      ["pt-dual:y", "D1", "Y"],
-      ["pt-dual:z", "D1", "Z"],
+      ["pt-form", "201: F1", ""],
+      ["pt-pos:x", "301: P1", "X"],
+      ["pt-pos:y", "301: P1", "Y"],
+      ["pt-pos:z", "301: P1", "Z"],
+      ["pt-dual:x", "301: D1", "X"],
+      ["pt-dual:y", "301: D1", "Y"],
+      ["pt-dual:z", "301: D1", "Z"],
       ["dim-pos-single:x", "302", "X"],
       ["dim-pos-single:y", "302", "Y"],
       ["dim-pos-single:z", "302", "Z"],
@@ -604,20 +607,20 @@ describe("buildMeasurementTemplateColumns", () => {
 
     expect(supplemental[0]).toMatchObject({
       specPrimary: "X:260.65 Y:25",
-      specSecondary: "A · 201",
+      specSecondary: "A",
       isNumeric: true,
     });
     expect(supplemental[1]).toMatchObject({
       specPrimary: "12.5",
-      specSecondary: "A | B · 301",
+      specSecondary: "A | B",
     });
     expect(supplemental[3]).toMatchObject({
       specPrimary: "—",
-      specSecondary: "A | B · 301",
+      specSecondary: "A | B",
     });
     expect(supplemental[4]).toMatchObject({
       specPrimary: "5.0",
-      specSecondary: "301",
+      specSecondary: "",
     });
     expect(supplemental[7]).toMatchObject({
       specPrimary: "⌖ Ø0.08",
@@ -1259,10 +1262,10 @@ describe("MeasurementDataset lifecycle and grid edits", () => {
       annotationRevisionId: "rev-1",
       type: "general",
     });
-    const ds1 = setMeasurementNonDimColumnMode(ds0, "nd-num", "numeric", "2026-12-02T00:00:00Z");
+    const ds1 = setMeasurementNonDimColumnMode(ds0, "nd-text", "text", "2026-12-02T00:00:00Z");
     const ds2 = setMeasurementNonDimColumnMode(ds1, "nd-bool", "boolean", "2026-12-02T00:01:00Z");
     expect(ds2.nonDimColumnModes).toEqual({
-      "nd-num": "numeric",
+      "nd-text": "text",
       "nd-bool": "boolean",
     });
 
@@ -1309,14 +1312,238 @@ describe("MeasurementDataset lifecycle and grid edits", () => {
     // Duplicate clones nonDimColumnModes cleanly
     const dup = duplicateMeasurementDataset(cleared, [cleared]);
     expect(dup.nonDimColumnModes).toEqual({
-      "nd-num": "numeric",
+      "nd-text": "text",
       "nd-bool": "boolean",
     });
     expect(dup.nonDimColumnModes).not.toBe(cleared.nonDimColumnModes);
 
-    // Reverting to "text" removes the key and clears nonDimColumnModes when empty
-    const dsBack1 = setMeasurementNonDimColumnMode(ds2, "nd-num", "text");
-    const dsBack2 = setMeasurementNonDimColumnMode(dsBack1, "nd-bool", "text");
+    // Reverting to default "numeric" removes the key and clears nonDimColumnModes when empty
+    const dsBack1 = setMeasurementNonDimColumnMode(ds2, "nd-text", "numeric");
+    const dsBack2 = setMeasurementNonDimColumnMode(dsBack1, "nd-bool", "numeric");
     expect(dsBack2.nonDimColumnModes).toBeUndefined();
+  });
+
+  it("normalizes legacy and current measurement view tabs", () => {
+    expect(normalizeMeasurementViewTab("scope")).toBe("scope");
+    expect(normalizeMeasurementViewTab("supplemental")).toBe("supplemental");
+    expect(normalizeMeasurementViewTab("point")).toBe("supplemental");
+    expect(normalizeMeasurementViewTab("dimensions")).toBe("dimensions");
+    expect(normalizeMeasurementViewTab("linear")).toBe("dimensions");
+    expect(normalizeMeasurementViewTab("gdt")).toBe("dimensions");
+    expect(normalizeMeasurementViewTab("non_dimensional")).toBe("dimensions");
+    expect(normalizeMeasurementViewTab(undefined)).toBe("dimensions");
+    expect(normalizeMeasurementViewTab("unknown")).toBe("dimensions");
+  });
+
+  it("merges linear, gdt, and non_dimensional sorted naturally by dimension ID and preserves supplemental", () => {
+    const dim10 = makeDim({
+      id: "d10",
+      balloonNumber: 10,
+      name: "10",
+      kind: "linear",
+      nominal: "10.0",
+    });
+    const dim2 = makeDim({
+      id: "d2",
+      balloonNumber: 2,
+      name: "2",
+      kind: "linear",
+      nominal: "2.0",
+    });
+    const dim1 = makeDim({
+      id: "d1",
+      balloonNumber: 1,
+      name: "1",
+      kind: "gdt",
+      gdt: {
+        symbol: "position",
+        tolerance: "0.05",
+        diameterZone: true,
+        materialCondition: "MMC",
+        datums: [{ datum: "A", materialCondition: "" }],
+      },
+    });
+    const dim3 = makeDim({
+      id: "d3",
+      balloonNumber: 3,
+      name: "3",
+      kind: "non_dimensional",
+      notes: "No burrs",
+      quantity: 2,
+    });
+    const noteDim = makeDim({
+      id: "dn",
+      balloonNumber: 99,
+      name: "N1",
+      kind: "note",
+      notes: "General note",
+    });
+    const ptDim = makeDim({
+      id: "dp",
+      balloonNumber: 100,
+      name: "P1",
+      kind: "point",
+      point: { x: "1.0", y: "2.0", z: "3.0", datums: ["A"] },
+    });
+
+    const inputDims = [dim10, noteDim, dim3, dim1, ptDim, dim2];
+    const byTab = buildMeasurementColumnsByTab(inputDims, [], {
+      d3: "boolean",
+    });
+    const byKind = buildMeasurementColumnsByKind(inputDims, [], {
+      d3: "boolean",
+    });
+
+    // Dimensions tab merges linear + gdt + non_dimensional sorted naturally: 1, 2, 3-1, 3-2, 10
+    expect(byTab.dimensions.map((c) => [c.headerId, c.kind, c.inputMode])).toEqual([
+      ["1", "gdt", undefined],
+      ["2", "linear", undefined],
+      ["3-1", "non_dimensional", "boolean"],
+      ["3-2", "non_dimensional", "boolean"],
+      ["10", "linear", undefined],
+    ]);
+
+    // Supplemental tab matches buildMeasurementColumnsByKind(...).point
+    expect(byTab.supplemental).toEqual(byKind.point);
+  });
+
+  it("resolves non_dimensional inputMode from upstream Dimension.nonDimInputMode and overrides legacy nonDimColumnModes", () => {
+    const dimDefault = makeDim({
+      id: "nd-def",
+      kind: "non_dimensional",
+      name: "101",
+      notes: "Torque",
+    });
+    const dimText = makeDim({
+      id: "nd-txt",
+      kind: "non_dimensional",
+      name: "102",
+      notes: "Appearance",
+      nonDimInputMode: "text",
+    });
+    const dimBool = makeDim({
+      id: "nd-bool",
+      kind: "non_dimensional",
+      name: "103",
+      notes: "Go/No-Go",
+      nonDimInputMode: "boolean",
+    });
+
+    const cols = buildMeasurementColumnsByTab(
+      [dimDefault, dimText, dimBool],
+      [],
+      // Legacy overrides should be superseded by upstream Dimension.nonDimInputMode
+      { "nd-txt": "numeric", "nd-bool": "text" },
+    ).dimensions;
+
+    expect(cols.map((c) => [c.key, c.inputMode, c.isNumeric])).toEqual([
+      ["nd-def", "numeric", true],
+      ["nd-txt", "text", false],
+      ["nd-bool", "boolean", false],
+    ]);
+
+    const ds = createMeasurementDataset({
+      partId: "part-1",
+      drawingId: "drw-1",
+      annotationRevisionId: "rev-1",
+      type: "general",
+    });
+    const { nextDataset } = applyMeasurementCellEdits(ds, cols, [
+      { row: 0, col: 1, value: "=2+3" },
+      { row: 0, col: 2, value: "=PASS" },
+      { row: 0, col: 3, value: "合格" },
+    ]);
+    expect(nextDataset.rows[0].values["nd-def"]).toBe("5");
+    expect(nextDataset.rows[0].values["nd-txt"]).toBe("=PASS");
+    expect(nextDataset.rows[0].values["nd-bool"]).toBe("PASS");
+  });
+
+  it("finds supplemental column keys for GD&T linked points, PointGroups, linkedPointSets, and unlinked Position GD&T", () => {
+    const pt1 = makeDim({
+      id: "pt-1",
+      kind: "point",
+      name: "P1",
+      point: { x: "1", y: "2", z: "3", datums: ["A"] },
+    });
+    const pt2 = makeDim({
+      id: "pt-2",
+      kind: "point",
+      name: "P2",
+      point: { x: "4", y: "5", z: "6", datums: ["A"] },
+    });
+    const pt3 = makeDim({
+      id: "pt-3",
+      kind: "point",
+      name: "P3",
+      point: { x: "7", y: "8", z: "9", datums: ["A"] },
+    });
+    const gdtLinked = makeDim({
+      id: "gdt-pos-linked",
+      kind: "gdt",
+      name: "201",
+      linkedPointIds: ["pg-1"],
+      linkedPointSets: [{ id: "set-1", pointIds: ["pt-3"] }],
+      gdt: {
+        symbol: "position",
+        tolerance: "0.05",
+        diameterZone: true,
+        materialCondition: "",
+        datums: [],
+      },
+    });
+    const gdtUnlinked = makeDim({
+      id: "gdt-pos-unlinked",
+      kind: "gdt",
+      name: "202",
+      quantity: 1,
+      gdt: {
+        symbol: "position",
+        tolerance: "0.10",
+        diameterZone: true,
+        materialCondition: "",
+        datums: [],
+      },
+    });
+    const linearDim = makeDim({
+      id: "lin-1",
+      kind: "linear",
+      name: "101",
+      nominal: "10",
+      linkedPointIds: ["pt-1"],
+    });
+    const pg: PointGroup = {
+      id: "pg-1",
+      drawingId: "drw-1",
+      page: 1,
+      name: "F1~F2",
+      pointIds: ["pt-1", "pt-2"],
+    };
+
+    const allDims = [pt1, pt2, pt3, gdtLinked, gdtUnlinked, linearDim];
+    const supplementalCols = buildMeasurementColumnsByTab(allDims, [pg]).supplemental;
+
+    expect(
+      findSupplementalColumnKeysForDimension(gdtLinked, supplementalCols, [pg]),
+    ).toEqual([
+      "pt-1:x",
+      "pt-1:y",
+      "pt-1:z",
+      "pt-2:x",
+      "pt-2:y",
+      "pt-2:z",
+      "pt-3:x",
+      "pt-3:y",
+      "pt-3:z",
+    ]);
+    expect(
+      findSupplementalColumnKeysForDimension(gdtUnlinked, supplementalCols, [pg]),
+    ).toEqual([
+      "gdt-pos-unlinked:x",
+      "gdt-pos-unlinked:y",
+      "gdt-pos-unlinked:z",
+    ]);
+    expect(
+      findSupplementalColumnKeysForDimension(linearDim, supplementalCols, [pg]),
+    ).toEqual([]);
   });
 });

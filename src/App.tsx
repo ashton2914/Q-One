@@ -108,11 +108,11 @@ import {
   duplicateMeasurementDataset,
   findMeasurementDatasetsForDrawing,
   findMeasurementDatasetsForReview,
-  isMeasurableKind,
+  normalizeMeasurementViewTab,
   previewMeasurementDatasetRebind,
   rebindMeasurementDatasetToReview,
   resolveUniqueMeasurementDatasetName,
-  type MeasurableAnnotationKind,
+  type MeasurementViewTab,
 } from "./lib/measurements";
 import {
   createDefaultGdtSpec,
@@ -250,7 +250,11 @@ export default function App() {
     string | null
   >(null);
   const [measurementKindTab, setMeasurementKindTab] =
-    useState<MeasurableAnnotationKind>("linear");
+    useState<MeasurementViewTab>("dimensions");
+  const [annotationsLocateRequest, setAnnotationsLocateRequest] = useState<{
+    id: string;
+    key: number;
+  } | null>(null);
   const [copiedReview, setCopiedReview] = useState<{
     drawingId: string;
     revisionId: string;
@@ -294,6 +298,8 @@ export default function App() {
     annotationsMode: "view" | "edit";
     annotationsCategory: string;
     annotationsScrollTop: number | null;
+    measurementScrollLeft: number | null;
+    measurementScrollTop: number | null;
   }>({
     pdfZoom: null,
     pdfScrollLeft: null,
@@ -306,6 +312,8 @@ export default function App() {
     annotationsMode: "view",
     annotationsCategory: "all",
     annotationsScrollTop: null,
+    measurementScrollLeft: null,
+    measurementScrollTop: null,
   });
 
   const [pdfRestoreState, setPdfRestoreState] = useState<{
@@ -329,6 +337,11 @@ export default function App() {
     key: number;
     mode?: "view" | "edit";
     category?: string;
+    scrollTop?: number;
+  } | null>(null);
+  const [measurementRestoreScroll, setMeasurementRestoreScroll] = useState<{
+    key: number;
+    scrollLeft?: number;
     scrollTop?: number;
   } | null>(null);
   const [compareTarget, setCompareTarget] = useState<{
@@ -372,6 +385,14 @@ export default function App() {
       viewportSnapshotRef.current.annotationsMode = state.mode;
       viewportSnapshotRef.current.annotationsCategory = state.category;
       viewportSnapshotRef.current.annotationsScrollTop = state.scrollTop;
+    },
+    [],
+  );
+
+  const handleMeasurementScrollStateChange = useCallback(
+    (scrollLeft: number, scrollTop: number) => {
+      viewportSnapshotRef.current.measurementScrollLeft = scrollLeft;
+      viewportSnapshotRef.current.measurementScrollTop = scrollTop;
     },
     [],
   );
@@ -1045,12 +1066,7 @@ export default function App() {
               (m) => m.partId === initialPartId,
             )?.id ?? null,
       );
-      setMeasurementKindTab(
-        ws?.measurementKindTab &&
-          isMeasurableKind(ws.measurementKindTab as AnnotationKind)
-          ? (ws.measurementKindTab as MeasurableAnnotationKind)
-          : "linear",
-      );
+      setMeasurementKindTab(normalizeMeasurementViewTab(ws?.measurementKindTab));
       setPdfBytes(restoredPdfBytes);
       setProjectDrawingSortMode(restoredSortMode);
       setExpandedDrawingIds(restoredExpanded);
@@ -1107,6 +1123,14 @@ export default function App() {
         annotationsScrollTop:
           typeof ws?.annotationsScrollTop === "number"
             ? ws.annotationsScrollTop
+            : null,
+        measurementScrollLeft:
+          typeof ws?.measurementScrollLeft === "number"
+            ? ws.measurementScrollLeft
+            : null,
+        measurementScrollTop:
+          typeof ws?.measurementScrollTop === "number"
+            ? ws.measurementScrollTop
             : null,
       };
 
@@ -1167,6 +1191,19 @@ export default function App() {
         });
       } else {
         setAnnotationsRestoreState(null);
+      }
+
+      if (
+        typeof ws?.measurementScrollLeft === "number" ||
+        typeof ws?.measurementScrollTop === "number"
+      ) {
+        setMeasurementRestoreScroll({
+          key: restoreKey,
+          scrollLeft: ws?.measurementScrollLeft ?? 0,
+          scrollTop: ws?.measurementScrollTop ?? 0,
+        });
+      } else {
+        setMeasurementRestoreScroll(null);
       }
 
       showStatus("info", t("app.statusOpenedProject", { name: normalized.name }));
@@ -1277,6 +1314,8 @@ export default function App() {
           annotationsScrollTop: vp.annotationsScrollTop,
           activeMeasurementDatasetId,
           measurementKindTab,
+          measurementScrollLeft: vp.measurementScrollLeft,
+          measurementScrollTop: vp.measurementScrollTop,
         };
         const snapshot: ProjectData = {
           ...project,
@@ -2556,6 +2595,7 @@ export default function App() {
           : prev,
       );
       setActiveMeasurementDatasetId(created.id);
+      setMeasurementKindTab("scope");
       markDirty();
       showStatus("info", t("measurement.statusCreated", { name: created.name }));
     },
@@ -5307,6 +5347,43 @@ export default function App() {
     },
     [handleOpenDrawing],
   );
+  const handleMeasurementLocateInDrawing = useCallback(
+    async (drawingId: string, revisionId: string, dimensionId: string) => {
+      if (
+        drawingId !== activeDrawingId ||
+        revisionId !== resolvedActiveRevisionId
+      ) {
+        await handleOpenDrawing(drawingId, revisionId);
+      }
+      setDrawingSidebarView("dimensions");
+      setActiveModule("drawing");
+      handleSelectFromSidebar(dimensionId);
+      setScrollSidebarRequest({
+        id: dimensionId,
+        key: Date.now(),
+        block: "center",
+      });
+    },
+    [
+      activeDrawingId,
+      resolvedActiveRevisionId,
+      handleOpenDrawing,
+      handleSelectFromSidebar,
+    ],
+  );
+  const handleMeasurementLocateInAnnotations = useCallback(
+    async (drawingId: string, revisionId: string, dimensionId: string) => {
+      if (
+        drawingId !== activeDrawingId ||
+        revisionId !== resolvedActiveRevisionId
+      ) {
+        await handleOpenDrawing(drawingId, revisionId);
+      }
+      setActiveModule("annotations");
+      setAnnotationsLocateRequest({ id: dimensionId, key: Date.now() });
+    },
+    [activeDrawingId, resolvedActiveRevisionId, handleOpenDrawing],
+  );
   const handleBackToDrawings = useCallback(() => {
     if (editingDimensionId) {
       handleCancelEditing();
@@ -5613,6 +5690,7 @@ export default function App() {
                 onDuplicateRows={handleDuplicateDimensions}
                 onDeleteRows={handleDeleteDimensionsBatchCb}
                 onLocateOnDrawing={handleLocateAnnotationOnDrawing}
+                locateDimensionRequest={annotationsLocateRequest}
                 onNotify={showStatus}
                 restoreState={annotationsRestoreState}
                 onStateChange={handleAnnotationsStateChange}
@@ -5646,6 +5724,12 @@ export default function App() {
                 onDeleteDataset={handleDeleteMeasurementDatasetCb}
                 onGoToProject={handleGoToProject}
                 onGoToDrawing={handleMeasurementGoToDrawing}
+                onLocateDimensionInDrawing={handleMeasurementLocateInDrawing}
+                onLocateDimensionInAnnotations={
+                  handleMeasurementLocateInAnnotations
+                }
+                restoreScrollState={measurementRestoreScroll}
+                onScrollStateChange={handleMeasurementScrollStateChange}
                 onNotify={showStatus}
               />
             </div>

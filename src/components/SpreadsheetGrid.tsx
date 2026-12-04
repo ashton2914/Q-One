@@ -957,22 +957,27 @@ export function SpreadsheetGrid({
   );
 
   return (
-    <div
-      ref={containerRef}
-      tabIndex={0}
-      onKeyDown={handleKeyDown}
-      onPaste={handlePasteEvent}
-      onScroll={(e) => {
-        if (!isActive) return;
-        const el = e.currentTarget;
-        if (el.clientHeight > 0) {
-          savedScrollRef.current = { left: el.scrollLeft, top: el.scrollTop };
-        }
-      }}
-      className="relative flex-1 overflow-auto bg-surface-canvas outline-none select-none"
-    >
+    <div className="relative flex min-h-0 min-w-0 flex-1 flex-col">
+      <div
+        aria-hidden="true"
+        className="pointer-events-none absolute -top-px right-0 left-0 z-30 h-[3px] border-t border-border-subtle bg-surface-chrome"
+      />
+      <div
+        ref={containerRef}
+        tabIndex={0}
+        onKeyDown={handleKeyDown}
+        onPaste={handlePasteEvent}
+        onScroll={(e) => {
+          if (!isActive) return;
+          const el = e.currentTarget;
+          if (el.clientHeight > 0) {
+            savedScrollRef.current = { left: el.scrollLeft, top: el.scrollTop };
+          }
+        }}
+        className="relative flex-1 overflow-auto bg-surface-canvas outline-none select-none"
+      >
       <table
-        className="border-collapse table-fixed text-xs"
+        className="border-separate border-spacing-0 table-fixed text-xs"
         style={{ width: totalTableWidth }}
       >
         <colgroup>
@@ -981,7 +986,7 @@ export function SpreadsheetGrid({
             <col key={col.key} style={{ width: getColumnWidth(col) }} />
           ))}
         </colgroup>
-        <thead className="sticky top-0 z-20 bg-surface-chrome">
+        <thead>
           <tr>
             <th
               onClick={() => {
@@ -999,7 +1004,7 @@ export function SpreadsheetGrid({
                 }
               }}
               title={t("grid.selectAll")}
-              className="sticky left-0 z-30 h-7 cursor-pointer border-b border-r border-border-subtle bg-surface-chrome text-center font-mono text-[10px] font-medium text-ink-subtle hover:bg-surface-raised"
+              className="sticky top-0 left-0 z-30 h-7 cursor-pointer border-b border-r border-border-subtle bg-surface-chrome text-center font-mono text-[10px] font-medium text-ink-subtle hover:bg-surface-raised"
             >
               #
             </th>
@@ -1014,7 +1019,7 @@ export function SpreadsheetGrid({
                 <th
                   key={col.key}
                   onPointerDown={(e) => handleColHeaderPointerDown(e, ci)}
-                  className={`group relative h-7 cursor-pointer border-b border-r border-border-subtle px-2 text-left text-[11px] font-medium transition-colors ${
+                  className={`group sticky top-0 z-20 h-7 cursor-pointer border-b border-r border-border-subtle px-2 text-left text-[11px] font-medium transition-colors ${
                     isColSel
                       ? "bg-blue-500/20 text-blue-200"
                       : isColActive
@@ -1403,6 +1408,7 @@ export function SpreadsheetGrid({
           )}
         </FloatingMenu>
       )}
+      </div>
     </div>
   );
 }

@@ -10,14 +10,19 @@ import React, {
 import {
   ArrowDownToLine,
   ArrowUpToLine,
-  Check,
   ClipboardCopy,
   ClipboardPaste,
   Copy,
+  Crosshair,
   Eraser,
+  GripVertical,
+  MapPin,
+  MoreHorizontal,
   Pencil,
+  Pin,
   Plus,
   Scissors,
+  Table2,
   Trash2,
 } from "lucide-react";
 import {
@@ -42,17 +47,57 @@ import {
   computeMeasurementGridWindow,
   type MeasurementGridWindow,
 } from "../lib/measurementGridWindow";
+import {
+  clampSelection,
+  createCellSelection,
+  extendSelectionByArrow,
+  getContiguousSelectionRange,
+  getSelectionIndices,
+  isAllGridSelected,
+  isColHeaderSelected,
+  isRowSelected as isGridRowSelected,
+  remapSelectionAfterAttrReorder,
+  resolveColIndexFromPointerX,
+  resolveRowIndexFromPointerY,
+  startColHeaderDrag,
+  startRowHeaderDrag,
+  updateHeaderDrag,
+  type HeaderDragSession,
+  type MeasurementGridSelection,
+} from "../lib/measurementGridSelection";
+import {
+  getGdtRules,
+  getGdtSymbolGlyph,
+  getMaterialConditionGlyph,
+} from "../lib/annotations";
+import {
+  CPK_STAT_ROW_KEYS,
+  FAI_STAT_ROW_KEYS,
+  GENERAL_STAT_ROW_KEYS,
+  computeColumnCpkStats,
+  formatCpkStatValue,
+  type SummaryStatRowKey,
+} from "../lib/cpkStats";
 import type {
+  GdtSpec,
   MeasurementAttributeColumn,
-  MeasurementNonDimInputMode,
   MeasurementSampleRow,
+  MeasurementType,
 } from "../types/project";
 import { useI18n } from "../contexts/I18nContext";
 import { FloatingMenu } from "./ui";
 
 export interface MeasurementGridProps {
   datasetId?: string;
+  datasetType?: MeasurementType;
+  tabKey?: string;
   isActive?: boolean;
+  restoreScrollState?: {
+    key: number;
+    scrollLeft?: number;
+    scrollTop?: number;
+  } | null;
+  onScrollStateChange?: (scrollLeft: number, scrollTop: number) => void;
   attributeColumns: readonly MeasurementAttributeColumn[];
   measurementColumns: readonly MeasurementColumnSpec[];
   rows: readonly MeasurementSampleRow[];
@@ -70,10 +115,11 @@ export interface MeasurementGridProps {
   ) => void;
   onDuplicateRows: (rowIds: string[]) => void;
   onDeleteRows: (rowIds: string[]) => void;
-  onSetNonDimColumnMode?: (
-    dimensionId: string,
-    mode: MeasurementNonDimInputMode,
-  ) => void;
+  onViewInDrawing?: (dimensionId: string) => void;
+  onViewInAnnotations?: (dimensionId: string) => void;
+  onViewSupplementalPoints?: (dimensionId: string) => void;
+  getSupplementalCount?: (dimensionId: string) => number;
+  focusColumnKeysRequest?: { keys: string[]; key: number } | null;
   onNotify?: (kind: "info" | "error", text: string) => void;
 }
 
@@ -82,20 +128,129 @@ const EMPTY_ATTR_WIDTH = 32;
 const DEFAULT_ATTR_WIDTH = 128;
 const DEFAULT_MEAS_WIDTH = 124;
 const ROW_HEIGHT = 28;
+const DEFAULT_SPEC_ROW_HEIGHT = 48;
+const MIN_SPEC_ROW_HEIGHT = 36;
+const MAX_SPEC_ROW_HEIGHT = 200;
 const DEFAULT_HEADER_HEIGHT = 66;
 const OVERSCAN_ROWS = 6;
 const OVERSCAN_COLS = 4;
+
+const PINNED_STAT_STORAGE_PREFIX = "qone.measurement.pinnedStatRows.";
+
+function loadPinnedStatRows(
+  datasetType: MeasurementType | undefined,
+): SummaryStatRowKey[] {
+  if (!datasetType) return [];
+  try {
+    const raw = window.localStorage.getItem(
+      `${PINNED_STAT_STORAGE_PREFIX}${datasetType}`,
+    );
+    if (!raw) return [];
+    const parsed: unknown = JSON.parse(raw);
+    if (!Array.isArray(parsed)) return [];
+    return parsed.filter((item): item is SummaryStatRowKey => typeof item === "string");
+  } catch {
+    return [];
+  }
+}
+
+function savePinnedStatRows(
+  datasetType: MeasurementType | undefined,
+  keys: readonly SummaryStatRowKey[],
+): void {
+  if (!datasetType) return;
+  try {
+    const storageKey = `${PINNED_STAT_STORAGE_PREFIX}${datasetType}`;
+    if (keys.length === 0) {
+      window.localStorage.removeItem(storageKey);
+    } else {
+      window.localStorage.setItem(storageKey, JSON.stringify(keys));
+    }
+  } catch {
+    // Ignore storage quota / privacy mode failures
+  }
+}
 
 type MenuState =
   | { kind: "cell"; x: number; y: number; row: number; col: number }
   | { kind: "attrHeader"; x: number; y: number; columnId: string }
   | {
-      kind: "nonDimMode";
+      kind: "specPreview";
+      x: number;
+      y: number;
+      headerId: string;
+      dimensionType: string;
+      instanceLabel: string;
+      specPrimary: string;
+      specSecondary: string;
+      gdt?: GdtSpec | null;
+    }
+  | {
+      kind: "measColActions";
       x: number;
       y: number;
       dimensionId: string;
-      currentMode: MeasurementNonDimInputMode;
+      headerId: string;
+      supplementalCount: number;
     };
+
+function MeasurementGdtFrame({
+  gdt,
+  compact = true,
+}: {
+  gdt: GdtSpec;
+  compact?: boolean;
+}) {
+  const rules = getGdtRules(gdt.symbol);
+  const glyph = getGdtSymbolGlyph(gdt.symbol);
+  const tolText = gdt.tolerance.trim() || "—";
+  const mcGlyph = rules.allowMaterialCondition
+    ? getMaterialConditionGlyph(gdt.materialCondition)
+    : "";
+  const activeDatums = rules.allowDatums
+    ? gdt.datums.filter((d) => d.datum.trim().length > 0)
+    : [];
+  const padClass = compact ? "px-1 py-0.5" : "px-1.5 py-0.5";
+
+  return (
+    <div
+      className={`inline-flex max-w-full items-stretch overflow-hidden rounded border border-border-control bg-surface-chrome font-mono leading-tight text-ink-primary ${
+        compact ? "text-[10px]" : "text-[11px]"
+      }`}
+    >
+      <span
+        className={`flex shrink-0 items-center justify-center leading-none text-cyan-300 ${padClass} ${
+          compact ? "text-xs" : "text-sm"
+        }`}
+      >
+        {glyph}
+      </span>
+      <span
+        className={`flex shrink-0 items-center gap-0.5 border-l border-border-control ${padClass}`}
+      >
+        {rules.allowDiameterZone && gdt.diameterZone && (
+          <span className="text-ink-secondary">⌀</span>
+        )}
+        <span>{tolText}</span>
+        {mcGlyph && <span className="text-amber-300">{mcGlyph}</span>}
+      </span>
+      {activeDatums.map((d, idx) => {
+        const dMc = rules.allowDatumMaterialCondition
+          ? getMaterialConditionGlyph(d.materialCondition)
+          : "";
+        return (
+          <span
+            key={idx}
+            className={`flex shrink-0 items-center gap-0.5 border-l border-border-control text-amber-200 ${padClass}`}
+          >
+            <span>{d.datum.trim()}</span>
+            {dMc && <span className="text-amber-300">{dMc}</span>}
+          </span>
+        );
+      })}
+    </div>
+  );
+}
 
 type AttrDragState = {
   columnId: string;
@@ -130,6 +285,7 @@ interface MeasurementGridRowProps {
   isRowSelected: boolean;
   selColStart: number;
   selColEnd: number;
+  selectedColSet: ReadonlySet<number> | null;
   activeCol: number;
   editCol: number;
   editValue: string;
@@ -162,6 +318,7 @@ const MeasurementGridRow = memo(function MeasurementGridRow({
   isRowSelected,
   selColStart,
   selColEnd,
+  selectedColSet,
   activeCol,
   editCol,
   editValue,
@@ -203,7 +360,9 @@ const MeasurementGridRow = memo(function MeasurementGridRow({
         const val = row.attributes[attrCol.id] ?? "";
         const isActiveCell = activeCol === colIdx;
         const isSelected =
-          selColStart !== -1 && colIdx >= selColStart && colIdx <= selColEnd;
+          selectedColSet !== null
+            ? selectedColSet.has(colIdx)
+            : selColStart !== -1 && colIdx >= selColStart && colIdx <= selColEnd;
         const isFillTarget =
           fillColStart !== -1 && colIdx >= fillColStart && colIdx <= fillColEnd;
         const isEditing = editCol === colIdx;
@@ -294,7 +453,9 @@ const MeasurementGridRow = memo(function MeasurementGridRow({
         const val = row.values[spec.key] ?? "";
         const isActiveCell = activeCol === colIdx;
         const isSelected =
-          selColStart !== -1 && colIdx >= selColStart && colIdx <= selColEnd;
+          selectedColSet !== null
+            ? selectedColSet.has(colIdx)
+            : selColStart !== -1 && colIdx >= selColStart && colIdx <= selColEnd;
         const isFillTarget =
           fillColStart !== -1 && colIdx >= fillColStart && colIdx <= fillColEnd;
         const isEditing = editCol === colIdx;
@@ -397,7 +558,11 @@ const MeasurementGridRow = memo(function MeasurementGridRow({
 
 export const MeasurementGrid = memo(function MeasurementGrid({
   datasetId,
+  datasetType,
+  tabKey,
   isActive = true,
+  restoreScrollState,
+  onScrollStateChange,
   attributeColumns,
   measurementColumns,
   rows,
@@ -411,7 +576,11 @@ export const MeasurementGrid = memo(function MeasurementGrid({
   onInsertRows,
   onDuplicateRows,
   onDeleteRows,
-  onSetNonDimColumnMode,
+  onViewInDrawing,
+  onViewInAnnotations,
+  onViewSupplementalPoints,
+  getSupplementalCount,
+  focusColumnKeysRequest,
   onNotify,
 }: MeasurementGridProps) {
   const { t } = useI18n();
@@ -430,7 +599,9 @@ export const MeasurementGrid = memo(function MeasurementGrid({
   const [activeCell, setActiveCell] = useState<GridPosition | null>(
     rowCount > 0 && totalCols > 0 ? { row: 0, col: 0 } : null,
   );
-  const [selection, setSelection] = useState<GridRange | null>(null);
+  const [selection, setSelection] = useState<MeasurementGridSelection | null>(
+    null,
+  );
   const [editCell, setEditCell] = useState<GridPosition | null>(null);
   const [editValue, setEditValue] = useState<string>("");
   const [fillPreview, setFillPreview] = useState<GridRange | null>(null);
@@ -452,6 +623,12 @@ export const MeasurementGrid = memo(function MeasurementGrid({
     width: number;
     height: number;
   }>({ width: 0, height: 0 });
+  const [specRowHeight, setSpecRowHeight] = useState<number>(
+    DEFAULT_SPEC_ROW_HEIGHT,
+  );
+  const specRowHeightRef = useRef<number>(specRowHeight);
+  specRowHeightRef.current = specRowHeight;
+  const specClickStartRef = useRef<{ x: number; y: number } | null>(null);
   const [headerHeight, setHeaderHeight] = useState<number>(
     DEFAULT_HEADER_HEIGHT,
   );
@@ -460,24 +637,48 @@ export const MeasurementGrid = memo(function MeasurementGrid({
     scrollLeft: number;
   }>({ scrollTop: 0, scrollLeft: 0 });
 
-  // Reset scroll and selection cleanly when switching datasets
+  const scrollScopeKey = `${datasetId ?? ""}::${tabKey ?? ""}`;
+  const scrollScopeKeyRef = useRef<string>(scrollScopeKey);
+  scrollScopeKeyRef.current = scrollScopeKey;
+  const isActiveRef = useRef<boolean>(isActive);
+  isActiveRef.current = isActive;
+  const onScrollStateChangeRef = useRef(onScrollStateChange);
+  onScrollStateChangeRef.current = onScrollStateChange;
+  const savedScrollByScopeRef = useRef<
+    Map<string, { scrollTop: number; scrollLeft: number }>
+  >(new Map());
+  const lastRestoreScrollKeyRef = useRef<number | null>(null);
+
+  // Restore scroll and reset transient state when switching datasets or tabs
   const prevDatasetIdRef = useRef<string | undefined>(datasetId);
+  const prevScopeKeyRef = useRef<string>(scrollScopeKey);
   useLayoutEffect(() => {
-    if (prevDatasetIdRef.current === datasetId) return;
+    if (prevScopeKeyRef.current === scrollScopeKey) return;
+    const datasetChanged = prevDatasetIdRef.current !== datasetId;
     prevDatasetIdRef.current = datasetId;
+    prevScopeKeyRef.current = scrollScopeKey;
+
     setEditCell(null);
     setMenu(null);
     setFillPreview(null);
     setEditingAttrId(null);
     setAttrDrag(null);
-    setActiveCell(rowCount > 0 && totalCols > 0 ? { row: 0, col: 0 } : null);
-    setSelection(null);
-    if (containerRef.current) {
-      containerRef.current.scrollTop = 0;
-      containerRef.current.scrollLeft = 0;
+    if (datasetChanged) {
+      setActiveCell(rowCount > 0 && totalCols > 0 ? { row: 0, col: 0 } : null);
+      setSelection(null);
     }
-    setScrollAnchor({ scrollTop: 0, scrollLeft: 0 });
-  }, [datasetId, rowCount, totalCols]);
+
+    const saved = savedScrollByScopeRef.current.get(scrollScopeKey) ?? {
+      scrollTop: 0,
+      scrollLeft: 0,
+    };
+    if (containerRef.current) {
+      containerRef.current.scrollTop = saved.scrollTop;
+      containerRef.current.scrollLeft = saved.scrollLeft;
+    }
+    setScrollAnchor(saved);
+    onScrollStateChangeRef.current?.(saved.scrollLeft, saved.scrollTop);
+  }, [datasetId, scrollScopeKey, rowCount, totalCols]);
 
   // Measure viewport size and header height without layout thrash
   useLayoutEffect(() => {
@@ -507,6 +708,14 @@ export const MeasurementGrid = memo(function MeasurementGrid({
     window.addEventListener("resize", measure);
     return () => window.removeEventListener("resize", measure);
   }, []);
+
+  // Re-measure thead height whenever user resizes the spec row height
+  useLayoutEffect(() => {
+    const theadH = theadRef.current?.offsetHeight;
+    if (theadH && theadH > 0) {
+      setHeaderHeight((prev) => (prev === theadH ? prev : theadH));
+    }
+  }, [specRowHeight]);
 
   // Close floating menu on outside pointerdown or Escape
   useEffect(() => {
@@ -557,12 +766,63 @@ export const MeasurementGrid = memo(function MeasurementGrid({
     [measWidths],
   );
 
+  const summaryRowKeys: readonly SummaryStatRowKey[] | null =
+    tabKey === "supplemental"
+      ? null
+      : datasetType === "cpk"
+        ? CPK_STAT_ROW_KEYS
+        : datasetType === "fai"
+          ? FAI_STAT_ROW_KEYS
+          : datasetType === "general"
+            ? GENERAL_STAT_ROW_KEYS
+            : null;
+
+  const [pinnedStatKeys, setPinnedStatKeys] = useState<SummaryStatRowKey[]>(
+    () => loadPinnedStatRows(datasetType),
+  );
+
+  useEffect(() => {
+    setPinnedStatKeys(loadPinnedStatRows(datasetType));
+  }, [datasetType]);
+
+  const togglePinStatRow = useCallback(
+    (statKey: SummaryStatRowKey) => {
+      setPinnedStatKeys((prev) => {
+        const exists = prev.includes(statKey);
+        const next = exists
+          ? prev.filter((k) => k !== statKey)
+          : [...prev, statKey];
+        savePinnedStatRows(datasetType, next);
+        return next;
+      });
+    },
+    [datasetType],
+  );
+
+  const pinnedStatTopOffsetMap = useMemo(() => {
+    const map = new Map<SummaryStatRowKey, number>();
+    if (!summaryRowKeys || pinnedStatKeys.length === 0) return map;
+    const pinnedSet = new Set(pinnedStatKeys);
+    let pinnedIdx = 0;
+    for (const key of summaryRowKeys) {
+      if (pinnedSet.has(key)) {
+        map.set(key, headerHeight + pinnedIdx * ROW_HEIGHT);
+        pinnedIdx += 1;
+      }
+    }
+    return map;
+  }, [summaryRowKeys, pinnedStatKeys, headerHeight]);
+
+  const summaryHeight = summaryRowKeys ? summaryRowKeys.length * ROW_HEIGHT : 0;
+  const pinnedSummaryHeight = pinnedStatTopOffsetMap.size * ROW_HEIGHT;
+
   const gridWindow = useMemo<MeasurementGridWindow>(
     () =>
       computeMeasurementGridWindow({
         rowCount,
         rowHeight: ROW_HEIGHT,
         headerHeight,
+        summaryHeight,
         scrollTop: scrollAnchor.scrollTop,
         viewportHeight: viewportSize.height,
         overscanRows: OVERSCAN_ROWS,
@@ -575,6 +835,7 @@ export const MeasurementGrid = memo(function MeasurementGrid({
     [
       rowCount,
       headerHeight,
+      summaryHeight,
       scrollAnchor.scrollTop,
       scrollAnchor.scrollLeft,
       viewportSize.height,
@@ -590,6 +851,8 @@ export const MeasurementGrid = memo(function MeasurementGrid({
   const windowParamsRef = useRef({
     rowCount,
     headerHeight,
+    summaryHeight,
+    pinnedSummaryHeight,
     viewportSize,
     measColOffsets,
     stickyLeftWidth,
@@ -597,6 +860,8 @@ export const MeasurementGrid = memo(function MeasurementGrid({
   windowParamsRef.current = {
     rowCount,
     headerHeight,
+    summaryHeight,
+    pinnedSummaryHeight,
     viewportSize,
     measColOffsets,
     stickyLeftWidth,
@@ -617,10 +882,22 @@ export const MeasurementGrid = memo(function MeasurementGrid({
     const p = windowParamsRef.current;
     const nextScrollTop = container.scrollTop;
     const nextScrollLeft = container.scrollLeft;
+    if (
+      isActiveRef.current &&
+      container.clientWidth > 0 &&
+      container.clientHeight > 0
+    ) {
+      savedScrollByScopeRef.current.set(scrollScopeKeyRef.current, {
+        scrollTop: nextScrollTop,
+        scrollLeft: nextScrollLeft,
+      });
+      onScrollStateChangeRef.current?.(nextScrollLeft, nextScrollTop);
+    }
     const nextWin = computeMeasurementGridWindow({
       rowCount: p.rowCount,
       rowHeight: ROW_HEIGHT,
       headerHeight: p.headerHeight,
+      summaryHeight: p.summaryHeight,
       scrollTop: nextScrollTop,
       viewportHeight: p.viewportSize.height,
       overscanRows: OVERSCAN_ROWS,
@@ -637,6 +914,44 @@ export const MeasurementGrid = memo(function MeasurementGrid({
       });
     }
   }, []);
+
+  // Restore saved scroll position when returning to Measurement from another module
+  useLayoutEffect(() => {
+    if (!isActive) return;
+    const saved = savedScrollByScopeRef.current.get(scrollScopeKey);
+    if (!saved) return;
+    const apply = () => {
+      const container = containerRef.current;
+      if (!container) return;
+      if (container.scrollTop !== saved.scrollTop) {
+        container.scrollTop = saved.scrollTop;
+      }
+      if (container.scrollLeft !== saved.scrollLeft) {
+        container.scrollLeft = saved.scrollLeft;
+      }
+      syncScrollWindow();
+    };
+    apply();
+    const raf = requestAnimationFrame(apply);
+    return () => cancelAnimationFrame(raf);
+  }, [isActive, scrollScopeKey, syncScrollWindow]);
+
+  // Restore scroll position from persisted .qone workspaceState
+  useLayoutEffect(() => {
+    if (!restoreScrollState) return;
+    if (lastRestoreScrollKeyRef.current === restoreScrollState.key) return;
+    lastRestoreScrollKeyRef.current = restoreScrollState.key;
+    const nextPos = {
+      scrollTop: Math.max(0, restoreScrollState.scrollTop ?? 0),
+      scrollLeft: Math.max(0, restoreScrollState.scrollLeft ?? 0),
+    };
+    savedScrollByScopeRef.current.set(scrollScopeKey, nextPos);
+    if (isActive && containerRef.current) {
+      containerRef.current.scrollTop = nextPos.scrollTop;
+      containerRef.current.scrollLeft = nextPos.scrollLeft;
+      syncScrollWindow();
+    }
+  }, [restoreScrollState, isActive, scrollScopeKey, syncScrollWindow]);
 
   const handleContainerScroll = useCallback(() => {
     if (scrollRafRef.current !== null) return;
@@ -657,6 +972,8 @@ export const MeasurementGrid = memo(function MeasurementGrid({
         attrCount,
         rowHeight: ROW_HEIGHT,
         headerHeight: p.headerHeight,
+        summaryHeight: p.summaryHeight,
+        pinnedSummaryHeight: p.pinnedSummaryHeight,
         colOffsets: p.measColOffsets,
         stickyLeftWidth: p.stickyLeftWidth,
         scrollTop: container.scrollTop,
@@ -675,6 +992,37 @@ export const MeasurementGrid = memo(function MeasurementGrid({
     [attrCount, syncScrollWindow],
   );
 
+  // Focus & select requested measurement columns (e.g. after jumping to Supplemental)
+  const lastFocusColReqKeyRef = useRef<number | null>(null);
+  useEffect(() => {
+    if (!focusColumnKeysRequest) return;
+    if (lastFocusColReqKeyRef.current === focusColumnKeysRequest.key) return;
+    if (focusColumnKeysRequest.keys.length === 0 || rowCount === 0) return;
+
+    const targetKeySet = new Set(focusColumnKeysRequest.keys);
+    const colIndices: number[] = [];
+    measurementColumns.forEach((spec, idx) => {
+      if (targetKeySet.has(spec.key)) {
+        colIndices.push(attrCount + idx);
+      }
+    });
+    if (colIndices.length === 0) return;
+
+    lastFocusColReqKeyRef.current = focusColumnKeysRequest.key;
+    const firstCol = colIndices[0];
+    setActiveCell({ row: 0, col: firstCol });
+    setSelection({
+      kind: "cols",
+      cols: colIndices,
+      anchorCol: firstCol,
+      focusCol: colIndices[colIndices.length - 1],
+    });
+    requestAnimationFrame(() => {
+      scrollCellIntoView(0, firstCol);
+      containerRef.current?.focus({ preventScroll: true });
+    });
+  }, [focusColumnKeysRequest, measurementColumns, attrCount, rowCount, scrollCellIntoView]);
+
   // Clamp selection when grid dimensions shrink
   useEffect(() => {
     setEditCell(null);
@@ -691,22 +1039,7 @@ export const MeasurementGrid = memo(function MeasurementGrid({
       if (nextRow === prev.row && nextCol === prev.col) return prev;
       return { row: nextRow, col: nextCol };
     });
-    setSelection((prev) => {
-      if (!prev) return null;
-      const sr = Math.min(prev.startRow, rowCount - 1);
-      const sc = Math.min(prev.startCol, totalCols - 1);
-      const er = Math.min(prev.endRow, rowCount - 1);
-      const ec = Math.min(prev.endCol, totalCols - 1);
-      if (
-        sr === prev.startRow &&
-        sc === prev.startCol &&
-        er === prev.endRow &&
-        ec === prev.endCol
-      ) {
-        return prev;
-      }
-      return makeRange(sr, sc, er, ec);
-    });
+    setSelection((prev) => clampSelection(prev, rowCount, totalCols));
   }, [rowCount, totalCols]);
 
   // Focus inline cell editor
@@ -747,23 +1080,25 @@ export const MeasurementGrid = memo(function MeasurementGrid({
     }
   }, [editingAttrId]);
 
-  const effectiveRange = useMemo<GridRange | null>(() => {
-    if (selection) return selection;
-    if (activeCell) {
-      return makeRange(
-        activeCell.row,
-        activeCell.col,
-        activeCell.row,
-        activeCell.col,
-      );
-    }
-    return null;
-  }, [selection, activeCell]);
-
-  const normalizedRange = useMemo<NormalizedGridRange | null>(
-    () => (effectiveRange ? normalizeGridRange(effectiveRange) : null),
-    [effectiveRange],
+  const selectedIndices = useMemo(
+    () => getSelectionIndices(selection, activeCell, rowCount, totalCols),
+    [selection, activeCell, rowCount, totalCols],
   );
+
+  const contiguousRange = useMemo<NormalizedGridRange | null>(
+    () => getContiguousSelectionRange(selection, activeCell, rowCount, totalCols),
+    [selection, activeCell, rowCount, totalCols],
+  );
+
+  const selectedRowSet = useMemo<ReadonlySet<number> | null>(() => {
+    if (selection?.kind !== "rows") return null;
+    return new Set(selection.rows);
+  }, [selection]);
+
+  const selectedColSet = useMemo<ReadonlySet<number> | null>(() => {
+    if (selection?.kind !== "cols") return null;
+    return new Set(selection.cols);
+  }, [selection]);
 
   const readCell = useCallback(
     (row: number, col: number) =>
@@ -823,7 +1158,7 @@ export const MeasurementGrid = memo(function MeasurementGrid({
               ? Math.max(0, col - 1)
               : col;
         setActiveCell({ row: nextRow, col: nextCol });
-        setSelection(makeRange(nextRow, nextCol, nextRow, nextCol));
+        setSelection(createCellSelection(nextRow, nextCol, nextRow, nextCol));
         scrollCellIntoView(nextRow, nextCol);
       }
       requestAnimationFrame(() =>
@@ -889,21 +1224,13 @@ export const MeasurementGrid = memo(function MeasurementGrid({
 
   const copySelectionToClipboard = useCallback(
     async (headerMode: MeasurementCopyHeaderMode = "none") => {
-      if (!normalizedRange) return;
-      const rowIndices: number[] = [];
-      for (let r = normalizedRange.r1; r <= normalizedRange.r2; r += 1) {
-        if (rows[r]) rowIndices.push(r);
-      }
-      const colIndices: number[] = [];
-      for (let c = normalizedRange.c1; c <= normalizedRange.c2; c += 1) {
-        colIndices.push(c);
-      }
+      if (!selectedIndices) return;
       const tsv = buildMeasurementSelectionTsv({
         rows,
         attributeColumns,
         measurementColumns,
-        rowIndices,
-        colIndices,
+        rowIndices: selectedIndices.rowIndices,
+        colIndices: selectedIndices.colIndices,
         headerMode,
       });
       if (!tsv) return;
@@ -915,7 +1242,7 @@ export const MeasurementGrid = memo(function MeasurementGrid({
       }
     },
     [
-      normalizedRange,
+      selectedIndices,
       rows,
       attributeColumns,
       measurementColumns,
@@ -925,17 +1252,17 @@ export const MeasurementGrid = memo(function MeasurementGrid({
   );
 
   const clearSelection = useCallback(() => {
-    if (!normalizedRange) return;
+    if (!selectedIndices) return;
     const edits: CellEdit[] = [];
-    for (let r = normalizedRange.r1; r <= normalizedRange.r2; r += 1) {
-      for (let c = normalizedRange.c1; c <= normalizedRange.c2; c += 1) {
+    for (const r of selectedIndices.rowIndices) {
+      for (const c of selectedIndices.colIndices) {
         edits.push({ row: r, col: c, value: "" });
       }
     }
     if (edits.length > 0) {
       onApplyEdits(edits);
     }
-  }, [normalizedRange, onApplyEdits]);
+  }, [selectedIndices, onApplyEdits]);
 
   const cutSelection = useCallback(async () => {
     await copySelectionToClipboard();
@@ -944,27 +1271,28 @@ export const MeasurementGrid = memo(function MeasurementGrid({
 
   const pasteFromText = useCallback(
     (rawText: string) => {
-      if (!effectiveRange || totalCols === 0) return;
+      if (!selectedIndices || totalCols === 0) return;
       const parsed = parseClipboardTsv(rawText);
       if (parsed.length === 0) return;
-      const norm = normalizeGridRange(effectiveRange);
       const edits: CellEdit[] = [];
 
-      // 1x1 broadcast across selected range
+      // 1x1 broadcast across selected range (including non-contiguous rows/cols)
       if (parsed.length === 1 && parsed[0].length === 1) {
         const val = parsed[0][0];
-        for (let r = norm.r1; r <= norm.r2; r += 1) {
-          for (let c = norm.c1; c <= norm.c2; c += 1) {
+        for (const r of selectedIndices.rowIndices) {
+          for (const c of selectedIndices.colIndices) {
             edits.push({ row: r, col: c, value: val });
           }
         }
       } else {
         // Multi-cell paste starting at top-left (auto-expands rows beyond rowCount)
+        const startRow = selectedIndices.rowIndices[0];
+        const startCol = selectedIndices.colIndices[0];
         for (let dr = 0; dr < parsed.length; dr += 1) {
-          const targetRow = norm.r1 + dr;
+          const targetRow = startRow + dr;
           const srcRow = parsed[dr];
           for (let dc = 0; dc < srcRow.length; dc += 1) {
-            const targetCol = norm.c1 + dc;
+            const targetCol = startCol + dc;
             if (targetCol >= totalCols) break;
             edits.push({ row: targetRow, col: targetCol, value: srcRow[dc] });
           }
@@ -974,7 +1302,7 @@ export const MeasurementGrid = memo(function MeasurementGrid({
         onApplyEdits(edits);
       }
     },
-    [effectiveRange, totalCols, onApplyEdits],
+    [selectedIndices, totalCols, onApplyEdits],
   );
 
   const pasteFromClipboard = useCallback(async () => {
@@ -987,39 +1315,177 @@ export const MeasurementGrid = memo(function MeasurementGrid({
   }, [pasteFromText, onNotify, t]);
 
   const fillDownSelection = useCallback(() => {
-    if (!normalizedRange || normalizedRange.r2 <= normalizedRange.r1) {
+    if (!selectedIndices || selectedIndices.rowIndices.length <= 1) {
       return;
     }
+    const [firstRow, ...restRows] = selectedIndices.rowIndices;
     const edits: CellEdit[] = [];
-    for (let c = normalizedRange.c1; c <= normalizedRange.c2; c += 1) {
-      const sourceVal = readCell(normalizedRange.r1, c);
-      for (let r = normalizedRange.r1 + 1; r <= normalizedRange.r2; r += 1) {
+    for (const c of selectedIndices.colIndices) {
+      const sourceVal = readCell(firstRow, c);
+      for (const r of restRows) {
         edits.push({ row: r, col: c, value: sourceVal });
       }
     }
     if (edits.length > 0) onApplyEdits(edits);
-  }, [normalizedRange, readCell, onApplyEdits]);
+  }, [selectedIndices, readCell, onApplyEdits]);
 
   // Delegated pointer drag selection on <tbody>
   const dragAnchorRef = useRef<GridPosition | null>(null);
   const lastDragCellRef = useRef<GridPosition | null>(null);
+  const headerDragCleanupRef = useRef<(() => void) | null>(null);
+
+  useEffect(() => {
+    return () => {
+      headerDragCleanupRef.current?.();
+      headerDragCleanupRef.current = null;
+    };
+  }, []);
 
   const interactionStateRef = useRef({
     totalCols,
+    rowCount,
     editCell,
     activeCell,
-    normalizedRange,
+    selection,
+    selectedIndices,
+    contiguousRange,
+    attrWidths,
     readCell,
     onApplyEdits,
   });
   interactionStateRef.current = {
     totalCols,
+    rowCount,
     editCell,
     activeCell,
-    normalizedRange,
+    selection,
+    selectedIndices,
+    contiguousRange,
+    attrWidths,
     readCell,
     onApplyEdits,
   };
+
+  const beginHeaderDragSession = useCallback(
+    (session: HeaderDragSession, initialClientX: number, initialClientY: number) => {
+      headerDragCleanupRef.current?.();
+      let lastX = initialClientX;
+      let lastY = initialClientY;
+      let rafId: number | null = null;
+      const EDGE_ZONE = 28;
+      const MAX_STEP = 14;
+
+      const updateFromPointer = (clientX: number, clientY: number) => {
+        const container = containerRef.current;
+        if (!container) return;
+        const rect = container.getBoundingClientRect();
+        const p = windowParamsRef.current;
+        const s = interactionStateRef.current;
+        if (session.axis === "row") {
+          const targetRow = resolveRowIndexFromPointerY(
+            clientY,
+            rect.top,
+            p.headerHeight,
+            container.scrollTop,
+            ROW_HEIGHT,
+            s.rowCount,
+          );
+          setSelection(updateHeaderDrag(session, targetRow));
+        } else {
+          const targetCol = resolveColIndexFromPointerX(
+            clientX,
+            rect.left,
+            ROW_HDR_WIDTH,
+            s.attrWidths,
+            p.stickyLeftWidth,
+            container.scrollLeft,
+            p.measColOffsets,
+            s.totalCols,
+          );
+          setSelection(updateHeaderDrag(session, targetCol));
+        }
+      };
+
+      const stepAutoScroll = () => {
+        rafId = null;
+        const container = containerRef.current;
+        if (!container) return;
+        const rect = container.getBoundingClientRect();
+        const p = windowParamsRef.current;
+        let scrolled = false;
+
+        if (session.axis === "row") {
+          const topEdge = rect.top + p.headerHeight;
+          const bottomEdge = rect.bottom;
+          let delta = 0;
+          if (lastY < topEdge + EDGE_ZONE) {
+            const ratio = Math.min(1, (topEdge + EDGE_ZONE - lastY) / EDGE_ZONE);
+            delta = -Math.ceil(ratio * MAX_STEP);
+          } else if (lastY > bottomEdge - EDGE_ZONE) {
+            const ratio = Math.min(1, (lastY - (bottomEdge - EDGE_ZONE)) / EDGE_ZONE);
+            delta = Math.ceil(ratio * MAX_STEP);
+          }
+          if (delta !== 0) {
+            const prev = container.scrollTop;
+            container.scrollTop += delta;
+            if (container.scrollTop !== prev) scrolled = true;
+          }
+        } else {
+          const leftEdge = rect.left + p.stickyLeftWidth;
+          const rightEdge = rect.right;
+          let delta = 0;
+          if (lastX < leftEdge + EDGE_ZONE) {
+            const ratio = Math.min(1, (leftEdge + EDGE_ZONE - lastX) / EDGE_ZONE);
+            delta = -Math.ceil(ratio * MAX_STEP);
+          } else if (lastX > rightEdge - EDGE_ZONE) {
+            const ratio = Math.min(1, (lastX - (rightEdge - EDGE_ZONE)) / EDGE_ZONE);
+            delta = Math.ceil(ratio * MAX_STEP);
+          }
+          if (delta !== 0) {
+            const prev = container.scrollLeft;
+            container.scrollLeft += delta;
+            if (container.scrollLeft !== prev) scrolled = true;
+          }
+        }
+
+        if (scrolled) {
+          syncScrollWindow();
+          updateFromPointer(lastX, lastY);
+        }
+        rafId = requestAnimationFrame(stepAutoScroll);
+      };
+
+      const onMove = (ev: PointerEvent) => {
+        lastX = ev.clientX;
+        lastY = ev.clientY;
+        updateFromPointer(lastX, lastY);
+        if (rafId === null) {
+          rafId = requestAnimationFrame(stepAutoScroll);
+        }
+      };
+
+      const cleanup = () => {
+        window.removeEventListener("pointermove", onMove);
+        window.removeEventListener("pointerup", onUp);
+        window.removeEventListener("pointercancel", onUp);
+        if (rafId !== null) {
+          cancelAnimationFrame(rafId);
+          rafId = null;
+        }
+        if (headerDragCleanupRef.current === cleanup) {
+          headerDragCleanupRef.current = null;
+        }
+      };
+
+      const onUp = () => cleanup();
+
+      headerDragCleanupRef.current = cleanup;
+      window.addEventListener("pointermove", onMove);
+      window.addEventListener("pointerup", onUp);
+      window.addEventListener("pointercancel", onUp);
+    },
+    [syncScrollWindow],
+  );
 
   const handleTbodyPointerDown = useCallback(
     (e: React.PointerEvent<HTMLTableSectionElement>) => {
@@ -1032,13 +1498,28 @@ export const MeasurementGrid = memo(function MeasurementGrid({
       if (rowHdr) {
         const rowIdx = Number(rowHdr.dataset.mgridRowhdr);
         if (!Number.isFinite(rowIdx)) return;
-        const { totalCols: cols, editCell: curEdit } =
-          interactionStateRef.current;
+        const {
+          totalCols: cols,
+          editCell: curEdit,
+          selection: curSel,
+          activeCell: curActive,
+        } = interactionStateRef.current;
         if (curEdit) commitEditRef.current();
         setMenu(null);
         if (cols > 0) {
+          const modKey = e.metaKey || e.ctrlKey;
+          const { selection: nextSel, drag } = startRowHeaderDrag(
+            curSel,
+            rowIdx,
+            {
+              shiftKey: e.shiftKey,
+              modKey,
+              fallbackAnchorRow: curActive?.row,
+            },
+          );
           setActiveCell({ row: rowIdx, col: 0 });
-          setSelection(makeRange(rowIdx, 0, rowIdx, cols - 1));
+          setSelection(nextSel);
+          beginHeaderDragSession(drag, e.clientX, e.clientY);
         }
         containerRef.current?.focus({ preventScroll: true });
         return;
@@ -1059,16 +1540,18 @@ export const MeasurementGrid = memo(function MeasurementGrid({
       setMenu(null);
 
       if (e.shiftKey && curActive) {
-        setSelection(makeRange(curActive.row, curActive.col, row, col));
+        setSelection(
+          createCellSelection(curActive.row, curActive.col, row, col),
+        );
       } else {
         setActiveCell({ row, col });
-        setSelection(makeRange(row, col, row, col));
+        setSelection(createCellSelection(row, col, row, col));
         dragAnchorRef.current = { row, col };
         lastDragCellRef.current = { row, col };
       }
       containerRef.current?.focus({ preventScroll: true });
     },
-    [],
+    [beginHeaderDragSession],
   );
 
   const handleTbodyPointerOver = useCallback(
@@ -1090,7 +1573,7 @@ export const MeasurementGrid = memo(function MeasurementGrid({
         return;
       }
       lastDragCellRef.current = { row, col };
-      setSelection(makeRange(anchor.row, anchor.col, row, col));
+      setSelection(createCellSelection(anchor.row, anchor.col, row, col));
     },
     [],
   );
@@ -1124,13 +1607,21 @@ export const MeasurementGrid = memo(function MeasurementGrid({
         e.stopPropagation();
         const rowIdx = Number(rowHdr.dataset.mgridRowhdr);
         if (!Number.isFinite(rowIdx)) return;
-        const { normalizedRange: norm, totalCols: cols } =
-          interactionStateRef.current;
-        const isRowSel =
-          norm !== null && rowIdx >= norm.r1 && rowIdx <= norm.r2;
+        const {
+          selection: curSel,
+          activeCell: curActive,
+          rowCount: rowsLen,
+          totalCols: cols,
+        } = interactionStateRef.current;
+        const isRowSel = isGridRowSelected(curSel, curActive, rowIdx, rowsLen);
         if (!isRowSel && cols > 0) {
           setActiveCell({ row: rowIdx, col: 0 });
-          setSelection(makeRange(rowIdx, 0, rowIdx, cols - 1));
+          setSelection({
+            kind: "rows",
+            rows: [rowIdx],
+            anchorRow: rowIdx,
+            focusRow: rowIdx,
+          });
         }
         setMenu({
           kind: "cell",
@@ -1151,16 +1642,14 @@ export const MeasurementGrid = memo(function MeasurementGrid({
       const row = Number(cellEl.dataset.mgridRow);
       const col = Number(cellEl.dataset.mgridCol);
       if (!Number.isFinite(row) || !Number.isFinite(col)) return;
-      const { normalizedRange: norm } = interactionStateRef.current;
+      const { selectedIndices: curIndices } = interactionStateRef.current;
       const isSelected =
-        norm !== null &&
-        row >= norm.r1 &&
-        row <= norm.r2 &&
-        col >= norm.c1 &&
-        col <= norm.c2;
+        curIndices !== null &&
+        curIndices.rowIndices.includes(row) &&
+        curIndices.colIndices.includes(col);
       if (!isSelected) {
         setActiveCell({ row, col });
-        setSelection(makeRange(row, col, row, col));
+        setSelection(createCellSelection(row, col, row, col));
       }
       setMenu({
         kind: "cell",
@@ -1194,7 +1683,7 @@ export const MeasurementGrid = memo(function MeasurementGrid({
   const handleFillHandlePointerDown = useCallback((e: React.PointerEvent) => {
     e.preventDefault();
     e.stopPropagation();
-    const norm = interactionStateRef.current.normalizedRange;
+    const norm = interactionStateRef.current.contiguousRange;
     if (!norm) return;
     fillSourceRef.current = norm;
     let lastFillTarget: GridPosition | null = null;
@@ -1242,7 +1731,14 @@ export const MeasurementGrid = memo(function MeasurementGrid({
       }
       if (edits.length > 0) {
         apply(edits);
-        setSelection(preview);
+        setSelection(
+          createCellSelection(
+            preview.startRow,
+            preview.startCol,
+            preview.endRow,
+            preview.endCol,
+          ),
+        );
       }
     };
 
@@ -1294,6 +1790,46 @@ export const MeasurementGrid = memo(function MeasurementGrid({
     [],
   );
 
+  // Pointer spec-row vertical resize (rAF-throttled)
+  const handleSpecRowResizePointerDown = useCallback((e: React.PointerEvent) => {
+    if (e.button !== 0) return;
+    e.preventDefault();
+    e.stopPropagation();
+    const startY = e.clientY;
+    const startHeight = specRowHeightRef.current;
+    let pendingHeight: number | null = null;
+    let rafId: number | null = null;
+
+    const flushHeight = () => {
+      rafId = null;
+      if (pendingHeight === null) return;
+      const h = pendingHeight;
+      setSpecRowHeight((prev) => (prev === h ? prev : h));
+    };
+
+    const onMove = (ev: PointerEvent) => {
+      pendingHeight = Math.max(
+        MIN_SPEC_ROW_HEIGHT,
+        Math.min(MAX_SPEC_ROW_HEIGHT, startHeight + (ev.clientY - startY)),
+      );
+      if (rafId === null) {
+        rafId = requestAnimationFrame(flushHeight);
+      }
+    };
+    const onUp = () => {
+      window.removeEventListener("pointermove", onMove);
+      window.removeEventListener("pointerup", onUp);
+      window.removeEventListener("pointercancel", onUp);
+      if (rafId !== null) {
+        cancelAnimationFrame(rafId);
+        flushHeight();
+      }
+    };
+    window.addEventListener("pointermove", onMove);
+    window.addEventListener("pointerup", onUp);
+    window.addEventListener("pointercancel", onUp);
+  }, []);
+
   // Pointer drag-to-reorder for attribute column headers (5px threshold, Tauri-safe)
   const editingAttrIdRef = useRef(editingAttrId);
   editingAttrIdRef.current = editingAttrId;
@@ -1308,15 +1844,14 @@ export const MeasurementGrid = memo(function MeasurementGrid({
 
   const handleAttrHeaderPointerDown = useCallback(
     (
-      e: React.PointerEvent<HTMLTableCellElement>,
+      e: React.PointerEvent<HTMLElement>,
       columnId: string,
       fromIndex: number,
     ) => {
       if (e.button !== 0) return;
       if (editingAttrIdRef.current !== null) return;
       if (attrColumnsRef.current.length <= 1) return;
-      const target = e.target as HTMLElement | null;
-      if (target?.closest("input, button, [data-mgrid-resize-handle]")) return;
+      e.stopPropagation();
       setAttrDrag({
         columnId,
         fromIndex,
@@ -1397,47 +1932,14 @@ export const MeasurementGrid = memo(function MeasurementGrid({
               ? cur.targetSlot - 1
               : cur.targetSlot;
           if (toIndex !== cur.fromIndex) {
-            const minIdx = Math.min(cur.fromIndex, toIndex);
-            const maxIdx = Math.max(cur.fromIndex, toIndex);
-            const remapCol = (col: number): number => {
-              if (col === cur.fromIndex) return toIndex;
-              if (
-                cur.fromIndex < toIndex &&
-                col > cur.fromIndex &&
-                col <= toIndex
-              ) {
-                return col - 1;
-              }
-              if (
-                cur.fromIndex > toIndex &&
-                col >= toIndex &&
-                col < cur.fromIndex
-              ) {
-                return col + 1;
-              }
-              return col;
-            };
-            setActiveCell((prev) =>
-              prev ? { row: prev.row, col: remapCol(prev.col) } : null,
+            const remapped = remapSelectionAfterAttrReorder(
+              interactionStateRef.current.selection,
+              interactionStateRef.current.activeCell,
+              cur.fromIndex,
+              toIndex,
             );
-            setSelection((prev) => {
-              if (!prev) return null;
-              const c1 = Math.min(prev.startCol, prev.endCol);
-              const c2 = Math.max(prev.startCol, prev.endCol);
-              if (c1 === c2) {
-                const mapped = remapCol(c1);
-                return makeRange(prev.startRow, mapped, prev.endRow, mapped);
-              }
-              if (c2 < minIdx || c1 > maxIdx) {
-                return prev;
-              }
-              const active = interactionStateRef.current.activeCell;
-              if (active) {
-                const mapped = remapCol(active.col);
-                return makeRange(active.row, mapped, active.row, mapped);
-              }
-              return null;
-            });
+            setActiveCell(remapped.activeCell);
+            setSelection(remapped.selection);
             onReorderAttributeColumnsRef.current(cur.fromIndex, toIndex);
           }
         }
@@ -1474,40 +1976,41 @@ export const MeasurementGrid = memo(function MeasurementGrid({
     setMenu(null);
     if (rowCount > 0 && totalCols > 0) {
       setActiveCell({ row: 0, col: 0 });
-      setSelection(makeRange(0, 0, rowCount - 1, totalCols - 1));
+      setSelection(createCellSelection(0, 0, rowCount - 1, totalCols - 1));
     }
     containerRef.current?.focus({ preventScroll: true });
   }, [rowCount, totalCols]);
-
-  const selectFullColumn = useCallback(
-    (colIdx: number, shiftKey: boolean) => {
-      if (interactionStateRef.current.editCell) {
-        commitEditRef.current();
-      }
-      setMenu(null);
-      if (rowCount === 0 || totalCols === 0) return;
-      const curActive = interactionStateRef.current.activeCell;
-      if (shiftKey && curActive) {
-        const c1 = Math.min(curActive.col, colIdx);
-        const c2 = Math.max(curActive.col, colIdx);
-        setSelection(makeRange(0, c1, rowCount - 1, c2));
-      } else {
-        setActiveCell({ row: 0, col: colIdx });
-        setSelection(makeRange(0, colIdx, rowCount - 1, colIdx));
-      }
-      containerRef.current?.focus({ preventScroll: true });
-    },
-    [rowCount, totalCols],
-  );
 
   const handleColHeaderPointerDown = useCallback(
     (e: React.PointerEvent, colIdx: number) => {
       if (e.button !== 0) return;
       const target = e.target as HTMLElement | null;
-      if (target?.closest("input, button, [data-mgrid-resize-handle]")) return;
-      selectFullColumn(colIdx, e.shiftKey);
+      if (
+        target?.closest(
+          "input, button, [data-mgrid-resize-handle], [data-mgrid-spec-resize-handle], [data-mgrid-attr-drag-handle]",
+        )
+      ) {
+        return;
+      }
+      if (interactionStateRef.current.editCell) {
+        commitEditRef.current();
+      }
+      setMenu(null);
+      if (rowCount === 0 || totalCols === 0) return;
+      const { selection: curSel, activeCell: curActive } =
+        interactionStateRef.current;
+      const modKey = e.metaKey || e.ctrlKey;
+      const { selection: nextSel, drag } = startColHeaderDrag(curSel, colIdx, {
+        shiftKey: e.shiftKey,
+        modKey,
+        fallbackAnchorCol: curActive?.col,
+      });
+      setActiveCell({ row: 0, col: colIdx });
+      setSelection(nextSel);
+      beginHeaderDragSession(drag, e.clientX, e.clientY);
+      containerRef.current?.focus({ preventScroll: true });
     },
-    [selectFullColumn],
+    [rowCount, totalCols, beginHeaderDragSession],
   );
   // Keyboard navigation & shortcuts on container
   const handleKeyDown = (e: React.KeyboardEvent<HTMLDivElement>) => {
@@ -1560,55 +2063,47 @@ export const MeasurementGrid = memo(function MeasurementGrid({
 
     if (!activeCell) return;
 
-    const moveTo = (nextRow: number, nextCol: number, extend: boolean) => {
+    const moveTo = (nextRow: number, nextCol: number) => {
       const r = Math.max(0, Math.min(rowCount - 1, nextRow));
       const c = Math.max(0, Math.min(totalCols - 1, nextCol));
-      if (extend) {
-        setSelection((prev) =>
-          makeRange(
-            prev?.startRow ?? activeCell.row,
-            prev?.startCol ?? activeCell.col,
-            r,
-            c,
-          ),
-        );
-      } else {
-        setActiveCell({ row: r, col: c });
-        setSelection(makeRange(r, c, r, c));
-      }
+      setActiveCell({ row: r, col: c });
+      setSelection(createCellSelection(r, c, r, c));
       scrollCellIntoView(r, c);
     };
 
-    const curEndRow = e.shiftKey
-      ? (selection?.endRow ?? activeCell.row)
-      : activeCell.row;
-    const curEndCol = e.shiftKey
-      ? (selection?.endCol ?? activeCell.col)
-      : activeCell.col;
+    const arrowDir =
+      e.key === "ArrowDown"
+        ? "down"
+        : e.key === "ArrowUp"
+          ? "up"
+          : e.key === "ArrowRight"
+            ? "right"
+            : e.key === "ArrowLeft"
+              ? "left"
+              : null;
 
-    if (e.key === "ArrowDown") {
+    if (arrowDir) {
       e.preventDefault();
-      moveTo(curEndRow + 1, curEndCol, e.shiftKey);
-      return;
-    }
-    if (e.key === "ArrowUp") {
-      e.preventDefault();
-      moveTo(curEndRow - 1, curEndCol, e.shiftKey);
-      return;
-    }
-    if (e.key === "ArrowRight") {
-      e.preventDefault();
-      moveTo(curEndRow, curEndCol + 1, e.shiftKey);
-      return;
-    }
-    if (e.key === "ArrowLeft") {
-      e.preventDefault();
-      moveTo(curEndRow, curEndCol - 1, e.shiftKey);
+      if (e.shiftKey) {
+        const { selection: nextSel, focus } = extendSelectionByArrow(
+          selection,
+          activeCell,
+          arrowDir,
+          rowCount,
+          totalCols,
+        );
+        setSelection(nextSel);
+        scrollCellIntoView(focus.row, focus.col);
+      } else {
+        const dr = arrowDir === "down" ? 1 : arrowDir === "up" ? -1 : 0;
+        const dc = arrowDir === "right" ? 1 : arrowDir === "left" ? -1 : 0;
+        moveTo(activeCell.row + dr, activeCell.col + dc);
+      }
       return;
     }
     if (e.key === "Tab") {
       e.preventDefault();
-      moveTo(activeCell.row, activeCell.col + (e.shiftKey ? -1 : 1), false);
+      moveTo(activeCell.row, activeCell.col + (e.shiftKey ? -1 : 1));
       return;
     }
     if (e.key === "Enter" || e.key === "F2") {
@@ -1644,20 +2139,16 @@ export const MeasurementGrid = memo(function MeasurementGrid({
             : null;
       if (quickBool) {
         e.preventDefault();
-        const norm = normalizedRange;
-        if (norm) {
-          const allBool = Array.from(
-            { length: norm.c2 - norm.c1 + 1 },
-            (_, idx) => norm.c1 + idx,
-          ).every(
+        if (selectedIndices) {
+          const allBool = selectedIndices.colIndices.every(
             (c) =>
               c >= attrCount &&
               measurementColumns[c - attrCount]?.inputMode === "boolean",
           );
           if (allBool) {
             const edits: CellEdit[] = [];
-            for (let r = norm.r1; r <= norm.r2; r += 1) {
-              for (let c = norm.c1; c <= norm.c2; c += 1) {
+            for (const r of selectedIndices.rowIndices) {
+              for (const c of selectedIndices.colIndices) {
                 edits.push({ row: r, col: c, value: quickBool });
               }
             }
@@ -1708,6 +2199,68 @@ export const MeasurementGrid = memo(function MeasurementGrid({
     [rows, gridWindow.startRow, gridWindow.endRow],
   );
 
+  const visibleSummaryStats = useMemo(() => {
+    if (!summaryRowKeys) return null;
+    return visibleMeasurementColumns.map((spec) =>
+      computeColumnCpkStats(spec, rows),
+    );
+  }, [summaryRowKeys, visibleMeasurementColumns, rows]);
+
+  const getSummaryStatLabel = (key: SummaryStatRowKey): string => {
+    switch (key) {
+      case "max":
+        return t("measurement.statMax");
+      case "min":
+        return t("measurement.statMin");
+      case "mean":
+        return t("measurement.statMean");
+      case "stdDev":
+        return t("measurement.statStdDev");
+      case "cp":
+        return t("measurement.statCp");
+      case "cpkU":
+        return t("measurement.statCpkU");
+      case "cpkL":
+        return t("measurement.statCpkL");
+      case "cpk":
+        return t("measurement.statCpk");
+      case "actualYield":
+        return t("measurement.statActualYield");
+      case "estYield":
+        return t("measurement.statEstYield");
+      case "maxTolPct":
+        return t("measurement.statMaxTolPct");
+      case "minTolPct":
+        return t("measurement.statMinTolPct");
+      case "faiJudgment":
+        return t("measurement.statFaiJudgment");
+    }
+  };
+
+  const getSummaryStatToneClass = (
+    key: SummaryStatRowKey,
+    val: number | null,
+  ): string => {
+    if (val === null || !Number.isFinite(val)) return "text-ink-disabled";
+    if (key === "cp" || key === "cpkU" || key === "cpkL" || key === "cpk") {
+      if (val >= 1.33) return "text-emerald-400";
+      if (val >= 1.0) return "text-amber-400";
+      return "text-rose-400";
+    }
+    if (key === "actualYield" || key === "estYield") {
+      if (val >= 0.99995) return "text-emerald-400";
+      if (val >= 0.95) return "text-amber-400";
+      return "text-rose-400";
+    }
+    if (key === "maxTolPct" || key === "minTolPct") {
+      const absVal = Math.abs(val);
+      if (absVal > 1 + 1e-12) return "text-rose-400";
+      if (absVal > 0.65 + 1e-12) return "text-amber-400";
+      return "text-emerald-400";
+    }
+    return "text-ink-primary";
+  };
+
   const totalTableWidth = stickyLeftWidth + gridWindow.totalMeasWidth;
 
   useLayoutEffect(() => {
@@ -1716,6 +2269,7 @@ export const MeasurementGrid = memo(function MeasurementGrid({
     rowCount,
     totalTableWidth,
     headerHeight,
+    summaryHeight,
     viewportSize.width,
     viewportSize.height,
     syncScrollWindow,
@@ -1747,22 +2301,10 @@ export const MeasurementGrid = memo(function MeasurementGrid({
     attrDrag?.active === true &&
     activeAttrDragTargetIndex !== attrDrag.fromIndex;
 
-  const isAllSelected =
-    rowCount > 0 &&
-    totalCols > 0 &&
-    normalizedRange !== null &&
-    normalizedRange.r1 === 0 &&
-    normalizedRange.r2 === rowCount - 1 &&
-    normalizedRange.c1 === 0 &&
-    normalizedRange.c2 === totalCols - 1;
+  const isAllSelected = isAllGridSelected(selection, rowCount, totalCols);
 
   const isColFullySelected = (colIdx: number) =>
-    rowCount > 0 &&
-    normalizedRange !== null &&
-    normalizedRange.r1 === 0 &&
-    normalizedRange.r2 === rowCount - 1 &&
-    colIdx >= normalizedRange.c1 &&
-    colIdx <= normalizedRange.c2;
+    isColHeaderSelected(selection, activeCell, colIdx, rowCount, totalCols);
 
   const handleMeasHeaderContextMenu = (
     e: React.MouseEvent,
@@ -1771,15 +2313,15 @@ export const MeasurementGrid = memo(function MeasurementGrid({
     if (rowCount === 0) return;
     e.preventDefault();
     e.stopPropagation();
-    const isAlreadyInCol =
-      normalizedRange !== null &&
-      normalizedRange.r1 === 0 &&
-      normalizedRange.r2 === rowCount - 1 &&
-      colIdx >= normalizedRange.c1 &&
-      colIdx <= normalizedRange.c2;
+    const isAlreadyInCol = isColFullySelected(colIdx);
     if (!isAlreadyInCol) {
       setActiveCell({ row: 0, col: colIdx });
-      setSelection(makeRange(0, colIdx, rowCount - 1, colIdx));
+      setSelection({
+        kind: "cols",
+        cols: [colIdx],
+        anchorCol: colIdx,
+        focusCol: colIdx,
+      });
     }
     setMenu({
       kind: "cell",
@@ -1791,25 +2333,32 @@ export const MeasurementGrid = memo(function MeasurementGrid({
   };
 
   return (
-    <div
-      ref={containerRef}
-      tabIndex={0}
-      onScroll={handleContainerScroll}
-      onKeyDown={handleKeyDown}
-      onPaste={handlePaste}
-      className="relative isolate flex min-h-0 min-w-0 flex-1 flex-col overflow-auto bg-surface-canvas outline-none select-none"
-    >
-      <table
-        style={{ tableLayout: "fixed", width: totalTableWidth }}
-        className="border-separate border-spacing-0 text-xs"
+    <div className="relative flex min-h-0 min-w-0 flex-1 flex-col">
+      <div
+        aria-hidden="true"
+        className="pointer-events-none absolute -top-px right-0 left-0 z-40 h-[3px] border-t border-border-subtle bg-surface-chrome"
+      />
+      <div
+        ref={containerRef}
+        tabIndex={0}
+        onScroll={handleContainerScroll}
+        onKeyDown={handleKeyDown}
+        onPaste={handlePaste}
+        className="relative isolate flex min-h-0 min-w-0 flex-1 flex-col overflow-auto bg-surface-canvas outline-none select-none"
       >
-        <thead ref={theadRef} className="sticky top-0 z-30">
+        <table
+          style={{ tableLayout: "fixed", width: totalTableWidth }}
+          className="border-separate border-spacing-0 text-xs"
+        >
+          <thead ref={theadRef} className="sticky top-0 z-30">
           {/* Header Row 1: Column Identifiers */}
           <tr className="bg-surface-chrome text-[11px] font-medium text-ink-primary">
             <th
               rowSpan={2}
               onPointerDown={(e) => {
                 if (e.button !== 0) return;
+                const target = e.target as HTMLElement | null;
+                if (target?.closest("[data-mgrid-spec-resize-handle]")) return;
                 handleSelectAllCells();
               }}
               title={t("grid.selectAll")}
@@ -1826,6 +2375,11 @@ export const MeasurementGrid = memo(function MeasurementGrid({
               }`}
             >
               #
+              <div
+                data-mgrid-spec-resize-handle="true"
+                onPointerDown={handleSpecRowResizePointerDown}
+                className="absolute right-0 bottom-0 left-0 h-1.5 cursor-row-resize hover:bg-blue-500/60"
+              />
             </th>
 
             {attributeColumns.map((col, idx) => {
@@ -1855,25 +2409,18 @@ export const MeasurementGrid = memo(function MeasurementGrid({
                     maxWidth: width,
                     left: attrLeftOffsets[idx],
                   }}
-                  onPointerDown={(e) =>
-                    handleAttrHeaderPointerDown(e, col.id, idx)
-                  }
-                  onClick={(e) => {
-                    if (suppressAttrClickRef.current) {
-                      e.preventDefault();
-                      e.stopPropagation();
-                      return;
-                    }
-                    if (isEditingThis) return;
-                    const target = e.target as HTMLElement | null;
-                    if (target?.closest("input, button, [data-mgrid-resize-handle]")) {
-                      return;
-                    }
-                    selectFullColumn(idx, e.shiftKey);
-                  }}
+                  onPointerDown={(e) => handleColHeaderPointerDown(e, idx)}
                   onDoubleClick={(e) => {
                     if (suppressAttrClickRef.current) {
                       e.preventDefault();
+                      return;
+                    }
+                    const target = e.target as HTMLElement | null;
+                    if (
+                      target?.closest(
+                        "input, button, [data-mgrid-resize-handle], [data-mgrid-attr-drag-handle]",
+                      )
+                    ) {
                       return;
                     }
                     setEditingAttrId(col.id);
@@ -1889,16 +2436,10 @@ export const MeasurementGrid = memo(function MeasurementGrid({
                       columnId: col.id,
                     });
                   }}
-                  className={`group/attr sticky z-40 border-b-2 border-b-border-subtle px-2 py-1.5 text-left align-middle transition-colors ${
+                  className={`group/attr sticky z-40 cursor-pointer border-b-2 border-b-border-subtle px-2 py-1.5 text-left align-middle transition-colors ${
                     isColSel
                       ? "bg-[color-mix(in_srgb,var(--color-surface-chrome)_82%,var(--color-accent-selection)_18%)]"
                       : "bg-surface-chrome hover:bg-surface-raised"
-                  } ${
-                    attributeColumns.length > 1 && !isEditingThis
-                      ? attrDrag?.active
-                        ? "cursor-grabbing"
-                        : "cursor-grab"
-                      : "cursor-pointer"
                   } ${
                     isLastAttr
                       ? "border-r-2 border-r-border-control"
@@ -1942,12 +2483,30 @@ export const MeasurementGrid = memo(function MeasurementGrid({
                         className="min-w-0 flex-1 rounded border border-blue-500/80 bg-surface-canvas px-1 py-0.5 text-[11px] font-medium text-ink-primary focus:outline-none"
                       />
                     ) : (
-                      <span
-                        title={t("measurement.renameAttrColTooltip")}
-                        className="truncate text-[11px] font-semibold text-ink-secondary"
-                      >
-                        {col.name}
-                      </span>
+                      <div className="flex min-w-0 flex-1 items-center gap-1">
+                        {attributeColumns.length > 1 && (
+                          <span
+                            data-mgrid-attr-drag-handle="true"
+                            onPointerDown={(e) =>
+                              handleAttrHeaderPointerDown(e, col.id, idx)
+                            }
+                            title={t("drawings.dragToReorderTooltip")}
+                            className={`inline-flex shrink-0 items-center text-ink-subtle transition-colors hover:text-ink-primary ${
+                              attrDrag?.active
+                                ? "cursor-grabbing"
+                                : "cursor-grab"
+                            }`}
+                          >
+                            <GripVertical className="h-3 w-3" />
+                          </span>
+                        )}
+                        <span
+                          title={t("measurement.renameAttrColTooltip")}
+                          className="truncate text-[11px] font-semibold text-ink-secondary"
+                        >
+                          {col.name}
+                        </span>
+                      </div>
                     )}
                     {isLastAttr && !isEditingThis && (
                       <button
@@ -2027,61 +2586,60 @@ export const MeasurementGrid = memo(function MeasurementGrid({
                   }`}
                 >
                   <div className="flex items-center justify-between gap-1">
-                    <span className="truncate font-mono text-[11px] font-semibold text-ink-primary">
-                      {spec.headerId}
-                    </span>
+                    <div className="flex min-w-0 items-center gap-1.5">
+                      {spec.dimensionType && (
+                        <span className="shrink-0 rounded border border-border-control bg-surface-canvas px-1 py-[1px] font-mono text-[9px] font-semibold text-white">
+                          {spec.dimensionType}
+                        </span>
+                      )}
+                      <span className="truncate font-mono text-[11px] font-semibold text-ink-primary">
+                        {spec.headerId}
+                      </span>
+                    </div>
                     <div className="flex shrink-0 items-center gap-1">
                       {spec.kind === "non_dimensional" &&
-                        onSetNonDimColumnMode &&
-                        (() => {
-                          const mode = spec.inputMode ?? "text";
-                          const shortLabel =
-                            mode === "boolean"
+                        (spec.inputMode === "boolean" ||
+                          spec.inputMode === "text") && (
+                          <span
+                            className={`inline-flex shrink-0 items-center rounded border px-1 py-[1px] font-mono text-[9px] font-medium ${
+                              spec.inputMode === "boolean"
+                                ? "border-emerald-500/40 bg-emerald-500/15 text-emerald-300"
+                                : "border-border-control bg-surface-canvas text-ink-muted"
+                            }`}
+                          >
+                            {spec.inputMode === "boolean"
                               ? t("measurement.nonDimModeShortBoolean")
-                              : mode === "numeric"
-                                ? t("measurement.nonDimModeShortNumeric")
-                                : t("measurement.nonDimModeShortText");
-                          const toneClass =
-                            mode === "boolean"
-                              ? "border-emerald-500/40 bg-emerald-500/15 text-emerald-300 hover:bg-emerald-500/25"
-                              : mode === "numeric"
-                                ? "border-blue-500/40 bg-blue-500/15 text-blue-300 hover:bg-blue-500/25"
-                                : "border-border-control bg-surface-canvas text-ink-muted hover:bg-surface-hover hover:text-ink-primary";
-                          return (
-                            <button
-                              type="button"
-                              aria-haspopup="menu"
-                              title={t("measurement.nonDimModeTooltip")}
-                              aria-label={t("measurement.nonDimModeTooltip")}
-                              onPointerDown={(e) => e.stopPropagation()}
-                              onClick={(e) => {
-                                e.stopPropagation();
-                                const rect =
-                                  e.currentTarget.getBoundingClientRect();
-                                setMenu({
-                                  kind: "nonDimMode",
-                                  x: rect.left,
-                                  y: rect.bottom + 4,
-                                  dimensionId: spec.dimensionId,
-                                  currentMode: mode,
-                                });
-                              }}
-                              className={`inline-flex shrink-0 items-center rounded border px-1 py-[1px] font-mono text-[9px] font-medium transition-colors ${toneClass}`}
-                            >
-                              {shortLabel}
-                            </button>
-                          );
-                        })()}
+                              : t("measurement.nonDimModeShortText")}
+                          </span>
+                        )}
                       {spec.instanceLabel && (
                         <span className="rounded bg-surface-raised px-1 py-[1px] font-mono text-[9px] text-ink-muted">
                           {spec.instanceLabel}
                         </span>
                       )}
-                      {spec.dimensionType && (
-                        <span className="rounded border border-border-control bg-surface-canvas px-1 py-[1px] font-mono text-[9px] text-ink-subtle">
-                          {spec.dimensionType}
-                        </span>
-                      )}
+                      <button
+                        type="button"
+                        aria-haspopup="menu"
+                        aria-label={t("measurement.columnActionsTooltip")}
+                        title={t("measurement.columnActionsTooltip")}
+                        onPointerDown={(e) => e.stopPropagation()}
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          const rect = e.currentTarget.getBoundingClientRect();
+                          setMenu({
+                            kind: "measColActions",
+                            x: rect.left,
+                            y: rect.bottom + 4,
+                            dimensionId: spec.dimensionId,
+                            headerId: spec.headerId,
+                            supplementalCount:
+                              getSupplementalCount?.(spec.dimensionId) ?? 0,
+                          });
+                        }}
+                        className="inline-flex h-4 w-4 shrink-0 items-center justify-center rounded text-ink-subtle transition-colors hover:bg-surface-hover hover:text-ink-primary"
+                      >
+                        <MoreHorizontal className="h-3 w-3" />
+                      </button>
                     </div>
                   </div>
                   <div
@@ -2114,39 +2672,341 @@ export const MeasurementGrid = memo(function MeasurementGrid({
               const width = visibleMeasWidths[idx] ?? DEFAULT_MEAS_WIDTH;
               const colIdx = attrCount + gridWindow.startCol + idx;
               const isColSel = isColFullySelected(colIdx);
+              const isNonDim = spec.kind === "non_dimensional";
+              const gdtSpec =
+                (spec.kind === "gdt" || spec.dimension.kind === "gdt") &&
+                spec.dimension.gdt
+                  ? spec.dimension.gdt
+                  : null;
+              const pointCoordLines =
+                spec.kind === "point" &&
+                !spec.instanceLabel &&
+                spec.dimension.point
+                  ? ([
+                      spec.dimension.point.x?.trim()
+                        ? { axis: "X", value: spec.dimension.point.x.trim() }
+                        : null,
+                      spec.dimension.point.y?.trim()
+                        ? { axis: "Y", value: spec.dimension.point.y.trim() }
+                        : null,
+                      spec.dimension.point.z?.trim()
+                        ? { axis: "Z", value: spec.dimension.point.z.trim() }
+                        : null,
+                    ].filter(Boolean) as Array<{ axis: string; value: string }>)
+                  : null;
+              const specMaxHeight = Math.max(20, specRowHeight - 8);
               return (
                 <th
                   key={`${spec.key}-spec`}
-                  style={{ width, minWidth: width }}
-                  onPointerDown={(e) => handleColHeaderPointerDown(e, colIdx)}
+                  style={{ width, minWidth: width, height: specRowHeight }}
+                  onPointerDown={(e) => {
+                    if (e.button === 0) {
+                      specClickStartRef.current = { x: e.clientX, y: e.clientY };
+                    } else {
+                      specClickStartRef.current = null;
+                    }
+                    handleColHeaderPointerDown(e, colIdx);
+                  }}
+                  onClick={(e) => {
+                    const start = specClickStartRef.current;
+                    specClickStartRef.current = null;
+                    if (e.shiftKey || e.metaKey || e.ctrlKey) return;
+                    const target = e.target as HTMLElement | null;
+                    if (target?.closest("[data-mgrid-spec-resize-handle]")) return;
+                    if (
+                      start &&
+                      Math.hypot(e.clientX - start.x, e.clientY - start.y) >= 5
+                    ) {
+                      return;
+                    }
+                    const contentEl = e.currentTarget.querySelector<HTMLElement>(
+                      "[data-mgrid-spec-content]",
+                    );
+                    const isOverflowing = contentEl
+                      ? contentEl.scrollHeight > contentEl.clientHeight + 1 ||
+                        contentEl.scrollWidth > contentEl.clientWidth + 1
+                      : false;
+                    const hasNonDimText =
+                      isNonDim &&
+                      spec.specPrimary.trim().length > 0 &&
+                      spec.specPrimary.trim() !== "—";
+                    if (!hasNonDimText && !isOverflowing) return;
+                    const rect = e.currentTarget.getBoundingClientRect();
+                    setMenu({
+                      kind: "specPreview",
+                      x: rect.left,
+                      y: rect.bottom + 4,
+                      headerId: spec.headerId,
+                      dimensionType: spec.dimensionType,
+                      instanceLabel: spec.instanceLabel,
+                      specPrimary: spec.specPrimary,
+                      specSecondary: spec.specSecondary,
+                      gdt: gdtSpec,
+                    });
+                  }}
                   onContextMenu={(e) => handleMeasHeaderContextMenu(e, colIdx)}
-                  title={[spec.specPrimary, spec.specSecondary, spec.unit]
+                  title={[spec.specPrimary, spec.specSecondary]
                     .filter(Boolean)
                     .join(" ")}
-                  className={`cursor-pointer border-b-2 border-r border-border-subtle px-2 py-1 text-left font-normal transition-colors ${
+                  className={`relative cursor-pointer border-b-2 border-r border-border-subtle px-2 py-1 text-left align-top font-normal transition-colors ${
                     isColSel
                       ? "bg-[color-mix(in_srgb,var(--color-surface-canvas)_85%,var(--color-accent-selection)_15%)]"
                       : "bg-surface-canvas hover:bg-[color-mix(in_srgb,var(--color-surface-canvas)_40%,var(--color-surface-raised)_60%)]"
                   }`}
                 >
-                  <div className="flex items-baseline justify-between gap-1">
-                    <span className="truncate font-mono text-[11px] font-medium text-ink-secondary">
-                      {spec.specPrimary}
-                    </span>
-                    {spec.unit && (
-                      <span className="shrink-0 font-mono text-[9px] text-ink-subtle">
-                        {spec.unit}
-                      </span>
+                  <div
+                    data-mgrid-spec-content="true"
+                    style={{ maxHeight: specMaxHeight }}
+                    className="overflow-hidden"
+                  >
+                    {isNonDim ? (
+                      <div className="whitespace-pre-wrap break-words font-mono text-[11px] leading-[1.35] font-medium text-ink-secondary">
+                        {spec.specPrimary}
+                      </div>
+                    ) : gdtSpec ? (
+                      <div className="py-0.5">
+                        <MeasurementGdtFrame gdt={gdtSpec} />
+                      </div>
+                    ) : pointCoordLines !== null ? (
+                      <div className="space-y-0.5 font-mono text-[10px] leading-[1.25] font-medium text-ink-secondary">
+                        {pointCoordLines.length > 0 ? (
+                          pointCoordLines.map((pt) => (
+                            <div key={pt.axis} className="truncate">
+                              <span className="text-ink-subtle">
+                                {pt.axis}:{" "}
+                              </span>
+                              <span>{pt.value}</span>
+                            </div>
+                          ))
+                        ) : (
+                          <div className="text-ink-disabled">—</div>
+                        )}
+                      </div>
+                    ) : (
+                      <>
+                        <div className="flex items-baseline justify-between gap-1">
+                          <span className="truncate font-mono text-[11px] font-medium text-ink-secondary">
+                            {spec.specPrimary}
+                          </span>
+                        </div>
+                        <div className="mt-0.5 min-h-[13px] truncate font-mono text-[10px] text-ink-subtle">
+                          {spec.specSecondary || "\u00A0"}
+                        </div>
+                      </>
                     )}
                   </div>
-                  <div className="mt-0.5 min-h-[13px] truncate font-mono text-[10px] text-ink-subtle">
-                    {spec.specSecondary || "\u00A0"}
-                  </div>
+                  <div
+                    data-mgrid-spec-resize-handle="true"
+                    onPointerDown={handleSpecRowResizePointerDown}
+                    className="absolute right-0 bottom-0 left-0 h-1.5 cursor-row-resize hover:bg-blue-500/60"
+                  />
                 </th>
               );
             })}
           </tr>
         </thead>
+
+        {summaryRowKeys && visibleSummaryStats && (
+          <tbody>
+            {summaryRowKeys.map((statKey, statIdx) => {
+              const pinnedTop = pinnedStatTopOffsetMap.get(statKey);
+              const isPinned = pinnedTop !== undefined;
+              const isLastSummary = statIdx === summaryRowKeys.length - 1;
+              const isGroupDivider =
+                !isLastSummary &&
+                (statKey === "stdDev" || statKey === "cpk");
+              const isHighlightRow =
+                statKey === "cpk" ||
+                statKey === "actualYield" ||
+                statKey === "estYield" ||
+                statKey === "faiJudgment";
+              const rowBgClass = isPinned
+                ? "bg-[color-mix(in_srgb,var(--color-surface-chrome)_78%,var(--color-accent-selection)_22%)]"
+                : "bg-[color-mix(in_srgb,var(--color-surface-chrome)_62%,var(--color-surface-raised)_38%)] group-hover/stat:bg-[color-mix(in_srgb,var(--color-surface-chrome)_45%,var(--color-surface-raised)_55%)]";
+              const bottomBorderClass = isLastSummary
+                ? "border-b-2 border-b-border-control"
+                : isGroupDivider
+                  ? "border-b border-b-border-control/70"
+                  : "border-b border-b-border-subtle/70";
+              const attrSpanWidth = stickyLeftWidth - ROW_HDR_WIDTH;
+              const summarySectionTag =
+                datasetType === "cpk"
+                  ? "CPK"
+                  : datasetType === "fai"
+                    ? "FAI"
+                    : "STATS";
+              return (
+                <tr key={statKey} className="group/stat">
+                  <td
+                    style={{
+                      width: ROW_HDR_WIDTH,
+                      minWidth: ROW_HDR_WIDTH,
+                      maxWidth: ROW_HDR_WIDTH,
+                      height: ROW_HEIGHT,
+                      left: 0,
+                      ...(isPinned ? { top: pinnedTop } : {}),
+                    }}
+                    className={`sticky ${
+                      isPinned ? "z-[29]" : "z-20"
+                    } box-border ${bottomBorderClass} border-r border-r-border-subtle ${rowBgClass} px-1.5 py-0.5 text-center font-mono text-[10px] text-ink-subtle/70`}
+                  >
+                    {isPinned ? (
+                      <span
+                        className="inline-block h-1.5 w-1.5 rounded-full bg-blue-400"
+                        aria-hidden="true"
+                      />
+                    ) : statIdx === 0 ? (
+                      "Σ"
+                    ) : null}
+                  </td>
+                  <td
+                    colSpan={Math.max(1, attrCount)}
+                    style={{
+                      width: attrSpanWidth,
+                      minWidth: attrSpanWidth,
+                      maxWidth: attrSpanWidth,
+                      height: ROW_HEIGHT,
+                      left: ROW_HDR_WIDTH,
+                      ...(isPinned ? { top: pinnedTop } : {}),
+                    }}
+                    className={`sticky ${
+                      isPinned ? "z-[29]" : "z-20"
+                    } box-border ${bottomBorderClass} border-r-2 border-r-border-control ${rowBgClass} px-2.5 py-1 text-[11px] font-medium ${
+                      isHighlightRow ? "text-ink-primary" : "text-ink-secondary"
+                    }`}
+                  >
+                    <div className="flex items-center justify-between gap-2">
+                      {statIdx === 0 ? (
+                        <span className="shrink-0 font-mono text-[9px] font-semibold uppercase tracking-wider text-ink-subtle/75">
+                          {summarySectionTag}
+                        </span>
+                      ) : (
+                        <span />
+                      )}
+                      <div className="ml-auto flex min-w-0 items-center gap-1.5">
+                        <button
+                          type="button"
+                          aria-pressed={isPinned}
+                          title={
+                            isPinned
+                              ? t("measurement.unpinStatRow")
+                              : t("measurement.pinStatRow")
+                          }
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            togglePinStatRow(statKey);
+                          }}
+                          className={`inline-flex h-4 w-4 shrink-0 items-center justify-center rounded transition-all ${
+                            isPinned
+                              ? "text-blue-400 opacity-100 hover:bg-surface-raised"
+                              : "text-ink-subtle opacity-0 group-hover/stat:opacity-75 hover:bg-surface-raised hover:text-ink-primary hover:!opacity-100"
+                          }`}
+                        >
+                          <Pin className="h-3 w-3" />
+                        </button>
+                        <span className="truncate">
+                          {getSummaryStatLabel(statKey)}
+                        </span>
+                      </div>
+                    </div>
+                  </td>
+
+                  {gridWindow.leftSpacerWidth > 0 && (
+                    <td
+                      aria-hidden="true"
+                      style={{
+                        width: gridWindow.leftSpacerWidth,
+                        minWidth: gridWindow.leftSpacerWidth,
+                        height: ROW_HEIGHT,
+                        ...(isPinned ? { top: pinnedTop } : {}),
+                      }}
+                      className={`${
+                        isPinned ? "sticky z-[27]" : ""
+                      } box-border ${bottomBorderClass} ${rowBgClass} p-0`}
+                    />
+                  )}
+
+                  {visibleMeasurementColumns.map((spec, idx) => {
+                    const width = visibleMeasWidths[idx] ?? DEFAULT_MEAS_WIDTH;
+                    const stats = visibleSummaryStats[idx];
+                    if (statKey === "faiJudgment") {
+                      const judgment = stats?.faiJudgment ?? null;
+                      return (
+                        <td
+                          key={`${spec.key}-${statKey}`}
+                          style={{
+                            width,
+                            minWidth: width,
+                            height: ROW_HEIGHT,
+                            ...(isPinned ? { top: pinnedTop } : {}),
+                          }}
+                          className={`${
+                            isPinned ? "sticky z-[27]" : ""
+                          } box-border ${bottomBorderClass} border-r border-border-subtle ${rowBgClass} px-2 py-0.5 text-right font-mono text-[11px] tabular-nums`}
+                        >
+                          {judgment === "PASS" ? (
+                            <span className="inline-flex items-center rounded border border-emerald-500/40 bg-emerald-500/15 px-1.5 py-[1px] font-mono text-[10px] font-semibold text-emerald-300">
+                              PASS
+                            </span>
+                          ) : judgment === "ALERT" ? (
+                            <span className="inline-flex items-center rounded border border-amber-500/40 bg-amber-500/15 px-1.5 py-[1px] font-mono text-[10px] font-semibold text-amber-300">
+                              ALERT
+                            </span>
+                          ) : judgment === "REJECT" ? (
+                            <span className="inline-flex items-center rounded border border-rose-500/40 bg-rose-500/15 px-1.5 py-[1px] font-mono text-[10px] font-semibold text-rose-300">
+                              REJECT
+                            </span>
+                          ) : (
+                            <span className="text-ink-disabled">—</span>
+                          )}
+                        </td>
+                      );
+                    }
+                    const formatted = stats
+                      ? formatCpkStatValue(statKey, stats)
+                      : "—";
+                    const toneClass = stats
+                      ? getSummaryStatToneClass(statKey, stats[statKey])
+                      : "text-ink-disabled";
+                    return (
+                      <td
+                        key={`${spec.key}-${statKey}`}
+                        style={{
+                          width,
+                          minWidth: width,
+                          height: ROW_HEIGHT,
+                          ...(isPinned ? { top: pinnedTop } : {}),
+                        }}
+                        className={`${
+                          isPinned ? "sticky z-[27]" : ""
+                        } box-border ${bottomBorderClass} border-r border-border-subtle ${rowBgClass} px-2 py-1 text-right font-mono text-[11px] tabular-nums ${
+                          isHighlightRow ? "font-semibold" : ""
+                        } ${toneClass}`}
+                      >
+                        {formatted}
+                      </td>
+                    );
+                  })}
+
+                  {gridWindow.rightSpacerWidth > 0 && (
+                    <td
+                      aria-hidden="true"
+                      style={{
+                        width: gridWindow.rightSpacerWidth,
+                        minWidth: gridWindow.rightSpacerWidth,
+                        height: ROW_HEIGHT,
+                        ...(isPinned ? { top: pinnedTop } : {}),
+                      }}
+                      className={`${
+                        isPinned ? "sticky z-[27]" : ""
+                      } box-border ${bottomBorderClass} ${rowBgClass} p-0`}
+                    />
+                  )}
+                </tr>
+              );
+            })}
+          </tbody>
+        )}
 
         <tbody
           onPointerDown={handleTbodyPointerDown}
@@ -2166,9 +3026,33 @@ export const MeasurementGrid = memo(function MeasurementGrid({
           {visibleRows.map((row, offset) => {
             const rowIdx = gridWindow.startRow + offset;
             const inSelRow =
-              normalizedRange !== null &&
-              rowIdx >= normalizedRange.r1 &&
-              rowIdx <= normalizedRange.r2;
+              selection?.kind === "rows"
+                ? (selectedRowSet?.has(rowIdx) ?? false)
+                : selection?.kind === "cols"
+                  ? (selectedColSet?.size ?? 0) > 0
+                  : contiguousRange !== null &&
+                    rowIdx >= contiguousRange.r1 &&
+                    rowIdx <= contiguousRange.r2;
+            const selColStart =
+              selection?.kind === "rows"
+                ? inSelRow
+                  ? 0
+                  : -1
+                : selection?.kind === "cols"
+                  ? -1
+                  : inSelRow && contiguousRange
+                    ? contiguousRange.c1
+                    : -1;
+            const selColEnd =
+              selection?.kind === "rows"
+                ? inSelRow
+                  ? totalCols - 1
+                  : -1
+                : selection?.kind === "cols"
+                  ? -1
+                  : inSelRow && contiguousRange
+                    ? contiguousRange.c2
+                    : -1;
             const inFillRow =
               fillNorm !== null &&
               rowIdx >= fillNorm.r1 &&
@@ -2189,8 +3073,9 @@ export const MeasurementGrid = memo(function MeasurementGrid({
                 leftSpacerWidth={gridWindow.leftSpacerWidth}
                 rightSpacerWidth={gridWindow.rightSpacerWidth}
                 isRowSelected={inSelRow}
-                selColStart={inSelRow ? normalizedRange.c1 : -1}
-                selColEnd={inSelRow ? normalizedRange.c2 : -1}
+                selColStart={selColStart}
+                selColEnd={selColEnd}
+                selectedColSet={selectedColSet}
                 activeCol={activeCell?.row === rowIdx ? activeCell.col : -1}
                 editCol={isEditRow ? editCell.col : -1}
                 editValue={isEditRow ? editValue : ""}
@@ -2198,9 +3083,9 @@ export const MeasurementGrid = memo(function MeasurementGrid({
                 fillColEnd={inFillRow ? fillNorm.c2 : -1}
                 fillHandleCol={
                   !editCell &&
-                  normalizedRange !== null &&
-                  rowIdx === normalizedRange.r2
-                    ? normalizedRange.c2
+                  contiguousRange !== null &&
+                  rowIdx === contiguousRange.r2
+                    ? contiguousRange.c2
                     : -1
                 }
                 editInputRef={editInputRef}
@@ -2228,9 +3113,9 @@ export const MeasurementGrid = memo(function MeasurementGrid({
       {menu?.kind === "cell" &&
         (() => {
           const getTargetRowIds = (): string[] => {
-            if (normalizedRange) {
+            if (selectedIndices) {
               const ids: string[] = [];
-              for (let r = normalizedRange.r1; r <= normalizedRange.r2; r += 1) {
+              for (const r of selectedIndices.rowIndices) {
                 const row = rows[r];
                 if (row) ids.push(row.id);
               }
@@ -2431,46 +3316,111 @@ export const MeasurementGrid = memo(function MeasurementGrid({
           );
         })()}
 
-      {menu?.kind === "nonDimMode" && onSetNonDimColumnMode && (
+      {menu?.kind === "specPreview" && (
+        <FloatingMenu
+          x={menu.x}
+          y={menu.y}
+          role="dialog"
+          onPointerDown={(e) => e.stopPropagation()}
+          className="w-[340px] max-w-[90vw] rounded-md border border-border-control bg-surface-chrome p-2.5 text-xs shadow-2xl"
+        >
+          <div className="mb-1.5 flex items-center justify-between gap-2 border-b border-border-subtle pb-1.5">
+            <div className="flex min-w-0 items-center gap-1.5">
+              {menu.dimensionType && (
+                <span className="shrink-0 rounded border border-border-control bg-surface-canvas px-1 py-[1px] font-mono text-[9px] font-semibold text-white">
+                  {menu.dimensionType}
+                </span>
+              )}
+              <span className="truncate font-mono text-[11px] font-semibold text-ink-primary">
+                {menu.headerId}
+              </span>
+              {menu.instanceLabel && (
+                <span className="shrink-0 rounded bg-surface-raised px-1 py-[1px] font-mono text-[9px] text-ink-muted">
+                  {menu.instanceLabel}
+                </span>
+              )}
+            </div>
+            <span className="shrink-0 font-mono text-[10px] text-ink-subtle">
+              Esc
+            </span>
+          </div>
+          <div className="max-h-[260px] overflow-auto whitespace-pre-wrap break-words font-mono text-xs leading-relaxed text-ink-primary select-text">
+            {menu.gdt ? (
+              <MeasurementGdtFrame gdt={menu.gdt} compact={false} />
+            ) : (
+              menu.specPrimary
+            )}
+          </div>
+          {!menu.gdt && menu.specSecondary && (
+            <div className="mt-1.5 font-mono text-[11px] text-ink-muted select-text">
+              {menu.specSecondary}
+            </div>
+          )}
+        </FloatingMenu>
+      )}
+
+      {menu?.kind === "measColActions" && (
         <FloatingMenu
           x={menu.x}
           y={menu.y}
           role="menu"
           onPointerDown={(e) => e.stopPropagation()}
-          className="w-40 rounded-md border border-border-control bg-surface-chrome py-1 text-xs shadow-2xl"
+          className="min-w-[210px] rounded-md border border-border-control bg-surface-chrome py-1 text-xs shadow-2xl"
         >
-          {(
-            [
-              { mode: "text", label: t("measurement.nonDimModeText") },
-              { mode: "numeric", label: t("measurement.nonDimModeNumeric") },
-              { mode: "boolean", label: t("measurement.nonDimModeBoolean") },
-            ] as const
-          ).map(({ mode, label }) => {
-            const active = menu.currentMode === mode;
-            return (
-              <button
-                key={mode}
-                type="button"
-                role="menuitemradio"
-                aria-checked={active}
-                onClick={() => {
-                  const dimId = menu.dimensionId;
-                  setMenu(null);
-                  onSetNonDimColumnMode(dimId, mode);
-                }}
-                className={`flex w-full items-center justify-between gap-2 px-3 py-1.5 text-left transition-colors ${
-                  active
-                    ? "bg-surface-raised text-ink-primary"
-                    : "text-ink-secondary hover:bg-surface-raised hover:text-ink-primary"
-                }`}
-              >
-                <span>{label}</span>
-                {active && <Check className="h-3.5 w-3.5 text-blue-400" />}
-              </button>
-            );
-          })}
+          <button
+            type="button"
+            role="menuitem"
+            onClick={() => {
+              const dimId = menu.dimensionId;
+              setMenu(null);
+              onViewInDrawing?.(dimId);
+            }}
+            className="flex w-full items-center gap-2 px-3 py-1.5 text-left text-ink-secondary hover:bg-surface-raised hover:text-ink-primary"
+          >
+            <MapPin className="h-3.5 w-3.5 text-ink-muted" />
+            {t("measurement.viewInDrawing")}
+          </button>
+          <button
+            type="button"
+            role="menuitem"
+            onClick={() => {
+              const dimId = menu.dimensionId;
+              setMenu(null);
+              onViewInAnnotations?.(dimId);
+            }}
+            className="flex w-full items-center gap-2 px-3 py-1.5 text-left text-ink-secondary hover:bg-surface-raised hover:text-ink-primary"
+          >
+            <Table2 className="h-3.5 w-3.5 text-ink-muted" />
+            {t("measurement.viewInAnnotations")}
+          </button>
+          <button
+            type="button"
+            role="menuitem"
+            disabled={menu.supplementalCount === 0}
+            onClick={() => {
+              const dimId = menu.dimensionId;
+              setMenu(null);
+              onViewSupplementalPoints?.(dimId);
+            }}
+            className={`flex w-full items-center justify-between gap-2 px-3 py-1.5 text-left transition-colors ${
+              menu.supplementalCount === 0
+                ? "cursor-not-allowed text-ink-disabled"
+                : "text-ink-secondary hover:bg-surface-raised hover:text-ink-primary"
+            }`}
+          >
+            <span className="flex items-center gap-2">
+              <Crosshair className="h-3.5 w-3.5 text-ink-muted" />
+              {t("measurement.viewSupplementalPoints")}
+            </span>
+            {menu.supplementalCount > 0 && (
+              <span className="rounded bg-surface-raised px-1.5 py-0.5 font-mono text-[10px] text-ink-muted">
+                {menu.supplementalCount}
+              </span>
+            )}
+          </button>
         </FloatingMenu>
       )}
+      </div>
     </div>
   );
 });
