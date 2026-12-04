@@ -158,6 +158,58 @@ describe("computeMeasurementGridWindow", () => {
     expect(win.leftSpacerWidth).toBe(200);
     expect(win.rightSpacerWidth).toBe(0);
   });
+
+  it("accounts for top summaryHeight when computing visible body rows", () => {
+    const colOffsets = buildMeasurementColOffsets([120, 120]);
+    const summaryHeight = 280; // 10 summary rows * 28px
+    const atTop = computeMeasurementGridWindow({
+      rowCount: 100,
+      rowHeight: 28,
+      headerHeight: 60,
+      summaryHeight,
+      scrollTop: 0,
+      viewportHeight: 396, // 336px body = 56px of data rows below 280px summary
+      overscanRows: 0,
+      colOffsets,
+      stickyLeftWidth: 200,
+      scrollLeft: 0,
+      viewportWidth: 600,
+    });
+    expect(atTop.startRow).toBe(0);
+    expect(atTop.endRow).toBe(2);
+
+    const midSummary = computeMeasurementGridWindow({
+      rowCount: 100,
+      rowHeight: 28,
+      headerHeight: 60,
+      summaryHeight,
+      scrollTop: 140, // halfway through summary
+      viewportHeight: 396,
+      overscanRows: 0,
+      colOffsets,
+      stickyLeftWidth: 200,
+      scrollLeft: 0,
+      viewportWidth: 600,
+    });
+    expect(midSummary.startRow).toBe(0);
+    expect(midSummary.endRow).toBe(7);
+
+    const deepBody = computeMeasurementGridWindow({
+      rowCount: 100,
+      rowHeight: 28,
+      headerHeight: 60,
+      summaryHeight,
+      scrollTop: 280 + 10 * 28, // scrolled past summary + 10 rows
+      viewportHeight: 396, // 12 rows tall
+      overscanRows: 0,
+      colOffsets,
+      stickyLeftWidth: 200,
+      scrollLeft: 0,
+      viewportWidth: 600,
+    });
+    expect(deepBody.startRow).toBe(10);
+    expect(deepBody.endRow).toBe(22);
+  });
 });
 
 describe("computeCellScrollPosition", () => {
@@ -215,5 +267,25 @@ describe("computeCellScrollPosition", () => {
     });
     expect(pos.nextScrollLeft).toBe(300);
     expect(pos.nextScrollTop).toBe(0);
+  });
+
+  it("clears pinned summary rows when scrolling up to early data rows", () => {
+    const pos = computeCellScrollPosition({
+      row: 1,
+      col: 2,
+      attrCount: 2,
+      rowHeight: 28,
+      headerHeight: 60,
+      summaryHeight: 112, // 4 summary rows
+      pinnedSummaryHeight: 56, // 2 pinned rows
+      colOffsets,
+      stickyLeftWidth: 200,
+      scrollTop: 500,
+      viewportHeight: 340,
+      scrollLeft: 0,
+      viewportWidth: 450,
+    });
+    // row 1 starts at 112 + 28 = 140; to stay below 56px pinned rows, scrollTop = 140 - 56 = 84
+    expect(pos.nextScrollTop).toBe(84);
   });
 });

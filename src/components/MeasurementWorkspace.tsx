@@ -20,33 +20,39 @@ import type {
   Dimension,
   DrawingEntry,
   MeasurementDataset,
-  MeasurementNonDimInputMode,
   MeasurementType,
   Part,
   PointGroup,
 } from "../types/project";
 import {
-  MEASURABLE_ANNOTATION_KINDS,
   MEASUREMENT_TYPES,
+  MEASUREMENT_VIEW_TABS,
   addMeasurementAttributeColumn,
   applyMeasurementCellEdits,
-  buildMeasurementColumnsByKind,
   deleteMeasurementAttributeColumn,
   deleteMeasurementSampleRows,
   duplicateMeasurementSampleRows,
   findLockedReviewsForPart,
+  findSupplementalColumnKeysForDimension,
   insertMeasurementSampleRows,
   nextMeasurementDatasetName,
   previewMeasurementDatasetRebind,
   renameMeasurementAttributeColumn,
   reorderMeasurementAttributeColumns,
-  setMeasurementNonDimColumnMode,
   type MeasurableAnnotationKind,
+  type MeasurementViewTab,
 } from "../lib/measurements";
 import type { CellEdit } from "../lib/annotationTable";
+import {
+  buildMeasurementScopeItems,
+  filterMeasurementColumnsByScope,
+  resolveExcludedColumnKeySet,
+  setMeasurementDatasetExcludedIds,
+} from "../lib/measurementScope";
 import { confirmAction } from "../lib/confirm";
 import { useI18n } from "../contexts/I18nContext";
 import { MeasurementGrid } from "./MeasurementGrid";
+import { MeasurementScopeView } from "./MeasurementScopeView";
 import {
   Badge,
   Button,
@@ -66,9 +72,9 @@ export interface MeasurementWorkspaceProps {
   pointGroups: PointGroup[];
   datasets: MeasurementDataset[];
   activeDatasetId: string | null;
-  activeKindTab: MeasurableAnnotationKind;
+  activeKindTab: MeasurementViewTab;
   onSelectDataset: (datasetId: string | null) => void;
-  onSelectKindTab: (kind: MeasurableAnnotationKind) => void;
+  onSelectKindTab: (kind: MeasurementViewTab) => void;
   onCreateDataset: (params: {
     drawingId: string;
     annotationRevisionId: string;
@@ -88,6 +94,22 @@ export interface MeasurementWorkspaceProps {
   onDeleteDataset: (datasetId: string) => void;
   onGoToProject: () => void;
   onGoToDrawing: (drawingId?: string, revisionId?: string) => void;
+  onLocateDimensionInDrawing?: (
+    drawingId: string,
+    revisionId: string,
+    dimensionId: string,
+  ) => void;
+  onLocateDimensionInAnnotations?: (
+    drawingId: string,
+    revisionId: string,
+    dimensionId: string,
+  ) => void;
+  restoreScrollState?: {
+    key: number;
+    scrollLeft?: number;
+    scrollTop?: number;
+  } | null;
+  onScrollStateChange?: (scrollLeft: number, scrollTop: number) => void;
   onNotify: (kind: "info" | "error", text: string) => void;
 }
 
@@ -115,6 +137,10 @@ export const MeasurementWorkspace = memo(function MeasurementWorkspace({
   onDeleteDataset,
   onGoToProject,
   onGoToDrawing,
+  onLocateDimensionInDrawing,
+  onLocateDimensionInAnnotations,
+  restoreScrollState,
+  onScrollStateChange,
   onNotify,
 }: MeasurementWorkspaceProps) {
   const { t } = useI18n();
@@ -150,6 +176,10 @@ export const MeasurementWorkspace = memo(function MeasurementWorkspace({
   // Per-dataset undo/redo stacks
   const [undoStack, setUndoStack] = useState<MeasurementDataset[]>([]);
   const [redoStack, setRedoStack] = useState<MeasurementDataset[]>([]);
+  const [focusColumnKeysRequest, setFocusColumnKeysRequest] = useState<{
+    keys: string[];
+    key: number;
+  } | null>(null);
 
   useEffect(() => {
     setUndoStack([]);
@@ -229,31 +259,118 @@ export const MeasurementWorkspace = memo(function MeasurementWorkspace({
     );
   }, [activeDataset, pointGroups]);
 
-  const columnsByKind = useMemo(
+  const scopeItems = useMemo(
     () =>
-      buildMeasurementColumnsByKind(
+      buildMeasurementScopeItems(
         anchoredDimensions,
         anchoredPointGroups,
+        activeDataset?.rows ?? [],
+      ),
+    [anchoredDimensions, anchoredPointGroups, activeDataset?.rows],
+  );
+
+  const { scoped: columnsByTab, full: fullColumnsByTab } = useMemo(
+    () =>
+      filterMeasurementColumnsByScope(
+        anchoredDimensions,
+        anchoredPointGroups,
+        activeDataset?.excludedDimensionIds,
         activeDataset?.nonDimColumnModes,
       ),
     [
       anchoredDimensions,
       anchoredPointGroups,
+      activeDataset?.excludedDimensionIds,
       activeDataset?.nonDimColumnModes,
     ],
   );
 
-  const columnCounts = useMemo(
-    () => ({
-      linear: columnsByKind.linear.length,
-      gdt: columnsByKind.gdt.length,
-      non_dimensional: columnsByKind.non_dimensional.length,
-      point: columnsByKind.point.length,
-    }),
-    [columnsByKind],
+  const excludedColumnKeySet = useMemo(
+    () =>
+      resolveExcludedColumnKeySet(
+        fullColumnsByTab.dimensions,
+        activeDataset?.excludedDimensionIds,
+      ),
+    [fullColumnsByTab.dimensions, activeDataset?.excludedDimensionIds],
   );
 
-  const visibleMeasurementColumns = columnsByKind[activeKindTab];
+  const columnCounts = useMemo(
+    () => ({
+      dimensions: columnsByTab.dimensions.length,
+      supplemental: columnsByTab.supplemental.length,
+    }),
+    [columnsByTab],
+  );
+
+  const totalColumnCounts = useMemo(
+    () => ({
+      dimensions: fullColumnsByTab.dimensions.length,
+      supplemental: fullColumnsByTab.supplemental.length,
+    }),
+    [fullColumnsByTab],
+  );
+
+  const inScopePrimaryCount = columnCounts.dimensions;
+  const totalPrimaryCount = totalColumnCounts.dimensions;
+
+  const visibleMeasurementColumns =
+    activeKindTab === "scope" ? [] : columnsByTab[activeKindTab];
+
+  const supplementalKeysByDimId = useMemo(() => {
+    const map = new Map<string, string[]>();
+    for (const dim of anchoredDimensions) {
+      const keys = findSupplementalColumnKeysForDimension(
+        dim,
+        columnsByTab.supplemental,
+        anchoredPointGroups,
+      );
+      if (keys.length > 0) {
+        map.set(dim.id, keys);
+      }
+    }
+    return map;
+  }, [anchoredDimensions, columnsByTab.supplemental, anchoredPointGroups]);
+
+  const getSupplementalCount = useCallback(
+    (dimensionId: string) => supplementalKeysByDimId.get(dimensionId)?.length ?? 0,
+    [supplementalKeysByDimId],
+  );
+
+  const handleViewInDrawing = useCallback(
+    (dimensionId: string) => {
+      const current = activeDatasetRef.current;
+      if (!current) return;
+      onLocateDimensionInDrawing?.(
+        current.drawingId,
+        current.annotationRevisionId,
+        dimensionId,
+      );
+    },
+    [onLocateDimensionInDrawing],
+  );
+
+  const handleViewInAnnotations = useCallback(
+    (dimensionId: string) => {
+      const current = activeDatasetRef.current;
+      if (!current) return;
+      onLocateDimensionInAnnotations?.(
+        current.drawingId,
+        current.annotationRevisionId,
+        dimensionId,
+      );
+    },
+    [onLocateDimensionInAnnotations],
+  );
+
+  const handleViewSupplementalPoints = useCallback(
+    (dimensionId: string) => {
+      const keys = supplementalKeysByDimId.get(dimensionId);
+      if (!keys || keys.length === 0) return;
+      onSelectKindTab("supplemental");
+      setFocusColumnKeysRequest({ keys, key: Date.now() });
+    },
+    [supplementalKeysByDimId, onSelectKindTab],
+  );
 
   const revisionMetaByKey = useMemo(() => {
     const map = new Map<
@@ -364,6 +481,20 @@ export const MeasurementWorkspace = memo(function MeasurementWorkspace({
         case "non_dimensional":
           return t("annotations.kindNonDimensional");
         case "point":
+          return t("measurement.kindSupplemental");
+      }
+    },
+    [t],
+  );
+
+  const getTabLabel = useCallback(
+    (tab: MeasurementViewTab): string => {
+      switch (tab) {
+        case "scope":
+          return t("measurement.kindScope");
+        case "dimensions":
+          return t("measurement.kindDimensions");
+        case "supplemental":
           return t("measurement.kindSupplemental");
       }
     },
@@ -528,17 +659,6 @@ export const MeasurementWorkspace = memo(function MeasurementWorkspace({
     [commitDatasetChange],
   );
 
-  const handleSetNonDimColumnMode = useCallback(
-    (dimensionId: string, mode: MeasurementNonDimInputMode) => {
-      const current = activeDatasetRef.current;
-      if (!current) return;
-      commitDatasetChange(
-        setMeasurementNonDimColumnMode(current, dimensionId, mode),
-      );
-    },
-    [commitDatasetChange],
-  );
-
   const handleDeleteAttributeColumn = useCallback(
     (columnId: string) => {
       const current = activeDatasetRef.current;
@@ -596,6 +716,22 @@ export const MeasurementWorkspace = memo(function MeasurementWorkspace({
       commitDatasetChange(deleteMeasurementSampleRows(current, rowIds));
     },
     [commitDatasetChange, onNotify, t],
+  );
+
+  const handleChangeExcludedDimensionIds = useCallback(
+    (nextExcludedKeys: string[]) => {
+      const current = activeDatasetRef.current;
+      if (!current) return;
+      const next = setMeasurementDatasetExcludedIds(
+        current,
+        nextExcludedKeys,
+        fullColumnsByTab.dimensions,
+      );
+      if (next !== current) {
+        commitDatasetChange(next);
+      }
+    },
+    [fullColumnsByTab.dimensions, commitDatasetChange],
   );
 
   const commitDatasetRename = () => {
@@ -1004,9 +1140,18 @@ export const MeasurementWorkspace = memo(function MeasurementWorkspace({
             {/* Annotation Kind Tabs */}
             <div className="flex shrink-0 items-center justify-between gap-2 border-b border-border-subtle bg-surface-chrome px-3 py-1.5">
               <div className="flex items-center gap-1 overflow-x-auto">
-                {MEASURABLE_ANNOTATION_KINDS.map((kind) => {
-                  const count = columnCounts[kind];
+                {MEASUREMENT_VIEW_TABS.map((kind) => {
                   const isTabActive = activeKindTab === kind;
+                  const isPartialScope =
+                    kind === "scope"
+                      ? inScopePrimaryCount < totalPrimaryCount
+                      : columnCounts[kind] < totalColumnCounts[kind];
+                  const countText =
+                    kind === "scope"
+                      ? `${inScopePrimaryCount}/${totalPrimaryCount}`
+                      : columnCounts[kind] < totalColumnCounts[kind]
+                        ? `${columnCounts[kind]}/${totalColumnCounts[kind]}`
+                        : String(columnCounts[kind]);
                   return (
                     <button
                       key={kind}
@@ -1018,9 +1163,13 @@ export const MeasurementWorkspace = memo(function MeasurementWorkspace({
                           : "text-ink-muted hover:bg-surface-raised/50 hover:text-ink-secondary"
                       }`}
                     >
-                      <span>{getKindLabel(kind)}</span>
-                      <span className="font-mono text-[10px] text-ink-subtle">
-                        {count}
+                      <span>{getTabLabel(kind)}</span>
+                      <span
+                        className={`font-mono text-[10px] ${
+                          isPartialScope ? "text-blue-400" : "text-ink-subtle"
+                        }`}
+                      >
+                        {countText}
                       </span>
                     </button>
                   );
@@ -1028,29 +1177,58 @@ export const MeasurementWorkspace = memo(function MeasurementWorkspace({
               </div>
 
               <span className="shrink-0 font-mono text-[11px] text-ink-subtle">
-                {t("measurement.gridSummary", {
-                  rows: activeDataset.rows.length,
-                  cols: visibleMeasurementColumns.length,
-                })}
+                {activeKindTab === "scope"
+                  ? t("measurement.scopeSummary", {
+                      selected: inScopePrimaryCount,
+                      total: totalPrimaryCount,
+                    })
+                  : t("measurement.gridSummary", {
+                      rows: activeDataset.rows.length,
+                      cols: visibleMeasurementColumns.length,
+                    })}
               </span>
             </div>
 
-            {/* Grid or Empty Kind Notice */}
-            {visibleMeasurementColumns.length === 0 ? (
+            {/* Scope, Grid, or Empty Kind Notice */}
+            {activeKindTab === "scope" ? (
+              <MeasurementScopeView
+                datasetId={activeDataset.id}
+                items={scopeItems}
+                excludedIds={excludedColumnKeySet}
+                scopedDimensionColCount={columnCounts.dimensions}
+                scopedSupplementalColCount={columnCounts.supplemental}
+                onChangeExcludedIds={handleChangeExcludedDimensionIds}
+              />
+            ) : visibleMeasurementColumns.length === 0 ? (
               <div className="flex min-h-0 flex-1 items-center justify-center p-6">
                 <EmptyState
                   size="sm"
                   icon={<Ruler className="h-5 w-5" />}
                   title={t("measurement.noColumnsInKindTitle", {
-                    kind: getKindLabel(activeKindTab),
+                    kind: getTabLabel(activeKindTab),
                   })}
                   description={t("measurement.noColumnsInKindDesc")}
+                  actions={
+                    totalPrimaryCount > 0 ? (
+                      <Button
+                        variant="secondary"
+                        size="xs"
+                        onClick={() => onSelectKindTab("scope")}
+                      >
+                        {t("measurement.scopeConfigureAction")}
+                      </Button>
+                    ) : undefined
+                  }
                 />
               </div>
             ) : (
               <MeasurementGrid
                 datasetId={activeDataset.id}
+                datasetType={activeDataset.type}
+                tabKey={activeKindTab}
                 isActive={isActive}
+                restoreScrollState={restoreScrollState}
+                onScrollStateChange={onScrollStateChange}
                 attributeColumns={activeDataset.attributeColumns}
                 measurementColumns={visibleMeasurementColumns}
                 rows={activeDataset.rows}
@@ -1064,7 +1242,11 @@ export const MeasurementWorkspace = memo(function MeasurementWorkspace({
                 onInsertRows={handleInsertRows}
                 onDuplicateRows={handleDuplicateRows}
                 onDeleteRows={handleDeleteRows}
-                onSetNonDimColumnMode={handleSetNonDimColumnMode}
+                onViewInDrawing={handleViewInDrawing}
+                onViewInAnnotations={handleViewInAnnotations}
+                onViewSupplementalPoints={handleViewSupplementalPoints}
+                getSupplementalCount={getSupplementalCount}
+                focusColumnKeysRequest={focusColumnKeysRequest}
                 onNotify={onNotify}
               />
             )}

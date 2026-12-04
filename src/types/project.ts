@@ -32,6 +32,8 @@ export interface MeasurementDataset {
   rows: MeasurementSampleRow[];
   /** Per-dimension input mode overrides for non_dimensional columns (defaults to "text") */
   nonDimColumnModes?: Record<string, MeasurementNonDimInputMode>;
+  /** Dimension IDs excluded from this dataset's active scope (omitted/empty = all included). Hides columns without deleting `rows[].values`. */
+  excludedDimensionIds?: string[];
 }
 
 export type AnnotationKind =
@@ -106,6 +108,8 @@ export interface Dimension {
   lowerTol: string;
   unit: DimensionUnit;
   notes: string;
+  /** Input mode for `non_dimensional` measurements (omitted = `"numeric"` default). */
+  nonDimInputMode?: MeasurementNonDimInputMode;
   gdt?: GdtSpec | null;
   point?: PointSpec | null;
   linkedPointIds?: string[];
@@ -290,6 +294,8 @@ export interface ProjectWorkspaceState {
   annotationsScrollTop?: number | null;
   activeMeasurementDatasetId?: string | null;
   measurementKindTab?: string;
+  measurementScrollLeft?: number | null;
+  measurementScrollTop?: number | null;
 }
 
 export interface ProjectData {

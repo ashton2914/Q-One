@@ -68,6 +68,7 @@ export interface AnnotationsWorkspaceProps {
   onDuplicateRows: (ids: string[]) => void;
   onDeleteRows: (ids: string[]) => void;
   onLocateOnDrawing: (dimensionId: string) => void;
+  locateDimensionRequest?: { id: string; key: number } | null;
   onNotify: (kind: "info" | "error", text: string) => void;
   restoreState?: {
     key: number;
@@ -147,6 +148,7 @@ export const AnnotationsWorkspace = memo(function AnnotationsWorkspace({
   onDuplicateRows,
   onDeleteRows,
   onLocateOnDrawing,
+  locateDimensionRequest,
   onNotify,
   restoreState,
   onStateChange,
@@ -225,6 +227,48 @@ export const AnnotationsWorkspace = memo(function AnnotationsWorkspace({
       scrollTop: savedViewScrollTopRef.current,
     });
   }, [mode, activeTab, onStateChange]);
+
+  const [highlightedDimId, setHighlightedDimId] = useState<string | null>(null);
+  const lastLocateKeyRef = useRef<number | null>(null);
+
+  useEffect(() => {
+    if (!locateDimensionRequest) return;
+    if (lastLocateKeyRef.current === locateDimensionRequest.key) return;
+    lastLocateKeyRef.current = locateDimensionRequest.key;
+
+    setMode("view");
+    setActiveTab("all");
+    setHighlightedDimId(locateDimensionRequest.id);
+
+    const timer = window.setTimeout(() => {
+      setHighlightedDimId((prev) =>
+        prev === locateDimensionRequest.id ? null : prev,
+      );
+    }, 3000);
+
+    let raf2 = 0;
+    const raf1 = requestAnimationFrame(() => {
+      raf2 = requestAnimationFrame(() => {
+        const container = viewScrollRef.current;
+        if (!container) return;
+        const rows = container.querySelectorAll<HTMLElement>(
+          "[data-annot-dim-id]",
+        );
+        for (const row of rows) {
+          if (row.dataset.annotDimId === locateDimensionRequest.id) {
+            row.scrollIntoView({ block: "center" });
+            break;
+          }
+        }
+      });
+    });
+
+    return () => {
+      window.clearTimeout(timer);
+      cancelAnimationFrame(raf1);
+      if (raf2) cancelAnimationFrame(raf2);
+    };
+  }, [locateDimensionRequest]);
 
   // Undo / Redo snapshot stacks scoped to the active drawing
   const [undoStack, setUndoStack] = useState<
@@ -611,7 +655,12 @@ export const AnnotationsWorkspace = memo(function AnnotationsWorkspace({
                 return (
                   <tr
                     key={dim.id}
-                    className="transition-colors hover:bg-surface-raised/40"
+                    data-annot-dim-id={dim.id}
+                    className={`transition-colors hover:bg-surface-raised/40 ${
+                      highlightedDimId === dim.id
+                        ? "bg-blue-500/15 ring-1 ring-inset ring-blue-500/60"
+                        : ""
+                    }`}
                   >
                     <td className="px-2 py-1.5 text-center font-mono text-[10px] text-ink-subtle">
                       {idx + 1}

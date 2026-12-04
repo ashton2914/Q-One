@@ -17,7 +17,11 @@ import {
   getGdtSymbolGlyph,
   getMaterialConditionGlyph,
 } from "./annotations";
-import { formatTolerance, getAnnotationPage } from "./dimensions";
+import {
+  compareAnnotationId,
+  formatTolerance,
+  getAnnotationPage,
+} from "./dimensions";
 import { evaluateFormulaInput } from "./mathEval";
 import { resolveLinkedPointDisplayTokens } from "./pointGroups";
 import { diffDimensionPair, normId } from "./reviewCompare";
@@ -35,6 +39,28 @@ export const MEASURABLE_ANNOTATION_KINDS: readonly MeasurableAnnotationKind[] = 
   "non_dimensional",
   "point",
 ] as const;
+
+export type MeasurementColumnTab = "dimensions" | "supplemental";
+
+export type MeasurementViewTab = "scope" | MeasurementColumnTab;
+
+export const MEASUREMENT_VIEW_TABS: readonly MeasurementViewTab[] = [
+  "scope",
+  "dimensions",
+  "supplemental",
+] as const;
+
+export function normalizeMeasurementViewTab(
+  raw: string | undefined,
+): MeasurementViewTab {
+  if (raw === "scope") {
+    return "scope";
+  }
+  if (raw === "supplemental" || raw === "point") {
+    return "supplemental";
+  }
+  return "dimensions";
+}
 
 export const MEASUREMENT_TYPES: readonly MeasurementType[] = [
   "fai",
@@ -274,12 +300,12 @@ export function setMeasurementNonDimColumnMode(
   timestamp?: string,
 ): MeasurementDataset {
   const currentModes = dataset.nonDimColumnModes ?? {};
-  const current = currentModes[dimensionId] ?? "text";
+  const current = currentModes[dimensionId] ?? "numeric";
   if (current === mode) return dataset;
   const nextModes: Record<string, MeasurementNonDimInputMode> = {
     ...currentModes,
   };
-  if (mode === "text") {
+  if (mode === "numeric") {
     delete nextModes[dimensionId];
   } else {
     nextModes[dimensionId] = mode;
@@ -346,13 +372,24 @@ function appendPositionAxisColumns(params: {
   keyPrefix: string;
   dimension: Dimension;
   headerId: string;
+  dimensionTypeOverride?: string;
   specPrimaryByAxis: { x: string; y: string; z: string };
   specSecondary: string;
   cols: MeasurementColumnSpec[];
 }): void {
-  const { keyPrefix, dimension, headerId, specPrimaryByAxis, specSecondary, cols } =
-    params;
-  const dimType = (dimension.dimensionType ?? "").trim();
+  const {
+    keyPrefix,
+    dimension,
+    headerId,
+    dimensionTypeOverride,
+    specPrimaryByAxis,
+    specSecondary,
+    cols,
+  } = params;
+  const dimType =
+    dimensionTypeOverride !== undefined
+      ? dimensionTypeOverride
+      : (dimension.dimensionType ?? "").trim();
   const axes: ReadonlyArray<{ axis: "x" | "y" | "z"; label: "X" | "Y" | "Z" }> = [
     { axis: "x", label: "X" },
     { axis: "y", label: "Y" },
@@ -406,7 +443,11 @@ function appendSupplementalColumns(
         ),
       ),
     ).join(", ");
-    const specSecondary = [datumStr, parentRefs].filter(Boolean).join(" · ");
+    const parentDimType =
+      gdtParents.map((p) => (p.dimensionType ?? "").trim()).find(Boolean) ?? "";
+    const resolvedDimType = dimType || parentDimType;
+    const resolvedHeaderId = parentRefs ? `${parentRefs}: ${baseId}` : baseId;
+    const specSecondary = datumStr;
 
     const hasPositionParent = gdtParents.some(
       (parent) => parent.gdt?.symbol === "position",
@@ -415,7 +456,8 @@ function appendSupplementalColumns(
       appendPositionAxisColumns({
         keyPrefix: dim.id,
         dimension: dim,
-        headerId: baseId,
+        headerId: resolvedHeaderId,
+        dimensionTypeOverride: resolvedDimType,
         specPrimaryByAxis: { x: xVal, y: yVal, z: zVal },
         specSecondary,
         cols,
@@ -434,9 +476,9 @@ function appendSupplementalColumns(
       key: dim.id,
       dimensionId: dim.id,
       kind: "point",
-      headerId: baseId,
+      headerId: resolvedHeaderId,
       instanceLabel: "",
-      dimensionType: dimType,
+      dimensionType: resolvedDimType,
       specPrimary: compactCoords,
       specSecondary,
       unit: dim.unit,
@@ -504,7 +546,7 @@ function appendDimensionMeasurementColumns(
   } else if (kind === "non_dimensional") {
     specPrimary = dim.notes.trim() || dim.nominal.trim() || "—";
     specSecondary = "";
-    inputMode = nonDimColumnModes?.[dim.id] ?? "text";
+    inputMode = dim.nonDimInputMode ?? nonDimColumnModes?.[dim.id] ?? "numeric";
     isNumeric = inputMode === "numeric";
   }
 
@@ -704,6 +746,117 @@ export function buildMeasurementColumnsByKind(
   }
 
   return result;
+}
+
+/**
+ * Generates horizontal measurement columns grouped into the two user-facing
+ * Measurement tabs:
+ * - `dimensions`: merges `linear`, `gdt`, and `non_dimensional`, sorted naturally by dimension ID.
+ * - `supplemental`: GD&T-linked points and fixed Position X/Y/Z columns.
+ */
+export function buildMeasurementColumnsByTab(
+  dimensions: readonly Dimension[],
+  pointGroups: readonly PointGroup[],
+  nonDimColumnModes?: Readonly<Record<string, MeasurementNonDimInputMode>>,
+): Record<MeasurementColumnTab, MeasurementColumnSpec[]> {
+  const dimensionsById = new Map(dimensions.map((d) => [d.id, d]));
+  const pointGroupsById = new Map(pointGroups.map((g) => [g.id, g]));
+  const { pointGdtParents, positionGdtIdsWithPoints } =
+    buildPointGdtParentLinks(dimensions, pointGroupsById);
+
+  const primaryEntries: Array<{
+    dim: Dimension;
+    kind: Exclude<MeasurableAnnotationKind, "point">;
+    baseId: string;
+    index: number;
+  }> = [];
+  const supplemental: MeasurementColumnSpec[] = [];
+
+  dimensions.forEach((dim, index) => {
+    const kind = getAnnotationKind(dim);
+    if (!isMeasurableKind(kind)) return;
+    if (kind !== "point") {
+      primaryEntries.push({
+        dim,
+        kind,
+        baseId: dim.name.trim() || String(dim.balloonNumber),
+        index,
+      });
+    }
+    if (kind === "point" || kind === "gdt") {
+      appendSupplementalColumns(
+        dim,
+        kind,
+        pointGdtParents,
+        positionGdtIdsWithPoints,
+        supplemental,
+      );
+    }
+  });
+
+  primaryEntries.sort((a, b) => {
+    const idCmp = compareAnnotationId(a.baseId, b.baseId);
+    if (idCmp !== 0) return idCmp;
+    if (a.dim.balloonNumber !== b.dim.balloonNumber) {
+      return a.dim.balloonNumber - b.dim.balloonNumber;
+    }
+    return a.index - b.index;
+  });
+
+  const mergedDimensions: MeasurementColumnSpec[] = [];
+  for (const entry of primaryEntries) {
+    appendDimensionMeasurementColumns(
+      entry.dim,
+      entry.kind,
+      dimensionsById,
+      pointGroups,
+      pointGroupsById,
+      nonDimColumnModes,
+      mergedDimensions,
+    );
+  }
+
+  return {
+    dimensions: mergedDimensions,
+    supplemental,
+  };
+}
+
+/**
+ * Resolves the keys of all Supplemental columns associated with a given dimension
+ * (either via GD&T linked points / PointGroups / linkedPointSets, or unlinked Position GD&T axes).
+ */
+export function findSupplementalColumnKeysForDimension(
+  dimension: Dimension,
+  supplementalColumns: readonly MeasurementColumnSpec[],
+  pointGroups: readonly PointGroup[],
+): string[] {
+  if (getAnnotationKind(dimension) !== "gdt") {
+    return [];
+  }
+  const pointGroupsById = new Map(pointGroups.map((g) => [g.id, g]));
+  const linkedPointIds = new Set<string>();
+  for (const id of dimension.linkedPointIds ?? []) {
+    const grp = pointGroupsById.get(id);
+    if (grp) {
+      for (const memberId of grp.pointIds) {
+        linkedPointIds.add(memberId);
+      }
+    } else {
+      linkedPointIds.add(id);
+    }
+  }
+  for (const set of dimension.linkedPointSets ?? []) {
+    for (const pid of set.pointIds) {
+      linkedPointIds.add(pid);
+    }
+  }
+  return supplementalColumns
+    .filter(
+      (col) =>
+        col.dimensionId === dimension.id || linkedPointIds.has(col.dimensionId),
+    )
+    .map((col) => col.key);
 }
 
 export function countMeasurementColumnsByKind(
@@ -997,6 +1150,9 @@ export function duplicateMeasurementDataset(
     ...(source.nonDimColumnModes &&
     Object.keys(source.nonDimColumnModes).length > 0
       ? { nonDimColumnModes: { ...source.nonDimColumnModes } }
+      : {}),
+    ...(source.excludedDimensionIds && source.excludedDimensionIds.length > 0
+      ? { excludedDimensionIds: [...source.excludedDimensionIds] }
       : {}),
   };
 }
@@ -1371,6 +1527,16 @@ export function rebindMeasurementDatasetToReview(params: {
     },
   );
 
+  const remappedExcludedSet = new Set<string>();
+  for (const oldKey of source.excludedDimensionIds ?? []) {
+    const mapped =
+      preview.keyMapping[oldKey] ?? preview.keyMapping[`${oldKey}#1`];
+    if (mapped) {
+      remappedExcludedSet.add(mapped);
+    }
+  }
+  const remappedExcluded = Array.from(remappedExcludedSet);
+
   return {
     id: idFactory("meas"),
     partId: source.partId,
@@ -1382,6 +1548,9 @@ export function rebindMeasurementDatasetToReview(params: {
     updatedAt: now,
     attributeColumns,
     rows,
+    ...(remappedExcluded.length > 0
+      ? { excludedDimensionIds: remappedExcluded }
+      : {}),
   };
 }
 

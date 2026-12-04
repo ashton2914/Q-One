@@ -543,6 +543,7 @@ mod tests {
             lower_tol: "-0.05".to_string(),
             unit: "mm".to_string(),
             notes: String::new(),
+            non_dim_input_mode: None,
             gdt: None,
             point: None,
             linked_point_ids: vec![],
