@@ -1091,5 +1091,20 @@
   "metrology.cadMidline": "Construct Midline",
   "metrology.mentionHint": "輸入 @ 引用 MTD 元素或 Annot 尺寸",
   "metrology.mentionGroupMtd": "MTD 圖面元素",
-  "metrology.mentionGroupAnnot": "Annot 尺寸"
+  "metrology.mentionGroupAnnot": "Annot 尺寸",
+  "metrology.addDimensions": "新增尺寸",
+  "metrology.addDimensionsModalTitle": "將尺寸加入 MTD 報告",
+  "metrology.addSelectedDimensions": "加入所選 ({count})",
+  "metrology.emptyReportTitle": "尚未加入任何尺寸",
+  "metrology.emptyReportDescription": "新建的 MTD 報告預設為空，請手動勾選或依篩選規則批次加入尺寸。",
+  "metrology.removeDimensionFromReport": "從 MTD 報告移除",
+  "metrology.balloonRangePlaceholder": "氣泡編號範圍 (如 1-10, 15)",
+  "metrology.hideAlreadyAdded": "隱藏已加入",
+  "metrology.selectAllMatching": "全選符合項目",
+  "metrology.clearSelection": "清除選取",
+  "metrology.alreadyAdded": "已加入",
+  "metrology.allPages": "所有頁碼",
+  "metrology.matchingCount": "符合 {count} 項",
+  "metrology.selectedCount": "已選 {count} 項",
+  "metrology.noMatchingDimensions": "沒有符合目前篩選條件的尺寸。"
 }

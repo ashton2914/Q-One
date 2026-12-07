@@ -1091,5 +1091,20 @@
   "metrology.cadMidline": "中心線を作成",
   "metrology.mentionHint": "@ で MTD 要素や寸法を引用",
   "metrology.mentionGroupMtd": "MTD 要素",
-  "metrology.mentionGroupAnnot": "Annot 寸法"
+  "metrology.mentionGroupAnnot": "Annot 寸法",
+  "metrology.addDimensions": "寸法を追加",
+  "metrology.addDimensionsModalTitle": "MTD レポートに寸法を追加",
+  "metrology.addSelectedDimensions": "選択を追加 ({count})",
+  "metrology.emptyReportTitle": "寸法がまだ追加されていません",
+  "metrology.emptyReportDescription": "新規 MTD レポートは空の状態で作成されます。手動またはフィルター条件で一括追加してください。",
+  "metrology.removeDimensionFromReport": "MTD レポートから削除",
+  "metrology.balloonRangePlaceholder": "バルーン番号 (例: 1-10, 15)",
+  "metrology.hideAlreadyAdded": "追加済みを非表示",
+  "metrology.selectAllMatching": "一致項目をすべて選択",
+  "metrology.clearSelection": "選択解除",
+  "metrology.alreadyAdded": "追加済み",
+  "metrology.allPages": "すべてのページ",
+  "metrology.matchingCount": "{count} 件一致",
+  "metrology.selectedCount": "{count} 件選択",
+  "metrology.noMatchingDimensions": "現在の条件に一致する寸法がありません。"
 }

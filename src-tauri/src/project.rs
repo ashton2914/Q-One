@@ -565,6 +565,8 @@ pub struct MetrologyDesign {
     pub created_at: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub updated_at: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub included_dimension_ids: Option<Vec<String>>,
     #[serde(default)]
     pub entries: HashMap<String, MetrologyDimensionEntry>,
 }
@@ -2096,7 +2098,19 @@ mod tests {
             name: "MTD-Rev1".to_string(),
             created_at: "2026-12-07T06:00:00Z".to_string(),
             updated_at: Some("2026-12-07T06:00:00Z".to_string()),
+            included_dimension_ids: Some(vec!["dim-1".to_string()]),
             entries,
+        });
+        project.metrology_designs.push(MetrologyDesign {
+            id: "mtd-empty".to_string(),
+            part_id: "part-1".to_string(),
+            drawing_id: "drw-1".to_string(),
+            annotset_id: "rev-drw-1-1".to_string(),
+            name: "MTD-Empty".to_string(),
+            created_at: "2026-12-07T06:00:00Z".to_string(),
+            updated_at: None,
+            included_dimension_ids: Some(Vec::new()),
+            entries: HashMap::new(),
         });
 
         let mut assets_map = HashMap::new();

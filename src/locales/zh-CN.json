@@ -1091,5 +1091,20 @@
   "metrology.cadMidline": "构造中线",
   "metrology.mentionHint": "输入 @ 引用 MTD 元素或 Annot 尺寸",
   "metrology.mentionGroupMtd": "MTD 图面元素",
-  "metrology.mentionGroupAnnot": "Annot 尺寸"
+  "metrology.mentionGroupAnnot": "Annot 尺寸",
+  "metrology.addDimensions": "添加尺寸",
+  "metrology.addDimensionsModalTitle": "向 MTD 报告添加尺寸",
+  "metrology.addSelectedDimensions": "添加所选 ({count})",
+  "metrology.emptyReportTitle": "尚未添加任何尺寸",
+  "metrology.emptyReportDescription": "新建 MTD 报告默认为空，可通过手动勾选或筛选规则批量添加需要编写测量方案的尺寸。",
+  "metrology.removeDimensionFromReport": "从当前 MTD 报告中移除",
+  "metrology.balloonRangePlaceholder": "气泡编号范围 (如 1-10, 15)",
+  "metrology.hideAlreadyAdded": "隐藏已添加",
+  "metrology.selectAllMatching": "全选匹配项",
+  "metrology.clearSelection": "清空选择",
+  "metrology.alreadyAdded": "已添加",
+  "metrology.allPages": "全部页码",
+  "metrology.matchingCount": "匹配 {count} 项",
+  "metrology.selectedCount": "已选 {count} 项",
+  "metrology.noMatchingDimensions": "没有符合当前筛选条件的尺寸。"
 }

@@ -1091,5 +1091,20 @@
   "metrology.cadMidline": "중심선 생성",
   "metrology.mentionHint": "@ 입력으로 MTD 또는 치수 참조",
   "metrology.mentionGroupMtd": "MTD 요소",
-  "metrology.mentionGroupAnnot": "Annot 치수"
+  "metrology.mentionGroupAnnot": "Annot 치수",
+  "metrology.addDimensions": "치수 추가",
+  "metrology.addDimensionsModalTitle": "MTD 보고서에 치수 추가",
+  "metrology.addSelectedDimensions": "선택 항목 추가 ({count})",
+  "metrology.emptyReportTitle": "추가된 치수가 없습니다",
+  "metrology.emptyReportDescription": "새 MTD 보고서는 비어 있는 상태로 시작됩니다. 수동 선택 또는 필터 규칙으로 일괄 추가하세요.",
+  "metrology.removeDimensionFromReport": "MTD 보고서에서 제거",
+  "metrology.balloonRangePlaceholder": "풍선 번호 (예: 1-10, 15)",
+  "metrology.hideAlreadyAdded": "추가된 항목 숨기기",
+  "metrology.selectAllMatching": "일치 항목 모두 선택",
+  "metrology.clearSelection": "선택 해제",
+  "metrology.alreadyAdded": "추가됨",
+  "metrology.allPages": "모든 페이지",
+  "metrology.matchingCount": "{count}개 일치",
+  "metrology.selectedCount": "{count}개 선택됨",
+  "metrology.noMatchingDimensions": "현재 필터와 일치하는 치수가 없습니다."
 }

@@ -1091,5 +1091,20 @@
   "metrology.cadMidline": "Construct Midline",
   "metrology.mentionHint": "Type @ to link MTD or Annot",
   "metrology.mentionGroupMtd": "MTD Elements",
-  "metrology.mentionGroupAnnot": "Annot Dimensions"
+  "metrology.mentionGroupAnnot": "Annot Dimensions",
+  "metrology.addDimensions": "Thêm kích thước",
+  "metrology.addDimensionsModalTitle": "Thêm kích thước vào báo cáo MTD",
+  "metrology.addSelectedDimensions": "Thêm mục đã chọn ({count})",
+  "metrology.emptyReportTitle": "Chưa thêm kích thước nào",
+  "metrology.emptyReportDescription": "Báo cáo MTD mới mặc định trống. Hãy thêm thủ công hoặc chọn hàng loạt theo bộ lọc.",
+  "metrology.removeDimensionFromReport": "Xóa khỏi báo cáo MTD",
+  "metrology.balloonRangePlaceholder": "Số bóng (vd: 1-10, 15)",
+  "metrology.hideAlreadyAdded": "Ẩn mục đã thêm",
+  "metrology.selectAllMatching": "Chọn tất cả mục khớp",
+  "metrology.clearSelection": "Bỏ chọn",
+  "metrology.alreadyAdded": "Đã thêm",
+  "metrology.allPages": "Tất cả trang",
+  "metrology.matchingCount": "{count} mục khớp",
+  "metrology.selectedCount": "Đã chọn {count}",
+  "metrology.noMatchingDimensions": "Không có kích thước nào khớp với bộ lọc hiện tại."
 }

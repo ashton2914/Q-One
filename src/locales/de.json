@@ -1091,5 +1091,20 @@
   "metrology.cadMidline": "Mittellinie konstruieren",
   "metrology.mentionHint": "@ eingeben für MTD oder Annot",
   "metrology.mentionGroupMtd": "MTD-Elemente",
-  "metrology.mentionGroupAnnot": "Annot-Maße"
+  "metrology.mentionGroupAnnot": "Annot-Maße",
+  "metrology.addDimensions": "Maße hinzufügen",
+  "metrology.addDimensionsModalTitle": "Maße zum MTD-Bericht hinzufügen",
+  "metrology.addSelectedDimensions": "Auswahl hinzufügen ({count})",
+  "metrology.emptyReportTitle": "Noch keine Maße hinzugefügt",
+  "metrology.emptyReportDescription": "Neue MTD-Berichte sind zunächst leer. Fügen Sie Maße manuell oder per Filterregel hinzu.",
+  "metrology.removeDimensionFromReport": "Aus MTD-Bericht entfernen",
+  "metrology.balloonRangePlaceholder": "Positionsnr. (z. B. 1-10, 15)",
+  "metrology.hideAlreadyAdded": "Bereits hinzugefügte ausblenden",
+  "metrology.selectAllMatching": "Alle Treffer auswählen",
+  "metrology.clearSelection": "Leeren",
+  "metrology.alreadyAdded": "Hinzugefügt",
+  "metrology.allPages": "Alle Seiten",
+  "metrology.matchingCount": "{count} Treffer",
+  "metrology.selectedCount": "{count} ausgewählt",
+  "metrology.noMatchingDimensions": "Keine Maße entsprechen den aktuellen Filtern."
 }

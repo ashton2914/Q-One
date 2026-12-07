@@ -145,6 +145,8 @@ export interface MetrologyDesign {
   name: string;
   createdAt: string;
   updatedAt?: string;
+  /** Opt-in included dimension IDs; undefined = legacy design (shows all scoped dimensions) */
+  includedDimensionIds?: string[];
   entries: Record<string, MetrologyDimensionEntry>;
 }
 

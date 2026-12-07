@@ -1091,5 +1091,20 @@
   "metrology.cadMidline": "Construir línea media",
   "metrology.mentionHint": "Escribe @ para vincular MTD o Annot",
   "metrology.mentionGroupMtd": "Elementos MTD",
-  "metrology.mentionGroupAnnot": "Cotas Annot"
+  "metrology.mentionGroupAnnot": "Cotas Annot",
+  "metrology.addDimensions": "Agregar cotas",
+  "metrology.addDimensionsModalTitle": "Agregar cotas al informe MTD",
+  "metrology.addSelectedDimensions": "Agregar seleccionadas ({count})",
+  "metrology.emptyReportTitle": "Aún no hay cotas agregadas",
+  "metrology.emptyReportDescription": "Los nuevos informes MTD comienzan vacíos. Agregue cotas manualmente o por lotes mediante filtros.",
+  "metrology.removeDimensionFromReport": "Quitar del informe MTD",
+  "metrology.balloonRangePlaceholder": "N.º globo (ej. 1-10, 15)",
+  "metrology.hideAlreadyAdded": "Ocultar ya agregadas",
+  "metrology.selectAllMatching": "Seleccionar coincidentes",
+  "metrology.clearSelection": "Limpiar",
+  "metrology.alreadyAdded": "Agregada",
+  "metrology.allPages": "Todas las páginas",
+  "metrology.matchingCount": "{count} coincidentes",
+  "metrology.selectedCount": "{count} seleccionadas",
+  "metrology.noMatchingDimensions": "Ninguna cota coincide con los filtros actuales."
 }

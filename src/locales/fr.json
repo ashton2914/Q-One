@@ -1091,5 +1091,20 @@
   "metrology.cadMidline": "Construire médiane",
   "metrology.mentionHint": "Taper @ pour lier MTD ou Annot",
   "metrology.mentionGroupMtd": "Éléments MTD",
-  "metrology.mentionGroupAnnot": "Dimensions Annot"
+  "metrology.mentionGroupAnnot": "Dimensions Annot",
+  "metrology.addDimensions": "Ajouter des dimensions",
+  "metrology.addDimensionsModalTitle": "Ajouter des dimensions au rapport MTD",
+  "metrology.addSelectedDimensions": "Ajouter la sélection ({count})",
+  "metrology.emptyReportTitle": "Aucune dimension ajoutée",
+  "metrology.emptyReportDescription": "Les nouveaux rapports MTD sont vides par défaut. Ajoutez des dimensions manuellement ou par lot via les filtres.",
+  "metrology.removeDimensionFromReport": "Retirer du rapport MTD",
+  "metrology.balloonRangePlaceholder": "N° bulle (ex. 1-10, 15)",
+  "metrology.hideAlreadyAdded": "Masquer déjà ajoutées",
+  "metrology.selectAllMatching": "Tout sélectionner",
+  "metrology.clearSelection": "Effacer",
+  "metrology.alreadyAdded": "Ajoutée",
+  "metrology.allPages": "Toutes les pages",
+  "metrology.matchingCount": "{count} correspondantes",
+  "metrology.selectedCount": "{count} sélectionnées",
+  "metrology.noMatchingDimensions": "Aucune dimension ne correspond aux filtres actuels."
 }

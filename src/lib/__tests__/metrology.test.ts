@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import type { Dimension } from "../../types/project";
 import {
   GAGE_TYPE_PRESETS,
+  addDimensionsToMetrologyDesign,
   addMetrologyStep,
   clampNormalizedCoord,
   collectEntryLines,
@@ -14,7 +15,9 @@ import {
   duplicateMetrologyDesign,
   ensureDefaultLabDrawingFigures,
   canRemoveMetrologyFigure,
+  filterDimensionsByMetrologyRule,
   findOverlaysInNormalizedRect,
+  getIncludedDimensionsForMetrologyDesign,
   getMetrologyDimensionsForAnnotset,
   getMetrologyEntryStatus,
   getOrCreateMetrologyDimensionEntry,
@@ -24,8 +27,10 @@ import {
   nextMetrologyDesignName,
   nextMetrologyLineName,
   nextMetrologyPointName,
+  parseBalloonRangeExpression,
   previewMetrologyDesignRebind,
   rebindMetrologyDesignToAnnotset,
+  removeDimensionFromMetrologyDesign,
   removeMetrologyStep,
   toggleMetrologyFigureLock,
   updateMetrologyDimensionEntry,
@@ -377,5 +382,98 @@ describe("metrology domain helpers", () => {
 
     // In Gage mode, any figure can be deleted
     expect(canRemoveMetrologyFigure("gage", [ensured[0]], ensured[0].id)).toBe(true);
+  });
+
+  it("initializes new MTD designs empty, supports opt-in add/remove, and preserves legacy designs", () => {
+    const d1 = makeDim({ id: "d1", balloonNumber: 1, kind: "linear", name: "Width", page: 1 });
+    const d2 = makeDim({ id: "d2", balloonNumber: 2, kind: "gdt", name: "Flatness", page: 2, marker: null });
+    const d3 = makeDim({ id: "d3", balloonNumber: 5, kind: "requirement", name: "Material", page: 1 });
+    const scoped = [d1, d2, d3];
+
+    const fresh = createMetrologyDesign({
+      partId: "part-1",
+      drawingId: "drw-1",
+      annotsetId: "as-1",
+      existingDesigns: [],
+      idFactory: (p) => `${p}-fresh`,
+    });
+    expect(fresh.includedDimensionIds).toEqual([]);
+    expect(getIncludedDimensionsForMetrologyDesign(fresh, scoped)).toEqual([]);
+
+    // Legacy design without includedDimensionIds shows all scoped dimensions
+    const legacy = { ...fresh, includedDimensionIds: undefined };
+    expect(getIncludedDimensionsForMetrologyDesign(legacy, scoped).map((d) => d.id)).toEqual([
+      "d1",
+      "d2",
+      "d3",
+    ]);
+
+    // Add deduplicates & preserves balloon order when resolved
+    const added = addDimensionsToMetrologyDesign(fresh, ["d3", "d1", "d3"]);
+    expect(added.includedDimensionIds).toEqual(["d3", "d1"]);
+    expect(getIncludedDimensionsForMetrologyDesign(added, scoped).map((d) => d.id)).toEqual([
+      "d1",
+      "d3",
+    ]);
+
+    // Remove drops from includedDimensionIds while preserving entries
+    const withEntry = updateMetrologyDimensionEntry(added, "d1", (e) => ({
+      ...e,
+      lab: { ...e.lab, equipmentName: "CMM" },
+    }));
+    const removed = removeDimensionFromMetrologyDesign(withEntry, "d1", scoped);
+    expect(removed.includedDimensionIds).toEqual(["d3"]);
+    expect(removed.entries["d1"]?.lab.equipmentName).toBe("CMM");
+
+    // Duplicate & Rebind preserve/remap includedDimensionIds
+    const dup = duplicateMetrologyDesign({
+      source: removed,
+      existingDesigns: [removed],
+      idFactory: (p) => `${p}-dup`,
+    });
+    expect(dup.includedDimensionIds).toEqual(["d3"]);
+
+    const targetD3 = makeDim({ id: "d3-target", annotsetId: "as-2", balloonNumber: 5, kind: "requirement", name: "Material", page: 1 });
+    const preview = previewMetrologyDesignRebind({
+      source: removed,
+      sourceDimensions: scoped,
+      targetDimensions: [targetD3],
+      targetDrawingId: "drw-1",
+      targetAnnotsetId: "as-2",
+    });
+    expect(preview.dimensionIdMap["d3"]).toBe("d3-target");
+    const rebound = rebindMetrologyDesignToAnnotset({
+      source: removed,
+      targetDrawingId: "drw-1",
+      targetAnnotsetId: "as-2",
+      targetPageCount: 2,
+      preview,
+      existingDesigns: [removed],
+      idFactory: (p) => `${p}-reb`,
+    });
+    expect(rebound.includedDimensionIds).toEqual(["d3-target"]);
+  });
+
+  it("parses balloon range expressions and filters dimensions by rule", () => {
+    const parsed = parseBalloonRangeExpression("1-3, 5; 10-8");
+    expect(parsed).toEqual(new Set([1, 2, 3, 5, 8, 9, 10]));
+    expect(parseBalloonRangeExpression("   ")).toBeNull();
+
+    const d1 = makeDim({ id: "d1", balloonNumber: 1, kind: "linear", name: "Width", page: 1 });
+    const d2 = makeDim({ id: "d2", balloonNumber: 2, kind: "gdt", name: "Flatness", page: 2, marker: null });
+    const d3 = makeDim({ id: "d3", balloonNumber: 4, kind: "linear", name: "Height", page: 2, marker: null });
+    const dims = [d1, d2, d3];
+
+    expect(
+      filterDimensionsByMetrologyRule(
+        dims,
+        { kind: "linear", page: 2, balloonRange: "1-5", onlyUnadded: true },
+        new Set(["d1"]),
+      ).map((d) => d.id),
+    ).toEqual(["d3"]);
+
+    expect(
+      filterDimensionsByMetrologyRule(dims, { query: "flat" }).map((d) => d.id),
+    ).toEqual(["d2"]);
   });
 });

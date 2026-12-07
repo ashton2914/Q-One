@@ -100,6 +100,7 @@ export function createMetrologyDesign(params: {
     name: uniqueName,
     createdAt: now,
     updatedAt: now,
+    includedDimensionIds: [],
     entries: {},
   };
 }
@@ -207,8 +208,141 @@ export function duplicateMetrologyDesign(params: {
     name: uniqueName,
     createdAt: now,
     updatedAt: now,
+    ...(params.source.includedDimensionIds
+      ? { includedDimensionIds: [...params.source.includedDimensionIds] }
+      : {}),
     entries: clonedEntries,
   };
+}
+
+export function getIncludedDimensionsForMetrologyDesign(
+  design: MetrologyDesign,
+  allScopedDimensions: readonly Dimension[],
+): Dimension[] {
+  if (design.includedDimensionIds === undefined) {
+    return [...allScopedDimensions];
+  }
+  const includedSet = new Set(design.includedDimensionIds);
+  return allScopedDimensions.filter((d) => includedSet.has(d.id));
+}
+
+export function addDimensionsToMetrologyDesign(
+  design: MetrologyDesign,
+  dimensionIds: readonly string[],
+  timestamp?: string,
+): MetrologyDesign {
+  if (design.includedDimensionIds === undefined) {
+    return design;
+  }
+  const existing = new Set(design.includedDimensionIds);
+  const toAdd: string[] = [];
+  for (const id of dimensionIds) {
+    if (!existing.has(id)) {
+      existing.add(id);
+      toAdd.push(id);
+    }
+  }
+  if (toAdd.length === 0) return design;
+  return {
+    ...design,
+    updatedAt: timestamp ?? new Date().toISOString(),
+    includedDimensionIds: [...design.includedDimensionIds, ...toAdd],
+  };
+}
+
+export function removeDimensionFromMetrologyDesign(
+  design: MetrologyDesign,
+  dimensionId: string,
+  allScopedDimensions: readonly Dimension[],
+  timestamp?: string,
+): MetrologyDesign {
+  const baseIds =
+    design.includedDimensionIds ?? allScopedDimensions.map((d) => d.id);
+  const nextIds = baseIds.filter((id) => id !== dimensionId);
+  if (
+    design.includedDimensionIds !== undefined &&
+    nextIds.length === baseIds.length
+  ) {
+    return design;
+  }
+  return {
+    ...design,
+    updatedAt: timestamp ?? new Date().toISOString(),
+    includedDimensionIds: nextIds,
+  };
+}
+
+export interface MetrologyDimensionFilterRule {
+  query?: string;
+  kind?: "all" | "linear" | "gdt" | "requirement";
+  page?: "all" | number;
+  balloonRange?: string;
+  onlyUnadded?: boolean;
+}
+
+export function parseBalloonRangeExpression(expr: string): Set<number> | null {
+  const trimmed = expr.trim();
+  if (!trimmed) return null;
+  const tokens = trimmed.split(/[\s,;，]+/).filter(Boolean);
+  if (tokens.length === 0) return null;
+  const result = new Set<number>();
+  for (const token of tokens) {
+    const rangeMatch = /^(\d+)\s*-\s*(\d+)$/.exec(token);
+    if (rangeMatch) {
+      const a = Number(rangeMatch[1]);
+      const b = Number(rangeMatch[2]);
+      if (!Number.isSafeInteger(a) || !Number.isSafeInteger(b)) continue;
+      const start = Math.min(a, b);
+      const end = Math.max(a, b);
+      const cappedEnd = Math.min(end, start + 10000);
+      for (let n = start; n <= cappedEnd; n += 1) {
+        result.add(n);
+      }
+      continue;
+    }
+    if (/^\d+$/.test(token)) {
+      const n = Number(token);
+      if (Number.isSafeInteger(n)) {
+        result.add(n);
+      }
+    }
+  }
+  return result.size > 0 ? result : null;
+}
+
+export function filterDimensionsByMetrologyRule(
+  dimensions: readonly Dimension[],
+  rule: MetrologyDimensionFilterRule,
+  alreadyIncludedIds?: ReadonlySet<string>,
+): Dimension[] {
+  const kindFilter = rule.kind ?? "all";
+  const pageFilter = rule.page ?? "all";
+  const balloonSet = rule.balloonRange
+    ? parseBalloonRangeExpression(rule.balloonRange)
+    : null;
+  const query = rule.query?.trim().toLowerCase() ?? "";
+
+  return dimensions.filter((dim) => {
+    if (rule.onlyUnadded && alreadyIncludedIds?.has(dim.id)) {
+      return false;
+    }
+    if (kindFilter !== "all" && getAnnotationKind(dim) !== kindFilter) {
+      return false;
+    }
+    if (pageFilter !== "all") {
+      const dimPage = dim.marker?.page ?? dim.page ?? 1;
+      if (dimPage !== pageFilter) return false;
+    }
+    if (balloonSet && !balloonSet.has(dim.balloonNumber)) {
+      return false;
+    }
+    if (query) {
+      const hay =
+        `#${dim.balloonNumber} ${dim.balloonNumber} ${dim.name} ${dim.nominal} ${dim.notes} ${dim.dimensionType}`.toLowerCase();
+      if (!hay.includes(query)) return false;
+    }
+    return true;
+  });
 }
 
 export function getMetrologyDimensionsForAnnotset(
@@ -677,9 +811,21 @@ export function previewMetrologyDesignRebind(params: {
   let migratedPdfFigureCount = 0;
   let preservedImageFigureCount = 0;
 
+  const explicitSet = new Set(source.includedDimensionIds ?? []);
+  const candidateIds = new Set<string>(source.includedDimensionIds ?? []);
   for (const [oldDimId, entry] of Object.entries(source.entries)) {
     const status = getMetrologyEntryStatus(entry);
-    if (!status.hasLab && !status.hasGage) continue;
+    if (status.hasLab || status.hasGage) {
+      candidateIds.add(oldDimId);
+    }
+  }
+
+  for (const oldDimId of candidateIds) {
+    const entry = source.entries[oldDimId];
+    const status = entry ? getMetrologyEntryStatus(entry) : null;
+    if (!explicitSet.has(oldDimId) && !(status && (status.hasLab || status.hasGage))) {
+      continue;
+    }
 
     let matchedTarget: Dimension | undefined;
     const exactId = targetById.get(oldDimId);
@@ -705,11 +851,13 @@ export function previewMetrologyDesignRebind(params: {
       usedTargetIds.add(matchedTarget.id);
       dimensionIdMap[oldDimId] = matchedTarget.id;
       matchedCount += 1;
-      for (const fig of [...entry.labFigures, ...entry.gageFigures]) {
-        if (fig.sourceKind === "pdf") {
-          migratedPdfFigureCount += 1;
-        } else {
-          preservedImageFigureCount += 1;
+      if (entry) {
+        for (const fig of [...entry.labFigures, ...entry.gageFigures]) {
+          if (fig.sourceKind === "pdf") {
+            migratedPdfFigureCount += 1;
+          } else {
+            preservedImageFigureCount += 1;
+          }
         }
       }
     } else {
@@ -804,6 +952,17 @@ export function rebindMetrologyDesignToAnnotset(params: {
     };
   }
 
+  const nextIncludedIds =
+    params.source.includedDimensionIds !== undefined
+      ? Array.from(
+          new Set(
+            params.source.includedDimensionIds
+              .map((oldId) => params.preview.dimensionIdMap[oldId])
+              .filter((id): id is string => Boolean(id)),
+          ),
+        )
+      : undefined;
+
   return {
     id: idFactory("mtd"),
     partId: params.source.partId,
@@ -812,6 +971,7 @@ export function rebindMetrologyDesignToAnnotset(params: {
     name: uniqueName,
     createdAt: now,
     updatedAt: now,
+    ...(nextIncludedIds !== undefined ? { includedDimensionIds: nextIncludedIds } : {}),
     entries: nextEntries,
   };
 }
