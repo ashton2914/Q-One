@@ -983,5 +983,13 @@
   "measurement.detailSidebar.expandAllPointsPrompt": "Thuộc {id} ({count} mục)",
   "measurement.detailSidebar.expandAllPointsAction": "Mở rộng tất cả",
   "measurement.detailSidebar.comparisonTitle": "So sánh",
-  "measurement.detailSidebar.soloDimensionTooltip": "Nhấp để xem riêng kích thước này"
+  "measurement.detailSidebar.soloDimensionTooltip": "Nhấp để xem riêng kích thước này",
+  "preferences.display.uiZoomTitle": "Thu phóng giao diện",
+  "preferences.display.uiZoomDesc": "Điều chỉnh tỷ lệ toàn bộ giao diện Q-One phù hợp với màn hình (50%–200%).",
+  "preferences.display.uiZoomOutAria": "Thu nhỏ giao diện",
+  "preferences.display.uiZoomInAria": "Phóng to giao diện",
+  "preferences.display.uiZoomReset": "Đặt lại",
+  "preferences.display.uiZoomResetAria": "Đặt lại thu phóng giao diện về 100%",
+  "preferences.display.uiZoomShortcutHint": "⌘/Ctrl + / - / 0",
+  "status.uiZoomChanged": "Thu phóng giao diện: {percent}"
 }

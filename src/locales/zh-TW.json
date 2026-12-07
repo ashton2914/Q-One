@@ -983,5 +983,13 @@
   "measurement.detailSidebar.expandAllPointsPrompt": "屬於 {id}（共 {count} 項）",
   "measurement.detailSidebar.expandAllPointsAction": "擴展全部",
   "measurement.detailSidebar.comparisonTitle": "橫向對比",
-  "measurement.detailSidebar.soloDimensionTooltip": "點擊單獨檢視此尺寸"
+  "measurement.detailSidebar.soloDimensionTooltip": "點擊單獨檢視此尺寸",
+  "preferences.display.uiZoomTitle": "介面縮放",
+  "preferences.display.uiZoomDesc": "依顯示器解析度與使用習慣縮放整個 Q-One 使用者介面（50%–200%）。",
+  "preferences.display.uiZoomOutAria": "縮小介面",
+  "preferences.display.uiZoomInAria": "放大介面",
+  "preferences.display.uiZoomReset": "重設",
+  "preferences.display.uiZoomResetAria": "將介面縮放重設為 100%",
+  "preferences.display.uiZoomShortcutHint": "⌘/Ctrl + / - / 0",
+  "status.uiZoomChanged": "介面縮放：{percent}"
 }

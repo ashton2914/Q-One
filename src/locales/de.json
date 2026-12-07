@@ -983,5 +983,13 @@
   "measurement.detailSidebar.expandAllPointsPrompt": "Teil von {id} ({count} Elemente)",
   "measurement.detailSidebar.expandAllPointsAction": "Alle erweitern",
   "measurement.detailSidebar.comparisonTitle": "Vergleich",
-  "measurement.detailSidebar.soloDimensionTooltip": "Klicken, um dieses Maß einzeln zu prüfen"
+  "measurement.detailSidebar.soloDimensionTooltip": "Klicken, um dieses Maß einzeln zu prüfen",
+  "preferences.display.uiZoomTitle": "Oberflächen-Zoom",
+  "preferences.display.uiZoomDesc": "Skaliert die gesamte Q-One-Benutzeroberfläche passend zur Anzeigedichte (50%–200%).",
+  "preferences.display.uiZoomOutAria": "Oberfläche verkleinern",
+  "preferences.display.uiZoomInAria": "Oberfläche vergrößern",
+  "preferences.display.uiZoomReset": "Zurücksetzen",
+  "preferences.display.uiZoomResetAria": "Oberflächen-Zoom auf 100 % zurücksetzen",
+  "preferences.display.uiZoomShortcutHint": "⌘/Ctrl + / - / 0",
+  "status.uiZoomChanged": "UI-Zoom: {percent}"
 }
