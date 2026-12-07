@@ -1,7 +1,6 @@
 import { memo, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   Check,
-  ChevronDown,
   Columns3,
   CopyPlus,
   FileText,
@@ -168,11 +167,6 @@ export const MeasurementWorkspace = memo(function MeasurementWorkspace({
     y: number;
   } | null>(null);
 
-  const [typeMenu, setTypeMenu] = useState<{
-    x: number;
-    y: number;
-  } | null>(null);
-
   // Per-dataset undo/redo stacks
   const [undoStack, setUndoStack] = useState<MeasurementDataset[]>([]);
   const [redoStack, setRedoStack] = useState<MeasurementDataset[]>([]);
@@ -184,13 +178,11 @@ export const MeasurementWorkspace = memo(function MeasurementWorkspace({
   useEffect(() => {
     setUndoStack([]);
     setRedoStack([]);
-    setTypeMenu(null);
   }, [activeDatasetId]);
 
   useEffect(() => {
     if (!isActive) {
       setDatasetMenu(null);
-      setTypeMenu(null);
     }
   }, [isActive]);
 
@@ -202,10 +194,9 @@ export const MeasurementWorkspace = memo(function MeasurementWorkspace({
   }, [editingDatasetId]);
 
   useEffect(() => {
-    if (!datasetMenu && !typeMenu) return;
+    if (!datasetMenu) return;
     const closeMenus = () => {
       setDatasetMenu(null);
-      setTypeMenu(null);
     };
     const onKeyDown = (e: KeyboardEvent) => {
       if (e.isComposing) return;
@@ -217,7 +208,7 @@ export const MeasurementWorkspace = memo(function MeasurementWorkspace({
       window.removeEventListener("pointerdown", closeMenus);
       window.removeEventListener("keydown", onKeyDown);
     };
-  }, [datasetMenu, typeMenu]);
+  }, [datasetMenu]);
 
   const lockedAnnotsetOptions = useMemo(
     () => findLockedAnnotsetsForPart(activePart, drawings, dimensions),
@@ -384,26 +375,6 @@ export const MeasurementWorkspace = memo(function MeasurementWorkspace({
     }
     return map;
   }, [drawings]);
-
-  const anchoredAnnotsetMeta = useMemo(() => {
-    if (!activeDataset) return null;
-    return (
-      revisionMetaByKey.get(
-        `${activeDataset.drawingId}::${activeDataset.annotsetId}`,
-      ) ?? null
-    );
-  }, [activeDataset, revisionMetaByKey]);
-
-  const activeDatasetOtherLockedAnnotsets = useMemo(() => {
-    if (!activeDataset) return [];
-    return lockedAnnotsetOptions.filter(
-      (opt) =>
-        !(
-          opt.drawingId === activeDataset.drawingId &&
-          opt.annotsetId === activeDataset.annotsetId
-        ),
-    );
-  }, [activeDataset, lockedAnnotsetOptions]);
 
   const rebindSourceDataset = useMemo(
     () =>
@@ -910,7 +881,6 @@ export const MeasurementWorkspace = memo(function MeasurementWorkspace({
                       onContextMenu={(e) => {
                         e.preventDefault();
                         e.stopPropagation();
-                        setTypeMenu(null);
                         setDatasetMenu({
                           datasetId: ds.id,
                           x: e.clientX,
@@ -1028,72 +998,9 @@ export const MeasurementWorkspace = memo(function MeasurementWorkspace({
             {/* Module Sub-Toolbar */}
             <div className="flex h-10 shrink-0 items-center justify-between gap-3 border-b border-border-subtle bg-surface-chrome/90 px-3">
               <div className="flex min-w-0 items-center gap-2">
-                <button
-                  type="button"
-                  onPointerDown={(e) => e.stopPropagation()}
-                  onClick={(e) => {
-                    e.stopPropagation();
-                    setDatasetMenu(null);
-                    if (typeMenu) {
-                      setTypeMenu(null);
-                      return;
-                    }
-                    const rect = e.currentTarget.getBoundingClientRect();
-                    setTypeMenu({ x: rect.left, y: rect.bottom + 4 });
-                  }}
-                  aria-haspopup="menu"
-                  aria-expanded={Boolean(typeMenu)}
-                  aria-label={t("measurement.changeTypeTooltip")}
-                  title={t("measurement.changeTypeTooltip")}
-                  className="inline-flex shrink-0 cursor-pointer items-center rounded-full transition-opacity hover:opacity-90 focus:outline-none focus-visible:ring-2 focus-visible:ring-blue-500/70"
-                >
-                  <Badge
-                    tone={getTypeBadgeTone(activeDataset.type)}
-                    className="cursor-pointer transition-all hover:brightness-110"
-                  >
-                    <span>{getTypeLabel(activeDataset.type)}</span>
-                    <ChevronDown className="h-2.5 w-2.5 opacity-80" />
-                  </Badge>
-                </button>
                 <span className="truncate text-xs font-semibold text-ink-primary">
                   {activeDataset.name}
                 </span>
-                {anchoredAnnotsetMeta && (
-                  <div className="flex shrink-0 items-center gap-1">
-                    <button
-                      type="button"
-                      onClick={() =>
-                        onGoToDrawing(
-                          activeDataset.drawingId,
-                          activeDataset.annotsetId,
-                        )
-                      }
-                      title={t("measurement.openAnchoredAnnotsetTooltip")}
-                      className="inline-flex shrink-0 items-center gap-1 rounded border border-amber-500/35 bg-amber-500/10 px-2 py-0.5 font-mono text-[10px] text-amber-200 transition-colors hover:bg-amber-500/20"
-                    >
-                      <Lock className="h-2.5 w-2.5 text-amber-400" />
-                      <span>
-                        {anchoredAnnotsetMeta.drawing.version?.trim() ||
-                          anchoredAnnotsetMeta.drawing.filename}{" "}
-                        · {anchoredAnnotsetMeta.annotset.name}
-                      </span>
-                    </button>
-                    <IconButton
-                      variant="ghost"
-                      size="xs"
-                      aria-label={t("measurement.rebindAnnotset")}
-                      title={
-                        activeDatasetOtherLockedAnnotsets.length === 0
-                          ? t("measurement.rebindNoOtherLockedTooltip")
-                          : t("measurement.rebindAnnotsetTooltip")
-                      }
-                      disabled={activeDatasetOtherLockedAnnotsets.length === 0}
-                      onClick={() => openRebindModal(activeDataset)}
-                    >
-                      <RefreshCw className="h-3 w-3" />
-                    </IconButton>
-                  </div>
-                )}
               </div>
 
               <div className="flex shrink-0 items-center gap-1.5">
@@ -1117,23 +1024,6 @@ export const MeasurementWorkspace = memo(function MeasurementWorkspace({
                 >
                   <Redo2 className="h-3.5 w-3.5" />
                 </IconButton>
-                <div className="mx-0.5 h-4 w-px bg-border-subtle" />
-                <Button
-                  variant="secondary"
-                  size="xs"
-                  onClick={handleOpenAddAttributeModal}
-                >
-                  <Columns3 className="h-3.5 w-3.5" />
-                  {t("measurement.addAttributeColumn")}
-                </Button>
-                <Button
-                  variant="primary"
-                  size="xs"
-                  onClick={() => handleInsertRows(null, "below", 1)}
-                >
-                  <Plus className="h-3.5 w-3.5" />
-                  {t("measurement.addSampleRow")}
-                </Button>
               </div>
             </div>
 
@@ -1427,24 +1317,6 @@ export const MeasurementWorkspace = memo(function MeasurementWorkspace({
           </div>
         </div>
       </Modal>
-
-      {/* Sub-Toolbar Dataset Type Switcher Menu */}
-      {typeMenu && activeDataset && (
-        <FloatingMenu
-          x={typeMenu.x}
-          y={typeMenu.y}
-          role="menu"
-          onPointerDown={(e) => e.stopPropagation()}
-          className="w-40 rounded-md border border-border-control bg-surface-chrome py-1 text-xs shadow-2xl"
-        >
-          {renderTypeMenuSection(
-            activeDataset.id,
-            activeDataset.type,
-            () => setTypeMenu(null),
-            "px-2.5",
-          )}
-        </FloatingMenu>
-      )}
 
       {/* Rebind Review Modal */}
       <Modal
