@@ -5276,22 +5276,6 @@ export default function App() {
     resolvedActiveRevisionId,
     handleDuplicateAnnotationRevision,
   ]);
-  const handleLockActiveAnnotset = useMemo(() => {
-    if (!activeDrawingId || !resolvedActiveRevisionId || isActiveRevisionLocked) {
-      return undefined;
-    }
-    return () => {
-      void handleLockAnnotationRevision(
-        activeDrawingId,
-        resolvedActiveRevisionId,
-      );
-    };
-  }, [
-    activeDrawingId,
-    resolvedActiveRevisionId,
-    isActiveRevisionLocked,
-    handleLockAnnotationRevision,
-  ]);
   const handleDeleteMeasurementDatasetCb = useCallback(
     (id: string) => {
       void handleDeleteMeasurementDataset(id);
@@ -5912,7 +5896,6 @@ export default function App() {
                           annotsetMode={drawingAnnotsetMode}
                           onSelectAnnotsetMode={handleSelectAnnotsetMode}
                           openDiscussionCount={openDiscussionCount}
-                          onLockAnnotset={handleLockActiveAnnotset}
                           onDuplicateToEdit={handleDuplicateActiveRevisionToEdit}
                           dimensions={activeDrawingDimensions}
                           pointGroups={activeDrawingPointGroups}

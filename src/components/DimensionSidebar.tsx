@@ -31,6 +31,7 @@ import {
   Pencil,
   Plus,
   ScanText,
+  Search,
   Trash2,
   X,
 } from "lucide-react";
@@ -61,6 +62,7 @@ import {
   getAnnotationSectionKey,
   getLinkedPointCountMismatch,
   removePointsFromLinkedSets,
+  searchDimensions,
   validateDimensionId,
 } from "../lib/dimensions";
 import { acquireDragSelectionGuard } from "../lib/dragSelectionGuard";
@@ -74,7 +76,7 @@ import { computeContainedScrollTop } from "../lib/viewerState";
 import { formatMarkerLocation } from "../lib/drawingGrid";
 import { useI18n } from "../contexts/I18nContext";
 import type { Translator } from "../lib/i18n";
-import { FloatingMenu } from "./ui";
+import { FloatingMenu, Input } from "./ui";
 import { AnnotsetModeMenu } from "./AnnotsetModeMenu";
 import type {
   AnnotationKind,
@@ -93,7 +95,6 @@ import type {
 export interface DimensionSidebarProps {
   isActive?: boolean;
   readOnly?: boolean;
-  onLockAnnotset?: () => void;
   onDuplicateToEdit?: () => void;
   dimensions: Dimension[];
   pointGroups?: PointGroup[];
@@ -2370,7 +2371,6 @@ const SidebarPageNavRail = memo(function SidebarPageNavRail({
 export const DimensionSidebar = memo(function DimensionSidebar({
   isActive = true,
   readOnly = false,
-  onLockAnnotset,
   onDuplicateToEdit,
   dimensions,
   pointGroups = [],
@@ -2432,6 +2432,21 @@ export const DimensionSidebar = memo(function DimensionSidebar({
 
   const [editingGroupId, setEditingGroupId] = useState<string | null>(null);
   const [editingGroupName, setEditingGroupName] = useState<string>("");
+
+  const [searchQuery, setSearchQuery] = useState<string>("");
+  const [isSearchOpen, setIsSearchOpen] = useState<boolean>(false);
+  const [searchActiveIndex, setSearchActiveIndex] = useState<number>(0);
+  const [searchHighlightedId, setSearchHighlightedId] = useState<string | null>(
+    null,
+  );
+  const [searchAnchorRect, setSearchAnchorRect] = useState<{
+    left: number;
+    top: number;
+    width: number;
+  } | null>(null);
+  const searchAnchorRef = useRef<HTMLDivElement | null>(null);
+  const searchInputRef = useRef<HTMLInputElement | null>(null);
+  const searchHighlightTimerRef = useRef<number | null>(null);
 
   const [multiSelectedIds, setMultiSelectedIds] = useState<string[]>([]);
   const anchorIdRef = useRef<string | null>(null);
@@ -2698,8 +2713,118 @@ export const DimensionSidebar = memo(function DimensionSidebar({
       if (listScrollRafRef.current !== null) {
         window.cancelAnimationFrame(listScrollRafRef.current);
       }
+      if (searchHighlightTimerRef.current !== null) {
+        window.clearTimeout(searchHighlightTimerRef.current);
+      }
     };
   }, []);
+
+  const searchResult = useMemo(
+    () =>
+      searchDimensions(dimensions, searchQuery, {
+        pointGroups,
+        pageGrids,
+        limit: 50,
+      }),
+    [dimensions, searchQuery, pointGroups, pageGrids],
+  );
+
+  useEffect(() => {
+    setSearchActiveIndex(0);
+  }, [searchQuery]);
+
+  const updateSearchAnchorRect = useCallback(() => {
+    const el = searchAnchorRef.current;
+    if (!el) return;
+    const rect = el.getBoundingClientRect();
+    setSearchAnchorRect({
+      left: rect.left,
+      top: rect.bottom,
+      width: rect.width,
+    });
+  }, []);
+
+  useEffect(() => {
+    if (!isSearchOpen) return;
+    updateSearchAnchorRect();
+    const onPointerDown = (e: PointerEvent) => {
+      const target = e.target as Node | null;
+      if (!target) return;
+      if (searchAnchorRef.current?.contains(target)) return;
+      if (
+        target instanceof Element &&
+        target.closest('[data-dimension-search-menu="true"]')
+      ) {
+        return;
+      }
+      setIsSearchOpen(false);
+    };
+    const onResize = () => updateSearchAnchorRect();
+    window.addEventListener("pointerdown", onPointerDown);
+    window.addEventListener("resize", onResize);
+    return () => {
+      window.removeEventListener("pointerdown", onPointerDown);
+      window.removeEventListener("resize", onResize);
+    };
+  }, [isSearchOpen, updateSearchAnchorRect]);
+
+  const handleSelectSearchResult = useCallback(
+    (dim: Dimension) => {
+      setIsSearchOpen(false);
+      searchInputRef.current?.blur();
+
+      const group = pointGroupByPointId.get(dim.id);
+      if (group?.collapsed) {
+        onTogglePointGroupCollapsed?.(group.id);
+      }
+
+      anchorIdRef.current = dim.id;
+      setMultiSelectedIds([dim.id]);
+      if (onSelectDimensions) {
+        onSelectDimensions([dim.id], dim.id);
+      } else {
+        onSelectDimension(dim.id);
+      }
+
+      const isDatum = getAnnotationKind(dim) === "datum";
+      const targetPage = getAnnotationPage(dim);
+      if (isDatum) {
+        setSidebarPage(0);
+      } else if (targetPage !== null) {
+        setSidebarPage(targetPage);
+      }
+      suppressScrollSyncUntilRef.current = performance.now() + 750;
+
+      // Double rAF ensures a newly expanded PointGroup has mounted its item ref.
+      window.requestAnimationFrame(() => {
+        window.requestAnimationFrame(() => {
+          const el =
+            itemElsRef.current.get(dim.id) ??
+            (group ? groupElsRef.current.get(group.id) : undefined);
+          if (el) {
+            scrollListToElement(el, "center");
+          }
+        });
+      });
+
+      if (searchHighlightTimerRef.current !== null) {
+        window.clearTimeout(searchHighlightTimerRef.current);
+      }
+      setSearchHighlightedId(dim.id);
+      searchHighlightTimerRef.current = window.setTimeout(() => {
+        searchHighlightTimerRef.current = null;
+        setSearchHighlightedId((prev) => (prev === dim.id ? null : prev));
+      }, 1800);
+    },
+    [
+      pointGroupByPointId,
+      onTogglePointGroupCollapsed,
+      onSelectDimensions,
+      onSelectDimension,
+      setSidebarPage,
+      scrollListToElement,
+    ],
+  );
 
   // Keep multi-selection pruned to existing items on the active drawing
   useEffect(() => {
@@ -2957,18 +3082,6 @@ export const DimensionSidebar = memo(function DimensionSidebar({
               </button>
             );
           })()}
-          {!readOnly && onLockAnnotset && (
-            <button
-              type="button"
-              onClick={onLockAnnotset}
-              title={t("drawings.lockAnnotsetTooltip")}
-              aria-label={t("drawings.lockAnnotset")}
-              className="inline-flex items-center gap-1 rounded border border-neutral-800 bg-neutral-900 px-2 py-1 text-[11px] font-medium text-neutral-300 transition-colors hover:border-amber-500/50 hover:bg-amber-500/10 hover:text-amber-300"
-            >
-              <Lock className="h-3 w-3" />
-              <span>{t("drawings.lock")}</span>
-            </button>
-          )}
           {!readOnly && (
             <button
               type="button"
@@ -2984,6 +3097,89 @@ export const DimensionSidebar = memo(function DimensionSidebar({
           )}
         </div>
       </div>
+
+      {hasProject && (
+        <div className="border-b border-border-subtle px-2.5 py-1.5">
+          <div ref={searchAnchorRef} className="relative">
+            <Search className="pointer-events-none absolute left-2 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-ink-subtle" />
+            <Input
+              ref={searchInputRef}
+              type="text"
+              surface="on-chrome"
+              value={searchQuery}
+              onFocus={() => {
+                updateSearchAnchorRect();
+                setIsSearchOpen(true);
+              }}
+              onClick={() => {
+                updateSearchAnchorRect();
+                setIsSearchOpen(true);
+              }}
+              onChange={(e) => {
+                setSearchQuery(e.target.value);
+                updateSearchAnchorRect();
+                setIsSearchOpen(true);
+              }}
+              onKeyDown={(e) => {
+                if (e.nativeEvent.isComposing) return;
+                if (e.key === "ArrowDown") {
+                  if (searchResult.dimensions.length === 0) return;
+                  e.preventDefault();
+                  setIsSearchOpen(true);
+                  setSearchActiveIndex((prev) =>
+                    (prev + 1) % searchResult.dimensions.length,
+                  );
+                } else if (e.key === "ArrowUp") {
+                  if (searchResult.dimensions.length === 0) return;
+                  e.preventDefault();
+                  setIsSearchOpen(true);
+                  setSearchActiveIndex((prev) =>
+                    (prev - 1 + searchResult.dimensions.length) %
+                    searchResult.dimensions.length,
+                  );
+                } else if (e.key === "Enter") {
+                  if (isSearchOpen && searchResult.dimensions.length > 0) {
+                    e.preventDefault();
+                    const target =
+                      searchResult.dimensions[searchActiveIndex] ??
+                      searchResult.dimensions[0];
+                    if (target) {
+                      handleSelectSearchResult(target);
+                    }
+                  }
+                } else if (e.key === "Escape") {
+                  e.preventDefault();
+                  if (isSearchOpen) {
+                    setIsSearchOpen(false);
+                  } else if (searchQuery.length > 0) {
+                    setSearchQuery("");
+                  }
+                  searchInputRef.current?.blur();
+                }
+              }}
+              placeholder={t("dimensions.searchPlaceholder")}
+              aria-label={t("dimensions.searchPlaceholder")}
+              className="pl-7 pr-7"
+            />
+            {searchQuery.length > 0 && (
+              <button
+                type="button"
+                aria-label={t("dimensions.searchClear")}
+                title={t("dimensions.searchClear")}
+                onMouseDown={(e) => e.preventDefault()}
+                onClick={() => {
+                  setSearchQuery("");
+                  setSearchActiveIndex(0);
+                  searchInputRef.current?.focus();
+                }}
+                className="absolute right-1.5 top-1/2 -translate-y-1/2 rounded p-0.5 text-ink-muted hover:bg-surface-raised hover:text-ink-primary"
+              >
+                <X className="h-3 w-3" />
+              </button>
+            )}
+          </div>
+        </div>
+      )}
 
       {readOnly && (
         <div className="flex items-center justify-between gap-2 border-b border-amber-500/30 bg-amber-500/10 px-3 py-1.5 text-[11px] text-amber-200">
@@ -3346,13 +3542,15 @@ export const DimensionSidebar = memo(function DimensionSidebar({
                             ? "cursor-grabbing border-blue-500/70 bg-neutral-800/70 opacity-45"
                             : dragState?.active
                               ? "cursor-grabbing border-neutral-800/80 bg-neutral-900/60 text-neutral-300"
-                              : isMultiSelected
-                                ? "cursor-pointer border-blue-500/70 bg-blue-950/35 text-neutral-100"
-                                : isSelected
-                                  ? "cursor-pointer border-neutral-500 bg-neutral-800/90 text-neutral-100"
-                                  : isLinkedNoteToSelected
-                                    ? "cursor-pointer border-blue-500/60 bg-blue-950/25 text-neutral-100"
-                                    : "cursor-pointer border-neutral-800/80 bg-neutral-900/60 text-neutral-300 hover:border-neutral-700 hover:bg-neutral-800/60"
+                              : searchHighlightedId === dim.id
+                                ? "cursor-pointer border-blue-400 bg-blue-950/50 text-neutral-100 ring-2 ring-blue-400/80"
+                                : isMultiSelected
+                                  ? "cursor-pointer border-blue-500/70 bg-blue-950/35 text-neutral-100"
+                                  : isSelected
+                                    ? "cursor-pointer border-neutral-500 bg-neutral-800/90 text-neutral-100"
+                                    : isLinkedNoteToSelected
+                                      ? "cursor-pointer border-blue-500/60 bg-blue-950/25 text-neutral-100"
+                                      : "cursor-pointer border-neutral-800/80 bg-neutral-900/60 text-neutral-300 hover:border-neutral-700 hover:bg-neutral-800/60"
                         }`}
                       >
                         <span
@@ -4494,6 +4692,140 @@ export const DimensionSidebar = memo(function DimensionSidebar({
         </FloatingMenu>
         );
       })()}
+
+      {isSearchOpen && searchQuery.trim().length > 0 && searchAnchorRect && (
+        <FloatingMenu
+          x={searchAnchorRect.left}
+          y={searchAnchorRect.top + 4}
+          maxHeight={Math.min(
+            320,
+            Math.max(120, window.innerHeight - (searchAnchorRect.top + 4) - 12),
+          )}
+          data-dimension-search-menu="true"
+          role="listbox"
+          className="w-[336px] max-w-[calc(100vw-16px)] rounded-lg border border-border-control bg-surface-chrome p-1 shadow-2xl"
+        >
+          {searchResult.dimensions.length === 0 ? (
+            <div className="px-3 py-4 text-center text-xs text-ink-subtle">
+              {t("dimensions.searchNoResults")}
+            </div>
+          ) : (
+            <div className="space-y-0.5">
+              {searchResult.dimensions.map((dim, idx) => {
+                const kind = getAnnotationKind(dim);
+                const isActiveRow = idx === searchActiveIndex;
+                const locationText = dim.marker
+                  ? formatMarkerLocation(dim.marker, pageGrids)
+                  : kind === "datum"
+                    ? t("dimensions.badgeDatum")
+                    : "—";
+
+                let badgeLabel = t("dimensions.badgeLinear");
+                let badgeClass =
+                  "bg-emerald-500/10 text-emerald-300 ring-emerald-500/35";
+                if (kind === "gdt") {
+                  badgeLabel = "GD&T";
+                  badgeClass = "bg-cyan-500/15 text-cyan-300 ring-cyan-500/40";
+                } else if (kind === "point") {
+                  badgeLabel = t("dimensions.badgePoint");
+                  badgeClass =
+                    "bg-purple-500/15 text-purple-300 ring-purple-500/40";
+                } else if (kind === "note") {
+                  badgeLabel = t("dimensions.badgeNote");
+                  badgeClass = "bg-sky-500/15 text-sky-300 ring-sky-500/40";
+                } else if (kind === "datum") {
+                  badgeLabel = t("dimensions.badgeDatum");
+                  badgeClass =
+                    "bg-amber-500/15 text-amber-300 ring-amber-500/40";
+                } else if (kind === "requirement") {
+                  badgeLabel = t("dimensions.badgeRequirement");
+                  badgeClass =
+                    "bg-neutral-500/15 text-neutral-300 ring-neutral-500/40";
+                }
+
+                let summaryText = "";
+                if (kind === "linear") {
+                  const tolText = formatTolerance(dim.upperTol, dim.lowerTol);
+                  const nom = dim.nominal.trim();
+                  if (nom) {
+                    summaryText = `${nom}${tolText ? ` ${tolText}` : ""} ${dim.unit}`;
+                  }
+                } else if (kind === "gdt" && dim.gdt) {
+                  const glyph = getGdtSymbolGlyph(dim.gdt.symbol);
+                  const tolVal = dim.gdt.tolerance.trim() || "0.00";
+                  summaryText = `${glyph} ${dim.gdt.diameterZone ? "⌀" : ""}${tolVal}`;
+                } else if (kind === "point" && dim.point) {
+                  const grp = pointGroupByPointId.get(dim.id);
+                  const coords = [dim.point.x, dim.point.y, dim.point.z]
+                    .map((v) => v.trim() || "—")
+                    .join(", ");
+                  summaryText = grp ? `${grp.name} · (${coords})` : `(${coords})`;
+                }
+                if (!summaryText && dim.notes.trim()) {
+                  summaryText = dim.notes.trim();
+                } else if (
+                  summaryText &&
+                  dim.notes.trim() &&
+                  kind === "linear"
+                ) {
+                  summaryText = `${summaryText} · ${dim.notes.trim()}`;
+                }
+
+                return (
+                  <button
+                    key={dim.id}
+                    type="button"
+                    role="option"
+                    aria-selected={isActiveRow}
+                    onMouseDown={(e) => e.preventDefault()}
+                    onMouseEnter={() => setSearchActiveIndex(idx)}
+                    onClick={() => handleSelectSearchResult(dim)}
+                    className={`flex w-full flex-col gap-0.5 rounded px-2 py-1.5 text-left transition-colors ${
+                      isActiveRow
+                        ? "bg-surface-raised text-ink-primary"
+                        : "text-ink-secondary hover:bg-surface-raised/70"
+                    }`}
+                  >
+                    <div className="flex items-center justify-between gap-2">
+                      <div className="flex min-w-0 items-center gap-1.5">
+                        <span
+                          className={`shrink-0 rounded px-1.5 py-[1px] text-[10px] font-medium ring-1 ${badgeClass}`}
+                        >
+                          {badgeLabel}
+                        </span>
+                        {dim.dimensionType?.trim() && (
+                          <span className="shrink-0 rounded bg-surface-raised px-1 py-[1px] font-mono text-[10px] text-ink-secondary ring-1 ring-border-control">
+                            {dim.dimensionType.trim()}
+                          </span>
+                        )}
+                        <span className="truncate font-mono text-xs font-semibold text-ink-primary">
+                          {dim.name.trim() || "—"}
+                        </span>
+                      </div>
+                      <span className="shrink-0 font-mono text-[10px] text-ink-muted">
+                        {locationText}
+                      </span>
+                    </div>
+                    {summaryText && (
+                      <div className="truncate font-mono text-[11px] text-ink-muted">
+                        {summaryText}
+                      </div>
+                    )}
+                  </button>
+                );
+              })}
+              {searchResult.totalCount > searchResult.dimensions.length && (
+                <div className="border-t border-border-subtle px-2 py-1 text-center font-mono text-[10px] text-ink-subtle">
+                  {t("dimensions.searchMoreResults", {
+                    shown: searchResult.dimensions.length,
+                    total: searchResult.totalCount,
+                  })}
+                </div>
+              )}
+            </div>
+          )}
+        </FloatingMenu>
+      )}
     </div>
   );
 });

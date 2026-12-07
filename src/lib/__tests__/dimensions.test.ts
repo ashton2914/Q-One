@@ -21,6 +21,7 @@ import {
   reorderWithinSection,
   replaceDrawingDimensionsOrder,
   resolveAdjacentDimensionId,
+  searchDimensions,
   sortDrawingAnnotations,
   validateDimensionId,
 } from "../dimensions";
@@ -712,5 +713,149 @@ describe("computePointDragGhostPosition", () => {
       top: 772,
       alignRight: false,
     });
+  });
+});
+
+describe("searchDimensions", () => {
+  const makeDim = (overrides: Partial<Dimension>): Dimension => ({
+    ...createDimension([], "drw-1", 1),
+    ...overrides,
+  });
+
+  const linearExact = makeDim({
+    id: "d-1",
+    name: "306",
+    dimensionType: "CTF",
+    nominal: "111.94",
+    upperTol: "0.10",
+    lowerTol: "-0.10",
+    notes: "Trackpad length",
+    marker: { drawingId: "drw-1", page: 3, x: 0.5, y: 0.5, width: 0.05, height: 0.05 },
+  });
+
+  const linearPrefix = makeDim({
+    id: "d-2",
+    name: "3060",
+    dimensionType: "SPC",
+    nominal: "24.5",
+    upperTol: "0.05",
+    lowerTol: "-0.05",
+    notes: "Corner radius",
+    marker: { drawingId: "drw-1", page: 1, x: 0.2, y: 0.2, width: 0.05, height: 0.05 },
+  });
+
+  const linearContains = makeDim({
+    id: "d-3",
+    name: "1306",
+    nominal: "8.00",
+    notes: "Slot width",
+  });
+
+  const gdtDim = makeDim({
+    id: "d-4",
+    kind: "gdt",
+    name: "G1",
+    gdt: {
+      symbol: "position",
+      diameterZone: true,
+      tolerance: "0.05",
+      materialCondition: "MMC",
+      datums: [
+        { datum: "A", materialCondition: "" },
+        { datum: "B", materialCondition: "MMC" },
+        { datum: "", materialCondition: "" },
+      ],
+    },
+  });
+
+  const pointDim = makeDim({
+    id: "d-5",
+    kind: "point",
+    name: "P1",
+    point: {
+      x: "12.34",
+      y: "56.78",
+      z: "0.00",
+      datums: ["A", "B", "C"],
+    },
+  });
+
+  const datumDim = makeDim({
+    id: "d-6",
+    kind: "datum",
+    name: "A",
+    notes: "Primary datum plane",
+  });
+
+  const allDims = [linearContains, linearPrefix, linearExact, gdtDim, pointDim, datumDim];
+
+  it("returns empty results for empty or whitespace-only queries", () => {
+    expect(searchDimensions(allDims, "")).toEqual({
+      dimensions: [],
+      totalCount: 0,
+    });
+    expect(searchDimensions(allDims, "   \t\n ")).toEqual({
+      dimensions: [],
+      totalCount: 0,
+    });
+  });
+
+  it("ranks exact name match > prefix name match > substring name match > other fields", () => {
+    const res = searchDimensions(allDims, "306");
+    expect(res.totalCount).toBe(3);
+    expect(res.dimensions.map((d) => d.id)).toEqual(["d-1", "d-2", "d-3"]);
+  });
+
+  it("matches across dimensionType, nominal, tolerance, notes, GD&T, point coords, and point group names", () => {
+    expect(searchDimensions(allDims, "ctf").dimensions.map((d) => d.id)).toEqual(["d-1"]);
+    expect(searchDimensions(allDims, "111.94").dimensions.map((d) => d.id)).toEqual(["d-1"]);
+    expect(searchDimensions(allDims, "trackpad").dimensions.map((d) => d.id)).toEqual(["d-1"]);
+    expect(searchDimensions(allDims, "position").dimensions.map((d) => d.id)).toEqual(["d-4"]);
+    expect(searchDimensions(allDims, "56.78").dimensions.map((d) => d.id)).toEqual(["d-5"]);
+
+    const grouped = searchDimensions(allDims, "Housing", {
+      pointGroups: [
+        {
+          id: "pg-1",
+          drawingId: "drw-1",
+          page: 1,
+          name: "Housing Boss",
+          pointIds: ["d-5"],
+          collapsed: false,
+        },
+      ],
+    });
+    expect(grouped.dimensions.map((d) => d.id)).toEqual(["d-5"]);
+  });
+
+  it("matches marker location strings including grid zone when pageGrids are provided", () => {
+    const res = searchDimensions(allDims, "P3-B2", {
+      pageGrids: [
+        {
+          page: 3,
+          xLines: [0.5],
+          yLines: [0.5],
+        },
+      ],
+    });
+    expect(res.dimensions.map((d) => d.id)).toEqual(["d-1"]);
+  });
+
+  it("supports case-insensitive multi-token AND matching", () => {
+    const res = searchDimensions(allDims, "linear trackpad 111.94");
+    expect(res.dimensions.map((d) => d.id)).toEqual(["d-1"]);
+
+    const noMatch = searchDimensions(allDims, "linear corner trackpad");
+    expect(noMatch).toEqual({ dimensions: [], totalCount: 0 });
+  });
+
+  it("caps returned dimensions at limit while preserving totalCount", () => {
+    const many = Array.from({ length: 10 }, (_, idx) =>
+      makeDim({ id: `m-${idx}`, name: `DIM-${idx}` }),
+    );
+    const res = searchDimensions(many, "DIM", { limit: 4 });
+    expect(res.totalCount).toBe(10);
+    expect(res.dimensions).toHaveLength(4);
+    expect(res.dimensions.map((d) => d.id)).toEqual(["m-0", "m-1", "m-2", "m-3"]);
   });
 });
