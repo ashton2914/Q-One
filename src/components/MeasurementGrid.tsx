@@ -120,6 +120,7 @@ export interface MeasurementGridProps {
   onViewSupplementalPoints?: (dimensionId: string) => void;
   getSupplementalCount?: (dimensionId: string) => number;
   focusColumnKeysRequest?: { keys: string[]; key: number } | null;
+  onSelectedColumnChange?: (column: MeasurementColumnSpec | null) => void;
   onNotify?: (kind: "info" | "error", text: string) => void;
 }
 
@@ -581,6 +582,7 @@ export const MeasurementGrid = memo(function MeasurementGrid({
   onViewSupplementalPoints,
   getSupplementalCount,
   focusColumnKeysRequest,
+  onSelectedColumnChange,
   onNotify,
 }: MeasurementGridProps) {
   const { t } = useI18n();
@@ -1022,6 +1024,31 @@ export const MeasurementGrid = memo(function MeasurementGrid({
       containerRef.current?.focus({ preventScroll: true });
     });
   }, [focusColumnKeysRequest, measurementColumns, attrCount, rowCount, scrollCellIntoView]);
+
+  const lastSelectedMeasKeyRef = useRef<string | null>(null);
+  useEffect(() => {
+    if (!onSelectedColumnChange) return;
+    if (measurementColumns.length === 0) {
+      lastSelectedMeasKeyRef.current = null;
+      onSelectedColumnChange(null);
+      return;
+    }
+    const activeMeasCol =
+      activeCell && activeCell.col >= attrCount
+        ? measurementColumns[activeCell.col - attrCount] ?? null
+        : null;
+    if (activeMeasCol) {
+      lastSelectedMeasKeyRef.current = activeMeasCol.key;
+      onSelectedColumnChange(activeMeasCol);
+      return;
+    }
+    const retained = lastSelectedMeasKeyRef.current
+      ? measurementColumns.find((c) => c.key === lastSelectedMeasKeyRef.current) ?? null
+      : null;
+    const nextCol = retained ?? measurementColumns[0] ?? null;
+    lastSelectedMeasKeyRef.current = nextCol?.key ?? null;
+    onSelectedColumnChange(nextCol);
+  }, [activeCell, attrCount, measurementColumns, onSelectedColumnChange]);
 
   // Clamp selection when grid dimensions shrink
   useEffect(() => {
