@@ -56,6 +56,8 @@ export interface MetrologyAuxLine {
   constructionKind?: MetrologyLineConstructionKind;
   sourcePointIds?: string[];
   sourceLineIds?: string[];
+  startOffset?: number;
+  endOffset?: number;
 }
 
 export interface MetrologyCircle {

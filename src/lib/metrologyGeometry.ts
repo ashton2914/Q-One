@@ -246,24 +246,34 @@ export function fitEllipseFromPoints(
   };
 }
 
-export function constructMidlineFromLines(
+export interface MidlineExtents {
+  startOffset?: number;
+  endOffset?: number;
+}
+
+function resolveMidlineLinesBasis(
   lineA: { x1: number; y1: number; x2: number; y2: number },
   lineB: { x1: number; y1: number; x2: number; y2: number },
-  aspect = 1,
-): { x1: number; y1: number; x2: number; y2: number } | null {
-  const a = safeAspect(aspect);
-  const a1 = toAspectSpace({ x: lineA.x1, y: lineA.y1 }, a);
-  const a2 = toAspectSpace({ x: lineA.x2, y: lineA.y2 }, a);
-  const b1 = toAspectSpace({ x: lineB.x1, y: lineB.y1 }, a);
-  const b2 = toAspectSpace({ x: lineB.x2, y: lineB.y2 }, a);
+  aspect: number,
+): {
+  midX: number;
+  midY: number;
+  dirX: number;
+  dirY: number;
+  defaultHalfLen: number;
+} | null {
+  const a1 = toAspectSpace({ x: lineA.x1, y: lineA.y1 }, aspect);
+  const a2 = toAspectSpace({ x: lineA.x2, y: lineA.y2 }, aspect);
+  const b1 = toAspectSpace({ x: lineB.x1, y: lineB.y1 }, aspect);
+  const b2 = toAspectSpace({ x: lineB.x2, y: lineB.y2 }, aspect);
 
   const dAx = a2.x - a1.x;
   const dAy = a2.y - a1.y;
   const lenA = Math.hypot(dAx, dAy);
   if (lenA < 1e-6) return null;
 
-  let dBx = b2.x - b1.x;
-  let dBy = b2.y - b1.y;
+  const dBx = b2.x - b1.x;
+  const dBy = b2.y - b1.y;
   const lenB = Math.hypot(dBx, dBy);
   if (lenB < 1e-6) return null;
 
@@ -290,14 +300,63 @@ export function constructMidlineFromLines(
 
   const midX = ((a1.x + a2.x) / 2 + (b1.x + b2.x) / 2) / 2;
   const midY = ((a1.y + a2.y) / 2 + (b1.y + b2.y) / 2) / 2;
-  const halfLen = (lenA + lenB) / 4;
+  const defaultHalfLen = (lenA + lenB) / 4;
+  return { midX, midY, dirX, dirY, defaultHalfLen };
+}
+
+function resolveMidlinePointsBasis(
+  pointA: Point2D,
+  pointB: Point2D,
+  aspect: number,
+): {
+  midX: number;
+  midY: number;
+  dirX: number;
+  dirY: number;
+  defaultHalfLen: number;
+} | null {
+  const pa = toAspectSpace(pointA, aspect);
+  const pb = toAspectSpace(pointB, aspect);
+
+  const dx = pb.x - pa.x;
+  const dy = pb.y - pa.y;
+  const len = Math.hypot(dx, dy);
+  if (len < 1e-6) return null;
+
+  return {
+    midX: (pa.x + pb.x) / 2,
+    midY: (pa.y + pb.y) / 2,
+    dirX: -dy / len,
+    dirY: dx / len,
+    defaultHalfLen: Math.max(0.03, Math.min(0.25, len / 2)),
+  };
+}
+
+export function constructMidlineFromLines(
+  lineA: { x1: number; y1: number; x2: number; y2: number },
+  lineB: { x1: number; y1: number; x2: number; y2: number },
+  aspect = 1,
+  extents?: MidlineExtents,
+): { x1: number; y1: number; x2: number; y2: number } | null {
+  const a = safeAspect(aspect);
+  const basis = resolveMidlineLinesBasis(lineA, lineB, a);
+  if (!basis) return null;
+
+  const startOff = extents?.startOffset ?? -basis.defaultHalfLen;
+  const endOff = extents?.endOffset ?? basis.defaultHalfLen;
 
   const p1 = fromAspectSpace(
-    { x: midX - dirX * halfLen, y: midY - dirY * halfLen },
+    {
+      x: basis.midX + basis.dirX * startOff,
+      y: basis.midY + basis.dirY * startOff,
+    },
     a,
   );
   const p2 = fromAspectSpace(
-    { x: midX + dirX * halfLen, y: midY + dirY * halfLen },
+    {
+      x: basis.midX + basis.dirX * endOff,
+      y: basis.midY + basis.dirY * endOff,
+    },
     a,
   );
   return { x1: p1.x, y1: p1.y, x2: p2.x, y2: p2.y };
@@ -307,28 +366,27 @@ export function constructMidlineFromPoints(
   pointA: Point2D,
   pointB: Point2D,
   aspect = 1,
+  extents?: MidlineExtents,
 ): { x1: number; y1: number; x2: number; y2: number } | null {
   const a = safeAspect(aspect);
-  const pa = toAspectSpace(pointA, a);
-  const pb = toAspectSpace(pointB, a);
+  const basis = resolveMidlinePointsBasis(pointA, pointB, a);
+  if (!basis) return null;
 
-  const dx = pb.x - pa.x;
-  const dy = pb.y - pa.y;
-  const len = Math.hypot(dx, dy);
-  if (len < 1e-6) return null;
-
-  const perpX = -dy / len;
-  const perpY = dx / len;
-  const midX = (pa.x + pb.x) / 2;
-  const midY = (pa.y + pb.y) / 2;
-  const halfLen = Math.max(0.03, Math.min(0.25, len / 2));
+  const startOff = extents?.startOffset ?? -basis.defaultHalfLen;
+  const endOff = extents?.endOffset ?? basis.defaultHalfLen;
 
   const p1 = fromAspectSpace(
-    { x: midX - perpX * halfLen, y: midY - perpY * halfLen },
+    {
+      x: basis.midX + basis.dirX * startOff,
+      y: basis.midY + basis.dirY * startOff,
+    },
     a,
   );
   const p2 = fromAspectSpace(
-    { x: midX + perpX * halfLen, y: midY + perpY * halfLen },
+    {
+      x: basis.midX + basis.dirX * endOff,
+      y: basis.midY + basis.dirY * endOff,
+    },
     a,
   );
   return { x1: p1.x, y1: p1.y, x2: p2.x, y2: p2.y };
@@ -371,7 +429,10 @@ export function recomputeAssociatedGeometry(
       const pA = pointsById.get(line.sourcePointIds[0]);
       const pB = pointsById.get(line.sourcePointIds[1]);
       if (pA && pB) {
-        const mid = constructMidlineFromPoints(pA, pB, a);
+        const mid = constructMidlineFromPoints(pA, pB, a, {
+          startOffset: line.startOffset,
+          endOffset: line.endOffset,
+        });
         if (mid) {
           return { ...line, ...mid };
         }
@@ -396,7 +457,10 @@ export function recomputeAssociatedGeometry(
       const lA = linesById.get(line.sourceLineIds[0]);
       const lB = linesById.get(line.sourceLineIds[1]);
       if (lA && lB) {
-        const mid = constructMidlineFromLines(lA, lB, a);
+        const mid = constructMidlineFromLines(lA, lB, a, {
+          startOffset: line.startOffset,
+          endOffset: line.endOffset,
+        });
         if (mid) {
           return { ...line, ...mid };
         }
@@ -585,4 +649,60 @@ export function translateFigureSelection(
   };
 
   return recomputeAssociatedGeometry(nextFig, aspect);
+}
+
+export function adjustMidlineEndpointOffset(
+  figure: MetrologyFigure,
+  lineId: string,
+  endpoint: 1 | 2,
+  targetPoint: Point2D,
+  aspect = 1,
+): MetrologyFigure {
+  const a = safeAspect(aspect);
+  const line = figure.lines.find((l) => l.id === lineId);
+  if (!line) return figure;
+
+  let basis: ReturnType<typeof resolveMidlineLinesBasis> = null;
+  if (
+    line.constructionKind === "midline_lines" &&
+    line.sourceLineIds?.length === 2
+  ) {
+    const lA = figure.lines.find((l) => l.id === line.sourceLineIds![0]);
+    const lB = figure.lines.find((l) => l.id === line.sourceLineIds![1]);
+    if (lA && lB) basis = resolveMidlineLinesBasis(lA, lB, a);
+  } else if (
+    line.constructionKind === "midline_points" &&
+    line.sourcePointIds?.length === 2
+  ) {
+    const pA = figure.points.find((p) => p.id === line.sourcePointIds![0]);
+    const pB = figure.points.find((p) => p.id === line.sourcePointIds![1]);
+    if (pA && pB) basis = resolveMidlinePointsBasis(pA, pB, a);
+  }
+
+  if (!basis) return figure;
+
+  const targetAsp = toAspectSpace(targetPoint, a);
+  const proj =
+    (targetAsp.x - basis.midX) * basis.dirX +
+    (targetAsp.y - basis.midY) * basis.dirY;
+
+  const currentStart = line.startOffset ?? -basis.defaultHalfLen;
+  const currentEnd = line.endOffset ?? basis.defaultHalfLen;
+  const minSpan = 0.02;
+
+  const nextStart =
+    endpoint === 1 ? Math.min(currentEnd - minSpan, proj) : currentStart;
+  const nextEnd =
+    endpoint === 2 ? Math.max(currentStart + minSpan, proj) : currentEnd;
+
+  const nextFig: MetrologyFigure = {
+    ...figure,
+    lines: figure.lines.map((l) =>
+      l.id === lineId
+        ? { ...l, startOffset: nextStart, endOffset: nextEnd }
+        : l,
+    ),
+  };
+
+  return recomputeAssociatedGeometry(nextFig, a);
 }

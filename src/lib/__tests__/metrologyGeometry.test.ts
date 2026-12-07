@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import type { MetrologyFigure } from "../../types/project";
 import {
+  adjustMidlineEndpointOffset,
   constructMidlineFromLines,
   constructMidlineFromPoints,
   fitCircleFromPoints,
@@ -254,5 +255,58 @@ describe("metrology CAD geometry engine", () => {
     );
     expect(clamped.points[1].x).toBeCloseTo(1.0, 4);
     expect(clamped.points[0].x).toBeCloseTo(0.8, 4); // delta = 0.5 preserved
+  });
+
+  it("adjusts constructed midline length along its axis and preserves offsets on recompute", () => {
+    const base: MetrologyFigure = {
+      id: "fig-1",
+      title: "Test",
+      sourceKind: "image",
+      view: { zoomFactor: 1, panX: 0, panY: 0 },
+      points: [],
+      lines: [
+        { id: "l1", name: "L1", x1: 0.3, y1: 0.2, x2: 0.7, y2: 0.2 },
+        { id: "l2", name: "L2", x1: 0.3, y1: 0.6, x2: 0.7, y2: 0.6 },
+        {
+          id: "l3",
+          name: "L3",
+          x1: 0.3,
+          y1: 0.4,
+          x2: 0.7,
+          y2: 0.4,
+          constructionKind: "midline_lines",
+          sourceLineIds: ["l1", "l2"],
+        },
+      ],
+      locked: false,
+    };
+
+    // Extend endpoint 2 to x = 0.9 (offset +0.4 from center x=0.5)
+    const extended = adjustMidlineEndpointOffset(
+      base,
+      "l3",
+      2,
+      { x: 0.9, y: 0.1 },
+      1,
+    );
+    const l3Ext = extended.lines.find((l) => l.id === "l3")!;
+    expect(l3Ext.x1).toBeCloseTo(0.3, 4);
+    expect(l3Ext.x2).toBeCloseTo(0.9, 4);
+    // Stays strictly on midline y = 0.4 despite pointer y = 0.1
+    expect(l3Ext.y1).toBeCloseTo(0.4, 4);
+    expect(l3Ext.y2).toBeCloseTo(0.4, 4);
+
+    // Move l2 down to y = 0.8 -> midline moves to y = 0.5 while keeping extended length
+    const shifted: MetrologyFigure = {
+      ...extended,
+      lines: extended.lines.map((l) =>
+        l.id === "l2" ? { ...l, y1: 0.8, y2: 0.8 } : l,
+      ),
+    };
+    const recomputed = recomputeAssociatedGeometry(shifted, 1);
+    const l3Re = recomputed.lines.find((l) => l.id === "l3")!;
+    expect(l3Re.y1).toBeCloseTo(0.5, 4);
+    expect(l3Re.x1).toBeCloseTo(0.3, 4);
+    expect(l3Re.x2).toBeCloseTo(0.9, 4);
   });
 });

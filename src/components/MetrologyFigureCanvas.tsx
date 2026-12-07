@@ -43,6 +43,7 @@ import {
   toggleMetrologyFigureLock,
 } from "../lib/metrology";
 import {
+  adjustMidlineEndpointOffset,
   constructMidlineFromLines,
   constructMidlineFromPoints,
   fitCircleFromPoints,
@@ -1155,6 +1156,25 @@ export function MetrologyFigureCanvas({
     } else if (drag.mode === "line-end") {
       const norm = clientToNormalized(e.clientX, e.clientY);
       if (!norm) return;
+      const draggedLine = figureRef.current.lines.find(
+        (ln) => ln.id === drag.lineId,
+      );
+      if (
+        draggedLine &&
+        (draggedLine.constructionKind === "midline_lines" ||
+          draggedLine.constructionKind === "midline_points")
+      ) {
+        onChangeFigure(
+          adjustMidlineEndpointOffset(
+            figureRef.current,
+            drag.lineId,
+            drag.endpoint,
+            norm,
+            contentAspect,
+          ),
+        );
+        return;
+      }
       const nextFig: MetrologyFigure = {
         ...figureRef.current,
         lines: figureRef.current.lines.map((ln) => {
@@ -1770,8 +1790,9 @@ export function MetrologyFigureCanvas({
                   />
                 )}
                 {!figure.locked &&
-                  !line.sourcePointIds?.length &&
-                  !line.sourceLineIds?.length && (
+                  (isMidline ||
+                    (!line.sourcePointIds?.length &&
+                      !line.sourceLineIds?.length)) && (
                     <>
                       <circle
                         cx={p1.x}

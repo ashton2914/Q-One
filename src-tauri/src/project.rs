@@ -438,6 +438,10 @@ pub struct MetrologyAuxLine {
     pub source_point_ids: Vec<String>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub source_line_ids: Vec<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub start_offset: Option<f64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub end_offset: Option<f64>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
@@ -2010,6 +2014,8 @@ mod tests {
                         construction_kind: Some("fit_line".to_string()),
                         source_point_ids: vec!["pt-1".to_string()],
                         source_line_ids: vec![],
+                        start_offset: None,
+                        end_offset: None,
                     }],
                     circles: vec![MetrologyCircle {
                         id: "cir-1".to_string(),
