@@ -58,6 +58,7 @@ import {
   findMostVisiblePage,
   resolveViewerKeyAction,
   shouldApplyFit,
+  shouldApplyScrollToPageRequest,
   type PageCrop,
   type PageDimensions,
   type ViewerPanKey,
@@ -1008,6 +1009,8 @@ export const PdfViewer = memo(function PdfViewer({
   } | null>(null);
   const appliedRestoreViewportKeyRef = useRef<number>(0);
   const appliedExternalSyncKeyRef = useRef<number>(0);
+  const appliedScrollToPageKeyRef = useRef<number | null>(null);
+  const prevIsActiveForScrollRef = useRef<boolean>(isActive);
   const suppressViewportEmitUntilRef = useRef<number>(0);
   const pendingRestoreScrollRef = useRef<{
     left: number;
@@ -1689,6 +1692,10 @@ export const PdfViewer = memo(function PdfViewer({
         });
         container.scrollLeft = target.left;
         container.scrollTop = target.top;
+        savedScrollRef.current = {
+          left: container.scrollLeft,
+          top: container.scrollTop,
+        };
         return;
       }
     }
@@ -2044,12 +2051,34 @@ export const PdfViewer = memo(function PdfViewer({
 
   // Respond to external scroll requests (e.g. clicking a dimension in the sidebar -> auto-zoom if needed & center union region)
   useEffect(() => {
+    const wasActive = prevIsActiveForScrollRef.current;
+    prevIsActiveForScrollRef.current = isActive;
     if (!scrollToPageRequest) return;
+    if (
+      scrollToPageRequest.marker?.drawingId &&
+      scrollToPageRequest.marker.drawingId !== drawingId
+    ) {
+      return;
+    }
     const container = containerRef.current;
     const pageEl = pageElsRef.current.get(scrollToPageRequest.page);
-    if (scrollToPageRequest.marker && container && pageEl) {
+    const containerRect = container?.getBoundingClientRect();
+    if (
+      !shouldApplyScrollToPageRequest(
+        scrollToPageRequest.key,
+        appliedScrollToPageKeyRef.current,
+        isActive,
+        Boolean(pageEl) && pageSizes.length > 0,
+        containerRect?.width ?? 0,
+        containerRect?.height ?? 0,
+      )
+    ) {
+      return;
+    }
+    appliedScrollToPageKeyRef.current = scrollToPageRequest.key;
+
+    if (scrollToPageRequest.marker && container && pageEl && containerRect) {
       const m = scrollToPageRequest.marker;
-      const containerRect = container.getBoundingClientRect();
       const baseSize = pageSizes[scrollToPageRequest.page - 1];
       const markerW = m.width || 0.04;
       const markerH = m.height || 0.025;
@@ -2078,17 +2107,27 @@ export const PdfViewer = memo(function PdfViewer({
           markerWidth: markerW,
           markerHeight: markerH,
         });
-        curContainer.scrollTo({
-          left: target.left,
-          top: target.top,
-          behavior,
-        });
+        if (behavior === "auto") {
+          curContainer.scrollLeft = target.left;
+          curContainer.scrollTop = target.top;
+          savedScrollRef.current = {
+            left: curContainer.scrollLeft,
+            top: curContainer.scrollTop,
+          };
+        } else {
+          curContainer.scrollTo({
+            left: target.left,
+            top: target.top,
+            behavior,
+          });
+        }
       };
 
       if (baseSize) {
         const currentCommittedZoom = committedDisplayZoomRef.current;
+        const effectiveCurrentZoom = targetZoomRef.current;
         const nextZoom = computeHighlightAutoZoom({
-          currentZoom: currentCommittedZoom,
+          currentZoom: effectiveCurrentZoom,
           viewportWidth: containerRect.width,
           viewportHeight: containerRect.height,
           basePageWidth: baseSize.width,
@@ -2096,7 +2135,7 @@ export const PdfViewer = memo(function PdfViewer({
           regionWidth: markerW,
           regionHeight: markerH,
         });
-        if (Math.abs(nextZoom - currentCommittedZoom) > 0.01) {
+        if (Math.abs(nextZoom - currentCommittedZoom) > 0.001) {
           if (zoomRafRef.current !== null) {
             window.cancelAnimationFrame(zoomRafRef.current);
             zoomRafRef.current = null;
@@ -2136,11 +2175,18 @@ export const PdfViewer = memo(function PdfViewer({
         panRafRef.current = null;
       }
       pendingCenterRegionRef.current = null;
-      centerRegionNow("smooth");
+      centerRegionNow(wasActive ? "smooth" : "auto");
       return;
     }
     scrollToPage(scrollToPageRequest.page);
-  }, [scrollToPageRequest, scrollToPage, pageSizes, onZoomChange]);
+  }, [
+    scrollToPageRequest,
+    scrollToPage,
+    pageSizes,
+    onZoomChange,
+    isActive,
+    drawingId,
+  ]);
 
   // Track most visible page while scrolling continuously
   useEffect(() => {

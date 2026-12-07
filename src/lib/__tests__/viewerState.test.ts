@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import {
+  buildDimensionHighlightScrollRequest,
   computeAnchoredScroll,
   computeCenterRegionScroll,
   computeContainedScrollTop,
@@ -15,6 +16,7 @@ import {
   resolveViewerKeyAction,
   resolveViewerToolShortcut,
   shouldApplyFit,
+  shouldApplyScrollToPageRequest,
   shouldBlockWindowClose,
   shouldClearDirtyAfterSave,
 } from "../viewerState";
@@ -512,5 +514,97 @@ describe("viewerState review fixes", () => {
         block: "end",
       }),
     ).toBe(118);
+  });
+
+  it("gates scrollToPageRequest on active visibility, non-zero viewport, page target, and deduplication key", () => {
+    expect(shouldApplyScrollToPageRequest(null, null, true, true, 800, 600)).toBe(
+      false,
+    );
+    expect(shouldApplyScrollToPageRequest(100, 100, true, true, 800, 600)).toBe(
+      false,
+    );
+    expect(shouldApplyScrollToPageRequest(101, 100, false, true, 800, 600)).toBe(
+      false,
+    );
+    expect(shouldApplyScrollToPageRequest(101, 100, true, false, 800, 600)).toBe(
+      false,
+    );
+    expect(shouldApplyScrollToPageRequest(101, 100, true, true, 0, 600)).toBe(
+      false,
+    );
+    expect(shouldApplyScrollToPageRequest(101, 100, true, true, 800, 0)).toBe(
+      false,
+    );
+    expect(shouldApplyScrollToPageRequest(101, 100, true, true, 800, 600)).toBe(
+      true,
+    );
+  });
+
+  it("builds a highlight scroll request from target dimensions including same-page linked points/notes", () => {
+    const dims = [
+      {
+        id: "dim-1",
+        marker: {
+          drawingId: "drw-2",
+          page: 2,
+          x: 0.4,
+          y: 0.4,
+          width: 0.1,
+          height: 0.05,
+        },
+        linkedPointIds: ["pt-1", "pt-other-page"],
+        linkedNoteIds: ["note-1"],
+      },
+      {
+        id: "pt-1",
+        marker: {
+          drawingId: "drw-2",
+          page: 2,
+          x: 0.3,
+          y: 0.3,
+          width: 0,
+          height: 0,
+        },
+      },
+      {
+        id: "pt-other-page",
+        marker: {
+          drawingId: "drw-2",
+          page: 1,
+          x: 0.05,
+          y: 0.05,
+          width: 0,
+          height: 0,
+        },
+      },
+      {
+        id: "note-1",
+        marker: {
+          drawingId: "drw-2",
+          page: 2,
+          x: 0.55,
+          y: 0.5,
+          width: 0.05,
+          height: 0.05,
+        },
+      },
+      {
+        id: "dim-no-marker",
+        marker: null,
+      },
+    ];
+
+    expect(buildDimensionHighlightScrollRequest(dims, "missing", undefined, 42)).toBeNull();
+    expect(buildDimensionHighlightScrollRequest(dims, "dim-no-marker", undefined, 42)).toBeNull();
+
+    const req = buildDimensionHighlightScrollRequest(dims, "dim-1", undefined, 42);
+    expect(req).not.toBeNull();
+    expect(req?.page).toBe(2);
+    expect(req?.key).toBe(42);
+    expect(req?.marker.drawingId).toBe("drw-2");
+    expect(req?.marker.x).toBeCloseTo(0.285, 5);
+    expect(req?.marker.y).toBeCloseTo(0.2875, 5);
+    expect(req?.marker.width).toBeCloseTo(0.315, 5);
+    expect(req?.marker.height).toBeCloseTo(0.2625, 5);
   });
 });

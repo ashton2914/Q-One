@@ -186,6 +186,7 @@ import {
   type AppSettings,
 } from "./lib/tauriApi";
 import {
+  buildDimensionHighlightScrollRequest,
   computeHighlightUnionRegion,
   shouldBlockWindowClose,
   shouldClearDirtyAfterSave,
@@ -4490,56 +4491,12 @@ export default function App() {
   ]);
 
   const buildHighlightScrollRequest = useCallback(
-    (primaryDim: Dimension, extraIds?: readonly string[]) => {
-      if (!primaryDim.marker) return null;
-      const targetPage = primaryDim.marker.page;
-      const byId = new Map(activeDrawingDimensions.map((d) => [d.id, d]));
-      const relatedMarkers: MarkerPosition[] = [];
-
-      const collectLinked = (dim: Dimension) => {
-        for (const pid of dim.linkedPointIds ?? []) {
-          const pt = byId.get(pid);
-          if (pt?.marker && pt.marker.page === targetPage) {
-            relatedMarkers.push(pt.marker);
-          }
-        }
-        for (const nid of dim.linkedNoteIds ?? []) {
-          const nt = byId.get(nid);
-          if (nt?.marker && nt.marker.page === targetPage) {
-            relatedMarkers.push(nt.marker);
-          }
-        }
-      };
-
-      collectLinked(primaryDim);
-      if (extraIds) {
-        for (const id of extraIds) {
-          if (id === primaryDim.id) continue;
-          const other = byId.get(id);
-          if (other?.marker && other.marker.page === targetPage) {
-            relatedMarkers.push(other.marker);
-            collectLinked(other);
-          }
-        }
-      }
-
-      const union = computeHighlightUnionRegion(
-        primaryDim.marker,
-        relatedMarkers,
-      );
-      return {
-        page: targetPage,
-        marker: {
-          drawingId: primaryDim.marker.drawingId,
-          page: targetPage,
-          x: union.x,
-          y: union.y,
-          width: union.width,
-          height: union.height,
-        },
-        key: Date.now(),
-      };
-    },
+    (primaryDim: Dimension, extraIds?: readonly string[]) =>
+      buildDimensionHighlightScrollRequest(
+        activeDrawingDimensions,
+        primaryDim.id,
+        extraIds,
+      ),
     [activeDrawingDimensions],
   );
 
@@ -5211,6 +5168,9 @@ export default function App() {
 
   const handleLocateAnnotationOnDrawing = useCallback(
     (dimensionId: string) => {
+      setCompareTarget(null);
+      setCompareBasePdfBytes(null);
+      setDrawingAnnotsetMode("annotation");
       setDrawingSidebarView("dimensions");
       setActiveModule("drawing");
       handleSelectFromSidebar(dimensionId);
@@ -5349,15 +5309,37 @@ export default function App() {
   );
   const handleMeasurementLocateInDrawing = useCallback(
     async (drawingId: string, revisionId: string, dimensionId: string) => {
+      const targetDimensions = (project?.dimensions ?? []).filter((d) => {
+        if ((d.drawingId ?? d.marker?.drawingId ?? null) !== drawingId) {
+          return false;
+        }
+        if (!revisionId) return true;
+        return (d.annotsetId ?? revisionId) === revisionId;
+      });
+
       if (
         drawingId !== activeDrawingId ||
-        revisionId !== resolvedActiveRevisionId
+        revisionId !== resolvedActiveRevisionId ||
+        !pdfBytes
       ) {
         await handleOpenDrawing(drawingId, revisionId);
       }
+      setCompareTarget(null);
+      setCompareBasePdfBytes(null);
+      setDrawingAnnotsetMode("annotation");
       setDrawingSidebarView("dimensions");
       setActiveModule("drawing");
-      handleSelectFromSidebar(dimensionId);
+      setSelectedDimensionId(dimensionId);
+      setSelectedDimensionIds([dimensionId]);
+      const req = buildDimensionHighlightScrollRequest(
+        targetDimensions,
+        dimensionId,
+      );
+      if (req) {
+        suppressPdfToSidebarSyncUntilRef.current = performance.now() + 750;
+        setCurrentPage(req.page);
+        setScrollToPageRequest(req);
+      }
       setScrollSidebarRequest({
         id: dimensionId,
         key: Date.now(),
@@ -5365,10 +5347,11 @@ export default function App() {
       });
     },
     [
+      project?.dimensions,
       activeDrawingId,
       resolvedActiveRevisionId,
+      pdfBytes,
       handleOpenDrawing,
-      handleSelectFromSidebar,
     ],
   );
   const handleMeasurementLocateInAnnotations = useCallback(
