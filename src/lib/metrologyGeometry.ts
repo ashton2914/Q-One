@@ -446,3 +446,143 @@ export function recomputeAssociatedGeometry(
     ...(figure.ellipses ? { ellipses: nextEllipses } : {}),
   };
 }
+
+export function translateFigureSelection(
+  figure: MetrologyFigure,
+  selectedKeys: ReadonlySet<string>,
+  dx: number,
+  dy: number,
+  aspect = 1,
+): MetrologyFigure {
+  if (selectedKeys.size === 0 || (dx === 0 && dy === 0)) {
+    return figure;
+  }
+
+  const linesById = new Map(figure.lines.map((l) => [l.id, l]));
+  const circlesById = new Map((figure.circles ?? []).map((c) => [c.id, c]));
+  const ellipsesById = new Map((figure.ellipses ?? []).map((e) => [e.id, e]));
+
+  const movePointIds = new Set<string>();
+  const moveStandaloneLineIds = new Set<string>();
+  const moveStandaloneCircleIds = new Set<string>();
+  const moveStandaloneEllipseIds = new Set<string>();
+  const visitedLineIds = new Set<string>();
+
+  const collectFromLine = (lineId: string) => {
+    if (visitedLineIds.has(lineId)) return;
+    visitedLineIds.add(lineId);
+    const line = linesById.get(lineId);
+    if (!line) return;
+    if (line.sourcePointIds && line.sourcePointIds.length > 0) {
+      for (const pid of line.sourcePointIds) movePointIds.add(pid);
+    }
+    if (line.sourceLineIds && line.sourceLineIds.length > 0) {
+      for (const lid of line.sourceLineIds) collectFromLine(lid);
+    }
+    if (!line.sourcePointIds?.length && !line.sourceLineIds?.length) {
+      moveStandaloneLineIds.add(line.id);
+    }
+  };
+
+  for (const key of selectedKeys) {
+    if (key.startsWith("point:")) {
+      movePointIds.add(key.slice("point:".length));
+    } else if (key.startsWith("line:")) {
+      collectFromLine(key.slice("line:".length));
+    } else if (key.startsWith("circle:")) {
+      const id = key.slice("circle:".length);
+      const circle = circlesById.get(id);
+      if (circle?.sourcePointIds?.length) {
+        for (const pid of circle.sourcePointIds) movePointIds.add(pid);
+      } else if (circle) {
+        moveStandaloneCircleIds.add(id);
+      }
+    } else if (key.startsWith("ellipse:")) {
+      const id = key.slice("ellipse:".length);
+      const el = ellipsesById.get(id);
+      if (el?.sourcePointIds?.length) {
+        for (const pid of el.sourcePointIds) movePointIds.add(pid);
+      } else if (el) {
+        moveStandaloneEllipseIds.add(id);
+      }
+    }
+  }
+
+  // Clamp (dx, dy) across all moving coordinates so rigid geometry never distorts
+  let minDx = -Infinity;
+  let maxDx = Infinity;
+  let minDy = -Infinity;
+  let maxDy = Infinity;
+
+  const constrainCoord = (x: number, y: number) => {
+    minDx = Math.max(minDx, -x);
+    maxDx = Math.min(maxDx, 1 - x);
+    minDy = Math.max(minDy, -y);
+    maxDy = Math.min(maxDy, 1 - y);
+  };
+
+  for (const pt of figure.points) {
+    if (movePointIds.has(pt.id)) constrainCoord(pt.x, pt.y);
+  }
+  for (const ln of figure.lines) {
+    if (moveStandaloneLineIds.has(ln.id)) {
+      constrainCoord(ln.x1, ln.y1);
+      constrainCoord(ln.x2, ln.y2);
+    }
+  }
+  for (const c of figure.circles ?? []) {
+    if (moveStandaloneCircleIds.has(c.id)) constrainCoord(c.cx, c.cy);
+  }
+  for (const el of figure.ellipses ?? []) {
+    if (moveStandaloneEllipseIds.has(el.id)) constrainCoord(el.cx, el.cy);
+  }
+
+  const clampedDx =
+    minDx <= maxDx ? Math.max(minDx, Math.min(maxDx, dx)) : 0;
+  const clampedDy =
+    minDy <= maxDy ? Math.max(minDy, Math.min(maxDy, dy)) : 0;
+
+  if (clampedDx === 0 && clampedDy === 0) {
+    return figure;
+  }
+
+  const nextFig: MetrologyFigure = {
+    ...figure,
+    points: figure.points.map((pt) =>
+      movePointIds.has(pt.id)
+        ? { ...pt, x: pt.x + clampedDx, y: pt.y + clampedDy }
+        : pt,
+    ),
+    lines: figure.lines.map((ln) =>
+      moveStandaloneLineIds.has(ln.id)
+        ? {
+            ...ln,
+            x1: ln.x1 + clampedDx,
+            y1: ln.y1 + clampedDy,
+            x2: ln.x2 + clampedDx,
+            y2: ln.y2 + clampedDy,
+          }
+        : ln,
+    ),
+    ...(figure.circles
+      ? {
+          circles: figure.circles.map((c) =>
+            moveStandaloneCircleIds.has(c.id)
+              ? { ...c, cx: c.cx + clampedDx, cy: c.cy + clampedDy }
+              : c,
+          ),
+        }
+      : {}),
+    ...(figure.ellipses
+      ? {
+          ellipses: figure.ellipses.map((el) =>
+            moveStandaloneEllipseIds.has(el.id)
+              ? { ...el, cx: el.cx + clampedDx, cy: el.cy + clampedDy }
+              : el,
+          ),
+        }
+      : {}),
+  };
+
+  return recomputeAssociatedGeometry(nextFig, aspect);
+}

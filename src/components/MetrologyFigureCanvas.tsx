@@ -49,6 +49,7 @@ import {
   fitEllipseFromPoints,
   fitLineFromPoints,
   recomputeAssociatedGeometry,
+  translateFigureSelection,
 } from "../lib/metrologyGeometry";
 import {
   DEFAULT_PDF_DISPLAY_SETTINGS,
@@ -965,8 +966,42 @@ export function MetrologyFigureCanvas({
         startClientY: number;
         moved: boolean;
       }
+    | {
+        mode: "move-group";
+        pointerId: number;
+        startClientX: number;
+        startClientY: number;
+        startNormX: number;
+        startNormY: number;
+        initialFigure: MetrologyFigure;
+        targetKeys: Set<string>;
+        moved: boolean;
+      }
     | null
   >(null);
+
+  const startGroupMoveDrag = useCallback(
+    (ev: React.PointerEvent, kind: OverlayKind, id: string) => {
+      const norm = clientToNormalized(ev.clientX, ev.clientY);
+      if (!norm) return;
+      const key = makeOverlayKey(kind, id);
+      const useMulti = selectedKeys.has(key) && selectedKeys.size > 1;
+      const targetKeys = useMulti ? new Set(selectedKeys) : new Set([key]);
+      viewportRef.current?.setPointerCapture(ev.pointerId);
+      dragStateRef.current = {
+        mode: "move-group",
+        pointerId: ev.pointerId,
+        startClientX: ev.clientX,
+        startClientY: ev.clientY,
+        startNormX: norm.x,
+        startNormY: norm.y,
+        initialFigure: figureRef.current,
+        targetKeys,
+        moved: false,
+      };
+    },
+    [clientToNormalized, selectedKeys],
+  );
 
   const selectOverlay = useCallback(
     (kind: OverlayKind, id: string, additive: boolean) => {
@@ -1130,6 +1165,20 @@ export function MetrologyFigureCanvas({
         }),
       };
       onChangeFigure(recomputeAssociatedGeometry(nextFig, contentAspect));
+    } else if (drag.mode === "move-group") {
+      const norm = clientToNormalized(e.clientX, e.clientY);
+      if (!norm) return;
+      const dx = norm.x - drag.startNormX;
+      const dy = norm.y - drag.startNormY;
+      onChangeFigure(
+        translateFigureSelection(
+          drag.initialFigure,
+          drag.targetKeys,
+          dx,
+          dy,
+          contentAspect,
+        ),
+      );
     }
   };
 
@@ -1578,17 +1627,20 @@ export function MetrologyFigureCanvas({
                     fill="none"
                     stroke="transparent"
                     strokeWidth={10}
-                    className="pointer-events-auto cursor-pointer"
+                    className="pointer-events-auto cursor-move"
                     data-canvas-ui="true"
                     onPointerDown={(ev) => {
                       if (ev.button !== 0) return;
                       ev.stopPropagation();
                       viewportRef.current?.focus();
-                      selectOverlay(
-                        "circle",
-                        circle.id,
-                        ev.shiftKey || ev.metaKey || ev.ctrlKey,
-                      );
+                      const additive = ev.shiftKey || ev.metaKey || ev.ctrlKey;
+                      const key = makeOverlayKey("circle", circle.id);
+                      if (additive || !selectedKeys.has(key)) {
+                        selectOverlay("circle", circle.id, additive);
+                      }
+                      if (!additive) {
+                        startGroupMoveDrag(ev, "circle", circle.id);
+                      }
                     }}
                     onContextMenu={(ev) =>
                       openOverlayContextMenu(ev, { kind: "circle", id: circle.id })
@@ -1629,17 +1681,20 @@ export function MetrologyFigureCanvas({
                     fill="none"
                     stroke="transparent"
                     strokeWidth={10}
-                    className="pointer-events-auto cursor-pointer"
+                    className="pointer-events-auto cursor-move"
                     data-canvas-ui="true"
                     onPointerDown={(ev) => {
                       if (ev.button !== 0) return;
                       ev.stopPropagation();
                       viewportRef.current?.focus();
-                      selectOverlay(
-                        "ellipse",
-                        el.id,
-                        ev.shiftKey || ev.metaKey || ev.ctrlKey,
-                      );
+                      const additive = ev.shiftKey || ev.metaKey || ev.ctrlKey;
+                      const key = makeOverlayKey("ellipse", el.id);
+                      if (additive || !selectedKeys.has(key)) {
+                        selectOverlay("ellipse", el.id, additive);
+                      }
+                      if (!additive) {
+                        startGroupMoveDrag(ev, "ellipse", el.id);
+                      }
                     }}
                     onContextMenu={(ev) =>
                       openOverlayContextMenu(ev, { kind: "ellipse", id: el.id })
@@ -1682,7 +1737,7 @@ export function MetrologyFigureCanvas({
                     y2={p2.y}
                     stroke="transparent"
                     strokeWidth={10}
-                    className="pointer-events-auto cursor-pointer"
+                    className="pointer-events-auto cursor-move"
                     data-canvas-ui="true"
                     onPointerDown={(ev) => {
                       if (ev.button !== 0) return;
@@ -1700,11 +1755,14 @@ export function MetrologyFigureCanvas({
                         }
                         return;
                       }
-                      selectOverlay(
-                        "line",
-                        line.id,
-                        ev.shiftKey || ev.metaKey || ev.ctrlKey,
-                      );
+                      const additive = ev.shiftKey || ev.metaKey || ev.ctrlKey;
+                      const key = makeOverlayKey("line", line.id);
+                      if (additive || !selectedKeys.has(key)) {
+                        selectOverlay("line", line.id, additive);
+                      }
+                      if (!additive) {
+                        startGroupMoveDrag(ev, "line", line.id);
+                      }
                     }}
                     onContextMenu={(ev) =>
                       openOverlayContextMenu(ev, { kind: "line", id: line.id })
@@ -1882,11 +1940,17 @@ export function MetrologyFigureCanvas({
                     }
                     ev.stopPropagation();
                     viewportRef.current?.focus();
-                    selectOverlay(
-                      "point",
-                      pt.id,
-                      ev.shiftKey || ev.metaKey || ev.ctrlKey,
-                    );
+                    const additive = ev.shiftKey || ev.metaKey || ev.ctrlKey;
+                    const key = makeOverlayKey("point", pt.id);
+                    if (additive) {
+                      selectOverlay("point", pt.id, true);
+                      return;
+                    }
+                    if (selectedKeys.has(key) && selectedKeys.size > 1) {
+                      startGroupMoveDrag(ev, "point", pt.id);
+                      return;
+                    }
+                    selectOverlay("point", pt.id, false);
                     viewportRef.current?.setPointerCapture(ev.pointerId);
                     dragStateRef.current = {
                       mode: "point",

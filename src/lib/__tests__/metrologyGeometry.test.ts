@@ -7,6 +7,7 @@ import {
   fitEllipseFromPoints,
   fitLineFromPoints,
   recomputeAssociatedGeometry,
+  translateFigureSelection,
 } from "../metrologyGeometry";
 
 describe("metrology CAD geometry engine", () => {
@@ -157,5 +158,101 @@ describe("metrology CAD geometry engine", () => {
     expect((l3.y1 + l3.y2) / 2).toBeCloseTo(0.4, 4);
     expect(updated.circles![0].cx).toBeCloseTo(0.5, 4);
     expect(updated.circles![0].cy).toBeCloseTo(0.4, 4);
+  });
+
+  it("translates an associative circle or midline assembly rigidly with its source points", () => {
+    const base: MetrologyFigure = {
+      id: "fig-1",
+      title: "Test",
+      sourceKind: "image",
+      view: { zoomFactor: 1, panX: 0, panY: 0 },
+      points: [
+        { id: "p1", name: "P1", x: 0.3, y: 0.2 },
+        { id: "p2", name: "P2", x: 0.5, y: 0.2 },
+        { id: "p3", name: "P3", x: 0.3, y: 0.4 },
+        { id: "p4", name: "P4", x: 0.5, y: 0.4 },
+      ],
+      lines: [
+        {
+          id: "l1",
+          name: "L1",
+          x1: 0.3,
+          y1: 0.2,
+          x2: 0.5,
+          y2: 0.2,
+          constructionKind: "fit_line",
+          sourcePointIds: ["p1", "p2"],
+        },
+        {
+          id: "l2",
+          name: "L2",
+          x1: 0.3,
+          y1: 0.4,
+          x2: 0.5,
+          y2: 0.4,
+          constructionKind: "fit_line",
+          sourcePointIds: ["p3", "p4"],
+        },
+        {
+          id: "l3",
+          name: "L3",
+          x1: 0.3,
+          y1: 0.3,
+          x2: 0.5,
+          y2: 0.3,
+          constructionKind: "midline_lines",
+          sourceLineIds: ["l1", "l2"],
+        },
+      ],
+      circles: [
+        {
+          id: "c1",
+          name: "C1",
+          cx: 0.4,
+          cy: 0.3,
+          rx: 0.14142,
+          ry: 0.14142,
+          sourcePointIds: ["p1", "p2", "p3"],
+        },
+      ],
+      locked: false,
+    };
+
+    // Moving circle c1 moves p1, p2, p3 rigidly and recomputes c1
+    const movedCircle = translateFigureSelection(
+      base,
+      new Set(["circle:c1"]),
+      0.1,
+      0.2,
+      1,
+    );
+    expect(movedCircle.points[0].x).toBeCloseTo(0.4, 4);
+    expect(movedCircle.points[0].y).toBeCloseTo(0.4, 4);
+    expect(movedCircle.circles![0].cx).toBeCloseTo(0.5, 4);
+    expect(movedCircle.circles![0].cy).toBeCloseTo(0.5, 4);
+
+    // Moving midline l3 moves l1, l2, and all 4 source points rigidly
+    const movedMidline = translateFigureSelection(
+      base,
+      new Set(["line:l3"]),
+      0.2,
+      0.1,
+      1,
+    );
+    expect(movedMidline.points[3].x).toBeCloseTo(0.7, 4);
+    expect(movedMidline.points[3].y).toBeCloseTo(0.5, 4);
+    const l3 = movedMidline.lines.find((l) => l.id === "l3")!;
+    expect((l3.y1 + l3.y2) / 2).toBeCloseTo(0.4, 4);
+
+    // Boundary clamping keeps rigid shape instead of squashing points
+    const clamped = translateFigureSelection(
+      base,
+      new Set(["circle:c1"]),
+      0.8,
+      0,
+      1,
+    );
+    expect(clamped.points[1].x).toBeCloseTo(1.0, 4);
+    expect(clamped.points[0].x).toBeCloseTo(0.8, 4); // delta = 0.5 preserved
   });
 });
