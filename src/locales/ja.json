@@ -983,5 +983,13 @@
   "measurement.detailSidebar.expandAllPointsPrompt": "{id} の一部（全 {count} 件）",
   "measurement.detailSidebar.expandAllPointsAction": "すべて展開",
   "measurement.detailSidebar.comparisonTitle": "横並び比較",
-  "measurement.detailSidebar.soloDimensionTooltip": "クリックしてこの寸法のみを表示"
+  "measurement.detailSidebar.soloDimensionTooltip": "クリックしてこの寸法のみを表示",
+  "preferences.display.uiZoomTitle": "インターフェース拡大率",
+  "preferences.display.uiZoomDesc": "ディスプレイ解像度に合わせて Q-One の画面全体を拡大・縮小します（50%–200%）。",
+  "preferences.display.uiZoomOutAria": "UI を縮小",
+  "preferences.display.uiZoomInAria": "UI を拡大",
+  "preferences.display.uiZoomReset": "リセット",
+  "preferences.display.uiZoomResetAria": "UI 拡大率を 100% にリセット",
+  "preferences.display.uiZoomShortcutHint": "⌘/Ctrl + / - / 0",
+  "status.uiZoomChanged": "UI 拡大率: {percent}"
 }

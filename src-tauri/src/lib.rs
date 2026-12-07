@@ -43,6 +43,17 @@ fn take_startup_project_path(state: tauri::State<'_, StartupProjectPath>) -> Opt
     state.0.lock().ok().and_then(|mut guard| guard.take())
 }
 
+#[tauri::command]
+fn set_ui_zoom(app: tauri::AppHandle, scale_factor: f64) -> Result<f64, String> {
+    let normalized = settings::normalize_ui_zoom(scale_factor);
+    if let Some(window) = app.get_webview_window("main") {
+        window
+            .set_zoom(normalized)
+            .map_err(|e| format!("Failed to set UI zoom: {e}"))?;
+    }
+    Ok(normalized)
+}
+
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     let project_state = project::AppState::default();
@@ -57,17 +68,17 @@ pub fn run() {
         .manage(mcp_state)
         .manage(startup_project)
         .setup(|app| {
-            if let Some(title) =
-                resolve_window_title(std::env::var(WINDOW_TITLE_ENV).ok().as_deref())
-            {
-                if let Some(window) = app.get_webview_window("main") {
+            let initial_settings = settings::load_app_settings().unwrap_or_default();
+            if let Some(window) = app.get_webview_window("main") {
+                if let Some(title) =
+                    resolve_window_title(std::env::var(WINDOW_TITLE_ENV).ok().as_deref())
+                {
                     let _ = window.set_title(&title);
                 }
+                let _ = window.set_zoom(settings::normalize_ui_zoom(initial_settings.ui_zoom));
             }
             let app_handle = app.handle().clone();
-            let initial_mcp = settings::load_app_settings()
-                .map(|s| s.mcp)
-                .unwrap_or_default();
+            let initial_mcp = initial_settings.mcp;
             tauri::async_runtime::spawn(async move {
                 let state = app_handle.state::<mcp::McpState>();
                 let _ = state.reconfigure(app_handle.clone(), initial_mcp).await;
@@ -84,6 +95,7 @@ pub fn run() {
             project::release_project_lock,
             settings::load_app_settings,
             settings::save_app_settings,
+            set_ui_zoom,
             mcp::sync_mcp_project_state,
             mcp::get_mcp_status,
             mcp::apply_mcp_settings,

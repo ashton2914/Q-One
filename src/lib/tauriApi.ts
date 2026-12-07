@@ -26,6 +26,7 @@ import type {
 } from "../types/project";
 import type { GithubReleaseItem } from "./releaseVersion";
 import { openExternalUrlWithAdapter } from "./externalUrl";
+import { DEFAULT_UI_ZOOM, normalizeUiZoom } from "./uiZoom";
 
 export interface AppSettings {
   pdfDisplay: PdfDisplaySettings;
@@ -34,6 +35,7 @@ export interface AppSettings {
   autoSaveDelaySeconds: number;
   receivePreReleases: boolean;
   language: LanguagePreference;
+  uiZoom: number;
   mcp: McpSettings;
 }
 
@@ -176,6 +178,7 @@ export async function loadAppSettings(): Promise<AppSettings> {
       ),
       receivePreReleases: Boolean(raw?.receivePreReleases),
       language: normalizeLanguagePreference(raw?.language),
+      uiZoom: normalizeUiZoom(raw?.uiZoom),
       mcp: normalizeMcpSettings(raw?.mcp),
     };
   } catch {
@@ -192,6 +195,7 @@ export async function loadAppSettings(): Promise<AppSettings> {
           ),
           receivePreReleases: Boolean(parsed?.receivePreReleases),
           language: normalizeLanguagePreference(parsed?.language),
+          uiZoom: normalizeUiZoom(parsed?.uiZoom),
           mcp: normalizeMcpSettings(parsed?.mcp),
         };
       }
@@ -205,6 +209,7 @@ export async function loadAppSettings(): Promise<AppSettings> {
       autoSaveDelaySeconds: 5,
       receivePreReleases: false,
       language: DEFAULT_LANGUAGE_PREFERENCE,
+      uiZoom: DEFAULT_UI_ZOOM,
       mcp: { ...DEFAULT_MCP_SETTINGS },
     };
   }
@@ -238,6 +243,10 @@ export async function saveAppSettings(
       patch.language !== undefined
         ? normalizeLanguagePreference(patch.language)
         : existing.language,
+    uiZoom:
+      patch.uiZoom !== undefined
+        ? normalizeUiZoom(patch.uiZoom)
+        : existing.uiZoom,
     mcp:
       patch.mcp !== undefined
         ? normalizeMcpSettings(patch.mcp)
@@ -255,6 +264,22 @@ export async function saveAppSettings(
       // Ignore storage failures outside Tauri
     }
   }
+}
+
+export async function applyUiZoom(scaleFactor: number): Promise<number> {
+  const normalized = normalizeUiZoom(scaleFactor);
+  if (isTauriRuntime()) {
+    try {
+      return await invoke<number>("set_ui_zoom", { scaleFactor: normalized });
+    } catch {
+      return normalized;
+    }
+  }
+  if (typeof document !== "undefined") {
+    document.documentElement.style.zoom =
+      normalized === DEFAULT_UI_ZOOM ? "" : String(normalized);
+  }
+  return normalized;
 }
 
 export async function syncMcpProjectState(

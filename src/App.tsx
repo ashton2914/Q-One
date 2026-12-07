@@ -167,6 +167,7 @@ import {
 } from "./lib/projectLock";
 import {
   applyMcpSettings,
+  applyUiZoom,
   clearDrawings,
   completeMcpRenderRequest,
   getDrawingBytes,
@@ -191,6 +192,13 @@ import {
   shouldBlockWindowClose,
   shouldClearDirtyAfterSave,
 } from "./lib/viewerState";
+import {
+  DEFAULT_UI_ZOOM,
+  formatUiZoomPercent,
+  normalizeUiZoom,
+  resolveUiZoomShortcut,
+  stepUiZoom,
+} from "./lib/uiZoom";
 import type {
   ActiveModule,
   AnnotationKind,
@@ -275,6 +283,7 @@ export default function App() {
     autoSaveDelaySeconds: 5,
     receivePreReleases: false,
     language: DEFAULT_LANGUAGE_PREFERENCE,
+    uiZoom: DEFAULT_UI_ZOOM,
     mcp: { ...DEFAULT_MCP_SETTINGS },
   });
   const activeLocale = useMemo(
@@ -414,12 +423,20 @@ export default function App() {
   }, []);
 
   const handleUpdateAppSettings = useCallback((patch: Partial<AppSettings>) => {
+    const normalizedPatch: Partial<AppSettings> =
+      patch.uiZoom !== undefined
+        ? { ...patch, uiZoom: normalizeUiZoom(patch.uiZoom) }
+        : patch;
     setAppSettings((prev) => ({
       ...prev,
-      ...patch,
+      ...normalizedPatch,
     }));
-    void saveAppSettings(patch);
+    void saveAppSettings(normalizedPatch);
   }, []);
+
+  useEffect(() => {
+    void applyUiZoom(appSettings.uiZoom);
+  }, [appSettings.uiZoom]);
 
   useEffect(() => {
     let cancelled = false;
@@ -883,6 +900,27 @@ export default function App() {
   const showStatus = useCallback((kind: "info" | "error", text: string) => {
     setStatus({ kind, text });
   }, []);
+
+  useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => {
+      const action = resolveUiZoomShortcut(e);
+      if (!action) return;
+      e.preventDefault();
+      const nextZoom =
+        action === "reset"
+          ? DEFAULT_UI_ZOOM
+          : stepUiZoom(appSettings.uiZoom, action);
+      if (nextZoom !== appSettings.uiZoom) {
+        handleUpdateAppSettings({ uiZoom: nextZoom });
+      }
+      showStatus(
+        "info",
+        t("status.uiZoomChanged", { percent: formatUiZoomPercent(nextZoom) }),
+      );
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [appSettings.uiZoom, handleUpdateAppSettings, showStatus, t]);
 
   const handleStartCompare = useCallback(
     async (baseDrawingId: string, baseRevisionId: string) => {
