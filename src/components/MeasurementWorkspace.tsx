@@ -6,6 +6,8 @@ import {
   FileText,
   Lock,
   Network,
+  PanelRightClose,
+  PanelRightOpen,
   Pencil,
   Plus,
   Redo2,
@@ -39,6 +41,7 @@ import {
   renameMeasurementAttributeColumn,
   reorderMeasurementAttributeColumns,
   type MeasurableAnnotationKind,
+  type MeasurementColumnSpec,
   type MeasurementViewTab,
 } from "../lib/measurements";
 import type { CellEdit } from "../lib/annotationTable";
@@ -51,6 +54,7 @@ import {
 import { confirmAction } from "../lib/confirm";
 import { useI18n } from "../contexts/I18nContext";
 import { MeasurementGrid } from "./MeasurementGrid";
+import { MeasurementDetailSidebar } from "./MeasurementDetailSidebar";
 import { MeasurementScopeView } from "./MeasurementScopeView";
 import {
   Badge,
@@ -113,6 +117,31 @@ export interface MeasurementWorkspaceProps {
 }
 
 const MAX_UNDO_STACK = 40;
+const DETAIL_SIDEBAR_OPEN_KEY = "qone.measurement.detailSidebarOpen";
+const DETAIL_SIDEBAR_WIDTH_KEY = "qone.measurement.detailSidebarWidth";
+const DEFAULT_DETAIL_SIDEBAR_WIDTH = 380;
+
+function loadDetailSidebarOpen(): boolean {
+  try {
+    const raw = window.localStorage.getItem(DETAIL_SIDEBAR_OPEN_KEY);
+    if (raw === "false") return false;
+    return true;
+  } catch {
+    return true;
+  }
+}
+
+function loadDetailSidebarWidth(): number {
+  try {
+    const raw = window.localStorage.getItem(DETAIL_SIDEBAR_WIDTH_KEY);
+    if (!raw) return DEFAULT_DETAIL_SIDEBAR_WIDTH;
+    const parsed = Number(raw);
+    if (!Number.isFinite(parsed)) return DEFAULT_DETAIL_SIDEBAR_WIDTH;
+    return Math.max(300, Math.min(560, Math.round(parsed)));
+  } catch {
+    return DEFAULT_DETAIL_SIDEBAR_WIDTH;
+  }
+}
 
 type TypeFilter = "all" | MeasurementType;
 
@@ -174,6 +203,37 @@ export const MeasurementWorkspace = memo(function MeasurementWorkspace({
     keys: string[];
     key: number;
   } | null>(null);
+  const [detailSidebarOpen, setDetailSidebarOpen] = useState<boolean>(
+    loadDetailSidebarOpen,
+  );
+  const [detailSidebarWidth, setDetailSidebarWidth] = useState<number>(
+    loadDetailSidebarWidth,
+  );
+  const [selectedColumnKey, setSelectedColumnKey] = useState<string | null>(
+    null,
+  );
+
+  useEffect(() => {
+    try {
+      window.localStorage.setItem(
+        DETAIL_SIDEBAR_OPEN_KEY,
+        String(detailSidebarOpen),
+      );
+    } catch {
+      // Ignore storage failures
+    }
+  }, [detailSidebarOpen]);
+
+  useEffect(() => {
+    try {
+      window.localStorage.setItem(
+        DETAIL_SIDEBAR_WIDTH_KEY,
+        String(Math.round(detailSidebarWidth)),
+      );
+    } catch {
+      // Ignore storage failures
+    }
+  }, [detailSidebarWidth]);
 
   useEffect(() => {
     setUndoStack([]);
@@ -326,6 +386,26 @@ export const MeasurementWorkspace = memo(function MeasurementWorkspace({
     (dimensionId: string) => supplementalKeysByDimId.get(dimensionId)?.length ?? 0,
     [supplementalKeysByDimId],
   );
+
+  const handleSelectedColumnChange = useCallback(
+    (column: MeasurementColumnSpec | null) => {
+      setSelectedColumnKey(column?.key ?? null);
+    },
+    [],
+  );
+
+  const selectedDetailColumn = useMemo(() => {
+    if (activeKindTab === "scope" || visibleMeasurementColumns.length === 0) {
+      return null;
+    }
+    if (selectedColumnKey) {
+      const matched = visibleMeasurementColumns.find(
+        (c) => c.key === selectedColumnKey,
+      );
+      if (matched) return matched;
+    }
+    return visibleMeasurementColumns[0] ?? null;
+  }, [activeKindTab, selectedColumnKey, visibleMeasurementColumns]);
 
   const handleViewInDrawing = useCallback(
     (dimensionId: string) => {
@@ -1024,6 +1104,28 @@ export const MeasurementWorkspace = memo(function MeasurementWorkspace({
                 >
                   <Redo2 className="h-3.5 w-3.5" />
                 </IconButton>
+                <div className="mx-0.5 h-3.5 w-px bg-border-subtle" />
+                <IconButton
+                  variant="ghost"
+                  size="xs"
+                  aria-label={
+                    detailSidebarOpen
+                      ? t("measurement.detailSidebar.collapseAria")
+                      : t("measurement.detailSidebar.expandAria")
+                  }
+                  title={
+                    detailSidebarOpen
+                      ? t("measurement.detailSidebar.collapseAria")
+                      : t("measurement.detailSidebar.expandAria")
+                  }
+                  onClick={() => setDetailSidebarOpen((prev) => !prev)}
+                >
+                  {detailSidebarOpen ? (
+                    <PanelRightClose className="h-3.5 w-3.5 text-blue-400" />
+                  ) : (
+                    <PanelRightOpen className="h-3.5 w-3.5" />
+                  )}
+                </IconButton>
               </div>
             </div>
 
@@ -1079,67 +1181,85 @@ export const MeasurementWorkspace = memo(function MeasurementWorkspace({
               </span>
             </div>
 
-            {/* Scope, Grid, or Empty Kind Notice */}
-            {activeKindTab === "scope" ? (
-              <MeasurementScopeView
-                datasetId={activeDataset.id}
-                items={scopeItems}
-                excludedIds={excludedColumnKeySet}
-                scopedDimensionColCount={columnCounts.dimensions}
-                scopedSupplementalColCount={columnCounts.supplemental}
-                onChangeExcludedIds={handleChangeExcludedDimensionIds}
-              />
-            ) : visibleMeasurementColumns.length === 0 ? (
-              <div className="flex min-h-0 flex-1 items-center justify-center p-6">
-                <EmptyState
-                  size="sm"
-                  icon={<Ruler className="h-5 w-5" />}
-                  title={t("measurement.noColumnsInKindTitle", {
-                    kind: getTabLabel(activeKindTab),
-                  })}
-                  description={t("measurement.noColumnsInKindDesc")}
-                  actions={
-                    totalPrimaryCount > 0 ? (
-                      <Button
-                        variant="secondary"
-                        size="xs"
-                        onClick={() => onSelectKindTab("scope")}
-                      >
-                        {t("measurement.scopeConfigureAction")}
-                      </Button>
-                    ) : undefined
-                  }
-                />
+            {/* Scope, Grid, or Empty Kind Notice + Right Detail Sidebar */}
+            <div className="flex min-h-0 min-w-0 flex-1">
+              <div className="flex min-h-0 min-w-0 flex-1 flex-col">
+                {activeKindTab === "scope" ? (
+                  <MeasurementScopeView
+                    datasetId={activeDataset.id}
+                    items={scopeItems}
+                    excludedIds={excludedColumnKeySet}
+                    scopedDimensionColCount={columnCounts.dimensions}
+                    scopedSupplementalColCount={columnCounts.supplemental}
+                    onChangeExcludedIds={handleChangeExcludedDimensionIds}
+                  />
+                ) : visibleMeasurementColumns.length === 0 ? (
+                  <div className="flex min-h-0 flex-1 items-center justify-center p-6">
+                    <EmptyState
+                      size="sm"
+                      icon={<Ruler className="h-5 w-5" />}
+                      title={t("measurement.noColumnsInKindTitle", {
+                        kind: getTabLabel(activeKindTab),
+                      })}
+                      description={t("measurement.noColumnsInKindDesc")}
+                      actions={
+                        totalPrimaryCount > 0 ? (
+                          <Button
+                            variant="secondary"
+                            size="xs"
+                            onClick={() => onSelectKindTab("scope")}
+                          >
+                            {t("measurement.scopeConfigureAction")}
+                          </Button>
+                        ) : undefined
+                      }
+                    />
+                  </div>
+                ) : (
+                  <MeasurementGrid
+                    datasetId={activeDataset.id}
+                    datasetType={activeDataset.type}
+                    tabKey={activeKindTab}
+                    isActive={isActive}
+                    restoreScrollState={restoreScrollState}
+                    onScrollStateChange={onScrollStateChange}
+                    attributeColumns={activeDataset.attributeColumns}
+                    measurementColumns={visibleMeasurementColumns}
+                    rows={activeDataset.rows}
+                    onApplyEdits={handleApplyEdits}
+                    onUndo={handleUndo}
+                    onRedo={handleRedo}
+                    onAddAttributeColumn={handleOpenAddAttributeModal}
+                    onRenameAttributeColumn={handleRenameAttributeColumn}
+                    onReorderAttributeColumns={handleReorderAttributeColumns}
+                    onDeleteAttributeColumn={handleDeleteAttributeColumn}
+                    onInsertRows={handleInsertRows}
+                    onDuplicateRows={handleDuplicateRows}
+                    onDeleteRows={handleDeleteRows}
+                    onViewInDrawing={handleViewInDrawing}
+                    onViewInAnnotations={handleViewInAnnotations}
+                    onViewSupplementalPoints={handleViewSupplementalPoints}
+                    getSupplementalCount={getSupplementalCount}
+                    focusColumnKeysRequest={focusColumnKeysRequest}
+                    onSelectedColumnChange={handleSelectedColumnChange}
+                    onNotify={onNotify}
+                  />
+                )}
               </div>
-            ) : (
-              <MeasurementGrid
-                datasetId={activeDataset.id}
+
+              <MeasurementDetailSidebar
+                open={detailSidebarOpen}
+                width={detailSidebarWidth}
+                onWidthChange={setDetailSidebarWidth}
+                onClose={() => setDetailSidebarOpen(false)}
                 datasetType={activeDataset.type}
-                tabKey={activeKindTab}
-                isActive={isActive}
-                restoreScrollState={restoreScrollState}
-                onScrollStateChange={onScrollStateChange}
-                attributeColumns={activeDataset.attributeColumns}
-                measurementColumns={visibleMeasurementColumns}
+                drawingId={activeDataset.drawingId}
+                selectedColumn={selectedDetailColumn}
                 rows={activeDataset.rows}
-                onApplyEdits={handleApplyEdits}
-                onUndo={handleUndo}
-                onRedo={handleRedo}
-                onAddAttributeColumn={handleOpenAddAttributeModal}
-                onRenameAttributeColumn={handleRenameAttributeColumn}
-                onReorderAttributeColumns={handleReorderAttributeColumns}
-                onDeleteAttributeColumn={handleDeleteAttributeColumn}
-                onInsertRows={handleInsertRows}
-                onDuplicateRows={handleDuplicateRows}
-                onDeleteRows={handleDeleteRows}
+                dimensions={anchoredDimensions}
                 onViewInDrawing={handleViewInDrawing}
-                onViewInAnnotations={handleViewInAnnotations}
-                onViewSupplementalPoints={handleViewSupplementalPoints}
-                getSupplementalCount={getSupplementalCount}
-                focusColumnKeysRequest={focusColumnKeysRequest}
-                onNotify={onNotify}
               />
-            )}
+            </div>
           </>
         )}
       </div>
