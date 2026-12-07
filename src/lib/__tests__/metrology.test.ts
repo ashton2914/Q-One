@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { Dimension } from "../../types/project";
+import { SCOPE_UNASSIGNED_PAGE } from "../measurementScope";
 import {
   GAGE_TYPE_PRESETS,
   addDimensionsToMetrologyDesign,
@@ -470,18 +471,33 @@ describe("metrology domain helpers", () => {
     expect(parsed).toEqual(new Set([1, 2, 3, 5, 8, 9, 10]));
     expect(parseBalloonRangeExpression("   ")).toBeNull();
 
-    const d1 = makeDim({ id: "d1", balloonNumber: 1, kind: "linear", name: "Width", page: 1 });
-    const d2 = makeDim({ id: "d2", balloonNumber: 2, kind: "gdt", name: "Flatness", page: 2, marker: null });
-    const d3 = makeDim({ id: "d3", balloonNumber: 4, kind: "linear", name: "Height", page: 2, marker: null });
-    const dims = [d1, d2, d3];
+    const d1 = makeDim({ id: "d1", balloonNumber: 1, kind: "linear", dimensionType: "CTQ", name: "Width", page: 1 });
+    const d2 = makeDim({ id: "d2", balloonNumber: 2, kind: "gdt", dimensionType: "SPC", name: "Flatness", page: 2, marker: null });
+    const d3 = makeDim({ id: "d3", balloonNumber: 4, kind: "linear", dimensionType: "", name: "Height", page: null, marker: null });
+    const d4 = makeDim({ id: "d4", balloonNumber: 6, kind: "requirement", dimensionType: "CTQ", name: "Finish", page: 2, marker: null });
+    const dims = [d1, d2, d3, d4];
 
     expect(
       filterDimensionsByMetrologyRule(
         dims,
-        { kind: "linear", page: 2, balloonRange: "1-5", onlyUnadded: true },
+        {
+          kinds: new Set(["linear", "requirement"]),
+          dimensionTypes: new Set(["CTQ", ""]),
+          pages: new Set([2, SCOPE_UNASSIGNED_PAGE]),
+          balloonRange: "1-6",
+          status: "excluded",
+        },
         new Set(["d1"]),
       ).map((d) => d.id),
-    ).toEqual(["d3"]);
+    ).toEqual(["d3", "d4"]);
+
+    expect(
+      filterDimensionsByMetrologyRule(
+        dims,
+        { status: "included" },
+        new Set(["d1"]),
+      ).map((d) => d.id),
+    ).toEqual(["d1"]);
 
     expect(
       filterDimensionsByMetrologyRule(dims, { query: "flat" }).map((d) => d.id),

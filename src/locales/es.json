@@ -1110,5 +1110,6 @@
   "metrology.removeDimensionsConfirmTitle": "Quitar cotas",
   "metrology.confirmRemoveSingleDimension": "¿Quitar {label} de este informe MTD? (Los datos existentes se conservarán si se vuelve a agregar.)",
   "metrology.confirmRemoveMultipleDimensions": "¿Quitar las {count} cotas seleccionadas de este informe MTD? (Los datos existentes se conservarán si se vuelven a agregar.)",
-  "metrology.removeSelectedDimensions": "Quitar seleccionadas ({count})"
+  "metrology.removeSelectedDimensions": "Quitar seleccionadas ({count})",
+  "metrology.statusNotAdded": "No agregadas"
 }

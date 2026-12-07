@@ -1110,5 +1110,6 @@
   "metrology.removeDimensionsConfirmTitle": "移除尺寸確認",
   "metrology.confirmRemoveSingleDimension": "確定從此 MTD 報告中移除 {label} 嗎？（重新加入時仍會保留已填寫的量測設計資料。）",
   "metrology.confirmRemoveMultipleDimensions": "確定從此 MTD 報告中移除所選的 {count} 個尺寸嗎？（重新加入時仍會保留已填寫的量測設計資料。）",
-  "metrology.removeSelectedDimensions": "移除所選 ({count})"
+  "metrology.removeSelectedDimensions": "移除所選 ({count})",
+  "metrology.statusNotAdded": "未加入"
 }

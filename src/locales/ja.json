@@ -1110,5 +1110,6 @@
   "metrology.removeDimensionsConfirmTitle": "寸法の削除",
   "metrology.confirmRemoveSingleDimension": "{label} をこの MTD レポートから削除しますか？（再追加時に既存の設計データは保持されます。）",
   "metrology.confirmRemoveMultipleDimensions": "選択した {count} 件の寸法をこの MTD レポートから削除しますか？（再追加時に既存の設計データは保持されます。）",
-  "metrology.removeSelectedDimensions": "選択を削除 ({count})"
+  "metrology.removeSelectedDimensions": "選択を削除 ({count})",
+  "metrology.statusNotAdded": "未追加"
 }

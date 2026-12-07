@@ -9,6 +9,7 @@ import {
   Pencil,
   Plus,
   RefreshCw,
+  RotateCcw,
   Search,
   Trash2,
   X,
@@ -39,7 +40,14 @@ import {
   previewMetrologyDesignRebind,
   removeDimensionsFromMetrologyDesign,
   updateMetrologyDimensionEntry,
+  type MetrologyFilterStatus,
 } from "../lib/metrology";
+import { compareAnnotationId, getAnnotationPage } from "../lib/dimensions";
+import {
+  PRIMARY_MEASURABLE_KINDS,
+  SCOPE_UNASSIGNED_PAGE,
+  type PrimaryMeasurableKind,
+} from "../lib/measurementScope";
 import {
   buildMetrologyMentionCandidates,
   type MetrologyMentionCandidate,
@@ -201,31 +209,97 @@ export const MetrologyWorkspace = memo(function MetrologyWorkspace({
   // Add Dimensions Modal State
   const [addDimsOpen, setAddDimsOpen] = useState(false);
   const [filterQuery, setFilterQuery] = useState("");
-  const [filterKind, setFilterKind] = useState<
-    "all" | "linear" | "gdt" | "requirement"
-  >("all");
-  const [filterPage, setFilterPage] = useState<"all" | number>("all");
+  const [filterKinds, setFilterKinds] = useState<Set<PrimaryMeasurableKind>>(
+    () => new Set(),
+  );
+  const [filterDimTypes, setFilterDimTypes] = useState<Set<string>>(
+    () => new Set(),
+  );
+  const [filterPages, setFilterPages] = useState<Set<number>>(() => new Set());
   const [filterBalloonRange, setFilterBalloonRange] = useState("");
-  const [onlyUnadded, setOnlyUnadded] = useState(true);
+  const [filterStatus, setFilterStatus] = useState<MetrologyFilterStatus>("all");
   const [selectedDimIds, setSelectedDimIds] = useState<Set<string>>(new Set());
 
-  const openAddDimsModal = () => {
+  const toggleSetValue = <T,>(prev: Set<T>, val: T): Set<T> => {
+    const next = new Set(prev);
+    if (next.has(val)) next.delete(val);
+    else next.add(val);
+    return next;
+  };
+
+  const resetModalFilters = () => {
     setFilterQuery("");
-    setFilterKind("all");
-    setFilterPage("all");
+    setFilterKinds(new Set());
+    setFilterDimTypes(new Set());
+    setFilterPages(new Set());
     setFilterBalloonRange("");
-    setOnlyUnadded(true);
+    setFilterStatus("all");
+  };
+
+  const openAddDimsModal = () => {
+    resetModalFilters();
     setSelectedDimIds(new Set());
     setAddDimsOpen(true);
   };
 
-  const availablePages = useMemo(() => {
-    const pages = new Set<number>();
+  const hasActiveModalFilter =
+    filterKinds.size > 0 ||
+    filterDimTypes.size > 0 ||
+    filterPages.size > 0 ||
+    filterStatus !== "all" ||
+    filterQuery.trim().length > 0 ||
+    filterBalloonRange.trim().length > 0;
+
+  const modalKindCounts = useMemo(() => {
+    const counts: Record<
+      PrimaryMeasurableKind,
+      { total: number; added: number }
+    > = {
+      linear: { total: 0, added: 0 },
+      gdt: { total: 0, added: 0 },
+      requirement: { total: 0, added: 0 },
+    };
     for (const d of allScopedDimensions) {
-      pages.add(d.marker?.page ?? d.page ?? 1);
+      const k = getAnnotationKind(d) as PrimaryMeasurableKind;
+      if (!counts[k]) continue;
+      counts[k].total += 1;
+      if (includedDimIdSet.has(d.id)) {
+        counts[k].added += 1;
+      }
     }
-    return Array.from(pages).sort((a, b) => a - b);
-  }, [allScopedDimensions]);
+    return counts;
+  }, [allScopedDimensions, includedDimIdSet]);
+
+  const modalAvailableDimTypes = useMemo(() => {
+    const counts = new Map<string, { total: number; added: number }>();
+    for (const d of allScopedDimensions) {
+      const entry = counts.get(d.dimensionType) ?? { total: 0, added: 0 };
+      entry.total += 1;
+      if (includedDimIdSet.has(d.id)) entry.added += 1;
+      counts.set(d.dimensionType, entry);
+    }
+    return Array.from(counts.entries()).sort(([a], [b]) => {
+      if (a === "" && b !== "") return 1;
+      if (a !== "" && b === "") return -1;
+      return compareAnnotationId(a, b);
+    });
+  }, [allScopedDimensions, includedDimIdSet]);
+
+  const modalAvailablePages = useMemo(() => {
+    const counts = new Map<number, { total: number; added: number }>();
+    for (const d of allScopedDimensions) {
+      const pageKey = getAnnotationPage(d) ?? SCOPE_UNASSIGNED_PAGE;
+      const entry = counts.get(pageKey) ?? { total: 0, added: 0 };
+      entry.total += 1;
+      if (includedDimIdSet.has(d.id)) entry.added += 1;
+      counts.set(pageKey, entry);
+    }
+    return Array.from(counts.entries()).sort(([a], [b]) => {
+      if (a === SCOPE_UNASSIGNED_PAGE && b !== SCOPE_UNASSIGNED_PAGE) return 1;
+      if (a !== SCOPE_UNASSIGNED_PAGE && b === SCOPE_UNASSIGNED_PAGE) return -1;
+      return a - b;
+    });
+  }, [allScopedDimensions, includedDimIdSet]);
 
   const modalFilteredDimensions = useMemo(
     () =>
@@ -233,21 +307,23 @@ export const MetrologyWorkspace = memo(function MetrologyWorkspace({
         allScopedDimensions,
         {
           query: filterQuery,
-          kind: filterKind,
-          page: filterPage,
+          kinds: filterKinds,
+          dimensionTypes: filterDimTypes,
+          pages: filterPages,
           balloonRange: filterBalloonRange,
-          onlyUnadded,
+          status: filterStatus,
         },
         includedDimIdSet,
       ),
     [
       allScopedDimensions,
       filterBalloonRange,
-      filterKind,
-      filterPage,
+      filterDimTypes,
+      filterKinds,
+      filterPages,
       filterQuery,
+      filterStatus,
       includedDimIdSet,
-      onlyUnadded,
     ],
   );
 
@@ -1318,85 +1394,172 @@ export const MetrologyWorkspace = memo(function MetrologyWorkspace({
         title={t("metrology.addDimensionsModalTitle")}
         icon={<Plus className="h-4 w-4 text-ink-muted" />}
         size="lg"
+        className="h-[640px] max-h-[calc(100vh-48px)] w-[780px] max-w-[calc(100vw-32px)]"
       >
-        <div className="flex flex-col gap-3">
-          {/* Filter Controls */}
-          <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
-            <div className="relative">
-              <Search className="pointer-events-none absolute top-1/2 left-2.5 h-3.5 w-3.5 -translate-y-1/2 text-ink-subtle" />
-              <Input
-                surface="on-chrome"
-                value={filterQuery}
-                onChange={(e) => setFilterQuery(e.target.value)}
-                placeholder={t("metrology.searchDimensions")}
-                className="pl-8"
-              />
-            </div>
-            <Input
-              surface="on-chrome"
-              value={filterBalloonRange}
-              onChange={(e) => setFilterBalloonRange(e.target.value)}
-              placeholder={t("metrology.balloonRangePlaceholder")}
-              className="font-mono"
-            />
-          </div>
-
-          <div className="flex flex-wrap items-center justify-between gap-2">
-            {/* Kind Filter Pills */}
-            <div className="flex items-center gap-1 rounded-md border border-border-subtle bg-surface-canvas p-0.5">
-              {(["all", "linear", "gdt", "requirement"] as const).map((kind) => {
-                const active = filterKind === kind;
+        <div className="flex min-h-0 flex-1 flex-col gap-3 p-4">
+          {/* Facet Filter Strips (aligned with Measurement Scope) */}
+          <div className="shrink-0 space-y-2">
+            {/* Annotation Kind */}
+            <div className="flex flex-wrap items-center gap-1.5">
+              <span className="w-16 shrink-0 text-[10px] font-medium tracking-wider text-ink-subtle uppercase">
+                {t("measurement.scopeFacetKind")}
+              </span>
+              {PRIMARY_MEASURABLE_KINDS.map((kind) => {
+                const info = modalKindCounts[kind];
+                if (info.total === 0) return null;
+                const active = filterKinds.has(kind);
+                const label =
+                  kind === "linear"
+                    ? t("annotations.kindLinear")
+                    : kind === "gdt"
+                      ? "GD&T"
+                      : t("annotations.kindRequirement");
                 return (
                   <button
                     key={kind}
                     type="button"
-                    onClick={() => setFilterKind(kind)}
-                    className={`rounded px-2 py-0.5 font-mono text-[11px] uppercase transition-colors ${
+                    onClick={() =>
+                      setFilterKinds((prev) => toggleSetValue(prev, kind))
+                    }
+                    className={`inline-flex items-center gap-1.5 rounded border px-2 py-0.5 text-[11px] font-medium transition-colors ${
                       active
-                        ? "bg-surface-raised text-ink-primary"
-                        : "text-ink-muted hover:text-ink-secondary"
+                        ? "border-blue-500/60 bg-blue-500/15 text-blue-200"
+                        : "border-border-subtle bg-surface-canvas/60 text-ink-secondary hover:border-border-control hover:bg-surface-raised/60"
                     }`}
                   >
-                    {kind === "gdt" ? "GD&T" : kind}
+                    <span>{label}</span>
+                    <span className="font-mono text-[10px] text-ink-subtle">
+                      {info.added}/{info.total}
+                    </span>
                   </button>
                 );
               })}
             </div>
 
-            <div className="flex items-center gap-3">
-              {availablePages.length > 1 && (
-                <select
-                  value={filterPage === "all" ? "all" : String(filterPage)}
-                  onChange={(e) =>
-                    setFilterPage(
-                      e.target.value === "all" ? "all" : Number(e.target.value),
-                    )
-                  }
-                  className="rounded-md border border-border-control bg-surface-canvas px-2 py-1 font-mono text-xs text-ink-primary outline-none focus:border-border-focus"
-                >
-                  <option value="all">{t("metrology.allPages")}</option>
-                  {availablePages.map((p) => (
-                    <option key={p} value={p}>
-                      P{p}
-                    </option>
-                  ))}
-                </select>
-              )}
+            {/* Dimension Type */}
+            {modalAvailableDimTypes.length > 0 && (
+              <div className="flex flex-wrap items-center gap-1.5">
+                <span className="w-16 shrink-0 text-[10px] font-medium tracking-wider text-ink-subtle uppercase">
+                  {t("measurement.scopeFacetDimType")}
+                </span>
+                {modalAvailableDimTypes.map(([dimType, info]) => {
+                  const active = filterDimTypes.has(dimType);
+                  const label = dimType || t("measurement.scopeUntyped");
+                  return (
+                    <button
+                      key={dimType || "__untyped__"}
+                      type="button"
+                      onClick={() =>
+                        setFilterDimTypes((prev) =>
+                          toggleSetValue(prev, dimType),
+                        )
+                      }
+                      className={`inline-flex items-center gap-1.5 rounded border px-2 py-0.5 font-mono text-[11px] transition-colors ${
+                        active
+                          ? "border-blue-500/60 bg-blue-500/15 text-blue-200"
+                          : "border-border-subtle bg-surface-canvas/60 text-ink-secondary hover:border-border-control hover:bg-surface-raised/60"
+                      }`}
+                    >
+                      <span>{label}</span>
+                      <span className="text-[10px] text-ink-subtle">
+                        {info.added}/{info.total}
+                      </span>
+                    </button>
+                  );
+                })}
+              </div>
+            )}
 
-              <label className="flex cursor-pointer items-center gap-1.5 text-xs text-ink-secondary select-none">
-                <input
-                  type="checkbox"
-                  checked={onlyUnadded}
-                  onChange={(e) => setOnlyUnadded(e.target.checked)}
-                  className="h-3.5 w-3.5 rounded border-border-control accent-blue-500"
+            {/* Page */}
+            {modalAvailablePages.length > 0 && (
+              <div className="flex flex-wrap items-center gap-1.5">
+                <span className="w-16 shrink-0 text-[10px] font-medium tracking-wider text-ink-subtle uppercase">
+                  {t("measurement.scopeFacetPage")}
+                </span>
+                {modalAvailablePages.map(([pageKey, info]) => {
+                  const active = filterPages.has(pageKey);
+                  const label =
+                    pageKey === SCOPE_UNASSIGNED_PAGE
+                      ? t("measurement.scopeUnassignedPage")
+                      : `P${pageKey}`;
+                  return (
+                    <button
+                      key={pageKey}
+                      type="button"
+                      onClick={() =>
+                        setFilterPages((prev) => toggleSetValue(prev, pageKey))
+                      }
+                      className={`inline-flex items-center gap-1.5 rounded border px-2 py-0.5 font-mono text-[11px] transition-colors ${
+                        active
+                          ? "border-blue-500/60 bg-blue-500/15 text-blue-200"
+                          : "border-border-subtle bg-surface-canvas/60 text-ink-secondary hover:border-border-control hover:bg-surface-raised/60"
+                      }`}
+                    >
+                      <span>{label}</span>
+                      <span className="text-[10px] text-ink-subtle">
+                        {info.added}/{info.total}
+                      </span>
+                    </button>
+                  );
+                })}
+              </div>
+            )}
+
+            {/* Search, Balloon Range, Status & Reset */}
+            <div className="flex flex-wrap items-center gap-2 pt-0.5">
+              <div className="relative min-w-[180px] flex-1">
+                <Search className="pointer-events-none absolute top-1/2 left-2.5 h-3.5 w-3.5 -translate-y-1/2 text-ink-subtle" />
+                <Input
+                  surface="on-chrome"
+                  value={filterQuery}
+                  onChange={(e) => setFilterQuery(e.target.value)}
+                  placeholder={t("metrology.searchDimensions")}
+                  className="h-7 pl-8 text-xs"
                 />
-                <span>{t("metrology.hideAlreadyAdded")}</span>
-              </label>
+              </div>
+              <Input
+                surface="on-chrome"
+                value={filterBalloonRange}
+                onChange={(e) => setFilterBalloonRange(e.target.value)}
+                placeholder={t("metrology.balloonRangePlaceholder")}
+                className="h-7 w-44 font-mono text-xs"
+              />
+              <div className="flex items-center rounded border border-border-subtle bg-surface-canvas/60 p-0.5">
+                {(
+                  [
+                    ["all", t("annotations.tabAll")],
+                    ["included", t("metrology.alreadyAdded")],
+                    ["excluded", t("metrology.statusNotAdded")],
+                  ] as const
+                ).map(([st, label]) => {
+                  const active = filterStatus === st;
+                  return (
+                    <button
+                      key={st}
+                      type="button"
+                      onClick={() => setFilterStatus(st)}
+                      className={`rounded px-2 py-0.5 text-[11px] font-medium transition-colors ${
+                        active
+                          ? "bg-surface-raised text-ink-primary"
+                          : "text-ink-muted hover:text-ink-secondary"
+                      }`}
+                    >
+                      {label}
+                    </button>
+                  );
+                })}
+              </div>
+              {hasActiveModalFilter && (
+                <Button variant="ghost" size="xs" onClick={resetModalFilters}>
+                  <RotateCcw className="h-3 w-3" />
+                  {t("measurement.scopeResetFilters")}
+                </Button>
+              )}
             </div>
           </div>
 
           {/* Batch Action Strip */}
-          <div className="flex items-center justify-between border-y border-border-subtle py-1.5 text-xs">
+          <div className="flex shrink-0 items-center justify-between border-y border-border-subtle py-1.5 text-xs">
             <div className="flex items-center gap-2">
               <span className="font-mono text-ink-muted">
                 {t("metrology.matchingCount", {
@@ -1436,7 +1599,7 @@ export const MetrologyWorkspace = memo(function MetrologyWorkspace({
           </div>
 
           {/* Checklist */}
-          <div className="flex max-h-80 flex-col gap-1 overflow-y-auto pr-1">
+          <div className="flex min-h-0 flex-1 flex-col gap-1 overflow-y-auto pr-1">
             {modalFilteredDimensions.length === 0 ? (
               <div className="py-8 text-center text-xs text-ink-subtle">
                 {t("metrology.noMatchingDimensions")}
@@ -1445,8 +1608,8 @@ export const MetrologyWorkspace = memo(function MetrologyWorkspace({
               modalFilteredDimensions.map((dim) => {
                 const alreadyAdded = includedDimIdSet.has(dim.id);
                 const checked = !alreadyAdded && selectedDimIds.has(dim.id);
-                const kind = getAnnotationKind(dim);
-                const page = dim.marker?.page ?? dim.page ?? 1;
+                const kind = getAnnotationKind(dim) as PrimaryMeasurableKind;
+                const page = getAnnotationPage(dim);
                 return (
                   <label
                     key={dim.id}
@@ -1483,14 +1646,36 @@ export const MetrologyWorkspace = memo(function MetrologyWorkspace({
                     </div>
 
                     <div className="flex shrink-0 items-center gap-2 font-mono text-[10px] text-ink-subtle">
-                      <span className="uppercase">{kind}</span>
+                      {dim.dimensionType && (
+                        <span className="rounded border border-border-subtle bg-surface-chrome px-1.5 py-0.5 text-ink-secondary">
+                          {dim.dimensionType}
+                        </span>
+                      )}
+                      <Badge
+                        tone={kind === "linear" ? "active" : "neutral"}
+                        className={
+                          kind === "gdt"
+                            ? "border-cyan-500/35 bg-cyan-500/10 text-[10px] text-cyan-200"
+                            : "text-[10px]"
+                        }
+                      >
+                        {kind === "gdt"
+                          ? "GD&T"
+                          : kind === "linear"
+                            ? t("annotations.kindLinear")
+                            : t("annotations.kindRequirement")}
+                      </Badge>
                       {dim.nominal && (
                         <span>
                           {dim.nominal}
                           {dim.unit}
                         </span>
                       )}
-                      <span>P{page}</span>
+                      <span>
+                        {page !== null
+                          ? `P${page}`
+                          : t("measurement.scopeUnassignedPage")}
+                      </span>
                       {alreadyAdded && (
                         <Badge tone="neutral">{t("metrology.alreadyAdded")}</Badge>
                       )}
@@ -1501,7 +1686,7 @@ export const MetrologyWorkspace = memo(function MetrologyWorkspace({
             )}
           </div>
 
-          <div className="mt-1 flex justify-end gap-2 border-t border-border-subtle pt-3">
+          <div className="mt-1 flex shrink-0 justify-end gap-2 border-t border-border-subtle pt-3">
             <Button
               variant="secondary"
               size="sm"

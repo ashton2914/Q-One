@@ -1110,5 +1110,6 @@
   "metrology.removeDimensionsConfirmTitle": "Xóa kích thước",
   "metrology.confirmRemoveSingleDimension": "Xóa {label} khỏi báo cáo MTD này? (Dữ liệu thiết kế hiện có sẽ được giữ lại nếu thêm lại sau.)",
   "metrology.confirmRemoveMultipleDimensions": "Xóa {count} kích thước đã chọn khỏi báo cáo MTD này? (Dữ liệu thiết kế hiện có sẽ được giữ lại nếu thêm lại sau.)",
-  "metrology.removeSelectedDimensions": "Xóa mục đã chọn ({count})"
+  "metrology.removeSelectedDimensions": "Xóa mục đã chọn ({count})",
+  "metrology.statusNotAdded": "Chưa thêm"
 }

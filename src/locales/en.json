@@ -1110,5 +1110,6 @@
   "metrology.removeDimensionsConfirmTitle": "Remove Dimensions",
   "metrology.confirmRemoveSingleDimension": "Remove {label} from this MTD report? (Existing measurement design data will be preserved if re-added later.)",
   "metrology.confirmRemoveMultipleDimensions": "Remove {count} selected dimensions from this MTD report? (Existing measurement design data will be preserved if re-added later.)",
-  "metrology.removeSelectedDimensions": "Remove {count} Selected"
+  "metrology.removeSelectedDimensions": "Remove {count} Selected",
+  "metrology.statusNotAdded": "Not Added"
 }

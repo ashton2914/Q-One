@@ -12,6 +12,11 @@ import type {
   MetrologyStepMention,
 } from "../types/project";
 import { getAnnotationKind } from "./annotations";
+import { getAnnotationPage } from "./dimensions";
+import {
+  SCOPE_UNASSIGNED_PAGE,
+  type PrimaryMeasurableKind,
+} from "./measurementScope";
 
 export const GAGE_TYPE_PRESETS: readonly string[] = [
   "Pin Gage",
@@ -287,12 +292,18 @@ export function removeDimensionFromMetrologyDesign(
   );
 }
 
+export type MetrologyFilterStatus = "all" | "included" | "excluded";
+
 export interface MetrologyDimensionFilterRule {
   query?: string;
-  kind?: "all" | "linear" | "gdt" | "requirement";
-  page?: "all" | number;
+  /** Multi-select annotation kinds; empty/omitted = all */
+  kinds?: ReadonlySet<PrimaryMeasurableKind>;
+  /** Multi-select dimensionType strings ("" = untyped); empty/omitted = all */
+  dimensionTypes?: ReadonlySet<string>;
+  /** Multi-select pages (SCOPE_UNASSIGNED_PAGE for unassigned); empty/omitted = all */
+  pages?: ReadonlySet<number>;
   balloonRange?: string;
-  onlyUnadded?: boolean;
+  status?: MetrologyFilterStatus;
 }
 
 export function parseBalloonRangeExpression(expr: string): Set<number> | null {
@@ -330,30 +341,37 @@ export function filterDimensionsByMetrologyRule(
   rule: MetrologyDimensionFilterRule,
   alreadyIncludedIds?: ReadonlySet<string>,
 ): Dimension[] {
-  const kindFilter = rule.kind ?? "all";
-  const pageFilter = rule.page ?? "all";
+  const status = rule.status ?? "all";
   const balloonSet = rule.balloonRange
     ? parseBalloonRangeExpression(rule.balloonRange)
     : null;
   const query = rule.query?.trim().toLowerCase() ?? "";
 
   return dimensions.filter((dim) => {
-    if (rule.onlyUnadded && alreadyIncludedIds?.has(dim.id)) {
+    const isIncluded = alreadyIncludedIds?.has(dim.id) ?? false;
+    if (status === "included" && !isIncluded) {
       return false;
     }
-    if (kindFilter !== "all" && getAnnotationKind(dim) !== kindFilter) {
+    if (status === "excluded" && isIncluded) {
       return false;
     }
-    if (pageFilter !== "all") {
-      const dimPage = dim.marker?.page ?? dim.page ?? 1;
-      if (dimPage !== pageFilter) return false;
+    if (rule.kinds && rule.kinds.size > 0) {
+      const kind = getAnnotationKind(dim) as PrimaryMeasurableKind;
+      if (!rule.kinds.has(kind)) return false;
+    }
+    if (rule.dimensionTypes && rule.dimensionTypes.size > 0) {
+      if (!rule.dimensionTypes.has(dim.dimensionType)) return false;
+    }
+    if (rule.pages && rule.pages.size > 0) {
+      const pageKey = getAnnotationPage(dim) ?? SCOPE_UNASSIGNED_PAGE;
+      if (!rule.pages.has(pageKey)) return false;
     }
     if (balloonSet && !balloonSet.has(dim.balloonNumber)) {
       return false;
     }
     if (query) {
       const hay =
-        `#${dim.balloonNumber} ${dim.balloonNumber} ${dim.name} ${dim.nominal} ${dim.notes} ${dim.dimensionType}`.toLowerCase();
+        `#${dim.balloonNumber} ${dim.balloonNumber} ${dim.name} ${dim.dimensionType} ${dim.nominal} ${dim.notes}`.toLowerCase();
       if (!hay.includes(query)) return false;
     }
     return true;

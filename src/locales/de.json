@@ -1110,5 +1110,6 @@
   "metrology.removeDimensionsConfirmTitle": "Maße entfernen",
   "metrology.confirmRemoveSingleDimension": "{label} aus diesem MTD-Bericht entfernen? (Vorhandene Messdaten bleiben bei erneutem Hinzufügen erhalten.)",
   "metrology.confirmRemoveMultipleDimensions": "{count} ausgewählte Maße aus diesem MTD-Bericht entfernen? (Vorhandene Messdaten bleiben bei erneutem Hinzufügen erhalten.)",
-  "metrology.removeSelectedDimensions": "Auswahl entfernen ({count})"
+  "metrology.removeSelectedDimensions": "Auswahl entfernen ({count})",
+  "metrology.statusNotAdded": "Nicht hinzugefügt"
 }
