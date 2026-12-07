@@ -4,7 +4,10 @@ import {
   GAGE_TYPE_PRESETS,
   addMetrologyStep,
   clampNormalizedCoord,
+  collectEntryLines,
+  collectEntryPoints,
   collectReferencedAssetIds,
+  createEmptyMetrologyDimensionEntry,
   createImageMetrologyFigure,
   createMetrologyDesign,
   createPdfMetrologyFigure,
@@ -12,6 +15,8 @@ import {
   getMetrologyDimensionsForAnnotset,
   getMetrologyEntryStatus,
   getOrCreateMetrologyDimensionEntry,
+  isMetrologyLineNameTaken,
+  isMetrologyPointNameTaken,
   moveMetrologyStep,
   nextMetrologyDesignName,
   nextMetrologyLineName,
@@ -282,5 +287,37 @@ describe("metrology domain helpers", () => {
     expect(getOrCreateMetrologyDimensionEntry(rebound, "missing").dimensionId).toBe(
       "missing",
     );
+  });
+
+  it("enforces unique P1..Pn and L1..Ln names across all lab and gage figures of a dimension", () => {
+    const entry = createEmptyMetrologyDimensionEntry("dim-1");
+    entry.labFigures = [
+      {
+        ...createPdfMetrologyFigure({ drawingId: "drw-1", page: 1, idFactory: () => "f1" }),
+        points: [{ id: "p1", name: "P1", x: 0.2, y: 0.2 }],
+        lines: [{ id: "l1", name: "L1", x1: 0.1, y1: 0.1, x2: 0.5, y2: 0.1 }],
+      },
+    ];
+    entry.gageFigures = [
+      {
+        ...createImageMetrologyFigure({ assetId: "a1", idFactory: () => "f2" }),
+        points: [{ id: "p2", name: "P2", x: 0.4, y: 0.4 }],
+        lines: [{ id: "l2", name: "L2", x1: 0.2, y1: 0.2, x2: 0.8, y2: 0.2 }],
+      },
+    ];
+
+    const allPoints = collectEntryPoints(entry);
+    const allLines = collectEntryLines(entry);
+
+    expect(nextMetrologyPointName(allPoints)).toBe("P3");
+    expect(nextMetrologyLineName(allLines)).toBe("L3");
+
+    expect(isMetrologyPointNameTaken(allPoints, "p1", "p2")).toBe(true);
+    expect(isMetrologyPointNameTaken(allPoints, "P2", "p2")).toBe(false);
+    expect(isMetrologyPointNameTaken(allPoints, "P3", "p2")).toBe(false);
+
+    expect(isMetrologyLineNameTaken(allLines, "l1", "l2")).toBe(true);
+    expect(isMetrologyLineNameTaken(allLines, "L2", "l2")).toBe(false);
+    expect(isMetrologyLineNameTaken(allLines, "L3", "l2")).toBe(false);
   });
 });

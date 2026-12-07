@@ -334,6 +334,50 @@ export function nextMetrologyLineName(lines: readonly MetrologyAuxLine[]): strin
   );
 }
 
+export function collectEntryPoints(
+  entry: MetrologyDimensionEntry,
+): MetrologyPoint[] {
+  const points: MetrologyPoint[] = [];
+  for (const fig of [...entry.labFigures, ...entry.gageFigures]) {
+    points.push(...fig.points);
+  }
+  return points;
+}
+
+export function collectEntryLines(
+  entry: MetrologyDimensionEntry,
+): MetrologyAuxLine[] {
+  const lines: MetrologyAuxLine[] = [];
+  for (const fig of [...entry.labFigures, ...entry.gageFigures]) {
+    lines.push(...fig.lines);
+  }
+  return lines;
+}
+
+export function isMetrologyPointNameTaken(
+  points: readonly MetrologyPoint[],
+  candidateName: string,
+  excludePointId?: string,
+): boolean {
+  const normalized = candidateName.trim().toLowerCase();
+  if (!normalized) return false;
+  return points.some(
+    (p) => p.id !== excludePointId && p.name.trim().toLowerCase() === normalized,
+  );
+}
+
+export function isMetrologyLineNameTaken(
+  lines: readonly MetrologyAuxLine[],
+  candidateName: string,
+  excludeLineId?: string,
+): boolean {
+  const normalized = candidateName.trim().toLowerCase();
+  if (!normalized) return false;
+  return lines.some(
+    (l) => l.id !== excludeLineId && l.name.trim().toLowerCase() === normalized,
+  );
+}
+
 export function createPdfMetrologyFigure(params: {
   drawingId: string;
   page: number;

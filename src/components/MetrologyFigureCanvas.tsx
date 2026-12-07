@@ -22,6 +22,8 @@ import type {
 } from "../types/project";
 import {
   clampNormalizedCoord,
+  isMetrologyLineNameTaken,
+  isMetrologyPointNameTaken,
   nextMetrologyLineName,
   nextMetrologyPointName,
   toggleMetrologyFigureLock,
@@ -58,8 +60,11 @@ type CanvasTool = "select" | "point" | "line";
 export interface MetrologyFigureCanvasProps {
   figure: MetrologyFigure;
   dimension: Dimension | null;
+  allDimensionPoints: readonly MetrologyPoint[];
+  allDimensionLines: readonly MetrologyAuxLine[];
   onChangeFigure: (next: MetrologyFigure) => void;
   onPasteImageFile?: (file: File) => void;
+  onNotify?: (kind: "info" | "error", text: string) => void;
 }
 
 function makeLocalId(prefix: string): string {
@@ -72,8 +77,11 @@ function makeLocalId(prefix: string): string {
 export function MetrologyFigureCanvas({
   figure,
   dimension,
+  allDimensionPoints,
+  allDimensionLines,
   onChangeFigure,
   onPasteImageFile,
+  onNotify,
 }: MetrologyFigureCanvasProps) {
   const { t } = useI18n();
   const viewportRef = useRef<HTMLDivElement>(null);
@@ -582,7 +590,7 @@ export function MetrologyFigureCanvas({
       if (!norm) return;
       const nextPt: MetrologyPoint = {
         id: makeLocalId("mpt"),
-        name: nextMetrologyPointName(figure.points),
+        name: nextMetrologyPointName(allDimensionPoints),
         x: norm.x,
         y: norm.y,
       };
@@ -603,7 +611,7 @@ export function MetrologyFigureCanvas({
       } else {
         const nextLine: MetrologyAuxLine = {
           id: makeLocalId("mln"),
-          name: nextMetrologyLineName(figure.lines),
+          name: nextMetrologyLineName(allDimensionLines),
           x1: lineDraftStart.x,
           y1: lineDraftStart.y,
           x2: norm.x,
@@ -711,6 +719,14 @@ export function MetrologyFigureCanvas({
     const trimmed = editingLabel.value.trim();
     if (trimmed) {
       if (editingLabel.kind === "point") {
+        if (isMetrologyPointNameTaken(allDimensionPoints, trimmed, editingLabel.id)) {
+          onNotify?.(
+            "error",
+            t("metrology.duplicatePointName", { name: trimmed }),
+          );
+          setEditingLabel(null);
+          return;
+        }
         onChangeFigure({
           ...figure,
           points: figure.points.map((p) =>
@@ -718,6 +734,14 @@ export function MetrologyFigureCanvas({
           ),
         });
       } else {
+        if (isMetrologyLineNameTaken(allDimensionLines, trimmed, editingLabel.id)) {
+          onNotify?.(
+            "error",
+            t("metrology.duplicateLineName", { name: trimmed }),
+          );
+          setEditingLabel(null);
+          return;
+        }
         onChangeFigure({
           ...figure,
           lines: figure.lines.map((l) =>

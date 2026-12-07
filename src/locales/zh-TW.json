@@ -1070,5 +1070,7 @@
   "metrology.lockFigure": "Lock",
   "metrology.unlockFigure": "Unlock",
   "metrology.locked": "Locked",
-  "metrology.rebindNeedsReview": "Rebound: verify alignment & lock"
+  "metrology.rebindNeedsReview": "Rebound: verify alignment & lock",
+  "metrology.duplicatePointName": "Point name \"{name}\" is already used in this dimension.",
+  "metrology.duplicateLineName": "Auxiliary line name \"{name}\" is already used in this dimension."
 }

@@ -6,7 +6,12 @@ import {
   Plus,
   X,
 } from "lucide-react";
-import type { Dimension, MetrologyFigure } from "../types/project";
+import type {
+  Dimension,
+  MetrologyAuxLine,
+  MetrologyFigure,
+  MetrologyPoint,
+} from "../types/project";
 import {
   createImageMetrologyFigure,
   createPdfMetrologyFigure,
@@ -21,8 +26,11 @@ export interface MetrologyFigureQuadrantProps {
   figures: MetrologyFigure[];
   dimension: Dimension | null;
   boundDrawingId: string;
+  allDimensionPoints: readonly MetrologyPoint[];
+  allDimensionLines: readonly MetrologyAuxLine[];
   onChangeFigures: (next: MetrologyFigure[]) => void;
   onImportImageFile: (file: File) => Promise<string | null>;
+  onNotify?: (kind: "info" | "error", text: string) => void;
 }
 
 export function MetrologyFigureQuadrant({
@@ -30,8 +38,11 @@ export function MetrologyFigureQuadrant({
   figures,
   dimension,
   boundDrawingId,
+  allDimensionPoints,
+  allDimensionLines,
   onChangeFigures,
   onImportImageFile,
+  onNotify,
 }: MetrologyFigureQuadrantProps) {
   const { t } = useI18n();
   const fileInputRef = useRef<HTMLInputElement>(null);
@@ -231,12 +242,15 @@ export function MetrologyFigureQuadrant({
           <MetrologyFigureCanvas
             figure={activeFigure}
             dimension={dimension}
+            allDimensionPoints={allDimensionPoints}
+            allDimensionLines={allDimensionLines}
             onChangeFigure={(nextFig) =>
               onChangeFigures(
                 figures.map((f) => (f.id === nextFig.id ? nextFig : f)),
               )
             }
             onPasteImageFile={(file) => void handleImportImage(file)}
+            onNotify={onNotify}
           />
         ) : (
           <div className="flex h-full items-center justify-center p-4">

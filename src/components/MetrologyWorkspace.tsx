@@ -24,6 +24,8 @@ import {
   resolveAnnotsetById,
 } from "../lib/measurements";
 import {
+  collectEntryLines,
+  collectEntryPoints,
   getMetrologyDimensionsForAnnotset,
   getMetrologyEntryStatus,
   getOrCreateMetrologyDimensionEntry,
@@ -76,6 +78,7 @@ export interface MetrologyWorkspaceProps {
   onImportImageFile: (file: File) => Promise<string | null>;
   onGoToProject: () => void;
   onGoToDrawing: (drawingId?: string, annotsetId?: string) => void;
+  onNotify?: (kind: "info" | "error", text: string) => void;
 }
 
 export const MetrologyWorkspace = memo(function MetrologyWorkspace({
@@ -98,6 +101,7 @@ export const MetrologyWorkspace = memo(function MetrologyWorkspace({
   onImportImageFile,
   onGoToProject,
   onGoToDrawing,
+  onNotify,
 }: MetrologyWorkspaceProps) {
   const { t } = useI18n();
 
@@ -268,6 +272,15 @@ export const MetrologyWorkspace = memo(function MetrologyWorkspace({
     if (!activeDesign || !activeDimension) return null;
     return getOrCreateMetrologyDimensionEntry(activeDesign, activeDimension.id);
   }, [activeDesign, activeDimension]);
+
+  const allDimensionPoints = useMemo(
+    () => (currentEntry ? collectEntryPoints(currentEntry) : []),
+    [currentEntry],
+  );
+  const allDimensionLines = useMemo(
+    () => (currentEntry ? collectEntryLines(currentEntry) : []),
+    [currentEntry],
+  );
 
   const handleUpdateCurrentEntry = (
     updater: (
@@ -674,6 +687,8 @@ export const MetrologyWorkspace = memo(function MetrologyWorkspace({
                   figures={currentEntry.labFigures}
                   dimension={activeDimension}
                   boundDrawingId={activeDesign.drawingId}
+                  allDimensionPoints={allDimensionPoints}
+                  allDimensionLines={allDimensionLines}
                   onChangeFigures={(nextFigs) =>
                     handleUpdateCurrentEntry((e) => ({
                       ...e,
@@ -681,6 +696,7 @@ export const MetrologyWorkspace = memo(function MetrologyWorkspace({
                     }))
                   }
                   onImportImageFile={onImportImageFile}
+                  onNotify={onNotify}
                 />
 
                 {/* Bottom-Right: Gage Schematic / Figures */}
@@ -689,6 +705,8 @@ export const MetrologyWorkspace = memo(function MetrologyWorkspace({
                   figures={currentEntry.gageFigures}
                   dimension={activeDimension}
                   boundDrawingId={activeDesign.drawingId}
+                  allDimensionPoints={allDimensionPoints}
+                  allDimensionLines={allDimensionLines}
                   onChangeFigures={(nextFigs) =>
                     handleUpdateCurrentEntry((e) => ({
                       ...e,
@@ -696,6 +714,7 @@ export const MetrologyWorkspace = memo(function MetrologyWorkspace({
                     }))
                   }
                   onImportImageFile={onImportImageFile}
+                  onNotify={onNotify}
                 />
               </div>
             )}

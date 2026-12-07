@@ -1070,5 +1070,7 @@
   "metrology.lockFigure": "Verrouiller",
   "metrology.unlockFigure": "Déverrouiller",
   "metrology.locked": "Verrouillé",
-  "metrology.rebindNeedsReview": "Relié : vérifier l’alignement et verrouiller"
+  "metrology.rebindNeedsReview": "Relié : vérifier l’alignement et verrouiller",
+  "metrology.duplicatePointName": "Le nom de point « {name} » est déjà utilisé dans cette dimension.",
+  "metrology.duplicateLineName": "Le nom de ligne auxiliaire « {name} » est déjà utilisé dans cette dimension."
 }
