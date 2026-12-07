@@ -1106,5 +1106,9 @@
   "metrology.allPages": "All Pages",
   "metrology.matchingCount": "{count} matching",
   "metrology.selectedCount": "{count} selected",
-  "metrology.noMatchingDimensions": "No dimensions match the current filters."
+  "metrology.noMatchingDimensions": "No dimensions match the current filters.",
+  "metrology.removeDimensionsConfirmTitle": "Remove Dimensions",
+  "metrology.confirmRemoveSingleDimension": "Remove {label} from this MTD report? (Existing measurement design data will be preserved if re-added later.)",
+  "metrology.confirmRemoveMultipleDimensions": "Remove {count} selected dimensions from this MTD report? (Existing measurement design data will be preserved if re-added later.)",
+  "metrology.removeSelectedDimensions": "Remove {count} Selected"
 }

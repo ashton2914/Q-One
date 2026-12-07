@@ -250,15 +250,16 @@ export function addDimensionsToMetrologyDesign(
   };
 }
 
-export function removeDimensionFromMetrologyDesign(
+export function removeDimensionsFromMetrologyDesign(
   design: MetrologyDesign,
-  dimensionId: string,
+  dimensionIds: readonly string[],
   allScopedDimensions: readonly Dimension[],
   timestamp?: string,
 ): MetrologyDesign {
+  const removeSet = new Set(dimensionIds);
   const baseIds =
     design.includedDimensionIds ?? allScopedDimensions.map((d) => d.id);
-  const nextIds = baseIds.filter((id) => id !== dimensionId);
+  const nextIds = baseIds.filter((id) => !removeSet.has(id));
   if (
     design.includedDimensionIds !== undefined &&
     nextIds.length === baseIds.length
@@ -270,6 +271,20 @@ export function removeDimensionFromMetrologyDesign(
     updatedAt: timestamp ?? new Date().toISOString(),
     includedDimensionIds: nextIds,
   };
+}
+
+export function removeDimensionFromMetrologyDesign(
+  design: MetrologyDesign,
+  dimensionId: string,
+  allScopedDimensions: readonly Dimension[],
+  timestamp?: string,
+): MetrologyDesign {
+  return removeDimensionsFromMetrologyDesign(
+    design,
+    [dimensionId],
+    allScopedDimensions,
+    timestamp,
+  );
 }
 
 export interface MetrologyDimensionFilterRule {

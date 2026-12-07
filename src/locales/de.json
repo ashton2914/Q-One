@@ -1106,5 +1106,9 @@
   "metrology.allPages": "Alle Seiten",
   "metrology.matchingCount": "{count} Treffer",
   "metrology.selectedCount": "{count} ausgewählt",
-  "metrology.noMatchingDimensions": "Keine Maße entsprechen den aktuellen Filtern."
+  "metrology.noMatchingDimensions": "Keine Maße entsprechen den aktuellen Filtern.",
+  "metrology.removeDimensionsConfirmTitle": "Maße entfernen",
+  "metrology.confirmRemoveSingleDimension": "{label} aus diesem MTD-Bericht entfernen? (Vorhandene Messdaten bleiben bei erneutem Hinzufügen erhalten.)",
+  "metrology.confirmRemoveMultipleDimensions": "{count} ausgewählte Maße aus diesem MTD-Bericht entfernen? (Vorhandene Messdaten bleiben bei erneutem Hinzufügen erhalten.)",
+  "metrology.removeSelectedDimensions": "Auswahl entfernen ({count})"
 }

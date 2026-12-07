@@ -1106,5 +1106,9 @@
   "metrology.allPages": "全部页码",
   "metrology.matchingCount": "匹配 {count} 项",
   "metrology.selectedCount": "已选 {count} 项",
-  "metrology.noMatchingDimensions": "没有符合当前筛选条件的尺寸。"
+  "metrology.noMatchingDimensions": "没有符合当前筛选条件的尺寸。",
+  "metrology.removeDimensionsConfirmTitle": "移除尺寸确认",
+  "metrology.confirmRemoveSingleDimension": "确定从当前 MTD 报告中移除 {label} 吗？（已填写的测量方案数据在重新添加后仍会保留。）",
+  "metrology.confirmRemoveMultipleDimensions": "确定从当前 MTD 报告中移除所选的 {count} 个尺寸吗？（已填写的测量方案数据在重新添加后仍会保留。）",
+  "metrology.removeSelectedDimensions": "移除所选 ({count})"
 }

@@ -1106,5 +1106,9 @@
   "metrology.allPages": "Todas las páginas",
   "metrology.matchingCount": "{count} coincidentes",
   "metrology.selectedCount": "{count} seleccionadas",
-  "metrology.noMatchingDimensions": "Ninguna cota coincide con los filtros actuales."
+  "metrology.noMatchingDimensions": "Ninguna cota coincide con los filtros actuales.",
+  "metrology.removeDimensionsConfirmTitle": "Quitar cotas",
+  "metrology.confirmRemoveSingleDimension": "¿Quitar {label} de este informe MTD? (Los datos existentes se conservarán si se vuelve a agregar.)",
+  "metrology.confirmRemoveMultipleDimensions": "¿Quitar las {count} cotas seleccionadas de este informe MTD? (Los datos existentes se conservarán si se vuelven a agregar.)",
+  "metrology.removeSelectedDimensions": "Quitar seleccionadas ({count})"
 }

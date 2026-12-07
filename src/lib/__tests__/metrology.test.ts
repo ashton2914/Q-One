@@ -31,6 +31,7 @@ import {
   previewMetrologyDesignRebind,
   rebindMetrologyDesignToAnnotset,
   removeDimensionFromMetrologyDesign,
+  removeDimensionsFromMetrologyDesign,
   removeMetrologyStep,
   toggleMetrologyFigureLock,
   updateMetrologyDimensionEntry,
@@ -424,6 +425,16 @@ describe("metrology domain helpers", () => {
     const removed = removeDimensionFromMetrologyDesign(withEntry, "d1", scoped);
     expect(removed.includedDimensionIds).toEqual(["d3"]);
     expect(removed.entries["d1"]?.lab.equipmentName).toBe("CMM");
+
+    // Batch remove drops multiple dimensions while preserving entries
+    const withAll = addDimensionsToMetrologyDesign(withEntry, ["d2"]);
+    const batchRemoved = removeDimensionsFromMetrologyDesign(
+      withAll,
+      ["d1", "d2"],
+      scoped,
+    );
+    expect(batchRemoved.includedDimensionIds).toEqual(["d3"]);
+    expect(batchRemoved.entries["d1"]?.lab.equipmentName).toBe("CMM");
 
     // Duplicate & Rebind preserve/remap includedDimensionIds
     const dup = duplicateMetrologyDesign({

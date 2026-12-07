@@ -37,7 +37,7 @@ import {
   getOrCreateMetrologyDimensionEntry,
   nextMetrologyDesignName,
   previewMetrologyDesignRebind,
-  removeDimensionFromMetrologyDesign,
+  removeDimensionsFromMetrologyDesign,
   updateMetrologyDimensionEntry,
 } from "../lib/metrology";
 import {
@@ -351,6 +351,140 @@ export const MetrologyWorkspace = memo(function MetrologyWorkspace({
     );
     if (!ok) return;
     onDeleteDesign(design.id);
+  };
+
+  // Sidebar Dimension Multi-Select & Context Menu
+  const [selectedSidebarDimIds, setSelectedSidebarDimIds] = useState<
+    Set<string>
+  >(new Set());
+  const [lastClickedDimId, setLastClickedDimId] = useState<string | null>(null);
+  const [dimContextMenu, setDimContextMenu] = useState<{
+    x: number;
+    y: number;
+    targetIds: string[];
+  } | null>(null);
+
+  useEffect(() => {
+    setSelectedSidebarDimIds(new Set());
+    setLastClickedDimId(null);
+    setDimContextMenu(null);
+  }, [activeDesign?.id]);
+
+  useEffect(() => {
+    if (!dimContextMenu) return;
+    const onPointerDown = () => setDimContextMenu(null);
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === "Escape") setDimContextMenu(null);
+    };
+    window.addEventListener("pointerdown", onPointerDown);
+    window.addEventListener("keydown", onKeyDown);
+    return () => {
+      window.removeEventListener("pointerdown", onPointerDown);
+      window.removeEventListener("keydown", onKeyDown);
+    };
+  }, [dimContextMenu]);
+
+  const handleSidebarDimClick = (e: React.MouseEvent, dimId: string) => {
+    if (e.shiftKey) {
+      const anchorId = lastClickedDimId ?? activeDimension?.id ?? dimId;
+      const anchorIdx = filteredDimensions.findIndex((d) => d.id === anchorId);
+      const targetIdx = filteredDimensions.findIndex((d) => d.id === dimId);
+      if (anchorIdx !== -1 && targetIdx !== -1) {
+        const start = Math.min(anchorIdx, targetIdx);
+        const end = Math.max(anchorIdx, targetIdx);
+        const rangeIds = filteredDimensions
+          .slice(start, end + 1)
+          .map((d) => d.id);
+        setSelectedSidebarDimIds(new Set(rangeIds));
+      } else {
+        setSelectedSidebarDimIds(new Set([dimId]));
+      }
+      onSelectDimension(dimId);
+      return;
+    }
+
+    if (e.metaKey || e.ctrlKey) {
+      setSelectedSidebarDimIds((prev) => {
+        const next = new Set(prev);
+        if (next.size === 0 && activeDimension) {
+          next.add(activeDimension.id);
+        }
+        if (next.has(dimId)) next.delete(dimId);
+        else next.add(dimId);
+        return next;
+      });
+      setLastClickedDimId(dimId);
+      onSelectDimension(dimId);
+      return;
+    }
+
+    setSelectedSidebarDimIds(new Set([dimId]));
+    setLastClickedDimId(dimId);
+    onSelectDimension(dimId);
+  };
+
+  const handleSidebarDimContextMenu = (
+    e: React.MouseEvent,
+    dimId: string,
+  ) => {
+    e.preventDefault();
+    e.stopPropagation();
+    let targetIds: string[];
+    if (selectedSidebarDimIds.has(dimId) && selectedSidebarDimIds.size > 0) {
+      targetIds = Array.from(selectedSidebarDimIds).filter((id) =>
+        includedDimIdSet.has(id),
+      );
+      if (targetIds.length === 0) targetIds = [dimId];
+    } else {
+      setSelectedSidebarDimIds(new Set([dimId]));
+      setLastClickedDimId(dimId);
+      onSelectDimension(dimId);
+      targetIds = [dimId];
+    }
+    setDimContextMenu({
+      x: e.clientX,
+      y: e.clientY,
+      targetIds,
+    });
+  };
+
+  const handleConfirmRemoveDimensions = async (
+    targetIds: readonly string[],
+  ) => {
+    if (!activeDesign || targetIds.length === 0) return;
+    let message: string;
+    if (targetIds.length === 1) {
+      const targetDim = allScopedDimensions.find((d) => d.id === targetIds[0]);
+      const label = targetDim
+        ? `#${targetDim.balloonNumber} ${targetDim.name.trim() || targetDim.nominal || ""}`.trim()
+        : targetIds[0];
+      message = t("metrology.confirmRemoveSingleDimension", { label });
+    } else {
+      message = t("metrology.confirmRemoveMultipleDimensions", {
+        count: targetIds.length,
+      });
+    }
+    const ok = await confirmAction(message, {
+      title: t("metrology.removeDimensionsConfirmTitle"),
+      kind: "warning",
+    });
+    if (!ok) return;
+
+    onUpdateDesign(
+      removeDimensionsFromMetrologyDesign(
+        activeDesign,
+        targetIds,
+        allScopedDimensions,
+      ),
+    );
+    const removedSet = new Set(targetIds);
+    setSelectedSidebarDimIds((prev) => {
+      const next = new Set<string>();
+      for (const id of prev) {
+        if (!removedSet.has(id)) next.add(id);
+      }
+      return next;
+    });
   };
 
   const currentEntry = useMemo(() => {
@@ -732,21 +866,27 @@ export const MetrologyWorkspace = memo(function MetrologyWorkspace({
                 ) : (
                   filteredDimensions.map((dim) => {
                     const isSel = activeDimension?.id === dim.id;
+                    const isMultiSelected = selectedSidebarDimIds.has(dim.id);
                     const kind = getAnnotationKind(dim);
                     const entry = activeDesign?.entries[dim.id];
                     const status = getMetrologyEntryStatus(entry);
                     return (
                       <div
                         key={dim.id}
+                        onContextMenu={(e) =>
+                          handleSidebarDimContextMenu(e, dim.id)
+                        }
                         className={`group flex items-center justify-between gap-1.5 rounded-md border px-2 py-2 transition-colors ${
                           isSel
                             ? "border-blue-500/60 bg-surface-raised text-ink-primary"
-                            : "border-transparent text-ink-secondary hover:bg-surface-canvas"
+                            : isMultiSelected
+                              ? "border-blue-500/40 bg-blue-950/30 text-ink-primary"
+                              : "border-transparent text-ink-secondary hover:bg-surface-canvas"
                         }`}
                       >
                         <button
                           type="button"
-                          onClick={() => onSelectDimension(dim.id)}
+                          onClick={(e) => handleSidebarDimClick(e, dim.id)}
                           className="flex min-w-0 flex-1 items-center gap-2 text-left"
                         >
                           <span className="shrink-0 rounded border border-border-control bg-surface-chrome px-1.5 py-0.5 font-mono text-[10px] text-ink-primary">
@@ -791,13 +931,7 @@ export const MetrologyWorkspace = memo(function MetrologyWorkspace({
                               title={t("metrology.removeDimensionFromReport")}
                               onClick={(e) => {
                                 e.stopPropagation();
-                                onUpdateDesign(
-                                  removeDimensionFromMetrologyDesign(
-                                    activeDesign,
-                                    dim.id,
-                                    allScopedDimensions,
-                                  ),
-                                );
+                                void handleConfirmRemoveDimensions([dim.id]);
                               }}
                               className="opacity-0 group-hover:opacity-100 focus:opacity-100"
                             >
@@ -988,6 +1122,33 @@ export const MetrologyWorkspace = memo(function MetrologyWorkspace({
           >
             <Trash2 className="h-3.5 w-3.5" />
             {t("metrology.delete")}
+          </button>
+        </FloatingMenu>
+      )}
+
+      {/* Portal Floating Menu for Sidebar Dimension Actions */}
+      {dimContextMenu && dimContextMenu.targetIds.length > 0 && (
+        <FloatingMenu
+          x={dimContextMenu.x}
+          y={dimContextMenu.y}
+          onPointerDown={(e) => e.stopPropagation()}
+          className="w-52 rounded-md border border-border-control bg-surface-chrome py-1 shadow-2xl"
+        >
+          <button
+            type="button"
+            onClick={() => {
+              const targets = [...dimContextMenu.targetIds];
+              setDimContextMenu(null);
+              void handleConfirmRemoveDimensions(targets);
+            }}
+            className="flex w-full items-center gap-2 px-3 py-1.5 text-left text-xs text-rose-400 hover:bg-rose-950/50"
+          >
+            <Trash2 className="h-3.5 w-3.5" />
+            {dimContextMenu.targetIds.length === 1
+              ? t("metrology.removeDimensionFromReport")
+              : t("metrology.removeSelectedDimensions", {
+                  count: dimContextMenu.targetIds.length,
+                })}
           </button>
         </FloatingMenu>
       )}

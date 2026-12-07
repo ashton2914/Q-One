@@ -1106,5 +1106,9 @@
   "metrology.allPages": "모든 페이지",
   "metrology.matchingCount": "{count}개 일치",
   "metrology.selectedCount": "{count}개 선택됨",
-  "metrology.noMatchingDimensions": "현재 필터와 일치하는 치수가 없습니다."
+  "metrology.noMatchingDimensions": "현재 필터와 일치하는 치수가 없습니다.",
+  "metrology.removeDimensionsConfirmTitle": "치수 제거",
+  "metrology.confirmRemoveSingleDimension": "이 MTD 보고서에서 {label}을(를) 제거하시겠습니까? (나중에 다시 추가하면 기존 설계 데이터가 유지됩니다.)",
+  "metrology.confirmRemoveMultipleDimensions": "이 MTD 보고서에서 선택한 {count}개의 치수를 제거하시겠습니까? (나중에 다시 추가하면 기존 설계 데이터가 유지됩니다.)",
+  "metrology.removeSelectedDimensions": "선택 항목 제거 ({count})"
 }
