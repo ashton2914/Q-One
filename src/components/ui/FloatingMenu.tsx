@@ -10,6 +10,8 @@ export interface FloatingMenuProps
   y: number;
   /** Minimum margin from viewport edges in pixels */
   margin?: number;
+  /** Optional explicit maxHeight override (defaults to viewport minus 2*margin) */
+  maxHeight?: number | string;
 }
 
 /**
@@ -20,6 +22,7 @@ export function FloatingMenu({
   x,
   y,
   margin = 8,
+  maxHeight,
   className,
   children,
   ...rest
@@ -73,7 +76,7 @@ export function FloatingMenu({
       style={{
         left: pos.left,
         top: pos.top,
-        maxHeight: `calc(100vh - ${margin * 2}px)`,
+        maxHeight: maxHeight ?? `calc(100vh - ${margin * 2}px)`,
         visibility: pos.ready ? "visible" : "hidden",
       }}
       onWheel={(e) => e.stopPropagation()}

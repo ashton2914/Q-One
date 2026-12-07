@@ -2,9 +2,12 @@ import type {
   AnnotationKind,
   Dimension,
   LinkedPointSet,
+  PageGridConfig,
+  PointGroup,
   ProjectData,
 } from "../types/project";
 import { getAnnotationKind } from "./annotations";
+import { formatMarkerLocation } from "./drawingGrid";
 
 export const CURRENT_SCHEMA_VERSION = 1;
 
@@ -863,4 +866,110 @@ export function computePointDragGhostPosition(
       : rawTop;
 
   return { left, top, alignRight };
+}
+
+export interface DimensionSearchOptions {
+  pointGroups?: readonly PointGroup[];
+  pageGrids?: readonly PageGridConfig[];
+  limit?: number;
+}
+
+export interface DimensionSearchResult {
+  dimensions: Dimension[];
+  totalCount: number;
+}
+
+/**
+ * Searches annotations across name, type, kind, nominal/tolerance, notes,
+ * GD&T/point specs, point group names, and marker location, ranking exact/prefix
+ * name matches ahead of substring and secondary field matches.
+ */
+export function searchDimensions(
+  dimensions: readonly Dimension[],
+  query: string,
+  options?: DimensionSearchOptions,
+): DimensionSearchResult {
+  const trimmed = query.trim();
+  if (!trimmed) {
+    return { dimensions: [], totalCount: 0 };
+  }
+
+  const trimmedLower = trimmed.toLowerCase();
+  const tokens = trimmedLower.split(/\s+/).filter(Boolean);
+  if (tokens.length === 0) {
+    return { dimensions: [], totalCount: 0 };
+  }
+
+  const groupNameByPointId = new Map<string, string>();
+  if (options?.pointGroups) {
+    for (const grp of options.pointGroups) {
+      for (const pid of grp.pointIds) {
+        groupNameByPointId.set(pid, grp.name);
+      }
+    }
+  }
+
+  const matches: Array<{ dim: Dimension; rank: number; index: number }> = [];
+
+  for (let index = 0; index < dimensions.length; index += 1) {
+    const dim = dimensions[index];
+    const kind = getAnnotationKind(dim);
+    const fields: string[] = [
+      dim.name,
+      dim.dimensionType ?? "",
+      kind,
+      dim.nominal,
+      dim.upperTol,
+      dim.lowerTol,
+      formatTolerance(dim.upperTol, dim.lowerTol),
+      dim.notes,
+    ];
+
+    if (dim.gdt) {
+      fields.push(dim.gdt.symbol, dim.gdt.tolerance);
+      for (const d of dim.gdt.datums) {
+        if (d.datum) fields.push(d.datum);
+      }
+    }
+
+    if (dim.point) {
+      fields.push(dim.point.x, dim.point.y, dim.point.z);
+      for (const d of dim.point.datums) {
+        if (d) fields.push(d);
+      }
+    }
+
+    const groupName = groupNameByPointId.get(dim.id);
+    if (groupName) {
+      fields.push(groupName);
+    }
+
+    if (dim.marker) {
+      fields.push(formatMarkerLocation(dim.marker, options?.pageGrids));
+    }
+
+    const haystack = fields.join(" ").toLowerCase();
+    if (!tokens.every((token) => haystack.includes(token))) {
+      continue;
+    }
+
+    const nameLower = dim.name.trim().toLowerCase();
+    let rank = 3;
+    if (nameLower === trimmedLower) {
+      rank = 0;
+    } else if (nameLower.startsWith(trimmedLower)) {
+      rank = 1;
+    } else if (nameLower.includes(trimmedLower)) {
+      rank = 2;
+    }
+
+    matches.push({ dim, rank, index });
+  }
+
+  matches.sort((a, b) => a.rank - b.rank || a.index - b.index);
+  const limit = options?.limit ?? 50;
+  return {
+    dimensions: matches.slice(0, Math.max(0, limit)).map((m) => m.dim),
+    totalCount: matches.length,
+  };
 }
