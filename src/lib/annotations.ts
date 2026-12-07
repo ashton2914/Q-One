@@ -14,7 +14,7 @@ export const ANNOTATION_KIND_OPTIONS: Array<{
 }> = [
   { value: "linear", label: "Linear", shortcut: "1" },
   { value: "gdt", label: "GD&T", shortcut: "2" },
-  { value: "non_dimensional", label: "Non-Dimensional", shortcut: "3" },
+  { value: "requirement", label: "Requirement", shortcut: "3" },
   { value: "note", label: "Note", shortcut: "4" },
   { value: "point", label: "Point", shortcut: "5" },
   { value: "datum", label: "Datum", shortcut: "6" },

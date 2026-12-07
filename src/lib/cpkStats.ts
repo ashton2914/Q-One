@@ -223,7 +223,7 @@ export function computeColumnCpkStats(
   spec: MeasurementColumnSpec,
   rows: readonly MeasurementSampleRow[],
 ): ColumnCpkStats {
-  if (spec.kind === "non_dimensional" && spec.inputMode === "boolean") {
+  if (spec.kind === "requirement" && spec.inputMode === "boolean") {
     let passCount = 0;
     let failCount = 0;
     for (const row of rows) {

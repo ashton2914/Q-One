@@ -60,7 +60,7 @@ function makeRows(key: string, values: string[]): MeasurementSampleRow[] {
 }
 
 describe("cpkStats", () => {
-  it("resolves USL and LSL across linear, GD&T, and non-dimensional specs", () => {
+  it("resolves USL and LSL across linear, GD&T, and requirement specs", () => {
     const sym = makeCol({}, { nominal: "10.0", upperTol: "0.2", lowerTol: "0.2" });
     expect(resolveColumnSpecLimits(sym)).toEqual({ usl: 10.2, lsl: 9.8 });
 
@@ -98,8 +98,8 @@ describe("cpkStats", () => {
     );
     expect(resolveColumnSpecLimits(gdt)).toEqual({ usl: 0.1, lsl: null });
 
-    const nonDim = makeCol({ kind: "non_dimensional" }, { kind: "non_dimensional" });
-    expect(resolveColumnSpecLimits(nonDim)).toEqual({ usl: null, lsl: null });
+    const req = makeCol({ kind: "requirement" }, { kind: "requirement" });
+    expect(resolveColumnSpecLimits(req)).toEqual({ usl: null, lsl: null });
   });
 
   it("computes normalCdf accurately", () => {
@@ -185,7 +185,7 @@ describe("cpkStats", () => {
     expect(stats.estYield).not.toBeNull();
   });
 
-  it("handles zero-variance samples and boolean non-dimensional columns", () => {
+  it("handles zero-variance samples and boolean requirement columns", () => {
     const col = makeCol({}, { nominal: "10.0", upperTol: "0.2", lowerTol: "0.2" });
     const zeroVar = computeColumnCpkStats(col, makeRows("dim-1", ["10.0", "10.0"]));
     expect(zeroVar.stdDev).toBe(0);
@@ -198,11 +198,11 @@ describe("cpkStats", () => {
       {
         key: "nd-bool",
         dimensionId: "nd-bool",
-        kind: "non_dimensional",
+        kind: "requirement",
         isNumeric: false,
         inputMode: "boolean",
       },
-      { id: "nd-bool", kind: "non_dimensional", nominal: "", upperTol: "", lowerTol: "" },
+      { id: "nd-bool", kind: "requirement", nominal: "", upperTol: "", lowerTol: "" },
     );
     const boolStats = computeColumnCpkStats(
       boolCol,
@@ -291,11 +291,11 @@ describe("cpkStats", () => {
       {
         key: "nd-bool",
         dimensionId: "nd-bool",
-        kind: "non_dimensional",
+        kind: "requirement",
         isNumeric: false,
         inputMode: "boolean",
       },
-      { id: "nd-bool", kind: "non_dimensional", nominal: "", upperTol: "", lowerTol: "" },
+      { id: "nd-bool", kind: "requirement", nominal: "", upperTol: "", lowerTol: "" },
     );
     expect(
       computeColumnCpkStats(boolCol, makeRows("nd-bool", ["PASS", "PASS"])).faiJudgment,

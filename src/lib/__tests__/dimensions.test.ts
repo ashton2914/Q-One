@@ -296,7 +296,7 @@ describe("dimensions", () => {
       mk("p1-pt2", "point", "P2", 1),
       mk("unplaced-dim", "linear", "1", null),
       mk("p1-dim1", "linear", "1", 1),
-      mk("p1-nondim2a", "non_dimensional", "2A", 1),
+      mk("p1-nondim2a", "requirement", "2A", 1),
       mk("p1-dim3", "linear", "3", 1),
       mk("p1-note2", "note", "2", 1),
       mk("datum-a", "datum", "A", 1),
@@ -612,16 +612,16 @@ describe("dimensions", () => {
       ),
     ).toBeNull();
 
-    // Non-dimensional kind also validates Qty against linked point count
+    // Requirement kind also validates Qty against linked point count
     expect(
       getLinkedPointCountMismatch(
-        { kind: "non_dimensional", quantity: 1, linkedPointIds: ["p1", "p2"] },
+        { kind: "requirement", quantity: 1, linkedPointIds: ["p1", "p2"] },
         valid,
       ),
     ).toEqual({ linkedCount: 2, expectedQty: 1, direction: "more" });
     expect(
       getLinkedPointCountMismatch(
-        { kind: "non_dimensional", quantity: 2, linkedPointIds: ["p1", "p2"] },
+        { kind: "requirement", quantity: 2, linkedPointIds: ["p1", "p2"] },
         valid,
       ),
     ).toBeNull();

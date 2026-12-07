@@ -250,7 +250,7 @@ function extractLeadingTypeAndTrailingId(text: string): {
   return { dimensionType, id, cleaned: working.trim() };
 }
 
-function parseNonDimensionalFromLines(
+function parseRequirementFromLines(
   lines: readonly string[],
 ): Partial<Dimension> {
   const fullText = lines.join(" ").replace(/\s+/g, " ").trim();
@@ -598,8 +598,8 @@ export function parseAnnotationFromRegionText(
       return parseNoteFromLines(cleanedLines);
     case "datum":
       return parseDatumFromLines(cleanedLines);
-    case "non_dimensional":
-      return parseNonDimensionalFromLines(cleanedLines);
+    case "requirement":
+      return parseRequirementFromLines(cleanedLines);
     case "linear":
       return parseLinearFromLines(cleanedLines);
     case "gdt":

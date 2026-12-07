@@ -140,7 +140,7 @@ describe("measurementScope (column-level 1-to-1)", () => {
   });
   const dimNonDim = makeDim({
     id: "dim-nd",
-    kind: "non_dimensional",
+    kind: "requirement",
     balloonNumber: 4,
     name: "104",
     dimensionType: "",

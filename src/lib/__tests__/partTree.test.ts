@@ -256,4 +256,76 @@ describe("partTree", () => {
       "d-3",
     ]);
   });
+
+  it("migrates legacy non_dimensional kind and nonDim* fields to requirement on load", () => {
+    const legacy = {
+      schemaVersion: 1,
+      projectId: "proj-legacy-nd",
+      name: "Legacy Req",
+      createdAt: "2026-12-01T00:00:00Z",
+      updatedAt: "2026-12-01T00:00:00Z",
+      parts: [],
+      drawings: [
+        {
+          id: "drw-1",
+          filename: "d1.pdf",
+          archivePath: "drawings/d1.pdf",
+          pageCount: 1,
+        },
+      ],
+      dimensions: [
+        {
+          id: "dim-legacy-1",
+          drawingId: "drw-1",
+          kind: "non_dimensional",
+          balloonNumber: 1,
+          dimensionType: "",
+          name: "101",
+          quantity: 1,
+          nominal: "",
+          upperTol: "",
+          lowerTol: "",
+          unit: "mm",
+          notes: "Torque 5 Nm",
+          nonDimInputMode: "boolean",
+          marker: null,
+        },
+      ],
+      measurements: [
+        {
+          id: "meas-1",
+          partId: "part-1",
+          drawingId: "drw-1",
+          annotationRevisionId: "rev-1",
+          type: "fai",
+          name: "FAI 1",
+          createdAt: "2026-12-01T00:00:00Z",
+          attributeColumns: [],
+          rows: [],
+          nonDimColumnModes: { "dim-legacy-1": "text" },
+        },
+      ],
+      workspaceState: {
+        annotationsCategory: "non_dimensional",
+        measurementKindTab: "non_dimensional",
+      },
+    } as unknown as ProjectData;
+
+    const normalized = normalizeLoadedProject(legacy);
+    expect(normalized.dimensions[0].kind).toBe("requirement");
+    expect(normalized.dimensions[0].requirementInputMode).toBe("boolean");
+    expect(
+      (normalized.dimensions[0] as unknown as Record<string, unknown>)
+        .nonDimInputMode,
+    ).toBeUndefined();
+    expect(normalized.measurements?.[0].requirementColumnModes).toEqual({
+      "dim-legacy-1": "text",
+    });
+    expect(
+      (normalized.measurements?.[0] as unknown as Record<string, unknown>)
+        .nonDimColumnModes,
+    ).toBeUndefined();
+    expect(normalized.workspaceState?.annotationsCategory).toBe("requirement");
+    expect(normalized.workspaceState?.measurementKindTab).toBe("requirement");
+  });
 });

@@ -118,7 +118,7 @@ fn get_section_page(dim: &Dimension) -> i32 {
 fn get_page_category_rank(kind: &str) -> i32 {
     match kind {
         "note" => 0,
-        "linear" | "gdt" | "non_dimensional" => 1,
+        "linear" | "gdt" | "requirement" => 1,
         "point" => 2,
         "datum" => -1,
         _ => 1,
@@ -342,8 +342,8 @@ pub fn diff_dimension_pair(
                 changes.push("Desc".to_string());
             }
         }
-        ("note", "note") | ("non_dimensional", "non_dimensional") => {
-            if base.kind == "non_dimensional"
+        ("note", "note") | ("requirement", "requirement") => {
+            if base.kind == "requirement"
                 && base.quantity.max(1) != current.quantity.max(1)
             {
                 changes.push("Qty".to_string());
@@ -543,7 +543,7 @@ mod tests {
             lower_tol: "-0.05".to_string(),
             unit: "mm".to_string(),
             notes: String::new(),
-            non_dim_input_mode: None,
+            requirement_input_mode: None,
             gdt: None,
             point: None,
             linked_point_ids: vec![],

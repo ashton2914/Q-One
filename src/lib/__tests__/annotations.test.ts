@@ -42,7 +42,7 @@ describe("resolveEditModeShortcut", () => {
     });
     expect(resolveEditModeShortcut({ ...base, key: "3" }, "linear", false)).toEqual({
       type: "kind",
-      kind: "non_dimensional",
+      kind: "requirement",
     });
     expect(resolveEditModeShortcut({ ...base, key: "4" }, "linear", false)).toEqual({
       type: "kind",

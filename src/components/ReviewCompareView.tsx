@@ -100,9 +100,9 @@ function getKindBadge(
         label: "GD&T",
         className: "border-cyan-500/35 bg-cyan-500/10 text-cyan-300",
       };
-    case "non_dimensional":
+    case "requirement":
       return {
-        label: t("compare.kindNonDim"),
+        label: t("compare.kindRequirement"),
         className: "border-neutral-600 bg-neutral-800 text-neutral-300",
       };
     case "note":
@@ -317,7 +317,7 @@ function DiffCard({
         </div>
       )}
 
-      {kind === "non_dimensional" && dim.quantity && dim.quantity > 1 && (
+      {kind === "requirement" && dim.quantity && dim.quantity > 1 && (
         <div className="font-mono text-[10px] font-semibold text-neutral-300">
           {dim.quantity}X
         </div>
