@@ -1,0 +1,254 @@
+import { describe, expect, it } from "vitest";
+import type {
+  Dimension,
+  MetrologyDesign,
+  MetrologyVerifyRow,
+  PointGroup,
+} from "../../types/project";
+import {
+  DEFAULT_ARR_SETTINGS,
+  DEFAULT_GRR_SETTINGS,
+  applyVerifyImport,
+  buildMetrologyVerifyColumns,
+  computeAnovaGrr,
+  computeAttributeArr,
+  generateVerifyStudyRows,
+  normalizeAttributeValue,
+  updateDesignGrrStudy,
+} from "../metrologyMsa";
+import {
+  createEmptyMetrologyDimensionEntry,
+  duplicateMetrologyDesign,
+  lockMetrologyDesign,
+} from "../metrology";
+
+function makeDim(overrides: Partial<Dimension> = {}): Dimension {
+  return {
+    id: "dim-1",
+    drawingId: "drw-1",
+    annotsetId: "as-1",
+    page: 1,
+    kind: "linear",
+    balloonNumber: 1,
+    dimensionType: "CTQ",
+    name: "Width",
+    quantity: 1,
+    nominal: "10.00",
+    upperTol: "+0.50",
+    lowerTol: "-0.50",
+    unit: "mm",
+    notes: "",
+    marker: null,
+    ...overrides,
+  };
+}
+
+describe("metrologyMsa", () => {
+  it("computes AIAG Two-Way ANOVA GRR with interaction pooling and chart series", () => {
+    // 5 parts x 2 operators x 2 trials with clean part-to-part spread and tight repeatability
+    const data: Record<string, Record<string, number[]>> = {
+      Op1: {
+        P1: [10.0, 10.02],
+        P2: [10.2, 10.22],
+        P3: [10.4, 10.38],
+        P4: [10.6, 10.62],
+        P5: [10.8, 10.78],
+      },
+      Op2: {
+        P1: [10.01, 10.03],
+        P2: [10.21, 10.19],
+        P3: [10.41, 10.39],
+        P4: [10.59, 10.61],
+        P5: [10.81, 10.79],
+      },
+    };
+    const rows: MetrologyVerifyRow[] = [];
+    let idx = 0;
+    for (const [op, parts] of Object.entries(data)) {
+      for (const [part, trials] of Object.entries(parts)) {
+        trials.forEach((val, tIdx) => {
+          idx += 1;
+          rows.push({
+            id: `r-${idx}`,
+            part,
+            operator: op,
+            trial: String(tIdx + 1),
+            values: { "dim-1": String(val) },
+          });
+        });
+      }
+    }
+
+    const res = computeAnovaGrr(rows, "dim-1", 1.0, DEFAULT_GRR_SETTINGS);
+    expect(res.partsCount).toBe(5);
+    expect(res.operatorsCount).toBe(2);
+    expect(res.totalObservations).toBe(20);
+    expect(res.ev).toBeGreaterThan(0);
+    expect(res.pv).toBeGreaterThan(0.25);
+    expect(res.grr).toBeLessThan(0.03);
+    expect(res.pctGrrTv).toBeLessThan(10);
+    expect(res.pctGrrTol).not.toBeNull();
+    expect(res.pctGrrTol!).toBeLessThan(20);
+    expect(res.ndc).toBeGreaterThanOrEqual(5);
+    expect(res.pooled).toBe(true);
+    expect(res.byPart).toHaveLength(5);
+    expect(res.byOperator).toHaveLength(2);
+    expect(res.rChart.points).toHaveLength(10);
+    expect(res.xBarChart.points).toHaveLength(10);
+  });
+
+  it("computes Attribute Agreement Analysis (ARR) and Fleiss' Kappa", () => {
+    expect(normalizeAttributeValue("pass")).toBe("OK");
+    expect(normalizeAttributeValue("ng")).toBe("NG");
+    expect(normalizeAttributeValue("maybe")).toBeNull();
+
+    const standards: Record<string, Record<string, string>> = {
+      P1: { "dim-2": "OK" },
+      P2: { "dim-2": "OK" },
+      P3: { "dim-2": "NG" },
+      P4: { "dim-2": "NG" },
+    };
+    const rows: MetrologyVerifyRow[] = [];
+    for (const op of ["Op1", "Op2"]) {
+      for (const part of ["P1", "P2", "P3", "P4"]) {
+        for (const trial of ["1", "2"]) {
+          rows.push({
+            id: `${op}-${part}-${trial}`,
+            part,
+            operator: op,
+            trial,
+            values: { "dim-2": standards[part]["dim-2"] },
+          });
+        }
+      }
+    }
+
+    const perfect = computeAttributeArr(
+      rows,
+      standards,
+      "dim-2",
+      DEFAULT_ARR_SETTINGS,
+    );
+    expect(perfect.withinAvgPct).toBe(100);
+    expect(perfect.betweenOperatorsPct).toBe(100);
+    expect(perfect.allVsStandardPct).toBe(100);
+    expect(perfect.fleissKappa).toBeCloseTo(1, 5);
+    expect(perfect.verdict).toBe("pass");
+
+    // Introduce disagreement on P2 for Op2 trial 2
+    rows[rows.findIndex((r) => r.id === "Op2-P2-2")].values["dim-2"] = "NG";
+    const partial = computeAttributeArr(
+      rows,
+      standards,
+      "dim-2",
+      DEFAULT_ARR_SETTINGS,
+    );
+    expect(partial.betweenOperatorsPct).toBe(75);
+    expect(partial.allVsStandardPct).toBe(75);
+    expect(partial.fleissKappa).toBeLessThan(1);
+    expect(partial.partMatrix[1].allAgree).toBe(false);
+  });
+
+  it("separates Lab/Gage Variable & Attribute columns and expands multi-instance/point dimensions", () => {
+    const d1 = makeDim({ id: "d1", balloonNumber: 1, quantity: 2, name: "Hole" });
+    const d2 = makeDim({ id: "d2", balloonNumber: 2, kind: "gdt", name: "Flatness" });
+    const pt1 = makeDim({ id: "pt1", balloonNumber: 3, kind: "point", name: "P1" });
+    const pointGroups: PointGroup[] = [];
+
+    const e1 = createEmptyMetrologyDimensionEntry("d1");
+    e1.lab.outputType = "variable";
+    e1.gage.outputType = "attribute";
+
+    const e2 = createEmptyMetrologyDimensionEntry("d2");
+    e2.lab.outputType = "attribute";
+    e2.gage.outputType = "variable";
+
+    const design: MetrologyDesign = {
+      id: "mtd-1",
+      partId: "part-1",
+      drawingId: "drw-1",
+      annotsetId: "as-1",
+      name: "MTD-01",
+      createdAt: "2026-12-07T00:00:00Z",
+      includedDimensionIds: ["d1", "d2"],
+      entries: { d1: e1, d2: e2 },
+    };
+
+    const labVar = buildMetrologyVerifyColumns({
+      design,
+      allScopedDimensions: [d1, d2],
+      allDimensions: [d1, d2, pt1],
+      pointGroups,
+      channel: "lab",
+      outputType: "variable",
+    });
+    expect(labVar.map((c) => c.key)).toEqual(["d1#1", "d1#2"]);
+
+    const gageAttr = buildMetrologyVerifyColumns({
+      design,
+      allScopedDimensions: [d1, d2],
+      pointGroups,
+      channel: "gage",
+      outputType: "attribute",
+    });
+    expect(gageAttr.map((c) => c.key)).toEqual(["d1#1", "d1#2"]);
+
+    const labAttr = buildMetrologyVerifyColumns({
+      design,
+      allScopedDimensions: [d1, d2],
+      pointGroups,
+      channel: "lab",
+      outputType: "attribute",
+    });
+    expect(labAttr.map((c) => c.key)).toEqual(["d2"]);
+  });
+
+  it("locks design, creates clean unlocked duplicate, and imports matching Verify columns", () => {
+    const d1 = makeDim({ id: "d1", balloonNumber: 1 });
+    const d2 = makeDim({ id: "d2", balloonNumber: 2 });
+    const base: MetrologyDesign = {
+      id: "mtd-1",
+      partId: "part-1",
+      drawingId: "drw-1",
+      annotsetId: "as-1",
+      name: "MTD-01",
+      createdAt: "2026-12-07T00:00:00Z",
+      includedDimensionIds: ["d1", "d2"],
+      entries: {},
+    };
+
+    const locked = lockMetrologyDesign(base, "2026-12-07T01:00:00Z");
+    expect(locked.locked).toBe(true);
+    expect(locked.lockedAt).toBe("2026-12-07T01:00:00Z");
+
+    const rows = generateVerifyStudyRows({ parts: 2, operators: 2, trials: 2 });
+    rows[0].values["d1"] = "10.01";
+    rows[0].values["d2"] = "10.02";
+    const withVerify = updateDesignGrrStudy(locked, "lab", {
+      settings: { ...DEFAULT_GRR_SETTINGS, parts: 2, operators: 2, trials: 2 },
+      rows,
+    });
+
+    // Duplicate resets lock & clears verify
+    const dup = duplicateMetrologyDesign({
+      source: withVerify,
+      existingDesigns: [withVerify],
+      idFactory: (p) => `${p}-copy`,
+    });
+    expect(dup.locked).toBe(false);
+    expect(dup.verify).toBeUndefined();
+
+    // Remove d2 from dup, then import from withVerify -> only d1 is imported
+    const dupOnlyD1: MetrologyDesign = {
+      ...dup,
+      includedDimensionIds: ["d1"],
+    };
+    const imported = applyVerifyImport({
+      source: withVerify,
+      target: dupOnlyD1,
+      allScopedDimensions: [d1, d2],
+      pointGroups: [],
+    });
+    expect(imported.verify?.grr?.lab?.rows[0].values).toEqual({ d1: "10.01" });
+  });
+});

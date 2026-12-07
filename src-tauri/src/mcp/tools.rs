@@ -1402,6 +1402,8 @@ mod tests {
             }],
             point_groups: vec![],
             measurements: vec![],
+            assets: vec![],
+            metrology_designs: vec![],
             workspace_state: None,
         }
     }

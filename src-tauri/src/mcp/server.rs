@@ -593,6 +593,8 @@ mod tests {
             dimensions: vec![],
             point_groups: vec![],
             measurements: vec![],
+            assets: vec![],
+            metrology_designs: vec![],
             workspace_state: None,
         };
         let shared = Arc::new(RwLock::new(Some(project)));

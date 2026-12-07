@@ -1,0 +1,708 @@
+import type {
+  MetrologyAuxLine,
+  MetrologyCircle,
+  MetrologyEllipse,
+  MetrologyFigure,
+  MetrologyPoint,
+} from "../types/project";
+
+interface Point2D {
+  x: number;
+  y: number;
+}
+
+function safeAspect(aspect: number): number {
+  return Number.isFinite(aspect) && aspect > 0.05 ? aspect : 1;
+}
+
+function toAspectSpace(p: Point2D, aspect: number): Point2D {
+  return { x: p.x * aspect, y: p.y };
+}
+
+function fromAspectSpace(p: Point2D, aspect: number): Point2D {
+  return { x: p.x / aspect, y: p.y };
+}
+
+export function fitLineFromPoints(
+  points: readonly Point2D[],
+  aspect = 1,
+): { x1: number; y1: number; x2: number; y2: number } | null {
+  if (points.length < 2) return null;
+  const a = safeAspect(aspect);
+  const pts = points.map((p) => toAspectSpace(p, a));
+
+  if (pts.length === 2) {
+    const dx = pts[1].x - pts[0].x;
+    const dy = pts[1].y - pts[0].y;
+    if (Math.hypot(dx, dy) < 1e-6) return null;
+    return { x1: points[0].x, y1: points[0].y, x2: points[1].x, y2: points[1].y };
+  }
+
+  let meanX = 0;
+  let meanY = 0;
+  for (const p of pts) {
+    meanX += p.x;
+    meanY += p.y;
+  }
+  meanX /= pts.length;
+  meanY /= pts.length;
+
+  let sxx = 0;
+  let syy = 0;
+  let sxy = 0;
+  for (const p of pts) {
+    const dx = p.x - meanX;
+    const dy = p.y - meanY;
+    sxx += dx * dx;
+    syy += dy * dy;
+    sxy += dx * dy;
+  }
+
+  const angle = 0.5 * Math.atan2(2 * sxy, sxx - syy);
+  const ux = Math.cos(angle);
+  const uy = Math.sin(angle);
+
+  let minT = Infinity;
+  let maxT = -Infinity;
+  for (const p of pts) {
+    const t = (p.x - meanX) * ux + (p.y - meanY) * uy;
+    if (t < minT) minT = t;
+    if (t > maxT) maxT = t;
+  }
+
+  if (maxT - minT < 1e-6) return null;
+
+  const p1 = fromAspectSpace(
+    { x: meanX + minT * ux, y: meanY + minT * uy },
+    a,
+  );
+  const p2 = fromAspectSpace(
+    { x: meanX + maxT * ux, y: meanY + maxT * uy },
+    a,
+  );
+  return { x1: p1.x, y1: p1.y, x2: p2.x, y2: p2.y };
+}
+
+function fitExactCircumcircle(
+  p1: Point2D,
+  p2: Point2D,
+  p3: Point2D,
+): { cx: number; cy: number; r: number } | null {
+  const d =
+    2 * (p1.x * (p2.y - p3.y) + p2.x * (p3.y - p1.y) + p3.x * (p1.y - p2.y));
+  if (Math.abs(d) < 1e-9) return null;
+
+  const p1Sq = p1.x * p1.x + p1.y * p1.y;
+  const p2Sq = p2.x * p2.x + p2.y * p2.y;
+  const p3Sq = p3.x * p3.x + p3.y * p3.y;
+
+  const cx =
+    (p1Sq * (p2.y - p3.y) + p2Sq * (p3.y - p1.y) + p3Sq * (p1.y - p2.y)) / d;
+  const cy =
+    (p1Sq * (p3.x - p2.x) + p2Sq * (p1.x - p3.x) + p3Sq * (p2.x - p1.x)) / d;
+  const r = Math.hypot(p1.x - cx, p1.y - cy);
+  if (!Number.isFinite(r) || r < 1e-5 || r > 10) return null;
+  return { cx, cy, r };
+}
+
+export function fitCircleFromPoints(
+  points: readonly Point2D[],
+  aspect = 1,
+): { cx: number; cy: number; rx: number; ry: number } | null {
+  if (points.length < 3) return null;
+  const a = safeAspect(aspect);
+  const pts = points.map((p) => toAspectSpace(p, a));
+
+  let fitted: { cx: number; cy: number; r: number } | null = null;
+  if (pts.length === 3) {
+    fitted = fitExactCircumcircle(pts[0], pts[1], pts[2]);
+  } else {
+    // Kasa algebraic least-squares circle fit (centered for numerical stability)
+    let meanX = 0;
+    let meanY = 0;
+    for (const p of pts) {
+      meanX += p.x;
+      meanY += p.y;
+    }
+    meanX /= pts.length;
+    meanY /= pts.length;
+
+    let suu = 0;
+    let suv = 0;
+    let svv = 0;
+    let suuu = 0;
+    let svvv = 0;
+    let suvv = 0;
+    let svuu = 0;
+
+    for (const p of pts) {
+      const u = p.x - meanX;
+      const v = p.y - meanY;
+      const u2 = u * u;
+      const v2 = v * v;
+      suu += u2;
+      svv += v2;
+      suv += u * v;
+      suuu += u2 * u;
+      svvv += v2 * v;
+      suvv += u * v2;
+      svuu += v * u2;
+    }
+
+    const det = suu * svv - suv * suv;
+    if (Math.abs(det) < 1e-10) return null;
+
+    const rhs1 = 0.5 * (suuu + suvv);
+    const rhs2 = 0.5 * (svvv + svuu);
+    const uc = (rhs1 * svv - rhs2 * suv) / det;
+    const vc = (suu * rhs2 - suv * rhs1) / det;
+
+    const cx = meanX + uc;
+    const cy = meanY + vc;
+    let rSqSum = 0;
+    for (const p of pts) {
+      rSqSum += (p.x - cx) * (p.x - cx) + (p.y - cy) * (p.y - cy);
+    }
+    const r = Math.sqrt(rSqSum / pts.length);
+    if (Number.isFinite(r) && r >= 1e-5 && r <= 10) {
+      fitted = { cx, cy, r };
+    }
+  }
+
+  if (!fitted) return null;
+  const center = fromAspectSpace({ x: fitted.cx, y: fitted.cy }, a);
+  return {
+    cx: center.x,
+    cy: center.y,
+    rx: fitted.r / a,
+    ry: fitted.r,
+  };
+}
+
+export function fitEllipseFromPoints(
+  points: readonly Point2D[],
+  aspect = 1,
+): {
+  cx: number;
+  cy: number;
+  rx: number;
+  ry: number;
+  rotationDeg: number;
+} | null {
+  if (points.length < 4) return null;
+  const a = safeAspect(aspect);
+  const pts = points.map((p) => toAspectSpace(p, a));
+
+  let meanX = 0;
+  let meanY = 0;
+  for (const p of pts) {
+    meanX += p.x;
+    meanY += p.y;
+  }
+  meanX /= pts.length;
+  meanY /= pts.length;
+
+  let sxx = 0;
+  let syy = 0;
+  let sxy = 0;
+  for (const p of pts) {
+    const dx = p.x - meanX;
+    const dy = p.y - meanY;
+    sxx += dx * dx;
+    syy += dy * dy;
+    sxy += dx * dy;
+  }
+
+  const angleRad = 0.5 * Math.atan2(2 * sxy, sxx - syy);
+  const cos = Math.cos(angleRad);
+  const sin = Math.sin(angleRad);
+
+  let sumU2 = 0;
+  let sumV2 = 0;
+  let maxU = 0;
+  let maxV = 0;
+  for (const p of pts) {
+    const dx = p.x - meanX;
+    const dy = p.y - meanY;
+    const u = dx * cos + dy * sin;
+    const v = -dx * sin + dy * cos;
+    sumU2 += u * u;
+    sumV2 += v * v;
+    if (Math.abs(u) > maxU) maxU = Math.abs(u);
+    if (Math.abs(v) > maxV) maxV = Math.abs(v);
+  }
+
+  // RMS radius * sqrt(2) matches an ellipse sampled uniformly around its perimeter
+  const rxAsp = Math.max(Math.sqrt((2 * sumU2) / pts.length), maxU * 0.85, 0.005);
+  const ryAsp = Math.max(Math.sqrt((2 * sumV2) / pts.length), maxV * 0.85, 0.005);
+
+  const center = fromAspectSpace({ x: meanX, y: meanY }, a);
+  return {
+    cx: center.x,
+    cy: center.y,
+    rx: rxAsp / a,
+    ry: ryAsp,
+    rotationDeg: (angleRad * 180) / Math.PI,
+  };
+}
+
+export interface MidlineExtents {
+  startOffset?: number;
+  endOffset?: number;
+}
+
+function resolveMidlineLinesBasis(
+  lineA: { x1: number; y1: number; x2: number; y2: number },
+  lineB: { x1: number; y1: number; x2: number; y2: number },
+  aspect: number,
+): {
+  midX: number;
+  midY: number;
+  dirX: number;
+  dirY: number;
+  defaultHalfLen: number;
+} | null {
+  const a1 = toAspectSpace({ x: lineA.x1, y: lineA.y1 }, aspect);
+  const a2 = toAspectSpace({ x: lineA.x2, y: lineA.y2 }, aspect);
+  const b1 = toAspectSpace({ x: lineB.x1, y: lineB.y1 }, aspect);
+  const b2 = toAspectSpace({ x: lineB.x2, y: lineB.y2 }, aspect);
+
+  const dAx = a2.x - a1.x;
+  const dAy = a2.y - a1.y;
+  const lenA = Math.hypot(dAx, dAy);
+  if (lenA < 1e-6) return null;
+
+  const dBx = b2.x - b1.x;
+  const dBy = b2.y - b1.y;
+  const lenB = Math.hypot(dBx, dBy);
+  if (lenB < 1e-6) return null;
+
+  const uAx = dAx / lenA;
+  const uAy = dAy / lenA;
+  let uBx = dBx / lenB;
+  let uBy = dBy / lenB;
+
+  if (uAx * uBx + uAy * uBy < 0) {
+    uBx = -uBx;
+    uBy = -uBy;
+  }
+
+  let dirX = uAx + uBx;
+  let dirY = uAy + uBy;
+  const dirLen = Math.hypot(dirX, dirY);
+  if (dirLen < 1e-6) {
+    dirX = uAx;
+    dirY = uAy;
+  } else {
+    dirX /= dirLen;
+    dirY /= dirLen;
+  }
+
+  const midX = ((a1.x + a2.x) / 2 + (b1.x + b2.x) / 2) / 2;
+  const midY = ((a1.y + a2.y) / 2 + (b1.y + b2.y) / 2) / 2;
+  const defaultHalfLen = (lenA + lenB) / 4;
+  return { midX, midY, dirX, dirY, defaultHalfLen };
+}
+
+function resolveMidlinePointsBasis(
+  pointA: Point2D,
+  pointB: Point2D,
+  aspect: number,
+): {
+  midX: number;
+  midY: number;
+  dirX: number;
+  dirY: number;
+  defaultHalfLen: number;
+} | null {
+  const pa = toAspectSpace(pointA, aspect);
+  const pb = toAspectSpace(pointB, aspect);
+
+  const dx = pb.x - pa.x;
+  const dy = pb.y - pa.y;
+  const len = Math.hypot(dx, dy);
+  if (len < 1e-6) return null;
+
+  return {
+    midX: (pa.x + pb.x) / 2,
+    midY: (pa.y + pb.y) / 2,
+    dirX: -dy / len,
+    dirY: dx / len,
+    defaultHalfLen: Math.max(0.03, Math.min(0.25, len / 2)),
+  };
+}
+
+export function constructMidlineFromLines(
+  lineA: { x1: number; y1: number; x2: number; y2: number },
+  lineB: { x1: number; y1: number; x2: number; y2: number },
+  aspect = 1,
+  extents?: MidlineExtents,
+): { x1: number; y1: number; x2: number; y2: number } | null {
+  const a = safeAspect(aspect);
+  const basis = resolveMidlineLinesBasis(lineA, lineB, a);
+  if (!basis) return null;
+
+  const startOff = extents?.startOffset ?? -basis.defaultHalfLen;
+  const endOff = extents?.endOffset ?? basis.defaultHalfLen;
+
+  const p1 = fromAspectSpace(
+    {
+      x: basis.midX + basis.dirX * startOff,
+      y: basis.midY + basis.dirY * startOff,
+    },
+    a,
+  );
+  const p2 = fromAspectSpace(
+    {
+      x: basis.midX + basis.dirX * endOff,
+      y: basis.midY + basis.dirY * endOff,
+    },
+    a,
+  );
+  return { x1: p1.x, y1: p1.y, x2: p2.x, y2: p2.y };
+}
+
+export function constructMidlineFromPoints(
+  pointA: Point2D,
+  pointB: Point2D,
+  aspect = 1,
+  extents?: MidlineExtents,
+): { x1: number; y1: number; x2: number; y2: number } | null {
+  const a = safeAspect(aspect);
+  const basis = resolveMidlinePointsBasis(pointA, pointB, a);
+  if (!basis) return null;
+
+  const startOff = extents?.startOffset ?? -basis.defaultHalfLen;
+  const endOff = extents?.endOffset ?? basis.defaultHalfLen;
+
+  const p1 = fromAspectSpace(
+    {
+      x: basis.midX + basis.dirX * startOff,
+      y: basis.midY + basis.dirY * startOff,
+    },
+    a,
+  );
+  const p2 = fromAspectSpace(
+    {
+      x: basis.midX + basis.dirX * endOff,
+      y: basis.midY + basis.dirY * endOff,
+    },
+    a,
+  );
+  return { x1: p1.x, y1: p1.y, x2: p2.x, y2: p2.y };
+}
+
+export function recomputeAssociatedGeometry(
+  figure: MetrologyFigure,
+  aspect = 1,
+): MetrologyFigure {
+  const a = safeAspect(aspect);
+  const pointsById = new Map<string, MetrologyPoint>(
+    figure.points.map((p) => [p.id, p]),
+  );
+
+  // Pass 1: Recompute point-driven lines (fit_line, midline_points)
+  const pass1Lines: MetrologyAuxLine[] = figure.lines.map((line) => {
+    if (
+      line.constructionKind === "fit_line" &&
+      line.sourcePointIds &&
+      line.sourcePointIds.length >= 2
+    ) {
+      const srcPts = line.sourcePointIds
+        .map((id) => pointsById.get(id))
+        .filter((p): p is MetrologyPoint => Boolean(p));
+      if (srcPts.length >= 2) {
+        const fitted = fitLineFromPoints(srcPts, a);
+        if (fitted) {
+          return { ...line, ...fitted };
+        }
+      } else {
+        return { ...line, constructionKind: "segment", sourcePointIds: undefined };
+      }
+    }
+
+    if (
+      line.constructionKind === "midline_points" &&
+      line.sourcePointIds &&
+      line.sourcePointIds.length === 2
+    ) {
+      const pA = pointsById.get(line.sourcePointIds[0]);
+      const pB = pointsById.get(line.sourcePointIds[1]);
+      if (pA && pB) {
+        const mid = constructMidlineFromPoints(pA, pB, a, {
+          startOffset: line.startOffset,
+          endOffset: line.endOffset,
+        });
+        if (mid) {
+          return { ...line, ...mid };
+        }
+      } else {
+        return { ...line, constructionKind: "segment", sourcePointIds: undefined };
+      }
+    }
+
+    return line;
+  });
+
+  // Pass 2: Recompute line-driven midlines (midline_lines)
+  const linesById = new Map<string, MetrologyAuxLine>(
+    pass1Lines.map((l) => [l.id, l]),
+  );
+  const nextLines: MetrologyAuxLine[] = pass1Lines.map((line) => {
+    if (
+      line.constructionKind === "midline_lines" &&
+      line.sourceLineIds &&
+      line.sourceLineIds.length === 2
+    ) {
+      const lA = linesById.get(line.sourceLineIds[0]);
+      const lB = linesById.get(line.sourceLineIds[1]);
+      if (lA && lB) {
+        const mid = constructMidlineFromLines(lA, lB, a, {
+          startOffset: line.startOffset,
+          endOffset: line.endOffset,
+        });
+        if (mid) {
+          return { ...line, ...mid };
+        }
+      } else {
+        return { ...line, constructionKind: "segment", sourceLineIds: undefined };
+      }
+    }
+    return line;
+  });
+
+  // Recompute circles
+  const nextCircles: MetrologyCircle[] = (figure.circles ?? []).map((circle) => {
+    if (!circle.sourcePointIds || circle.sourcePointIds.length < 3) {
+      return circle;
+    }
+    const srcPts = circle.sourcePointIds
+      .map((id) => pointsById.get(id))
+      .filter((p): p is MetrologyPoint => Boolean(p));
+    if (srcPts.length < 3) {
+      return { ...circle, sourcePointIds: undefined };
+    }
+    const fitted = fitCircleFromPoints(srcPts, a);
+    return fitted ? { ...circle, ...fitted } : circle;
+  });
+
+  // Recompute ellipses
+  const nextEllipses: MetrologyEllipse[] = (figure.ellipses ?? []).map(
+    (ellipse) => {
+      if (!ellipse.sourcePointIds || ellipse.sourcePointIds.length < 4) {
+        return ellipse;
+      }
+      const srcPts = ellipse.sourcePointIds
+        .map((id) => pointsById.get(id))
+        .filter((p): p is MetrologyPoint => Boolean(p));
+      if (srcPts.length < 4) {
+        return { ...ellipse, sourcePointIds: undefined };
+      }
+      const fitted = fitEllipseFromPoints(srcPts, a);
+      return fitted ? { ...ellipse, ...fitted } : ellipse;
+    },
+  );
+
+  return {
+    ...figure,
+    lines: nextLines,
+    ...(figure.circles ? { circles: nextCircles } : {}),
+    ...(figure.ellipses ? { ellipses: nextEllipses } : {}),
+  };
+}
+
+export function translateFigureSelection(
+  figure: MetrologyFigure,
+  selectedKeys: ReadonlySet<string>,
+  dx: number,
+  dy: number,
+  aspect = 1,
+): MetrologyFigure {
+  if (selectedKeys.size === 0 || (dx === 0 && dy === 0)) {
+    return figure;
+  }
+
+  const linesById = new Map(figure.lines.map((l) => [l.id, l]));
+  const circlesById = new Map((figure.circles ?? []).map((c) => [c.id, c]));
+  const ellipsesById = new Map((figure.ellipses ?? []).map((e) => [e.id, e]));
+
+  const movePointIds = new Set<string>();
+  const moveStandaloneLineIds = new Set<string>();
+  const moveStandaloneCircleIds = new Set<string>();
+  const moveStandaloneEllipseIds = new Set<string>();
+  const visitedLineIds = new Set<string>();
+
+  const collectFromLine = (lineId: string) => {
+    if (visitedLineIds.has(lineId)) return;
+    visitedLineIds.add(lineId);
+    const line = linesById.get(lineId);
+    if (!line) return;
+    if (line.sourcePointIds && line.sourcePointIds.length > 0) {
+      for (const pid of line.sourcePointIds) movePointIds.add(pid);
+    }
+    if (line.sourceLineIds && line.sourceLineIds.length > 0) {
+      for (const lid of line.sourceLineIds) collectFromLine(lid);
+    }
+    if (!line.sourcePointIds?.length && !line.sourceLineIds?.length) {
+      moveStandaloneLineIds.add(line.id);
+    }
+  };
+
+  for (const key of selectedKeys) {
+    if (key.startsWith("point:")) {
+      movePointIds.add(key.slice("point:".length));
+    } else if (key.startsWith("line:")) {
+      collectFromLine(key.slice("line:".length));
+    } else if (key.startsWith("circle:")) {
+      const id = key.slice("circle:".length);
+      const circle = circlesById.get(id);
+      if (circle?.sourcePointIds?.length) {
+        for (const pid of circle.sourcePointIds) movePointIds.add(pid);
+      } else if (circle) {
+        moveStandaloneCircleIds.add(id);
+      }
+    } else if (key.startsWith("ellipse:")) {
+      const id = key.slice("ellipse:".length);
+      const el = ellipsesById.get(id);
+      if (el?.sourcePointIds?.length) {
+        for (const pid of el.sourcePointIds) movePointIds.add(pid);
+      } else if (el) {
+        moveStandaloneEllipseIds.add(id);
+      }
+    }
+  }
+
+  // Clamp (dx, dy) across all moving coordinates so rigid geometry never distorts
+  let minDx = -Infinity;
+  let maxDx = Infinity;
+  let minDy = -Infinity;
+  let maxDy = Infinity;
+
+  const constrainCoord = (x: number, y: number) => {
+    minDx = Math.max(minDx, -x);
+    maxDx = Math.min(maxDx, 1 - x);
+    minDy = Math.max(minDy, -y);
+    maxDy = Math.min(maxDy, 1 - y);
+  };
+
+  for (const pt of figure.points) {
+    if (movePointIds.has(pt.id)) constrainCoord(pt.x, pt.y);
+  }
+  for (const ln of figure.lines) {
+    if (moveStandaloneLineIds.has(ln.id)) {
+      constrainCoord(ln.x1, ln.y1);
+      constrainCoord(ln.x2, ln.y2);
+    }
+  }
+  for (const c of figure.circles ?? []) {
+    if (moveStandaloneCircleIds.has(c.id)) constrainCoord(c.cx, c.cy);
+  }
+  for (const el of figure.ellipses ?? []) {
+    if (moveStandaloneEllipseIds.has(el.id)) constrainCoord(el.cx, el.cy);
+  }
+
+  const clampedDx =
+    minDx <= maxDx ? Math.max(minDx, Math.min(maxDx, dx)) : 0;
+  const clampedDy =
+    minDy <= maxDy ? Math.max(minDy, Math.min(maxDy, dy)) : 0;
+
+  if (clampedDx === 0 && clampedDy === 0) {
+    return figure;
+  }
+
+  const nextFig: MetrologyFigure = {
+    ...figure,
+    points: figure.points.map((pt) =>
+      movePointIds.has(pt.id)
+        ? { ...pt, x: pt.x + clampedDx, y: pt.y + clampedDy }
+        : pt,
+    ),
+    lines: figure.lines.map((ln) =>
+      moveStandaloneLineIds.has(ln.id)
+        ? {
+            ...ln,
+            x1: ln.x1 + clampedDx,
+            y1: ln.y1 + clampedDy,
+            x2: ln.x2 + clampedDx,
+            y2: ln.y2 + clampedDy,
+          }
+        : ln,
+    ),
+    ...(figure.circles
+      ? {
+          circles: figure.circles.map((c) =>
+            moveStandaloneCircleIds.has(c.id)
+              ? { ...c, cx: c.cx + clampedDx, cy: c.cy + clampedDy }
+              : c,
+          ),
+        }
+      : {}),
+    ...(figure.ellipses
+      ? {
+          ellipses: figure.ellipses.map((el) =>
+            moveStandaloneEllipseIds.has(el.id)
+              ? { ...el, cx: el.cx + clampedDx, cy: el.cy + clampedDy }
+              : el,
+          ),
+        }
+      : {}),
+  };
+
+  return recomputeAssociatedGeometry(nextFig, aspect);
+}
+
+export function adjustMidlineEndpointOffset(
+  figure: MetrologyFigure,
+  lineId: string,
+  endpoint: 1 | 2,
+  targetPoint: Point2D,
+  aspect = 1,
+): MetrologyFigure {
+  const a = safeAspect(aspect);
+  const line = figure.lines.find((l) => l.id === lineId);
+  if (!line) return figure;
+
+  let basis: ReturnType<typeof resolveMidlineLinesBasis> = null;
+  if (
+    line.constructionKind === "midline_lines" &&
+    line.sourceLineIds?.length === 2
+  ) {
+    const lA = figure.lines.find((l) => l.id === line.sourceLineIds![0]);
+    const lB = figure.lines.find((l) => l.id === line.sourceLineIds![1]);
+    if (lA && lB) basis = resolveMidlineLinesBasis(lA, lB, a);
+  } else if (
+    line.constructionKind === "midline_points" &&
+    line.sourcePointIds?.length === 2
+  ) {
+    const pA = figure.points.find((p) => p.id === line.sourcePointIds![0]);
+    const pB = figure.points.find((p) => p.id === line.sourcePointIds![1]);
+    if (pA && pB) basis = resolveMidlinePointsBasis(pA, pB, a);
+  }
+
+  if (!basis) return figure;
+
+  const targetAsp = toAspectSpace(targetPoint, a);
+  const proj =
+    (targetAsp.x - basis.midX) * basis.dirX +
+    (targetAsp.y - basis.midY) * basis.dirY;
+
+  const currentStart = line.startOffset ?? -basis.defaultHalfLen;
+  const currentEnd = line.endOffset ?? basis.defaultHalfLen;
+  const minSpan = 0.02;
+
+  const nextStart =
+    endpoint === 1 ? Math.min(currentEnd - minSpan, proj) : currentStart;
+  const nextEnd =
+    endpoint === 2 ? Math.max(currentStart + minSpan, proj) : currentEnd;
+
+  const nextFig: MetrologyFigure = {
+    ...figure,
+    lines: figure.lines.map((l) =>
+      l.id === lineId
+        ? { ...l, startOffset: nextStart, endOffset: nextEnd }
+        : l,
+    ),
+  };
+
+  return recomputeAssociatedGeometry(nextFig, a);
+}

@@ -1,0 +1,1055 @@
+import type {
+  Dimension,
+  MetrologyAuxLine,
+  MetrologyCircle,
+  MetrologyDesign,
+  MetrologyDimensionEntry,
+  MetrologyEllipse,
+  MetrologyFigure,
+  MetrologyFigureView,
+  MetrologyPoint,
+  MetrologyStep,
+  MetrologyStepMention,
+} from "../types/project";
+import { getAnnotationKind } from "./annotations";
+import { getAnnotationPage } from "./dimensions";
+import {
+  SCOPE_UNASSIGNED_PAGE,
+  type PrimaryMeasurableKind,
+} from "./measurementScope";
+
+export const GAGE_TYPE_PRESETS: readonly string[] = [
+  "Pin Gage",
+  "Thread Gage",
+  "Go/No-Go Gage",
+  "Fixture Gage",
+  "Caliper",
+  "Micrometer",
+  "Height Gage",
+  "Dial Indicator",
+  "Optical Comparator",
+  "CMM",
+];
+
+function makeFreshId(prefix: string): string {
+  if (typeof crypto !== "undefined" && typeof crypto.randomUUID === "function") {
+    return `${prefix}-${crypto.randomUUID().slice(0, 8)}`;
+  }
+  return `${prefix}-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 7)}`;
+}
+
+export function clampNormalizedCoord(value: number): number {
+  if (!Number.isFinite(value)) return 0.5;
+  return Math.max(0, Math.min(1, value));
+}
+
+export function nextMetrologyDesignName(
+  existingDesigns: readonly MetrologyDesign[],
+  basePrefix = "MTD",
+): string {
+  const existing = new Set(
+    existingDesigns.map((d) => d.name.trim().toLowerCase()),
+  );
+  for (let i = 1; i < 1000; i += 1) {
+    const candidate = `${basePrefix}-${String(i).padStart(2, "0")}`;
+    if (!existing.has(candidate.toLowerCase())) {
+      return candidate;
+    }
+  }
+  return `${basePrefix}-${Date.now().toString().slice(-4)}`;
+}
+
+export function resolveUniqueMetrologyDesignName(
+  existingDesigns: readonly MetrologyDesign[],
+  preferredName: string,
+): string {
+  const base = preferredName.trim() || nextMetrologyDesignName(existingDesigns);
+  const existing = new Set(
+    existingDesigns.map((d) => d.name.trim().toLowerCase()),
+  );
+  if (!existing.has(base.toLowerCase())) {
+    return base;
+  }
+  for (let i = 2; i < 1000; i += 1) {
+    const candidate = `${base} (${i})`;
+    if (!existing.has(candidate.toLowerCase())) {
+      return candidate;
+    }
+  }
+  return `${base} (${Date.now().toString().slice(-4)})`;
+}
+
+export function createMetrologyDesign(params: {
+  partId: string;
+  drawingId: string;
+  annotsetId: string;
+  name?: string;
+  existingDesigns: readonly MetrologyDesign[];
+  idFactory?: (prefix: string) => string;
+  timestamp?: string;
+}): MetrologyDesign {
+  const idFactory = params.idFactory ?? makeFreshId;
+  const now = params.timestamp ?? new Date().toISOString();
+  const preferredName =
+    params.name?.trim() || nextMetrologyDesignName(params.existingDesigns);
+  const uniqueName = resolveUniqueMetrologyDesignName(
+    params.existingDesigns,
+    preferredName,
+  );
+
+  return {
+    id: idFactory("mtd"),
+    partId: params.partId,
+    drawingId: params.drawingId,
+    annotsetId: params.annotsetId,
+    name: uniqueName,
+    createdAt: now,
+    updatedAt: now,
+    includedDimensionIds: [],
+    entries: {},
+  };
+}
+
+function cloneFigureWithFreshIds(
+  fig: MetrologyFigure,
+  idFactory: (prefix: string) => string,
+): MetrologyFigure {
+  const pointIdMap = new Map<string, string>();
+  const points = fig.points.map((pt) => {
+    const nextId = idFactory("mpt");
+    pointIdMap.set(pt.id, nextId);
+    return { ...pt, id: nextId };
+  });
+
+  const lineIdMap = new Map<string, string>();
+  const rawLines = fig.lines.map((ln) => {
+    const nextId = idFactory("mln");
+    lineIdMap.set(ln.id, nextId);
+    return { ...ln, id: nextId };
+  });
+
+  const remapPointIds = (ids?: string[]) =>
+    ids?.map((id) => pointIdMap.get(id) ?? id);
+  const remapLineIds = (ids?: string[]) =>
+    ids?.map((id) => lineIdMap.get(id) ?? id);
+
+  const lines = rawLines.map((ln) => ({
+    ...ln,
+    ...(ln.sourcePointIds ? { sourcePointIds: remapPointIds(ln.sourcePointIds) } : {}),
+    ...(ln.sourceLineIds ? { sourceLineIds: remapLineIds(ln.sourceLineIds) } : {}),
+  }));
+
+  const circles = fig.circles?.map((c) => ({
+    ...c,
+    id: idFactory("mcir"),
+    ...(c.sourcePointIds ? { sourcePointIds: remapPointIds(c.sourcePointIds) } : {}),
+  }));
+
+  const ellipses = fig.ellipses?.map((e) => ({
+    ...e,
+    id: idFactory("melp"),
+    ...(e.sourcePointIds ? { sourcePointIds: remapPointIds(e.sourcePointIds) } : {}),
+  }));
+
+  return {
+    ...fig,
+    id: idFactory("fig"),
+    view: { ...fig.view },
+    points,
+    lines,
+    ...(circles ? { circles } : {}),
+    ...(ellipses ? { ellipses } : {}),
+  };
+}
+
+function cloneEntryWithFreshIds(
+  entry: MetrologyDimensionEntry,
+  targetDimensionId: string,
+  idFactory: (prefix: string) => string,
+): MetrologyDimensionEntry {
+  return {
+    dimensionId: targetDimensionId,
+    lab: {
+      equipmentName: entry.lab.equipmentName,
+      fixtureName: entry.lab.fixtureName,
+      ...(entry.lab.outputType ? { outputType: entry.lab.outputType } : {}),
+      steps: entry.lab.steps.map((s) => ({ ...s, id: idFactory("step") })),
+    },
+    gage: {
+      gageName: entry.gage.gageName,
+      gageType: entry.gage.gageType,
+      ...(entry.gage.outputType ? { outputType: entry.gage.outputType } : {}),
+      steps: entry.gage.steps.map((s) => ({ ...s, id: idFactory("step") })),
+    },
+    labFigures: entry.labFigures.map((f) => cloneFigureWithFreshIds(f, idFactory)),
+    gageFigures: entry.gageFigures.map((f) => cloneFigureWithFreshIds(f, idFactory)),
+    updatedAt: entry.updatedAt,
+  };
+}
+
+export function duplicateMetrologyDesign(params: {
+  source: MetrologyDesign;
+  existingDesigns: readonly MetrologyDesign[];
+  name?: string;
+  idFactory?: (prefix: string) => string;
+  timestamp?: string;
+}): MetrologyDesign {
+  const idFactory = params.idFactory ?? makeFreshId;
+  const now = params.timestamp ?? new Date().toISOString();
+  const preferredName = params.name?.trim() || `${params.source.name} Copy`;
+  const uniqueName = resolveUniqueMetrologyDesignName(
+    params.existingDesigns,
+    preferredName,
+  );
+
+  const clonedEntries: Record<string, MetrologyDimensionEntry> = {};
+  for (const [dimId, entry] of Object.entries(params.source.entries)) {
+    clonedEntries[dimId] = cloneEntryWithFreshIds(entry, dimId, idFactory);
+  }
+
+  return {
+    id: idFactory("mtd"),
+    partId: params.source.partId,
+    drawingId: params.source.drawingId,
+    annotsetId: params.source.annotsetId,
+    name: uniqueName,
+    createdAt: now,
+    updatedAt: now,
+    locked: false,
+    ...(params.source.includedDimensionIds
+      ? { includedDimensionIds: [...params.source.includedDimensionIds] }
+      : {}),
+    entries: clonedEntries,
+  };
+}
+
+export function lockMetrologyDesign(
+  design: MetrologyDesign,
+  timestamp?: string,
+): MetrologyDesign {
+  if (design.locked) return design;
+  const now = timestamp ?? new Date().toISOString();
+  return {
+    ...design,
+    locked: true,
+    lockedAt: now,
+    updatedAt: now,
+  };
+}
+
+export function getIncludedDimensionsForMetrologyDesign(
+  design: MetrologyDesign,
+  allScopedDimensions: readonly Dimension[],
+): Dimension[] {
+  if (design.includedDimensionIds === undefined) {
+    return [...allScopedDimensions];
+  }
+  const includedSet = new Set(design.includedDimensionIds);
+  return allScopedDimensions.filter((d) => includedSet.has(d.id));
+}
+
+export function addDimensionsToMetrologyDesign(
+  design: MetrologyDesign,
+  dimensionIds: readonly string[],
+  timestamp?: string,
+): MetrologyDesign {
+  if (design.includedDimensionIds === undefined) {
+    return design;
+  }
+  const existing = new Set(design.includedDimensionIds);
+  const toAdd: string[] = [];
+  for (const id of dimensionIds) {
+    if (!existing.has(id)) {
+      existing.add(id);
+      toAdd.push(id);
+    }
+  }
+  if (toAdd.length === 0) return design;
+  return {
+    ...design,
+    updatedAt: timestamp ?? new Date().toISOString(),
+    includedDimensionIds: [...design.includedDimensionIds, ...toAdd],
+  };
+}
+
+export function removeDimensionsFromMetrologyDesign(
+  design: MetrologyDesign,
+  dimensionIds: readonly string[],
+  allScopedDimensions: readonly Dimension[],
+  timestamp?: string,
+): MetrologyDesign {
+  const removeSet = new Set(dimensionIds);
+  const baseIds =
+    design.includedDimensionIds ?? allScopedDimensions.map((d) => d.id);
+  const nextIds = baseIds.filter((id) => !removeSet.has(id));
+  if (
+    design.includedDimensionIds !== undefined &&
+    nextIds.length === baseIds.length
+  ) {
+    return design;
+  }
+  return {
+    ...design,
+    updatedAt: timestamp ?? new Date().toISOString(),
+    includedDimensionIds: nextIds,
+  };
+}
+
+export function removeDimensionFromMetrologyDesign(
+  design: MetrologyDesign,
+  dimensionId: string,
+  allScopedDimensions: readonly Dimension[],
+  timestamp?: string,
+): MetrologyDesign {
+  return removeDimensionsFromMetrologyDesign(
+    design,
+    [dimensionId],
+    allScopedDimensions,
+    timestamp,
+  );
+}
+
+export type MetrologyFilterStatus = "all" | "included" | "excluded";
+
+export interface MetrologyDimensionFilterRule {
+  query?: string;
+  /** Multi-select annotation kinds; empty/omitted = all */
+  kinds?: ReadonlySet<PrimaryMeasurableKind>;
+  /** Multi-select dimensionType strings ("" = untyped); empty/omitted = all */
+  dimensionTypes?: ReadonlySet<string>;
+  /** Multi-select pages (SCOPE_UNASSIGNED_PAGE for unassigned); empty/omitted = all */
+  pages?: ReadonlySet<number>;
+  balloonRange?: string;
+  status?: MetrologyFilterStatus;
+}
+
+export function parseBalloonRangeExpression(expr: string): Set<number> | null {
+  const trimmed = expr.trim();
+  if (!trimmed) return null;
+  const tokens = trimmed.split(/[\s,;，]+/).filter(Boolean);
+  if (tokens.length === 0) return null;
+  const result = new Set<number>();
+  for (const token of tokens) {
+    const rangeMatch = /^(\d+)\s*-\s*(\d+)$/.exec(token);
+    if (rangeMatch) {
+      const a = Number(rangeMatch[1]);
+      const b = Number(rangeMatch[2]);
+      if (!Number.isSafeInteger(a) || !Number.isSafeInteger(b)) continue;
+      const start = Math.min(a, b);
+      const end = Math.max(a, b);
+      const cappedEnd = Math.min(end, start + 10000);
+      for (let n = start; n <= cappedEnd; n += 1) {
+        result.add(n);
+      }
+      continue;
+    }
+    if (/^\d+$/.test(token)) {
+      const n = Number(token);
+      if (Number.isSafeInteger(n)) {
+        result.add(n);
+      }
+    }
+  }
+  return result.size > 0 ? result : null;
+}
+
+export function filterDimensionsByMetrologyRule(
+  dimensions: readonly Dimension[],
+  rule: MetrologyDimensionFilterRule,
+  alreadyIncludedIds?: ReadonlySet<string>,
+): Dimension[] {
+  const status = rule.status ?? "all";
+  const balloonSet = rule.balloonRange
+    ? parseBalloonRangeExpression(rule.balloonRange)
+    : null;
+  const query = rule.query?.trim().toLowerCase() ?? "";
+
+  return dimensions.filter((dim) => {
+    const isIncluded = alreadyIncludedIds?.has(dim.id) ?? false;
+    if (status === "included" && !isIncluded) {
+      return false;
+    }
+    if (status === "excluded" && isIncluded) {
+      return false;
+    }
+    if (rule.kinds && rule.kinds.size > 0) {
+      const kind = getAnnotationKind(dim) as PrimaryMeasurableKind;
+      if (!rule.kinds.has(kind)) return false;
+    }
+    if (rule.dimensionTypes && rule.dimensionTypes.size > 0) {
+      if (!rule.dimensionTypes.has(dim.dimensionType)) return false;
+    }
+    if (rule.pages && rule.pages.size > 0) {
+      const pageKey = getAnnotationPage(dim) ?? SCOPE_UNASSIGNED_PAGE;
+      if (!rule.pages.has(pageKey)) return false;
+    }
+    if (balloonSet && !balloonSet.has(dim.balloonNumber)) {
+      return false;
+    }
+    if (query) {
+      const hay =
+        `#${dim.balloonNumber} ${dim.balloonNumber} ${dim.name} ${dim.dimensionType} ${dim.nominal} ${dim.notes}`.toLowerCase();
+      if (!hay.includes(query)) return false;
+    }
+    return true;
+  });
+}
+
+export function getMetrologyDimensionsForAnnotset(
+  dimensions: readonly Dimension[],
+  drawingId: string,
+  annotsetId: string,
+): Dimension[] {
+  return dimensions
+    .filter((d) => {
+      if (d.drawingId !== drawingId) return false;
+      if ((d.annotsetId ?? null) !== annotsetId) return false;
+      const kind = getAnnotationKind(d);
+      return kind === "linear" || kind === "gdt" || kind === "requirement";
+    })
+    .slice()
+    .sort((a, b) => {
+      if (a.balloonNumber !== b.balloonNumber) {
+        return a.balloonNumber - b.balloonNumber;
+      }
+      return a.id.localeCompare(b.id);
+    });
+}
+
+export function createEmptyMetrologyDimensionEntry(
+  dimensionId: string,
+): MetrologyDimensionEntry {
+  return {
+    dimensionId,
+    lab: {
+      equipmentName: "",
+      fixtureName: "",
+      steps: [],
+    },
+    gage: {
+      gageName: "",
+      gageType: "",
+      steps: [],
+    },
+    labFigures: [],
+    gageFigures: [],
+  };
+}
+
+export function getOrCreateMetrologyDimensionEntry(
+  design: MetrologyDesign,
+  dimensionId: string,
+): MetrologyDimensionEntry {
+  return design.entries[dimensionId] ?? createEmptyMetrologyDimensionEntry(dimensionId);
+}
+
+export function updateMetrologyDimensionEntry(
+  design: MetrologyDesign,
+  dimensionId: string,
+  updater: (current: MetrologyDimensionEntry) => MetrologyDimensionEntry,
+  timestamp?: string,
+): MetrologyDesign {
+  const now = timestamp ?? new Date().toISOString();
+  const current = getOrCreateMetrologyDimensionEntry(design, dimensionId);
+  const nextEntry = {
+    ...updater(current),
+    dimensionId,
+    updatedAt: now,
+  };
+  return {
+    ...design,
+    updatedAt: now,
+    entries: {
+      ...design.entries,
+      [dimensionId]: nextEntry,
+    },
+  };
+}
+
+export function getMetrologyEntryStatus(entry: MetrologyDimensionEntry | undefined): {
+  hasLab: boolean;
+  hasGage: boolean;
+  figureCount: number;
+  needsReviewCount: number;
+} {
+  if (!entry) {
+    return { hasLab: false, hasGage: false, figureCount: 0, needsReviewCount: 0 };
+  }
+  const hasLab =
+    entry.lab.equipmentName.trim().length > 0 ||
+    entry.lab.fixtureName.trim().length > 0 ||
+    entry.lab.steps.length > 0 ||
+    entry.labFigures.length > 0;
+  const hasGage =
+    entry.gage.gageName.trim().length > 0 ||
+    entry.gage.gageType.trim().length > 0 ||
+    entry.gage.steps.length > 0 ||
+    entry.gageFigures.length > 0;
+  const allFigs = [...entry.labFigures, ...entry.gageFigures];
+  const needsReviewCount = allFigs.filter((f) => Boolean(f.needsReview)).length;
+  return {
+    hasLab,
+    hasGage,
+    figureCount: allFigs.length,
+    needsReviewCount,
+  };
+}
+
+export function addMetrologyStep(
+  steps: readonly MetrologyStep[],
+  text: string,
+  idFactory: (prefix: string) => string = makeFreshId,
+  mentions?: readonly MetrologyStepMention[],
+): MetrologyStep[] {
+  const trimmed = text.trim();
+  if (!trimmed) return [...steps];
+  const nextStep: MetrologyStep =
+    mentions && mentions.length > 0
+      ? { id: idFactory("step"), text: trimmed, mentions: [...mentions] }
+      : { id: idFactory("step"), text: trimmed };
+  return [...steps, nextStep];
+}
+
+export function updateMetrologyStep(
+  steps: readonly MetrologyStep[],
+  stepId: string,
+  text: string,
+  mentions?: readonly MetrologyStepMention[],
+): MetrologyStep[] {
+  return steps.map((s) => {
+    if (s.id !== stepId) return s;
+    if (mentions === undefined) {
+      return { ...s, text };
+    }
+    if (mentions.length === 0) {
+      const { mentions: _removed, ...rest } = s;
+      return { ...rest, text };
+    }
+    return { ...s, text, mentions: [...mentions] };
+  });
+}
+
+export function removeMetrologyStep(
+  steps: readonly MetrologyStep[],
+  stepId: string,
+): MetrologyStep[] {
+  return steps.filter((s) => s.id !== stepId);
+}
+
+export function moveMetrologyStep(
+  steps: readonly MetrologyStep[],
+  stepId: string,
+  direction: "up" | "down",
+): MetrologyStep[] {
+  const idx = steps.findIndex((s) => s.id === stepId);
+  if (idx < 0) return [...steps];
+  const targetIdx = direction === "up" ? idx - 1 : idx + 1;
+  if (targetIdx < 0 || targetIdx >= steps.length) return [...steps];
+  const copy = [...steps];
+  const [item] = copy.splice(idx, 1);
+  copy.splice(targetIdx, 0, item);
+  return copy;
+}
+
+function nextSequentialLabel(existingNames: readonly string[], prefix: string): string {
+  const used = new Set(existingNames.map((n) => n.trim().toUpperCase()));
+  for (let i = 1; i < 10000; i += 1) {
+    const candidate = `${prefix}${i}`;
+    if (!used.has(candidate)) {
+      return candidate;
+    }
+  }
+  return `${prefix}${Date.now().toString().slice(-4)}`;
+}
+
+export function nextMetrologyPointName(points: readonly MetrologyPoint[]): string {
+  return nextSequentialLabel(
+    points.map((p) => p.name),
+    "P",
+  );
+}
+
+export function nextMetrologyLineName(lines: readonly MetrologyAuxLine[]): string {
+  return nextSequentialLabel(
+    lines.map((l) => l.name),
+    "L",
+  );
+}
+
+export function collectEntryPoints(
+  entry: MetrologyDimensionEntry,
+): MetrologyPoint[] {
+  const points: MetrologyPoint[] = [];
+  for (const fig of [...entry.labFigures, ...entry.gageFigures]) {
+    points.push(...fig.points);
+  }
+  return points;
+}
+
+export function collectEntryLines(
+  entry: MetrologyDimensionEntry,
+): MetrologyAuxLine[] {
+  const lines: MetrologyAuxLine[] = [];
+  for (const fig of [...entry.labFigures, ...entry.gageFigures]) {
+    lines.push(...fig.lines);
+  }
+  return lines;
+}
+
+export function isMetrologyPointNameTaken(
+  points: readonly MetrologyPoint[],
+  candidateName: string,
+  excludePointId?: string,
+): boolean {
+  const normalized = candidateName.trim().toLowerCase();
+  if (!normalized) return false;
+  return points.some(
+    (p) => p.id !== excludePointId && p.name.trim().toLowerCase() === normalized,
+  );
+}
+
+export function isMetrologyLineNameTaken(
+  lines: readonly MetrologyAuxLine[],
+  candidateName: string,
+  excludeLineId?: string,
+): boolean {
+  const normalized = candidateName.trim().toLowerCase();
+  if (!normalized) return false;
+  return lines.some(
+    (l) => l.id !== excludeLineId && l.name.trim().toLowerCase() === normalized,
+  );
+}
+
+export function nextMetrologyCircleName(
+  circles: readonly MetrologyCircle[],
+): string {
+  return nextSequentialLabel(
+    circles.map((c) => c.name),
+    "C",
+  );
+}
+
+export function nextMetrologyEllipseName(
+  ellipses: readonly MetrologyEllipse[],
+): string {
+  return nextSequentialLabel(
+    ellipses.map((e) => e.name),
+    "E",
+  );
+}
+
+export function collectEntryCircles(
+  entry: MetrologyDimensionEntry,
+): MetrologyCircle[] {
+  const circles: MetrologyCircle[] = [];
+  for (const fig of [...entry.labFigures, ...entry.gageFigures]) {
+    if (fig.circles) circles.push(...fig.circles);
+  }
+  return circles;
+}
+
+export function collectEntryEllipses(
+  entry: MetrologyDimensionEntry,
+): MetrologyEllipse[] {
+  const ellipses: MetrologyEllipse[] = [];
+  for (const fig of [...entry.labFigures, ...entry.gageFigures]) {
+    if (fig.ellipses) ellipses.push(...fig.ellipses);
+  }
+  return ellipses;
+}
+
+export function isMetrologyCircleNameTaken(
+  circles: readonly MetrologyCircle[],
+  candidateName: string,
+  excludeCircleId?: string,
+): boolean {
+  const normalized = candidateName.trim().toLowerCase();
+  if (!normalized) return false;
+  return circles.some(
+    (c) => c.id !== excludeCircleId && c.name.trim().toLowerCase() === normalized,
+  );
+}
+
+export function isMetrologyEllipseNameTaken(
+  ellipses: readonly MetrologyEllipse[],
+  candidateName: string,
+  excludeEllipseId?: string,
+): boolean {
+  const normalized = candidateName.trim().toLowerCase();
+  if (!normalized) return false;
+  return ellipses.some(
+    (e) => e.id !== excludeEllipseId && e.name.trim().toLowerCase() === normalized,
+  );
+}
+
+export function findOverlaysInNormalizedRect(params: {
+  points: readonly MetrologyPoint[];
+  lines: readonly MetrologyAuxLine[];
+  circles?: readonly MetrologyCircle[];
+  ellipses?: readonly MetrologyEllipse[];
+  minX: number;
+  maxX: number;
+  minY: number;
+  maxY: number;
+}): {
+  pointIds: string[];
+  lineIds: string[];
+  circleIds: string[];
+  ellipseIds: string[];
+} {
+  const { points, lines, circles = [], ellipses = [], minX, maxX, minY, maxY } = params;
+  const inRect = (x: number, y: number) =>
+    x >= minX && x <= maxX && y >= minY && y <= maxY;
+
+  const pointIds = points.filter((p) => inRect(p.x, p.y)).map((p) => p.id);
+  const lineIds = lines
+    .filter((l) => {
+      const mx = (l.x1 + l.x2) / 2;
+      const my = (l.y1 + l.y2) / 2;
+      return inRect(l.x1, l.y1) || inRect(l.x2, l.y2) || inRect(mx, my);
+    })
+    .map((l) => l.id);
+  const circleIds = circles.filter((c) => inRect(c.cx, c.cy)).map((c) => c.id);
+  const ellipseIds = ellipses.filter((e) => inRect(e.cx, e.cy)).map((e) => e.id);
+
+  return { pointIds, lineIds, circleIds, ellipseIds };
+}
+
+export function createPdfMetrologyFigure(params: {
+  drawingId: string;
+  page: number;
+  title?: string;
+  initialView?: MetrologyFigureView;
+  idFactory?: (prefix: string) => string;
+}): MetrologyFigure {
+  const idFactory = params.idFactory ?? makeFreshId;
+  return {
+    id: idFactory("fig"),
+    title: params.title?.trim() || `Drawing P${params.page}`,
+    sourceKind: "pdf",
+    drawingId: params.drawingId,
+    page: Math.max(1, params.page),
+    assetId: null,
+    view: params.initialView
+      ? { ...params.initialView }
+      : { zoomFactor: 1, panX: 0, panY: 0 },
+    points: [],
+    lines: [],
+    locked: false,
+    needsReview: false,
+  };
+}
+
+export function createImageMetrologyFigure(params: {
+  assetId: string;
+  title?: string;
+  idFactory?: (prefix: string) => string;
+}): MetrologyFigure {
+  const idFactory = params.idFactory ?? makeFreshId;
+  return {
+    id: idFactory("fig"),
+    title: params.title?.trim() || "Image",
+    sourceKind: "image",
+    drawingId: null,
+    page: null,
+    assetId: params.assetId,
+    view: { zoomFactor: 1, panX: 0, panY: 0 },
+    points: [],
+    lines: [],
+    locked: false,
+    needsReview: false,
+  };
+}
+
+export function toggleMetrologyFigureLock(
+  figure: MetrologyFigure,
+  locked: boolean,
+): MetrologyFigure {
+  return {
+    ...figure,
+    locked,
+    ...(locked ? { needsReview: false } : {}),
+  };
+}
+
+export function ensureDefaultLabDrawingFigures(params: {
+  figures: readonly MetrologyFigure[];
+  dimension: Dimension | null;
+  boundDrawingId: string;
+  titlePrefix?: string;
+}): MetrologyFigure[] {
+  const { figures, dimension, boundDrawingId, titlePrefix = "Drawing" } = params;
+  if (figures.some((f) => f.sourceKind === "pdf")) {
+    return [...figures];
+  }
+  const drawingId = dimension?.drawingId ?? boundDrawingId;
+  const page = Math.max(1, dimension?.marker?.page ?? dimension?.page ?? 1);
+  const defaultPdf: MetrologyFigure = {
+    id: `default-pdf-${dimension?.id ?? "dim"}`,
+    title: `${titlePrefix} P${page}`,
+    sourceKind: "pdf",
+    drawingId,
+    page,
+    assetId: null,
+    view: { zoomFactor: 1, panX: 0, panY: 0 },
+    points: [],
+    lines: [],
+    locked: false,
+    needsReview: false,
+  };
+  return [defaultPdf, ...figures];
+}
+
+export function canRemoveMetrologyFigure(
+  mode: "lab" | "gage",
+  figures: readonly MetrologyFigure[],
+  figureId: string,
+): boolean {
+  if (mode === "gage") return true;
+  const target = figures.find((f) => f.id === figureId);
+  if (!target || target.sourceKind !== "pdf") return true;
+  const pdfCount = figures.filter((f) => f.sourceKind === "pdf").length;
+  return pdfCount > 1;
+}
+
+export interface MetrologyRebindPreview {
+  targetDrawingId: string;
+  targetAnnotsetId: string;
+  matchedCount: number;
+  unmatchedCount: number;
+  dimensionIdMap: Record<string, string>;
+  migratedPdfFigureCount: number;
+  preservedImageFigureCount: number;
+}
+
+function buildDimSignature(dim: Dimension, includeName: boolean): string {
+  const kind = getAnnotationKind(dim);
+  if (includeName) {
+    return `${dim.balloonNumber}|${kind}|${dim.name.trim().toLowerCase()}`;
+  }
+  return `${dim.balloonNumber}|${kind}`;
+}
+
+export function previewMetrologyDesignRebind(params: {
+  source: MetrologyDesign;
+  sourceDimensions: readonly Dimension[];
+  targetDimensions: readonly Dimension[];
+  targetDrawingId: string;
+  targetAnnotsetId: string;
+}): MetrologyRebindPreview {
+  const { source, sourceDimensions, targetDimensions, targetDrawingId, targetAnnotsetId } =
+    params;
+
+  const sourceScoped = getMetrologyDimensionsForAnnotset(
+    sourceDimensions,
+    source.drawingId,
+    source.annotsetId,
+  );
+  const targetScoped = getMetrologyDimensionsForAnnotset(
+    targetDimensions,
+    targetDrawingId,
+    targetAnnotsetId,
+  );
+
+  const sourceById = new Map(sourceScoped.map((d) => [d.id, d]));
+  const targetById = new Map(targetScoped.map((d) => [d.id, d]));
+  const usedTargetIds = new Set<string>();
+
+  const dimensionIdMap: Record<string, string> = {};
+  let matchedCount = 0;
+  let unmatchedCount = 0;
+  let migratedPdfFigureCount = 0;
+  let preservedImageFigureCount = 0;
+
+  const explicitSet = new Set(source.includedDimensionIds ?? []);
+  const candidateIds = new Set<string>(source.includedDimensionIds ?? []);
+  for (const [oldDimId, entry] of Object.entries(source.entries)) {
+    const status = getMetrologyEntryStatus(entry);
+    if (status.hasLab || status.hasGage) {
+      candidateIds.add(oldDimId);
+    }
+  }
+
+  for (const oldDimId of candidateIds) {
+    const entry = source.entries[oldDimId];
+    const status = entry ? getMetrologyEntryStatus(entry) : null;
+    if (!explicitSet.has(oldDimId) && !(status && (status.hasLab || status.hasGage))) {
+      continue;
+    }
+
+    let matchedTarget: Dimension | undefined;
+    const exactId = targetById.get(oldDimId);
+    if (exactId && !usedTargetIds.has(exactId.id)) {
+      matchedTarget = exactId;
+    }
+
+    const srcDim = sourceById.get(oldDimId);
+    if (!matchedTarget && srcDim) {
+      const sigWithName = buildDimSignature(srcDim, true);
+      matchedTarget = targetScoped.find(
+        (t) => !usedTargetIds.has(t.id) && buildDimSignature(t, true) === sigWithName,
+      );
+      if (!matchedTarget) {
+        const sigNoName = buildDimSignature(srcDim, false);
+        matchedTarget = targetScoped.find(
+          (t) => !usedTargetIds.has(t.id) && buildDimSignature(t, false) === sigNoName,
+        );
+      }
+    }
+
+    if (matchedTarget) {
+      usedTargetIds.add(matchedTarget.id);
+      dimensionIdMap[oldDimId] = matchedTarget.id;
+      matchedCount += 1;
+      if (entry) {
+        for (const fig of [...entry.labFigures, ...entry.gageFigures]) {
+          if (fig.sourceKind === "pdf") {
+            migratedPdfFigureCount += 1;
+          } else {
+            preservedImageFigureCount += 1;
+          }
+        }
+      }
+    } else {
+      unmatchedCount += 1;
+    }
+  }
+
+  return {
+    targetDrawingId,
+    targetAnnotsetId,
+    matchedCount,
+    unmatchedCount,
+    dimensionIdMap,
+    migratedPdfFigureCount,
+    preservedImageFigureCount,
+  };
+}
+
+function migrateFigureOnRebind(
+  fig: MetrologyFigure,
+  targetDrawingId: string,
+  targetPageCount: number,
+  idFactory: (prefix: string) => string,
+): MetrologyFigure {
+  const cloned = cloneFigureWithFreshIds(fig, idFactory);
+  if (cloned.sourceKind === "pdf") {
+    const maxPages = Math.max(1, targetPageCount);
+    const nextPage = Math.max(1, Math.min(maxPages, cloned.page ?? 1));
+    return {
+      ...cloned,
+      drawingId: targetDrawingId,
+      page: nextPage,
+      locked: false,
+      needsReview: true,
+    };
+  }
+  return cloned;
+}
+
+export function rebindMetrologyDesignToAnnotset(params: {
+  source: MetrologyDesign;
+  targetDrawingId: string;
+  targetAnnotsetId: string;
+  targetPageCount: number;
+  preview: MetrologyRebindPreview;
+  existingDesigns: readonly MetrologyDesign[];
+  name?: string;
+  idFactory?: (prefix: string) => string;
+  timestamp?: string;
+}): MetrologyDesign {
+  const idFactory = params.idFactory ?? makeFreshId;
+  const now = params.timestamp ?? new Date().toISOString();
+  const preferredName = params.name?.trim() || `${params.source.name} Rebound`;
+  const uniqueName = resolveUniqueMetrologyDesignName(
+    params.existingDesigns,
+    preferredName,
+  );
+
+  const nextEntries: Record<string, MetrologyDimensionEntry> = {};
+  for (const [oldDimId, targetDimId] of Object.entries(params.preview.dimensionIdMap)) {
+    const srcEntry = params.source.entries[oldDimId];
+    if (!srcEntry) continue;
+    nextEntries[targetDimId] = {
+      dimensionId: targetDimId,
+      lab: {
+        equipmentName: srcEntry.lab.equipmentName,
+        fixtureName: srcEntry.lab.fixtureName,
+        ...(srcEntry.lab.outputType ? { outputType: srcEntry.lab.outputType } : {}),
+        steps: srcEntry.lab.steps.map((s) => ({ ...s, id: idFactory("step") })),
+      },
+      gage: {
+        gageName: srcEntry.gage.gageName,
+        gageType: srcEntry.gage.gageType,
+        ...(srcEntry.gage.outputType ? { outputType: srcEntry.gage.outputType } : {}),
+        steps: srcEntry.gage.steps.map((s) => ({ ...s, id: idFactory("step") })),
+      },
+      labFigures: srcEntry.labFigures.map((f) =>
+        migrateFigureOnRebind(
+          f,
+          params.targetDrawingId,
+          params.targetPageCount,
+          idFactory,
+        ),
+      ),
+      gageFigures: srcEntry.gageFigures.map((f) =>
+        migrateFigureWithIdsOrKeep(
+          f,
+          params.targetDrawingId,
+          params.targetPageCount,
+          idFactory,
+        ),
+      ),
+      updatedAt: now,
+    };
+  }
+
+  const nextIncludedIds =
+    params.source.includedDimensionIds !== undefined
+      ? Array.from(
+          new Set(
+            params.source.includedDimensionIds
+              .map((oldId) => params.preview.dimensionIdMap[oldId])
+              .filter((id): id is string => Boolean(id)),
+          ),
+        )
+      : undefined;
+
+  return {
+    id: idFactory("mtd"),
+    partId: params.source.partId,
+    drawingId: params.targetDrawingId,
+    annotsetId: params.targetAnnotsetId,
+    name: uniqueName,
+    createdAt: now,
+    updatedAt: now,
+    locked: false,
+    ...(nextIncludedIds !== undefined ? { includedDimensionIds: nextIncludedIds } : {}),
+    entries: nextEntries,
+  };
+}
+
+function migrateFigureWithIdsOrKeep(
+  fig: MetrologyFigure,
+  targetDrawingId: string,
+  targetPageCount: number,
+  idFactory: (prefix: string) => string,
+): MetrologyFigure {
+  return migrateFigureOnRebind(fig, targetDrawingId, targetPageCount, idFactory);
+}
+
+export function collectReferencedAssetIds(
+  designs: readonly MetrologyDesign[],
+): Set<string> {
+  const ids = new Set<string>();
+  for (const design of designs) {
+    for (const entry of Object.values(design.entries)) {
+      for (const fig of [...entry.labFigures, ...entry.gageFigures]) {
+        if (fig.sourceKind === "image" && fig.assetId) {
+          ids.add(fig.assetId);
+        }
+      }
+    }
+  }
+  return ids;
+}

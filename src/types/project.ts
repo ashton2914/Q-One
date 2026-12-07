@@ -1,6 +1,218 @@
 export type DimensionUnit = "" | "mm" | "in" | "deg";
 
-export type ActiveModule = "project" | "drawing" | "annotations" | "measurement";
+export type ActiveModule =
+  | "project"
+  | "drawing"
+  | "annotations"
+  | "metrology"
+  | "measurement";
+
+export type MetrologySubModule = "design" | "verify" | "analyze";
+
+export type MetrologyOutputType = "variable" | "attribute";
+
+export type MetrologyChannel = "lab" | "gage";
+
+export interface ProjectAssetEntry {
+  id: string;
+  filename: string;
+  mimeType: string;
+  archivePath: string;
+}
+
+export interface MetrologyStepMention {
+  group: "mtd" | "annot";
+  token: string;
+  elementKind?: "point" | "line" | "circle" | "ellipse";
+  elementId?: string;
+  figureId?: string;
+  dimensionId?: string;
+}
+
+export interface MetrologyStep {
+  id: string;
+  text: string;
+  mentions?: MetrologyStepMention[];
+}
+
+export interface MetrologyFigureView {
+  zoomFactor: number;
+  panX: number;
+  panY: number;
+}
+
+export interface MetrologyPoint {
+  id: string;
+  name: string;
+  /** Normalized [0..1] X coordinate within the figure content */
+  x: number;
+  /** Normalized [0..1] Y coordinate within the figure content */
+  y: number;
+}
+
+export type MetrologyLineConstructionKind =
+  | "segment"
+  | "fit_line"
+  | "midline_lines"
+  | "midline_points";
+
+export interface MetrologyAuxLine {
+  id: string;
+  name: string;
+  /** Normalized [0..1] start X coordinate */
+  x1: number;
+  /** Normalized [0..1] start Y coordinate */
+  y1: number;
+  /** Normalized [0..1] end X coordinate */
+  x2: number;
+  /** Normalized [0..1] end Y coordinate */
+  y2: number;
+  constructionKind?: MetrologyLineConstructionKind;
+  sourcePointIds?: string[];
+  sourceLineIds?: string[];
+  startOffset?: number;
+  endOffset?: number;
+}
+
+export interface MetrologyCircle {
+  id: string;
+  name: string;
+  /** Normalized [0..1] center X coordinate */
+  cx: number;
+  /** Normalized [0..1] center Y coordinate */
+  cy: number;
+  /** Normalized [0..1] horizontal radius (accounts for content aspect ratio) */
+  rx: number;
+  /** Normalized [0..1] vertical radius (accounts for content aspect ratio) */
+  ry: number;
+  sourcePointIds?: string[];
+}
+
+export interface MetrologyEllipse {
+  id: string;
+  name: string;
+  /** Normalized [0..1] center X coordinate */
+  cx: number;
+  /** Normalized [0..1] center Y coordinate */
+  cy: number;
+  /** Normalized [0..1] semi-major/minor X radius */
+  rx: number;
+  /** Normalized [0..1] semi-major/minor Y radius */
+  ry: number;
+  /** Rotation in degrees */
+  rotationDeg: number;
+  sourcePointIds?: string[];
+}
+
+export interface MetrologyFigure {
+  id: string;
+  title: string;
+  sourceKind: "pdf" | "image";
+  drawingId?: string | null;
+  page?: number | null;
+  assetId?: string | null;
+  view: MetrologyFigureView;
+  points: MetrologyPoint[];
+  lines: MetrologyAuxLine[];
+  circles?: MetrologyCircle[];
+  ellipses?: MetrologyEllipse[];
+  locked: boolean;
+  needsReview?: boolean;
+}
+
+export interface MetrologyLabSpec {
+  equipmentName: string;
+  fixtureName: string;
+  outputType?: MetrologyOutputType;
+  steps: MetrologyStep[];
+}
+
+export interface MetrologyGageSpec {
+  gageName: string;
+  gageType: string;
+  outputType?: MetrologyOutputType;
+  steps: MetrologyStep[];
+}
+
+export interface MetrologyGrrStudySettings {
+  parts: number;
+  operators: number;
+  trials: number;
+  /** Default 6 (6σ study variation) */
+  studyVarMultiplier: number;
+  /** Default 10 (%GRR <= 10% Pass) */
+  passThresholdPct: number;
+  /** Default 30 (%GRR <= 30% Marginal, > 30% Fail) */
+  marginalThresholdPct: number;
+}
+
+export interface MetrologyArrStudySettings {
+  parts: number;
+  operators: number;
+  trials: number;
+  /** Default 90 (Agreement % >= 90% Pass) */
+  passThresholdPct: number;
+  /** Default 0.75 (Fleiss' Kappa >= 0.75 Pass) */
+  kappaThreshold: number;
+}
+
+export interface MetrologyVerifyRow {
+  id: string;
+  part: string;
+  operator: string;
+  trial: string;
+  /** Values keyed by MeasurementColumnSpec.key (e.g. `dim-1` or `dim-1#2`) */
+  values: Record<string, string>;
+}
+
+export interface MetrologyGrrStudy {
+  settings: MetrologyGrrStudySettings;
+  rows: MetrologyVerifyRow[];
+}
+
+export interface MetrologyArrStudy {
+  settings: MetrologyArrStudySettings;
+  /** Reference standard ("OK" | "NG") per Part -> columnKey */
+  standards: Record<string, Record<string, string>>;
+  rows: MetrologyVerifyRow[];
+}
+
+export interface MetrologyVerifyData {
+  grr?: {
+    lab?: MetrologyGrrStudy;
+    gage?: MetrologyGrrStudy;
+  };
+  arr?: {
+    lab?: MetrologyArrStudy;
+    gage?: MetrologyArrStudy;
+  };
+}
+
+export interface MetrologyDimensionEntry {
+  dimensionId: string;
+  lab: MetrologyLabSpec;
+  gage: MetrologyGageSpec;
+  labFigures: MetrologyFigure[];
+  gageFigures: MetrologyFigure[];
+  updatedAt?: string;
+}
+
+export interface MetrologyDesign {
+  id: string;
+  partId: string;
+  drawingId: string;
+  annotsetId: string;
+  name: string;
+  createdAt: string;
+  updatedAt?: string;
+  /** Locking Design freezes specs/figures and unlocks Verify & Analyze */
+  locked?: boolean;
+  lockedAt?: string;
+  /** Opt-in included dimension IDs; undefined = legacy design (shows all scoped dimensions) */
+  includedDimensionIds?: string[];
+  entries: Record<string, MetrologyDimensionEntry>;
+  verify?: MetrologyVerifyData;
+}
 
 export type MeasurementType = "fai" | "cpk" | "general";
 
@@ -296,6 +508,9 @@ export interface ProjectWorkspaceState {
   measurementKindTab?: string;
   measurementScrollLeft?: number | null;
   measurementScrollTop?: number | null;
+  activeMetrologyDesignId?: string | null;
+  activeMetrologySubModule?: MetrologySubModule;
+  activeMetrologyDimensionId?: string | null;
 }
 
 export interface ProjectData {
@@ -309,6 +524,8 @@ export interface ProjectData {
   dimensions: Dimension[];
   pointGroups?: PointGroup[];
   measurements?: MeasurementDataset[];
+  assets?: ProjectAssetEntry[];
+  metrologyDesigns?: MetrologyDesign[];
   /** Persisted UI/viewport state so reopening the .qone restores the exact last session view. */
   workspaceState?: ProjectWorkspaceState | null;
 }

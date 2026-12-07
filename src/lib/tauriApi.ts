@@ -22,6 +22,7 @@ import {
 import type {
   ImportedPdfPayload,
   OpenedProjectPayload,
+  ProjectAssetEntry,
   ProjectData,
 } from "../types/project";
 import type { GithubReleaseItem } from "./releaseVersion";
@@ -129,6 +130,89 @@ export async function removeDrawingBytes(drawingId: string): Promise<void> {
 
 export async function clearDrawings(): Promise<void> {
   await invoke<void>("clear_drawings");
+}
+
+const fallbackAssetMemory = new Map<string, Uint8Array>();
+
+function inferImageExtension(mimeType: string, filename: string): string {
+  const mime = mimeType.trim().toLowerCase();
+  if (mime === "image/png") return "png";
+  if (mime === "image/jpeg" || mime === "image/jpg") return "jpg";
+  if (mime === "image/webp") return "webp";
+  if (mime === "image/gif") return "gif";
+  const lower = filename.trim().toLowerCase();
+  if (lower.endsWith(".jpg") || lower.endsWith(".jpeg")) return "jpg";
+  if (lower.endsWith(".webp")) return "webp";
+  if (lower.endsWith(".gif")) return "gif";
+  return "png";
+}
+
+export async function pickImageFile(
+  options?: { title?: string; filterName?: string },
+): Promise<string | null> {
+  const selected = await open({
+    title: options?.title ?? "Select Image",
+    multiple: false,
+    directory: false,
+    filters: [
+      {
+        name: options?.filterName ?? "Images",
+        extensions: ["png", "jpg", "jpeg", "webp", "gif"],
+      },
+    ],
+  });
+  return typeof selected === "string" ? selected : null;
+}
+
+export async function importProjectAssetBytes(params: {
+  filename: string;
+  mimeType: string;
+  bytes: Uint8Array;
+}): Promise<ProjectAssetEntry> {
+  if (!isTauriRuntime()) {
+    const ext = inferImageExtension(params.mimeType, params.filename);
+    const id = `asset-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
+    fallbackAssetMemory.set(id, params.bytes);
+    return {
+      id,
+      filename: params.filename || `image.${ext}`,
+      mimeType: params.mimeType || "image/png",
+      archivePath: `assets/${id}.${ext}`,
+    };
+  }
+  return await invoke<ProjectAssetEntry>("import_project_asset_bytes", {
+    filename: params.filename,
+    mimeType: params.mimeType,
+    bytes: Array.from(params.bytes),
+  });
+}
+
+export async function getProjectAssetBytes(assetId: string): Promise<Uint8Array> {
+  if (!isTauriRuntime()) {
+    const cached = fallbackAssetMemory.get(assetId);
+    if (!cached) {
+      throw new Error(`Asset '${assetId}' is not loaded in memory.`);
+    }
+    return cached;
+  }
+  const raw = await invoke<number[]>("get_project_asset_bytes", { assetId });
+  return new Uint8Array(raw);
+}
+
+export async function removeProjectAssetBytes(assetId: string): Promise<void> {
+  if (!isTauriRuntime()) {
+    fallbackAssetMemory.delete(assetId);
+    return;
+  }
+  await invoke<void>("remove_project_asset_bytes", { assetId });
+}
+
+export async function clearProjectAssets(): Promise<void> {
+  if (!isTauriRuntime()) {
+    fallbackAssetMemory.clear();
+    return;
+  }
+  await invoke<void>("clear_project_assets");
 }
 
 export async function saveProject(

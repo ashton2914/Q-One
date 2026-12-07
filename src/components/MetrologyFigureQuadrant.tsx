@@ -1,0 +1,383 @@
+import { useEffect, useMemo, useRef, useState } from "react";
+import {
+  FileText,
+  ImagePlus,
+  Lock,
+  Plus,
+  X,
+} from "lucide-react";
+import type {
+  Dimension,
+  MetrologyAuxLine,
+  MetrologyCircle,
+  MetrologyEllipse,
+  MetrologyFigure,
+  MetrologyPoint,
+} from "../types/project";
+import {
+  canRemoveMetrologyFigure,
+  createImageMetrologyFigure,
+  createPdfMetrologyFigure,
+  ensureDefaultLabDrawingFigures,
+} from "../lib/metrology";
+import { confirmAction } from "../lib/confirm";
+import { useI18n } from "../contexts/I18nContext";
+import { MetrologyFigureCanvas } from "./MetrologyFigureCanvas";
+import { Button, EmptyState, IconButton } from "./ui";
+
+export interface MetrologyFigureHighlightRequest {
+  figureId: string;
+  elementKind: "point" | "line" | "circle" | "ellipse";
+  elementId: string;
+  key: number;
+}
+
+export interface MetrologyFigureQuadrantProps {
+  mode: "lab" | "gage";
+  readOnly?: boolean;
+  figures: MetrologyFigure[];
+  dimension: Dimension | null;
+  boundDrawingId: string;
+  allDimensionPoints: readonly MetrologyPoint[];
+  allDimensionLines: readonly MetrologyAuxLine[];
+  allDimensionCircles: readonly MetrologyCircle[];
+  allDimensionEllipses: readonly MetrologyEllipse[];
+  highlightRequest?: MetrologyFigureHighlightRequest | null;
+  onChangeFigures: (next: MetrologyFigure[]) => void;
+  onImportImageFile: (file: File) => Promise<string | null>;
+  onNotify?: (kind: "info" | "error", text: string) => void;
+}
+
+export function MetrologyFigureQuadrant({
+  mode,
+  readOnly = false,
+  figures,
+  dimension,
+  boundDrawingId,
+  allDimensionPoints,
+  allDimensionLines,
+  allDimensionCircles,
+  allDimensionEllipses,
+  highlightRequest,
+  onChangeFigures,
+  onImportImageFile,
+  onNotify,
+}: MetrologyFigureQuadrantProps) {
+  const { t } = useI18n();
+  const fileInputRef = useRef<HTMLInputElement>(null);
+  const effectiveFigures = useMemo(
+    () =>
+      mode === "lab"
+        ? ensureDefaultLabDrawingFigures({
+            figures,
+            dimension,
+            boundDrawingId,
+            titlePrefix: t("metrology.drawingTabPrefix"),
+          })
+        : figures,
+    [boundDrawingId, dimension, figures, mode, t],
+  );
+  const [activeFigureId, setActiveFigureId] = useState<string | null>(
+    effectiveFigures[0]?.id ?? null,
+  );
+  const [renamingId, setRenamingId] = useState<string | null>(null);
+  const [renameValue, setRenameValue] = useState("");
+
+  useEffect(() => {
+    if (effectiveFigures.length === 0) {
+      setActiveFigureId(null);
+      return;
+    }
+    if (
+      !activeFigureId ||
+      !effectiveFigures.some((f) => f.id === activeFigureId)
+    ) {
+      setActiveFigureId(effectiveFigures[0].id);
+    }
+  }, [activeFigureId, effectiveFigures]);
+
+  useEffect(() => {
+    if (!highlightRequest) return;
+    if (effectiveFigures.some((f) => f.id === highlightRequest.figureId)) {
+      setActiveFigureId(highlightRequest.figureId);
+    }
+  }, [effectiveFigures, highlightRequest]);
+
+  const activeFigure =
+    effectiveFigures.find((f) => f.id === activeFigureId) ??
+    effectiveFigures[0] ??
+    null;
+
+  const handleAddLinkedDrawing = () => {
+    const drawingId = dimension?.drawingId ?? boundDrawingId;
+    const page = dimension?.marker?.page ?? dimension?.page ?? 1;
+    const nextFig = createPdfMetrologyFigure({
+      drawingId,
+      page,
+      title: `${t("metrology.drawingTabPrefix")} P${page}`,
+    });
+    onChangeFigures([...effectiveFigures, nextFig]);
+    setActiveFigureId(nextFig.id);
+  };
+
+  const handleImportImage = async (file: File) => {
+    const assetId = await onImportImageFile(file);
+    if (!assetId) return;
+    const baseName = file.name.replace(/\.[^.]+$/, "").trim() || t("metrology.imageTabPrefix");
+    const nextFig = createImageMetrologyFigure({
+      assetId,
+      title: baseName,
+    });
+    onChangeFigures([...effectiveFigures, nextFig]);
+    setActiveFigureId(nextFig.id);
+  };
+
+  const handleRemoveFigure = async (fig: MetrologyFigure) => {
+    if (!canRemoveMetrologyFigure(mode, effectiveFigures, fig.id)) return;
+    const ok = await confirmAction(
+      t("metrology.confirmDeleteFigure", { title: fig.title }),
+      { title: t("metrology.deleteFigureTitle"), kind: "warning" },
+    );
+    if (!ok) return;
+    onChangeFigures(effectiveFigures.filter((f) => f.id !== fig.id));
+  };
+
+  const handleCommitRename = () => {
+    if (!renamingId) return;
+    const trimmed = renameValue.trim();
+    if (trimmed) {
+      onChangeFigures(
+        effectiveFigures.map((f) =>
+          f.id === renamingId ? { ...f, title: trimmed } : f,
+        ),
+      );
+    }
+    setRenamingId(null);
+  };
+
+  const handlePaste = (e: React.ClipboardEvent<HTMLElement>) => {
+    if (readOnly) return;
+    const items = e.clipboardData?.items;
+    if (!items) return;
+    for (let i = 0; i < items.length; i += 1) {
+      const item = items[i];
+      if (item.type.startsWith("image/")) {
+        const file = item.getAsFile();
+        if (file) {
+          e.preventDefault();
+          void handleImportImage(file);
+          return;
+        }
+      }
+    }
+  };
+
+  return (
+    <section
+      onPaste={handlePaste}
+      className="flex min-h-0 flex-col bg-surface-chrome"
+    >
+      <input
+        ref={fileInputRef}
+        type="file"
+        accept="image/png,image/jpeg,image/webp,image/gif"
+        className="hidden"
+        onChange={(e) => {
+          const file = e.target.files?.[0];
+          e.target.value = "";
+          if (file) {
+            void handleImportImage(file);
+          }
+        }}
+      />
+
+      {/* Quadrant Header + Figure Tabs */}
+      <div className="flex h-9 shrink-0 items-center justify-between gap-2 border-b border-border-subtle px-2.5">
+        <div className="flex min-w-0 flex-1 items-center gap-1 overflow-x-auto">
+          <span className="mr-1 shrink-0 text-[11px] font-semibold tracking-wider text-ink-secondary uppercase">
+            {mode === "lab"
+              ? t("metrology.labFiguresTitle")
+              : t("metrology.gageFiguresTitle")}
+          </span>
+          {effectiveFigures.map((fig) => {
+            const isSel = activeFigure?.id === fig.id;
+            const isEditing = renamingId === fig.id;
+            const canRemove =
+              !readOnly &&
+              canRemoveMetrologyFigure(mode, effectiveFigures, fig.id);
+            return (
+              <div
+                key={fig.id}
+                className={`group flex shrink-0 items-center gap-1 rounded border px-1.5 py-0.5 text-[11px] transition-colors ${
+                  isSel
+                    ? "border-border-focus bg-surface-raised text-ink-primary"
+                    : "border-border-subtle bg-surface-canvas text-ink-muted hover:text-ink-secondary"
+                }`}
+              >
+                {fig.locked && (
+                  <Lock className="h-2.5 w-2.5 shrink-0 text-emerald-400" />
+                )}
+                {fig.needsReview && !fig.locked && (
+                  <span
+                    title={t("metrology.rebindNeedsReview")}
+                    className="h-1.5 w-1.5 shrink-0 rounded-full bg-amber-400"
+                  />
+                )}
+                {isEditing ? (
+                  <input
+                    autoFocus
+                    value={renameValue}
+                    onChange={(e) => setRenameValue(e.target.value)}
+                    onBlur={handleCommitRename}
+                    onKeyDown={(e) => {
+                      if (e.nativeEvent.isComposing) return;
+                      if (e.key === "Enter") handleCommitRename();
+                      if (e.key === "Escape") setRenamingId(null);
+                    }}
+                    className="w-20 bg-transparent text-[11px] text-ink-primary outline-none"
+                  />
+                ) : (
+                  <button
+                    type="button"
+                    onClick={() => setActiveFigureId(fig.id)}
+                    onDoubleClick={() => {
+                      if (readOnly) return;
+                      setRenamingId(fig.id);
+                      setRenameValue(fig.title);
+                    }}
+                    className="max-w-28 truncate text-left"
+                  >
+                    {fig.title}
+                  </button>
+                )}
+                {canRemove && (
+                  <IconButton
+                    variant="ghost"
+                    size="xs"
+                    aria-label={t("metrology.deleteFigureTitle")}
+                    onClick={() => void handleRemoveFigure(fig)}
+                    className="h-3.5 w-3.5 opacity-0 group-hover:opacity-100"
+                  >
+                    <X className="h-2.5 w-2.5" />
+                  </IconButton>
+                )}
+              </div>
+            );
+          })}
+        </div>
+
+        {/* Add Figure Actions */}
+        {!readOnly && (
+          <div className="flex shrink-0 items-center gap-1">
+            <Button
+              variant="ghost"
+              size="xs"
+              onClick={handleAddLinkedDrawing}
+              title={t("metrology.addLinkedDrawing")}
+            >
+              <FileText className="h-3 w-3" />
+              <Plus className="h-2.5 w-2.5" />
+            </Button>
+            <Button
+              variant="ghost"
+              size="xs"
+              onClick={() => fileInputRef.current?.click()}
+              title={t("metrology.addImage")}
+            >
+              <ImagePlus className="h-3 w-3" />
+              <Plus className="h-2.5 w-2.5" />
+            </Button>
+          </div>
+        )}
+      </div>
+
+      {/* Canvas or Empty State */}
+      <div className="relative min-h-0 flex-1">
+        {activeFigure ? (
+          <MetrologyFigureCanvas
+            figure={readOnly ? { ...activeFigure, locked: true } : activeFigure}
+            dimension={dimension}
+            allDimensionPoints={allDimensionPoints}
+            allDimensionLines={allDimensionLines}
+            allDimensionCircles={allDimensionCircles}
+            allDimensionEllipses={allDimensionEllipses}
+            highlightRequest={highlightRequest}
+            onChangeFigure={(nextFig) => {
+              if (readOnly) return;
+              onChangeFigures(
+                effectiveFigures.map((f) => (f.id === nextFig.id ? nextFig : f)),
+              );
+            }}
+            onPasteImageFile={(file) => {
+              if (readOnly) return;
+              void handleImportImage(file);
+            }}
+            onNotify={onNotify}
+          />
+        ) : (
+          <div className="flex h-full items-center justify-center p-4">
+            <EmptyState
+              size="sm"
+              icon={
+                mode === "lab" ? (
+                  <FileText className="h-5 w-5" />
+                ) : (
+                  <ImagePlus className="h-5 w-5" />
+                )
+              }
+              title={
+                mode === "lab"
+                  ? t("metrology.emptyLabFiguresTitle")
+                  : t("metrology.emptyGageFiguresTitle")
+              }
+              description={t("metrology.emptyFiguresHint")}
+              actions={
+                <div className="flex flex-wrap items-center justify-center gap-2">
+                  {mode === "lab" ? (
+                    <>
+                      <Button
+                        variant="primary"
+                        size="xs"
+                        onClick={handleAddLinkedDrawing}
+                      >
+                        <FileText className="h-3.5 w-3.5" />
+                        {t("metrology.addLinkedDrawing")}
+                      </Button>
+                      <Button
+                        variant="secondary"
+                        size="xs"
+                        onClick={() => fileInputRef.current?.click()}
+                      >
+                        <ImagePlus className="h-3.5 w-3.5" />
+                        {t("metrology.addImage")}
+                      </Button>
+                    </>
+                  ) : (
+                    <>
+                      <Button
+                        variant="primary"
+                        size="xs"
+                        onClick={() => fileInputRef.current?.click()}
+                      >
+                        <ImagePlus className="h-3.5 w-3.5" />
+                        {t("metrology.addImage")}
+                      </Button>
+                      <Button
+                        variant="secondary"
+                        size="xs"
+                        onClick={handleAddLinkedDrawing}
+                      >
+                        <FileText className="h-3.5 w-3.5" />
+                        {t("metrology.addLinkedDrawing")}
+                      </Button>
+                    </>
+                  )}
+                </div>
+              }
+            />
+          </div>
+        )}
+      </div>
+    </section>
+  );
+}
