@@ -9,6 +9,8 @@ import {
 import type {
   Dimension,
   MetrologyAuxLine,
+  MetrologyCircle,
+  MetrologyEllipse,
   MetrologyFigure,
   MetrologyPoint,
 } from "../types/project";
@@ -28,6 +30,8 @@ export interface MetrologyFigureQuadrantProps {
   boundDrawingId: string;
   allDimensionPoints: readonly MetrologyPoint[];
   allDimensionLines: readonly MetrologyAuxLine[];
+  allDimensionCircles: readonly MetrologyCircle[];
+  allDimensionEllipses: readonly MetrologyEllipse[];
   onChangeFigures: (next: MetrologyFigure[]) => void;
   onImportImageFile: (file: File) => Promise<string | null>;
   onNotify?: (kind: "info" | "error", text: string) => void;
@@ -40,6 +44,8 @@ export function MetrologyFigureQuadrant({
   boundDrawingId,
   allDimensionPoints,
   allDimensionLines,
+  allDimensionCircles,
+  allDimensionEllipses,
   onChangeFigures,
   onImportImageFile,
   onNotify,
@@ -244,6 +250,8 @@ export function MetrologyFigureQuadrant({
             dimension={dimension}
             allDimensionPoints={allDimensionPoints}
             allDimensionLines={allDimensionLines}
+            allDimensionCircles={allDimensionCircles}
+            allDimensionEllipses={allDimensionEllipses}
             onChangeFigure={(nextFig) =>
               onChangeFigures(
                 figures.map((f) => (f.id === nextFig.id ? nextFig : f)),

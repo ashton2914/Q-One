@@ -1,8 +1,10 @@
 import type {
   Dimension,
   MetrologyAuxLine,
+  MetrologyCircle,
   MetrologyDesign,
   MetrologyDimensionEntry,
+  MetrologyEllipse,
   MetrologyFigure,
   MetrologyFigureView,
   MetrologyPoint,
@@ -105,12 +107,51 @@ function cloneFigureWithFreshIds(
   fig: MetrologyFigure,
   idFactory: (prefix: string) => string,
 ): MetrologyFigure {
+  const pointIdMap = new Map<string, string>();
+  const points = fig.points.map((pt) => {
+    const nextId = idFactory("mpt");
+    pointIdMap.set(pt.id, nextId);
+    return { ...pt, id: nextId };
+  });
+
+  const lineIdMap = new Map<string, string>();
+  const rawLines = fig.lines.map((ln) => {
+    const nextId = idFactory("mln");
+    lineIdMap.set(ln.id, nextId);
+    return { ...ln, id: nextId };
+  });
+
+  const remapPointIds = (ids?: string[]) =>
+    ids?.map((id) => pointIdMap.get(id) ?? id);
+  const remapLineIds = (ids?: string[]) =>
+    ids?.map((id) => lineIdMap.get(id) ?? id);
+
+  const lines = rawLines.map((ln) => ({
+    ...ln,
+    ...(ln.sourcePointIds ? { sourcePointIds: remapPointIds(ln.sourcePointIds) } : {}),
+    ...(ln.sourceLineIds ? { sourceLineIds: remapLineIds(ln.sourceLineIds) } : {}),
+  }));
+
+  const circles = fig.circles?.map((c) => ({
+    ...c,
+    id: idFactory("mcir"),
+    ...(c.sourcePointIds ? { sourcePointIds: remapPointIds(c.sourcePointIds) } : {}),
+  }));
+
+  const ellipses = fig.ellipses?.map((e) => ({
+    ...e,
+    id: idFactory("melp"),
+    ...(e.sourcePointIds ? { sourcePointIds: remapPointIds(e.sourcePointIds) } : {}),
+  }));
+
   return {
     ...fig,
     id: idFactory("fig"),
     view: { ...fig.view },
-    points: fig.points.map((pt) => ({ ...pt, id: idFactory("mpt") })),
-    lines: fig.lines.map((ln) => ({ ...ln, id: idFactory("mln") })),
+    points,
+    lines,
+    ...(circles ? { circles } : {}),
+    ...(ellipses ? { ellipses } : {}),
   };
 }
 
@@ -378,15 +419,84 @@ export function isMetrologyLineNameTaken(
   );
 }
 
+export function nextMetrologyCircleName(
+  circles: readonly MetrologyCircle[],
+): string {
+  return nextSequentialLabel(
+    circles.map((c) => c.name),
+    "C",
+  );
+}
+
+export function nextMetrologyEllipseName(
+  ellipses: readonly MetrologyEllipse[],
+): string {
+  return nextSequentialLabel(
+    ellipses.map((e) => e.name),
+    "E",
+  );
+}
+
+export function collectEntryCircles(
+  entry: MetrologyDimensionEntry,
+): MetrologyCircle[] {
+  const circles: MetrologyCircle[] = [];
+  for (const fig of [...entry.labFigures, ...entry.gageFigures]) {
+    if (fig.circles) circles.push(...fig.circles);
+  }
+  return circles;
+}
+
+export function collectEntryEllipses(
+  entry: MetrologyDimensionEntry,
+): MetrologyEllipse[] {
+  const ellipses: MetrologyEllipse[] = [];
+  for (const fig of [...entry.labFigures, ...entry.gageFigures]) {
+    if (fig.ellipses) ellipses.push(...fig.ellipses);
+  }
+  return ellipses;
+}
+
+export function isMetrologyCircleNameTaken(
+  circles: readonly MetrologyCircle[],
+  candidateName: string,
+  excludeCircleId?: string,
+): boolean {
+  const normalized = candidateName.trim().toLowerCase();
+  if (!normalized) return false;
+  return circles.some(
+    (c) => c.id !== excludeCircleId && c.name.trim().toLowerCase() === normalized,
+  );
+}
+
+export function isMetrologyEllipseNameTaken(
+  ellipses: readonly MetrologyEllipse[],
+  candidateName: string,
+  excludeEllipseId?: string,
+): boolean {
+  const normalized = candidateName.trim().toLowerCase();
+  if (!normalized) return false;
+  return ellipses.some(
+    (e) => e.id !== excludeEllipseId && e.name.trim().toLowerCase() === normalized,
+  );
+}
+
 export function findOverlaysInNormalizedRect(params: {
   points: readonly MetrologyPoint[];
   lines: readonly MetrologyAuxLine[];
+  circles?: readonly MetrologyCircle[];
+  ellipses?: readonly MetrologyEllipse[];
   minX: number;
   maxX: number;
   minY: number;
   maxY: number;
-}): { pointIds: string[]; lineIds: string[] } {
-  const { points, lines, minX, maxX, minY, maxY } = params;
+}): {
+  pointIds: string[];
+  lineIds: string[];
+  circleIds: string[];
+  ellipseIds: string[];
+} {
+  const { points, lines, circles = [], ellipses = [], minX, maxX, minY, maxY } = params;
   const inRect = (x: number, y: number) =>
     x >= minX && x <= maxX && y >= minY && y <= maxY;
 
@@ -398,8 +508,10 @@ export function findOverlaysInNormalizedRect(params: {
       return inRect(l.x1, l.y1) || inRect(l.x2, l.y2) || inRect(mx, my);
     })
     .map((l) => l.id);
+  const circleIds = circles.filter((c) => inRect(c.cx, c.cy)).map((c) => c.id);
+  const ellipseIds = ellipses.filter((e) => inRect(e.cx, e.cy)).map((e) => e.id);
 
-  return { pointIds, lineIds };
+  return { pointIds, lineIds, circleIds, ellipseIds };
 }
 
 export function createPdfMetrologyFigure(params: {

@@ -36,6 +36,12 @@ export interface MetrologyPoint {
   y: number;
 }
 
+export type MetrologyLineConstructionKind =
+  | "segment"
+  | "fit_line"
+  | "midline_lines"
+  | "midline_points";
+
 export interface MetrologyAuxLine {
   id: string;
   name: string;
@@ -47,6 +53,39 @@ export interface MetrologyAuxLine {
   x2: number;
   /** Normalized [0..1] end Y coordinate */
   y2: number;
+  constructionKind?: MetrologyLineConstructionKind;
+  sourcePointIds?: string[];
+  sourceLineIds?: string[];
+}
+
+export interface MetrologyCircle {
+  id: string;
+  name: string;
+  /** Normalized [0..1] center X coordinate */
+  cx: number;
+  /** Normalized [0..1] center Y coordinate */
+  cy: number;
+  /** Normalized [0..1] horizontal radius (accounts for content aspect ratio) */
+  rx: number;
+  /** Normalized [0..1] vertical radius (accounts for content aspect ratio) */
+  ry: number;
+  sourcePointIds?: string[];
+}
+
+export interface MetrologyEllipse {
+  id: string;
+  name: string;
+  /** Normalized [0..1] center X coordinate */
+  cx: number;
+  /** Normalized [0..1] center Y coordinate */
+  cy: number;
+  /** Normalized [0..1] semi-major/minor X radius */
+  rx: number;
+  /** Normalized [0..1] semi-major/minor Y radius */
+  ry: number;
+  /** Rotation in degrees */
+  rotationDeg: number;
+  sourcePointIds?: string[];
 }
 
 export interface MetrologyFigure {
@@ -59,6 +98,8 @@ export interface MetrologyFigure {
   view: MetrologyFigureView;
   points: MetrologyPoint[];
   lines: MetrologyAuxLine[];
+  circles?: MetrologyCircle[];
+  ellipses?: MetrologyEllipse[];
   locked: boolean;
   needsReview?: boolean;
 }

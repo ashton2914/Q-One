@@ -1074,5 +1074,19 @@
   "metrology.duplicatePointName": "Le nom de point « {name} » est déjà utilisé dans cette dimension.",
   "metrology.duplicateLineName": "Le nom de ligne auxiliaire « {name} » est déjà utilisé dans cette dimension.",
   "metrology.toolPan": "Main / Déplacer",
-  "metrology.deleteCount": "Supprimer ({count})"
+  "metrology.deleteCount": "Supprimer ({count})",
+  "metrology.toolCircle": "Cercle (3+ pts)",
+  "metrology.toolEllipse": "Ellipse (4+ pts)",
+  "metrology.toolMidline": "Ligne médiane (2 lignes ou 2 pts)",
+  "metrology.duplicateCircleName": "Le nom de cercle « {name} » est déjà utilisé dans cette dimension.",
+  "metrology.duplicateEllipseName": "Le nom d’ellipse « {name} » est déjà utilisé dans cette dimension.",
+  "metrology.cadDegenerate": "Les éléments sélectionnés ne forment pas une géométrie valide.",
+  "metrology.cadCollinearCircle": "Les points sont colinéaires et ne forment pas un cercle.",
+  "metrology.cadDraftPoints": "pts choisis",
+  "metrology.cadDraftMidlineSecondLine": "Cliquer la 2e ligne",
+  "metrology.cadFinish": "Terminer",
+  "metrology.cadFitLine": "Ajuster ligne",
+  "metrology.cadFitCircle": "Ajuster cercle",
+  "metrology.cadFitEllipse": "Ajuster ellipse",
+  "metrology.cadMidline": "Construire médiane"
 }

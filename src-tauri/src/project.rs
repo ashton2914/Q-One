@@ -432,6 +432,39 @@ pub struct MetrologyAuxLine {
     pub y1: f64,
     pub x2: f64,
     pub y2: f64,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub construction_kind: Option<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub source_point_ids: Vec<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub source_line_ids: Vec<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct MetrologyCircle {
+    pub id: String,
+    pub name: String,
+    pub cx: f64,
+    pub cy: f64,
+    pub rx: f64,
+    pub ry: f64,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub source_point_ids: Vec<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct MetrologyEllipse {
+    pub id: String,
+    pub name: String,
+    pub cx: f64,
+    pub cy: f64,
+    pub rx: f64,
+    pub ry: f64,
+    pub rotation_deg: f64,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub source_point_ids: Vec<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
@@ -452,6 +485,10 @@ pub struct MetrologyFigure {
     pub points: Vec<MetrologyPoint>,
     #[serde(default)]
     pub lines: Vec<MetrologyAuxLine>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub circles: Vec<MetrologyCircle>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub ellipses: Vec<MetrologyEllipse>,
     #[serde(default)]
     pub locked: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -1970,6 +2007,28 @@ mod tests {
                         y1: 0.3,
                         x2: 0.6,
                         y2: 0.3,
+                        construction_kind: Some("fit_line".to_string()),
+                        source_point_ids: vec!["pt-1".to_string()],
+                        source_line_ids: vec![],
+                    }],
+                    circles: vec![MetrologyCircle {
+                        id: "cir-1".to_string(),
+                        name: "C1".to_string(),
+                        cx: 0.42,
+                        cy: 0.31,
+                        rx: 0.08,
+                        ry: 0.08,
+                        source_point_ids: vec!["pt-1".to_string()],
+                    }],
+                    ellipses: vec![MetrologyEllipse {
+                        id: "elp-1".to_string(),
+                        name: "E1".to_string(),
+                        cx: 0.5,
+                        cy: 0.5,
+                        rx: 0.12,
+                        ry: 0.06,
+                        rotation_deg: 25.0,
+                        source_point_ids: vec![],
                     }],
                     locked: true,
                     needs_review: Some(false),
@@ -1988,6 +2047,8 @@ mod tests {
                     },
                     points: vec![],
                     lines: vec![],
+                    circles: vec![],
+                    ellipses: vec![],
                     locked: false,
                     needs_review: None,
                 }],

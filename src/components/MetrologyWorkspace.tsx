@@ -24,6 +24,8 @@ import {
   resolveAnnotsetById,
 } from "../lib/measurements";
 import {
+  collectEntryCircles,
+  collectEntryEllipses,
   collectEntryLines,
   collectEntryPoints,
   getMetrologyDimensionsForAnnotset,
@@ -279,6 +281,14 @@ export const MetrologyWorkspace = memo(function MetrologyWorkspace({
   );
   const allDimensionLines = useMemo(
     () => (currentEntry ? collectEntryLines(currentEntry) : []),
+    [currentEntry],
+  );
+  const allDimensionCircles = useMemo(
+    () => (currentEntry ? collectEntryCircles(currentEntry) : []),
+    [currentEntry],
+  );
+  const allDimensionEllipses = useMemo(
+    () => (currentEntry ? collectEntryEllipses(currentEntry) : []),
     [currentEntry],
   );
 
@@ -689,6 +699,8 @@ export const MetrologyWorkspace = memo(function MetrologyWorkspace({
                   boundDrawingId={activeDesign.drawingId}
                   allDimensionPoints={allDimensionPoints}
                   allDimensionLines={allDimensionLines}
+                  allDimensionCircles={allDimensionCircles}
+                  allDimensionEllipses={allDimensionEllipses}
                   onChangeFigures={(nextFigs) =>
                     handleUpdateCurrentEntry((e) => ({
                       ...e,
@@ -707,6 +719,8 @@ export const MetrologyWorkspace = memo(function MetrologyWorkspace({
                   boundDrawingId={activeDesign.drawingId}
                   allDimensionPoints={allDimensionPoints}
                   allDimensionLines={allDimensionLines}
+                  allDimensionCircles={allDimensionCircles}
+                  allDimensionEllipses={allDimensionEllipses}
                   onChangeFigures={(nextFigs) =>
                     handleUpdateCurrentEntry((e) => ({
                       ...e,

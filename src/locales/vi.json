@@ -1074,5 +1074,19 @@
   "metrology.duplicatePointName": "Point name \"{name}\" is already used in this dimension.",
   "metrology.duplicateLineName": "Auxiliary line name \"{name}\" is already used in this dimension.",
   "metrology.toolPan": "Hand / Pan",
-  "metrology.deleteCount": "Delete ({count})"
+  "metrology.deleteCount": "Delete ({count})",
+  "metrology.toolCircle": "Circle (3+ pts)",
+  "metrology.toolEllipse": "Ellipse (4+ pts)",
+  "metrology.toolMidline": "Midline (2 lines or 2 pts)",
+  "metrology.duplicateCircleName": "Circle name \"{name}\" is already used in this dimension.",
+  "metrology.duplicateEllipseName": "Ellipse name \"{name}\" is already used in this dimension.",
+  "metrology.cadDegenerate": "Selected points or lines cannot form a valid geometry.",
+  "metrology.cadCollinearCircle": "Points are collinear and cannot form a circle.",
+  "metrology.cadDraftPoints": "pts picked",
+  "metrology.cadDraftMidlineSecondLine": "Click 2nd line",
+  "metrology.cadFinish": "Finish",
+  "metrology.cadFitLine": "Fit Line",
+  "metrology.cadFitCircle": "Fit Circle",
+  "metrology.cadFitEllipse": "Fit Ellipse",
+  "metrology.cadMidline": "Construct Midline"
 }

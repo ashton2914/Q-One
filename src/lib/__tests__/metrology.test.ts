@@ -339,6 +339,11 @@ describe("metrology domain helpers", () => {
       minY: 0.1,
       maxY: 0.4,
     });
-    expect(hit).toEqual({ pointIds: ["p1"], lineIds: ["l1"] });
+    expect(hit).toEqual({
+      pointIds: ["p1"],
+      lineIds: ["l1"],
+      circleIds: [],
+      ellipseIds: [],
+    });
   });
 });

@@ -1074,5 +1074,19 @@
   "metrology.duplicatePointName": "点位编号 “{name}” 在当前尺寸中已存在。",
   "metrology.duplicateLineName": "辅助线编号 “{name}” 在当前尺寸中已存在。",
   "metrology.toolPan": "抓手 / 移动画布",
-  "metrology.deleteCount": "删除 ({count})"
+  "metrology.deleteCount": "删除 ({count})",
+  "metrology.toolCircle": "多点建圆 (3+ 点)",
+  "metrology.toolEllipse": "多点建椭圆 (4+ 点)",
+  "metrology.toolMidline": "建立中线 (2 条线或 2 点)",
+  "metrology.duplicateCircleName": "圆编号 “{name}” 在当前尺寸中已存在。",
+  "metrology.duplicateEllipseName": "椭圆编号 “{name}” 在当前尺寸中已存在。",
+  "metrology.cadDegenerate": "所选点或线共线/重合，无法构造有效几何。",
+  "metrology.cadCollinearCircle": "所选点共线，无法拟合圆。",
+  "metrology.cadDraftPoints": "点已选",
+  "metrology.cadDraftMidlineSecondLine": "请点击第 2 条线",
+  "metrology.cadFinish": "完成",
+  "metrology.cadFitLine": "多点拟合线",
+  "metrology.cadFitCircle": "拟合圆",
+  "metrology.cadFitEllipse": "拟合椭圆",
+  "metrology.cadMidline": "构造中线"
 }
