@@ -381,6 +381,134 @@ pub struct ProjectWorkspaceState {
     pub measurement_scroll_left: Option<f64>,
     #[serde(default)]
     pub measurement_scroll_top: Option<f64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub active_metrology_design_id: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub active_metrology_sub_module: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub active_metrology_dimension_id: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct ProjectAssetEntry {
+    pub id: String,
+    pub filename: String,
+    pub mime_type: String,
+    pub archive_path: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct MetrologyStep {
+    pub id: String,
+    #[serde(default)]
+    pub text: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct MetrologyFigureView {
+    pub zoom_factor: f64,
+    pub pan_x: f64,
+    pub pan_y: f64,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct MetrologyPoint {
+    pub id: String,
+    pub name: String,
+    pub x: f64,
+    pub y: f64,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct MetrologyAuxLine {
+    pub id: String,
+    pub name: String,
+    pub x1: f64,
+    pub y1: f64,
+    pub x2: f64,
+    pub y2: f64,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct MetrologyFigure {
+    pub id: String,
+    #[serde(default)]
+    pub title: String,
+    pub source_kind: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub drawing_id: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub page: Option<u32>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub asset_id: Option<String>,
+    pub view: MetrologyFigureView,
+    #[serde(default)]
+    pub points: Vec<MetrologyPoint>,
+    #[serde(default)]
+    pub lines: Vec<MetrologyAuxLine>,
+    #[serde(default)]
+    pub locked: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub needs_review: Option<bool>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Default)]
+#[serde(rename_all = "camelCase")]
+pub struct MetrologyLabSpec {
+    #[serde(default)]
+    pub equipment_name: String,
+    #[serde(default)]
+    pub fixture_name: String,
+    #[serde(default)]
+    pub steps: Vec<MetrologyStep>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Default)]
+#[serde(rename_all = "camelCase")]
+pub struct MetrologyGageSpec {
+    #[serde(default)]
+    pub gage_name: String,
+    #[serde(default)]
+    pub gage_type: String,
+    #[serde(default)]
+    pub steps: Vec<MetrologyStep>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct MetrologyDimensionEntry {
+    pub dimension_id: String,
+    #[serde(default)]
+    pub lab: MetrologyLabSpec,
+    #[serde(default)]
+    pub gage: MetrologyGageSpec,
+    #[serde(default)]
+    pub lab_figures: Vec<MetrologyFigure>,
+    #[serde(default)]
+    pub gage_figures: Vec<MetrologyFigure>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub updated_at: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct MetrologyDesign {
+    pub id: String,
+    pub part_id: String,
+    pub drawing_id: String,
+    pub annotset_id: String,
+    pub name: String,
+    pub created_at: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub updated_at: Option<String>,
+    #[serde(default)]
+    pub entries: HashMap<String, MetrologyDimensionEntry>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
@@ -399,6 +527,10 @@ pub struct ProjectData {
     pub point_groups: Vec<PointGroup>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub measurements: Vec<MeasurementDataset>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub assets: Vec<ProjectAssetEntry>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub metrology_designs: Vec<MetrologyDesign>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub workspace_state: Option<ProjectWorkspaceState>,
 }
@@ -406,6 +538,7 @@ pub struct ProjectData {
 #[derive(Default)]
 pub struct AppState {
     pub drawings: Arc<Mutex<HashMap<String, Vec<u8>>>>,
+    pub assets: Arc<Mutex<HashMap<String, Vec<u8>>>>,
     pub active_lock: Mutex<Option<ActiveProjectLock>>,
 }
 
@@ -455,10 +588,54 @@ fn validate_archive_path(archive_path: &str) -> Result<(), String> {
     Ok(())
 }
 
+fn validate_asset_archive_path(archive_path: &str) -> Result<(), String> {
+    if !archive_path.starts_with("assets/")
+        || archive_path.contains("..")
+        || archive_path.contains('\\')
+        || archive_path.len() <= "assets/".len()
+    {
+        return Err(format!("Invalid asset archive path: '{}'", archive_path));
+    }
+    Ok(())
+}
+
+fn asset_extension_for_mime(mime_type: &str, filename: &str) -> Result<&'static str, String> {
+    match mime_type.trim().to_ascii_lowercase().as_str() {
+        "image/png" => Ok("png"),
+        "image/jpeg" | "image/jpg" => Ok("jpg"),
+        "image/webp" => Ok("webp"),
+        "image/gif" => Ok("gif"),
+        _ => {
+            let lower = filename.trim().to_ascii_lowercase();
+            if lower.ends_with(".png") {
+                Ok("png")
+            } else if lower.ends_with(".jpg") || lower.ends_with(".jpeg") {
+                Ok("jpg")
+            } else if lower.ends_with(".webp") {
+                Ok("webp")
+            } else if lower.ends_with(".gif") {
+                Ok("gif")
+            } else {
+                Err(format!("Unsupported image asset MIME type: '{}'", mime_type))
+            }
+        }
+    }
+}
+
 pub fn write_qone_atomic(
     path: &Path,
     project: &ProjectData,
     drawings_map: &HashMap<String, Vec<u8>>,
+) -> Result<(), String> {
+    let empty_assets = HashMap::new();
+    write_qone_atomic_with_assets(path, project, drawings_map, &empty_assets)
+}
+
+pub fn write_qone_atomic_with_assets(
+    path: &Path,
+    project: &ProjectData,
+    drawings_map: &HashMap<String, Vec<u8>>,
+    assets_map: &HashMap<String, Vec<u8>>,
 ) -> Result<(), String> {
     if project.schema_version != CURRENT_SCHEMA_VERSION {
         return Err(format!(
@@ -476,6 +653,22 @@ pub fn write_qone_atomic(
             )
         })?;
         validate_pdf_bytes(bytes)?;
+    }
+
+    for asset in &project.assets {
+        validate_asset_archive_path(&asset.archive_path)?;
+        let bytes = assets_map.get(&asset.id).ok_or_else(|| {
+            format!(
+                "Missing cached image bytes for asset '{}' ({}).",
+                asset.filename, asset.id
+            )
+        })?;
+        if bytes.is_empty() {
+            return Err(format!(
+                "Asset '{}' ({}) is empty.",
+                asset.filename, asset.id
+            ));
+        }
     }
 
     let parent = path
@@ -512,6 +705,19 @@ pub fn write_qone_atomic(
             zip_writer
                 .write_all(bytes)
                 .map_err(|e| format!("Failed to write drawing PDF bytes: {}", e))?;
+        }
+
+        for asset in &project.assets {
+            let bytes = &assets_map[&asset.id];
+            zip_writer
+                .start_file(
+                    &asset.archive_path,
+                    SimpleFileOptions::default().compression_method(CompressionMethod::Stored),
+                )
+                .map_err(|e| format!("Failed to start asset entry: {}", e))?;
+            zip_writer
+                .write_all(bytes)
+                .map_err(|e| format!("Failed to write asset bytes: {}", e))?;
         }
 
         zip_writer
@@ -582,6 +788,22 @@ pub fn migrate_legacy_project_data(project: &mut ProjectData) -> bool {
 pub fn read_qone_with_migration(
     path: &Path,
 ) -> Result<(ProjectData, HashMap<String, Vec<u8>>, bool), String> {
+    let (project, drawings_map, _assets_map, needs_migration) =
+        read_qone_with_migration_and_assets(path)?;
+    Ok((project, drawings_map, needs_migration))
+}
+
+pub fn read_qone_with_migration_and_assets(
+    path: &Path,
+) -> Result<
+    (
+        ProjectData,
+        HashMap<String, Vec<u8>>,
+        HashMap<String, Vec<u8>>,
+        bool,
+    ),
+    String,
+> {
     let file = File::open(path)
         .map_err(|e| format!("Failed to open project file '{}': {}", path.display(), e))?;
     let mut archive = ZipArchive::new(file)
@@ -630,7 +852,22 @@ pub fn read_qone_with_migration(
         drawings_map.insert(drawing.id.clone(), pdf_bytes);
     }
 
-    Ok((project, drawings_map, needs_migration))
+    let mut assets_map = HashMap::with_capacity(project.assets.len());
+    for asset in &project.assets {
+        validate_asset_archive_path(&asset.archive_path)?;
+        let mut bytes = Vec::new();
+        {
+            let mut asset_entry = archive.by_name(&asset.archive_path).map_err(|_| {
+                format!("Archive is missing asset '{}'.", asset.archive_path)
+            })?;
+            asset_entry
+                .read_to_end(&mut bytes)
+                .map_err(|e| format!("Failed to read asset '{}': {}", asset.archive_path, e))?;
+        }
+        assets_map.insert(asset.id.clone(), bytes);
+    }
+
+    Ok((project, drawings_map, assets_map, needs_migration))
 }
 
 pub fn read_qone(path: &Path) -> Result<(ProjectData, HashMap<String, Vec<u8>>), String> {
@@ -700,8 +937,90 @@ pub fn remove_drawing_bytes(
 
 #[tauri::command]
 pub fn clear_drawings(state: tauri::State<'_, AppState>) -> Result<(), String> {
+    {
+        let mut guard = state
+            .drawings
+            .lock()
+            .map_err(|_| "Internal state lock poisoned.".to_string())?;
+        guard.clear();
+    }
+    {
+        let mut guard = state
+            .assets
+            .lock()
+            .map_err(|_| "Internal state lock poisoned.".to_string())?;
+        guard.clear();
+    }
+    Ok(())
+}
+
+#[tauri::command]
+pub fn import_project_asset_bytes(
+    filename: String,
+    mime_type: String,
+    bytes: Vec<u8>,
+    state: tauri::State<'_, AppState>,
+) -> Result<ProjectAssetEntry, String> {
+    if bytes.is_empty() {
+        return Err("Image asset cannot be empty.".to_string());
+    }
+    let ext = asset_extension_for_mime(&mime_type, &filename)?;
+    let asset_id = Uuid::new_v4().to_string();
+    let archive_path = format!("assets/{}.{}", asset_id, ext);
+    let normalized_filename = if filename.trim().is_empty() {
+        format!("image.{}", ext)
+    } else {
+        filename.trim().to_string()
+    };
+
+    {
+        let mut guard = state
+            .assets
+            .lock()
+            .map_err(|_| "Internal state lock poisoned.".to_string())?;
+        guard.insert(asset_id.clone(), bytes);
+    }
+
+    Ok(ProjectAssetEntry {
+        id: asset_id,
+        filename: normalized_filename,
+        mime_type,
+        archive_path,
+    })
+}
+
+#[tauri::command]
+pub fn get_project_asset_bytes(
+    asset_id: String,
+    state: tauri::State<'_, AppState>,
+) -> Result<Vec<u8>, String> {
+    let guard = state
+        .assets
+        .lock()
+        .map_err(|_| "Internal state lock poisoned.".to_string())?;
+    guard
+        .get(&asset_id)
+        .cloned()
+        .ok_or_else(|| format!("Asset '{}' is not loaded in memory.", asset_id))
+}
+
+#[tauri::command]
+pub fn remove_project_asset_bytes(
+    asset_id: String,
+    state: tauri::State<'_, AppState>,
+) -> Result<(), String> {
     let mut guard = state
-        .drawings
+        .assets
+        .lock()
+        .map_err(|_| "Internal state lock poisoned.".to_string())?;
+    guard.remove(&asset_id);
+    Ok(())
+}
+
+#[tauri::command]
+pub fn clear_project_assets(state: tauri::State<'_, AppState>) -> Result<(), String> {
+    let mut guard = state
+        .assets
         .lock()
         .map_err(|_| "Internal state lock poisoned.".to_string())?;
     guard.clear();
@@ -731,6 +1050,14 @@ pub fn save_project(
         guard.clone()
     };
 
+    let assets_snapshot = {
+        let guard = state
+            .assets
+            .lock()
+            .map_err(|_| "Internal state lock poisoned.".to_string())?;
+        guard.clone()
+    };
+
     let mut lock_guard = state
         .active_lock
         .lock()
@@ -745,13 +1072,13 @@ pub fn save_project(
         if let Some(ref existing) = *lock_guard {
             existing.verify_ownership()?;
         }
-        write_qone_atomic(target_path, &project, &snapshot)?;
+        write_qone_atomic_with_assets(target_path, &project, &snapshot, &assets_snapshot)?;
         Ok(())
     } else {
         // First Save of a new project or Save As to a different file:
         // acquire lock on target first so we never overwrite a project open elsewhere.
         let new_lock = acquire_project_lock(target_path, false)?;
-        write_qone_atomic(target_path, &project, &snapshot)?;
+        write_qone_atomic_with_assets(target_path, &project, &snapshot, &assets_snapshot)?;
         // Swap to the new lock (dropping and cleaning up the previous project's lock).
         *lock_guard = Some(new_lock);
         Ok(())
@@ -784,10 +1111,11 @@ pub fn open_project(
         Some(acquire_project_lock(target_path, force)?)
     };
 
-    let (project, drawings_map, needs_migration) = read_qone_with_migration(target_path)?;
+    let (project, drawings_map, assets_map, needs_migration) =
+        read_qone_with_migration_and_assets(target_path)?;
     if needs_migration {
         // Best-effort auto-migration of legacy annotationRevision* keys on open
-        let _ = write_qone_atomic(target_path, &project, &drawings_map);
+        let _ = write_qone_atomic_with_assets(target_path, &project, &drawings_map, &assets_map);
     }
     let active_drawing_id = project.drawings.first().map(|d| d.id.clone());
     let pdf_bytes = active_drawing_id
@@ -800,6 +1128,14 @@ pub fn open_project(
             .lock()
             .map_err(|_| "Internal state lock poisoned.".to_string())?;
         *guard = drawings_map;
+    }
+
+    {
+        let mut guard = state
+            .assets
+            .lock()
+            .map_err(|_| "Internal state lock poisoned.".to_string())?;
+        *guard = assets_map;
     }
 
     if let Some(new_lock) = acquired_new_lock {
@@ -1056,7 +1392,12 @@ mod tests {
                 measurement_kind_tab: Some("linear".to_string()),
                 measurement_scroll_left: Some(240.0),
                 measurement_scroll_top: Some(84.0),
+                active_metrology_design_id: None,
+                active_metrology_sub_module: None,
+                active_metrology_dimension_id: None,
             }),
+            assets: vec![],
+            metrology_designs: vec![],
             measurements: vec![MeasurementDataset {
                 id: "meas-1".to_string(),
                 part_id: "part-1".to_string(),
@@ -1127,6 +1468,8 @@ mod tests {
             dimensions: vec![],
             point_groups: vec![],
             measurements: vec![],
+            assets: vec![],
+            metrology_designs: vec![],
             workspace_state: None,
         };
         let empty_map = HashMap::new();
@@ -1565,5 +1908,113 @@ mod tests {
         let (reloaded, _, still_needs_migration) = read_qone_with_migration(&legacy_path).unwrap();
         assert!(!still_needs_migration);
         assert_eq!(reloaded, project);
+    }
+
+    #[test]
+    fn test_qone_round_trip_persists_metrology_designs_and_binary_assets() {
+        let dir = tempdir().unwrap();
+        let qone_path = dir.path().join("metrology.qone");
+        let (mut project, drawings_map) = sample_multi_drawing_project();
+
+        let png_bytes = vec![0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A, 1, 2, 3, 4];
+        project.assets.push(ProjectAssetEntry {
+            id: "asset-1".to_string(),
+            filename: "gage-setup.png".to_string(),
+            mime_type: "image/png".to_string(),
+            archive_path: "assets/asset-1.png".to_string(),
+        });
+
+        let mut entries = HashMap::new();
+        entries.insert(
+            "dim-1".to_string(),
+            MetrologyDimensionEntry {
+                dimension_id: "dim-1".to_string(),
+                lab: MetrologyLabSpec {
+                    equipment_name: "Zeiss Contura CMM".to_string(),
+                    fixture_name: "Datum A-B Nest".to_string(),
+                    steps: vec![MetrologyStep {
+                        id: "step-1".to_string(),
+                        text: "Probe Datum A plane".to_string(),
+                    }],
+                },
+                gage: MetrologyGageSpec {
+                    gage_name: "Pin Gage 25.00".to_string(),
+                    gage_type: "Pin Gage".to_string(),
+                    steps: vec![MetrologyStep {
+                        id: "gstep-1".to_string(),
+                        text: "Check Go/No-Go fit".to_string(),
+                    }],
+                },
+                lab_figures: vec![MetrologyFigure {
+                    id: "fig-1".to_string(),
+                    title: "Drawing View".to_string(),
+                    source_kind: "pdf".to_string(),
+                    drawing_id: Some("drw-1".to_string()),
+                    page: Some(1),
+                    asset_id: None,
+                    view: MetrologyFigureView {
+                        zoom_factor: 1.5,
+                        pan_x: 12.0,
+                        pan_y: -8.0,
+                    },
+                    points: vec![MetrologyPoint {
+                        id: "pt-1".to_string(),
+                        name: "P1".to_string(),
+                        x: 0.42,
+                        y: 0.31,
+                    }],
+                    lines: vec![MetrologyAuxLine {
+                        id: "ln-1".to_string(),
+                        name: "L1".to_string(),
+                        x1: 0.2,
+                        y1: 0.3,
+                        x2: 0.6,
+                        y2: 0.3,
+                    }],
+                    locked: true,
+                    needs_review: Some(false),
+                }],
+                gage_figures: vec![MetrologyFigure {
+                    id: "fig-2".to_string(),
+                    title: "Gage Photo".to_string(),
+                    source_kind: "image".to_string(),
+                    drawing_id: None,
+                    page: None,
+                    asset_id: Some("asset-1".to_string()),
+                    view: MetrologyFigureView {
+                        zoom_factor: 1.0,
+                        pan_x: 0.0,
+                        pan_y: 0.0,
+                    },
+                    points: vec![],
+                    lines: vec![],
+                    locked: false,
+                    needs_review: None,
+                }],
+                updated_at: Some("2026-12-07T06:00:00Z".to_string()),
+            },
+        );
+
+        project.metrology_designs.push(MetrologyDesign {
+            id: "mtd-1".to_string(),
+            part_id: "part-1".to_string(),
+            drawing_id: "drw-1".to_string(),
+            annotset_id: "rev-drw-1-1".to_string(),
+            name: "MTD-Rev1".to_string(),
+            created_at: "2026-12-07T06:00:00Z".to_string(),
+            updated_at: Some("2026-12-07T06:00:00Z".to_string()),
+            entries,
+        });
+
+        let mut assets_map = HashMap::new();
+        assets_map.insert("asset-1".to_string(), png_bytes.clone());
+
+        write_qone_atomic_with_assets(&qone_path, &project, &drawings_map, &assets_map).unwrap();
+
+        let (loaded, _loaded_drawings, loaded_assets, needs_migration) =
+            read_qone_with_migration_and_assets(&qone_path).unwrap();
+        assert!(!needs_migration);
+        assert_eq!(loaded, project);
+        assert_eq!(loaded_assets.get("asset-1"), Some(&png_bytes));
     }
 }

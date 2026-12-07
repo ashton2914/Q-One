@@ -1,0 +1,605 @@
+import type {
+  Dimension,
+  MetrologyAuxLine,
+  MetrologyDesign,
+  MetrologyDimensionEntry,
+  MetrologyFigure,
+  MetrologyFigureView,
+  MetrologyPoint,
+  MetrologyStep,
+} from "../types/project";
+import { getAnnotationKind } from "./annotations";
+
+export const GAGE_TYPE_PRESETS: readonly string[] = [
+  "Pin Gage",
+  "Thread Gage",
+  "Go/No-Go Gage",
+  "Fixture Gage",
+  "Caliper",
+  "Micrometer",
+  "Height Gage",
+  "Dial Indicator",
+  "Optical Comparator",
+  "CMM",
+];
+
+function makeFreshId(prefix: string): string {
+  if (typeof crypto !== "undefined" && typeof crypto.randomUUID === "function") {
+    return `${prefix}-${crypto.randomUUID().slice(0, 8)}`;
+  }
+  return `${prefix}-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 7)}`;
+}
+
+export function clampNormalizedCoord(value: number): number {
+  if (!Number.isFinite(value)) return 0.5;
+  return Math.max(0, Math.min(1, value));
+}
+
+export function nextMetrologyDesignName(
+  existingDesigns: readonly MetrologyDesign[],
+  basePrefix = "MTD",
+): string {
+  const existing = new Set(
+    existingDesigns.map((d) => d.name.trim().toLowerCase()),
+  );
+  for (let i = 1; i < 1000; i += 1) {
+    const candidate = `${basePrefix}-${String(i).padStart(2, "0")}`;
+    if (!existing.has(candidate.toLowerCase())) {
+      return candidate;
+    }
+  }
+  return `${basePrefix}-${Date.now().toString().slice(-4)}`;
+}
+
+export function resolveUniqueMetrologyDesignName(
+  existingDesigns: readonly MetrologyDesign[],
+  preferredName: string,
+): string {
+  const base = preferredName.trim() || nextMetrologyDesignName(existingDesigns);
+  const existing = new Set(
+    existingDesigns.map((d) => d.name.trim().toLowerCase()),
+  );
+  if (!existing.has(base.toLowerCase())) {
+    return base;
+  }
+  for (let i = 2; i < 1000; i += 1) {
+    const candidate = `${base} (${i})`;
+    if (!existing.has(candidate.toLowerCase())) {
+      return candidate;
+    }
+  }
+  return `${base} (${Date.now().toString().slice(-4)})`;
+}
+
+export function createMetrologyDesign(params: {
+  partId: string;
+  drawingId: string;
+  annotsetId: string;
+  name?: string;
+  existingDesigns: readonly MetrologyDesign[];
+  idFactory?: (prefix: string) => string;
+  timestamp?: string;
+}): MetrologyDesign {
+  const idFactory = params.idFactory ?? makeFreshId;
+  const now = params.timestamp ?? new Date().toISOString();
+  const preferredName =
+    params.name?.trim() || nextMetrologyDesignName(params.existingDesigns);
+  const uniqueName = resolveUniqueMetrologyDesignName(
+    params.existingDesigns,
+    preferredName,
+  );
+
+  return {
+    id: idFactory("mtd"),
+    partId: params.partId,
+    drawingId: params.drawingId,
+    annotsetId: params.annotsetId,
+    name: uniqueName,
+    createdAt: now,
+    updatedAt: now,
+    entries: {},
+  };
+}
+
+function cloneFigureWithFreshIds(
+  fig: MetrologyFigure,
+  idFactory: (prefix: string) => string,
+): MetrologyFigure {
+  return {
+    ...fig,
+    id: idFactory("fig"),
+    view: { ...fig.view },
+    points: fig.points.map((pt) => ({ ...pt, id: idFactory("mpt") })),
+    lines: fig.lines.map((ln) => ({ ...ln, id: idFactory("mln") })),
+  };
+}
+
+function cloneEntryWithFreshIds(
+  entry: MetrologyDimensionEntry,
+  targetDimensionId: string,
+  idFactory: (prefix: string) => string,
+): MetrologyDimensionEntry {
+  return {
+    dimensionId: targetDimensionId,
+    lab: {
+      equipmentName: entry.lab.equipmentName,
+      fixtureName: entry.lab.fixtureName,
+      steps: entry.lab.steps.map((s) => ({ ...s, id: idFactory("step") })),
+    },
+    gage: {
+      gageName: entry.gage.gageName,
+      gageType: entry.gage.gageType,
+      steps: entry.gage.steps.map((s) => ({ ...s, id: idFactory("step") })),
+    },
+    labFigures: entry.labFigures.map((f) => cloneFigureWithFreshIds(f, idFactory)),
+    gageFigures: entry.gageFigures.map((f) => cloneFigureWithFreshIds(f, idFactory)),
+    updatedAt: entry.updatedAt,
+  };
+}
+
+export function duplicateMetrologyDesign(params: {
+  source: MetrologyDesign;
+  existingDesigns: readonly MetrologyDesign[];
+  name?: string;
+  idFactory?: (prefix: string) => string;
+  timestamp?: string;
+}): MetrologyDesign {
+  const idFactory = params.idFactory ?? makeFreshId;
+  const now = params.timestamp ?? new Date().toISOString();
+  const preferredName = params.name?.trim() || `${params.source.name} Copy`;
+  const uniqueName = resolveUniqueMetrologyDesignName(
+    params.existingDesigns,
+    preferredName,
+  );
+
+  const clonedEntries: Record<string, MetrologyDimensionEntry> = {};
+  for (const [dimId, entry] of Object.entries(params.source.entries)) {
+    clonedEntries[dimId] = cloneEntryWithFreshIds(entry, dimId, idFactory);
+  }
+
+  return {
+    id: idFactory("mtd"),
+    partId: params.source.partId,
+    drawingId: params.source.drawingId,
+    annotsetId: params.source.annotsetId,
+    name: uniqueName,
+    createdAt: now,
+    updatedAt: now,
+    entries: clonedEntries,
+  };
+}
+
+export function getMetrologyDimensionsForAnnotset(
+  dimensions: readonly Dimension[],
+  drawingId: string,
+  annotsetId: string,
+): Dimension[] {
+  return dimensions
+    .filter((d) => {
+      if (d.drawingId !== drawingId) return false;
+      if ((d.annotsetId ?? null) !== annotsetId) return false;
+      const kind = getAnnotationKind(d);
+      return kind === "linear" || kind === "gdt" || kind === "requirement";
+    })
+    .slice()
+    .sort((a, b) => {
+      if (a.balloonNumber !== b.balloonNumber) {
+        return a.balloonNumber - b.balloonNumber;
+      }
+      return a.id.localeCompare(b.id);
+    });
+}
+
+export function createEmptyMetrologyDimensionEntry(
+  dimensionId: string,
+): MetrologyDimensionEntry {
+  return {
+    dimensionId,
+    lab: {
+      equipmentName: "",
+      fixtureName: "",
+      steps: [],
+    },
+    gage: {
+      gageName: "",
+      gageType: "",
+      steps: [],
+    },
+    labFigures: [],
+    gageFigures: [],
+  };
+}
+
+export function getOrCreateMetrologyDimensionEntry(
+  design: MetrologyDesign,
+  dimensionId: string,
+): MetrologyDimensionEntry {
+  return design.entries[dimensionId] ?? createEmptyMetrologyDimensionEntry(dimensionId);
+}
+
+export function updateMetrologyDimensionEntry(
+  design: MetrologyDesign,
+  dimensionId: string,
+  updater: (current: MetrologyDimensionEntry) => MetrologyDimensionEntry,
+  timestamp?: string,
+): MetrologyDesign {
+  const now = timestamp ?? new Date().toISOString();
+  const current = getOrCreateMetrologyDimensionEntry(design, dimensionId);
+  const nextEntry = {
+    ...updater(current),
+    dimensionId,
+    updatedAt: now,
+  };
+  return {
+    ...design,
+    updatedAt: now,
+    entries: {
+      ...design.entries,
+      [dimensionId]: nextEntry,
+    },
+  };
+}
+
+export function getMetrologyEntryStatus(entry: MetrologyDimensionEntry | undefined): {
+  hasLab: boolean;
+  hasGage: boolean;
+  figureCount: number;
+  needsReviewCount: number;
+} {
+  if (!entry) {
+    return { hasLab: false, hasGage: false, figureCount: 0, needsReviewCount: 0 };
+  }
+  const hasLab =
+    entry.lab.equipmentName.trim().length > 0 ||
+    entry.lab.fixtureName.trim().length > 0 ||
+    entry.lab.steps.length > 0 ||
+    entry.labFigures.length > 0;
+  const hasGage =
+    entry.gage.gageName.trim().length > 0 ||
+    entry.gage.gageType.trim().length > 0 ||
+    entry.gage.steps.length > 0 ||
+    entry.gageFigures.length > 0;
+  const allFigs = [...entry.labFigures, ...entry.gageFigures];
+  const needsReviewCount = allFigs.filter((f) => Boolean(f.needsReview)).length;
+  return {
+    hasLab,
+    hasGage,
+    figureCount: allFigs.length,
+    needsReviewCount,
+  };
+}
+
+export function addMetrologyStep(
+  steps: readonly MetrologyStep[],
+  text: string,
+  idFactory: (prefix: string) => string = makeFreshId,
+): MetrologyStep[] {
+  const trimmed = text.trim();
+  if (!trimmed) return [...steps];
+  return [...steps, { id: idFactory("step"), text: trimmed }];
+}
+
+export function updateMetrologyStep(
+  steps: readonly MetrologyStep[],
+  stepId: string,
+  text: string,
+): MetrologyStep[] {
+  return steps.map((s) => (s.id === stepId ? { ...s, text } : s));
+}
+
+export function removeMetrologyStep(
+  steps: readonly MetrologyStep[],
+  stepId: string,
+): MetrologyStep[] {
+  return steps.filter((s) => s.id !== stepId);
+}
+
+export function moveMetrologyStep(
+  steps: readonly MetrologyStep[],
+  stepId: string,
+  direction: "up" | "down",
+): MetrologyStep[] {
+  const idx = steps.findIndex((s) => s.id === stepId);
+  if (idx < 0) return [...steps];
+  const targetIdx = direction === "up" ? idx - 1 : idx + 1;
+  if (targetIdx < 0 || targetIdx >= steps.length) return [...steps];
+  const copy = [...steps];
+  const [item] = copy.splice(idx, 1);
+  copy.splice(targetIdx, 0, item);
+  return copy;
+}
+
+function nextSequentialLabel(existingNames: readonly string[], prefix: string): string {
+  const used = new Set(existingNames.map((n) => n.trim().toUpperCase()));
+  for (let i = 1; i < 10000; i += 1) {
+    const candidate = `${prefix}${i}`;
+    if (!used.has(candidate)) {
+      return candidate;
+    }
+  }
+  return `${prefix}${Date.now().toString().slice(-4)}`;
+}
+
+export function nextMetrologyPointName(points: readonly MetrologyPoint[]): string {
+  return nextSequentialLabel(
+    points.map((p) => p.name),
+    "P",
+  );
+}
+
+export function nextMetrologyLineName(lines: readonly MetrologyAuxLine[]): string {
+  return nextSequentialLabel(
+    lines.map((l) => l.name),
+    "L",
+  );
+}
+
+export function createPdfMetrologyFigure(params: {
+  drawingId: string;
+  page: number;
+  title?: string;
+  initialView?: MetrologyFigureView;
+  idFactory?: (prefix: string) => string;
+}): MetrologyFigure {
+  const idFactory = params.idFactory ?? makeFreshId;
+  return {
+    id: idFactory("fig"),
+    title: params.title?.trim() || `Drawing P${params.page}`,
+    sourceKind: "pdf",
+    drawingId: params.drawingId,
+    page: Math.max(1, params.page),
+    assetId: null,
+    view: params.initialView
+      ? { ...params.initialView }
+      : { zoomFactor: 1, panX: 0, panY: 0 },
+    points: [],
+    lines: [],
+    locked: false,
+    needsReview: false,
+  };
+}
+
+export function createImageMetrologyFigure(params: {
+  assetId: string;
+  title?: string;
+  idFactory?: (prefix: string) => string;
+}): MetrologyFigure {
+  const idFactory = params.idFactory ?? makeFreshId;
+  return {
+    id: idFactory("fig"),
+    title: params.title?.trim() || "Image",
+    sourceKind: "image",
+    drawingId: null,
+    page: null,
+    assetId: params.assetId,
+    view: { zoomFactor: 1, panX: 0, panY: 0 },
+    points: [],
+    lines: [],
+    locked: false,
+    needsReview: false,
+  };
+}
+
+export function toggleMetrologyFigureLock(
+  figure: MetrologyFigure,
+  locked: boolean,
+): MetrologyFigure {
+  return {
+    ...figure,
+    locked,
+    ...(locked ? { needsReview: false } : {}),
+  };
+}
+
+export interface MetrologyRebindPreview {
+  targetDrawingId: string;
+  targetAnnotsetId: string;
+  matchedCount: number;
+  unmatchedCount: number;
+  dimensionIdMap: Record<string, string>;
+  migratedPdfFigureCount: number;
+  preservedImageFigureCount: number;
+}
+
+function buildDimSignature(dim: Dimension, includeName: boolean): string {
+  const kind = getAnnotationKind(dim);
+  if (includeName) {
+    return `${dim.balloonNumber}|${kind}|${dim.name.trim().toLowerCase()}`;
+  }
+  return `${dim.balloonNumber}|${kind}`;
+}
+
+export function previewMetrologyDesignRebind(params: {
+  source: MetrologyDesign;
+  sourceDimensions: readonly Dimension[];
+  targetDimensions: readonly Dimension[];
+  targetDrawingId: string;
+  targetAnnotsetId: string;
+}): MetrologyRebindPreview {
+  const { source, sourceDimensions, targetDimensions, targetDrawingId, targetAnnotsetId } =
+    params;
+
+  const sourceScoped = getMetrologyDimensionsForAnnotset(
+    sourceDimensions,
+    source.drawingId,
+    source.annotsetId,
+  );
+  const targetScoped = getMetrologyDimensionsForAnnotset(
+    targetDimensions,
+    targetDrawingId,
+    targetAnnotsetId,
+  );
+
+  const sourceById = new Map(sourceScoped.map((d) => [d.id, d]));
+  const targetById = new Map(targetScoped.map((d) => [d.id, d]));
+  const usedTargetIds = new Set<string>();
+
+  const dimensionIdMap: Record<string, string> = {};
+  let matchedCount = 0;
+  let unmatchedCount = 0;
+  let migratedPdfFigureCount = 0;
+  let preservedImageFigureCount = 0;
+
+  for (const [oldDimId, entry] of Object.entries(source.entries)) {
+    const status = getMetrologyEntryStatus(entry);
+    if (!status.hasLab && !status.hasGage) continue;
+
+    let matchedTarget: Dimension | undefined;
+    const exactId = targetById.get(oldDimId);
+    if (exactId && !usedTargetIds.has(exactId.id)) {
+      matchedTarget = exactId;
+    }
+
+    const srcDim = sourceById.get(oldDimId);
+    if (!matchedTarget && srcDim) {
+      const sigWithName = buildDimSignature(srcDim, true);
+      matchedTarget = targetScoped.find(
+        (t) => !usedTargetIds.has(t.id) && buildDimSignature(t, true) === sigWithName,
+      );
+      if (!matchedTarget) {
+        const sigNoName = buildDimSignature(srcDim, false);
+        matchedTarget = targetScoped.find(
+          (t) => !usedTargetIds.has(t.id) && buildDimSignature(t, false) === sigNoName,
+        );
+      }
+    }
+
+    if (matchedTarget) {
+      usedTargetIds.add(matchedTarget.id);
+      dimensionIdMap[oldDimId] = matchedTarget.id;
+      matchedCount += 1;
+      for (const fig of [...entry.labFigures, ...entry.gageFigures]) {
+        if (fig.sourceKind === "pdf") {
+          migratedPdfFigureCount += 1;
+        } else {
+          preservedImageFigureCount += 1;
+        }
+      }
+    } else {
+      unmatchedCount += 1;
+    }
+  }
+
+  return {
+    targetDrawingId,
+    targetAnnotsetId,
+    matchedCount,
+    unmatchedCount,
+    dimensionIdMap,
+    migratedPdfFigureCount,
+    preservedImageFigureCount,
+  };
+}
+
+function migrateFigureOnRebind(
+  fig: MetrologyFigure,
+  targetDrawingId: string,
+  targetPageCount: number,
+  idFactory: (prefix: string) => string,
+): MetrologyFigure {
+  const cloned = cloneFigureWithFreshIds(fig, idFactory);
+  if (cloned.sourceKind === "pdf") {
+    const maxPages = Math.max(1, targetPageCount);
+    const nextPage = Math.max(1, Math.min(maxPages, cloned.page ?? 1));
+    return {
+      ...cloned,
+      drawingId: targetDrawingId,
+      page: nextPage,
+      locked: false,
+      needsReview: true,
+    };
+  }
+  return cloned;
+}
+
+export function rebindMetrologyDesignToAnnotset(params: {
+  source: MetrologyDesign;
+  targetDrawingId: string;
+  targetAnnotsetId: string;
+  targetPageCount: number;
+  preview: MetrologyRebindPreview;
+  existingDesigns: readonly MetrologyDesign[];
+  name?: string;
+  idFactory?: (prefix: string) => string;
+  timestamp?: string;
+}): MetrologyDesign {
+  const idFactory = params.idFactory ?? makeFreshId;
+  const now = params.timestamp ?? new Date().toISOString();
+  const preferredName = params.name?.trim() || `${params.source.name} Rebound`;
+  const uniqueName = resolveUniqueMetrologyDesignName(
+    params.existingDesigns,
+    preferredName,
+  );
+
+  const nextEntries: Record<string, MetrologyDimensionEntry> = {};
+  for (const [oldDimId, targetDimId] of Object.entries(params.preview.dimensionIdMap)) {
+    const srcEntry = params.source.entries[oldDimId];
+    if (!srcEntry) continue;
+    nextEntries[targetDimId] = {
+      dimensionId: targetDimId,
+      lab: {
+        equipmentName: srcEntry.lab.equipmentName,
+        fixtureName: srcEntry.lab.fixtureName,
+        steps: srcEntry.lab.steps.map((s) => ({ ...s, id: idFactory("step") })),
+      },
+      gage: {
+        gageName: srcEntry.gage.gageName,
+        gageType: srcEntry.gage.gageType,
+        steps: srcEntry.gage.steps.map((s) => ({ ...s, id: idFactory("step") })),
+      },
+      labFigures: srcEntry.labFigures.map((f) =>
+        migrateFigureOnRebind(
+          f,
+          params.targetDrawingId,
+          params.targetPageCount,
+          idFactory,
+        ),
+      ),
+      gageFigures: srcEntry.gageFigures.map((f) =>
+        migrateFigureWithIdsOrKeep(
+          f,
+          params.targetDrawingId,
+          params.targetPageCount,
+          idFactory,
+        ),
+      ),
+      updatedAt: now,
+    };
+  }
+
+  return {
+    id: idFactory("mtd"),
+    partId: params.source.partId,
+    drawingId: params.targetDrawingId,
+    annotsetId: params.targetAnnotsetId,
+    name: uniqueName,
+    createdAt: now,
+    updatedAt: now,
+    entries: nextEntries,
+  };
+}
+
+function migrateFigureWithIdsOrKeep(
+  fig: MetrologyFigure,
+  targetDrawingId: string,
+  targetPageCount: number,
+  idFactory: (prefix: string) => string,
+): MetrologyFigure {
+  return migrateFigureOnRebind(fig, targetDrawingId, targetPageCount, idFactory);
+}
+
+export function collectReferencedAssetIds(
+  designs: readonly MetrologyDesign[],
+): Set<string> {
+  const ids = new Set<string>();
+  for (const design of designs) {
+    for (const entry of Object.values(design.entries)) {
+      for (const fig of [...entry.labFigures, ...entry.gageFigures]) {
+        if (fig.sourceKind === "image" && fig.assetId) {
+          ids.add(fig.assetId);
+        }
+      }
+    }
+  }
+  return ids;
+}

@@ -1,4 +1,4 @@
-import { FileText, Network, Ruler, Table2 } from "lucide-react";
+import { DraftingCompass, FileText, Network, Ruler, Table2 } from "lucide-react";
 import type { ActiveModule } from "../types/project";
 import { useI18n } from "../contexts/I18nContext";
 
@@ -7,6 +7,7 @@ export interface ActivityBarProps {
   onSelectModule: (module: ActiveModule) => void;
   hasActiveDrawing: boolean;
   hasAnnotations?: boolean;
+  hasMetrology?: boolean;
   hasMeasurements?: boolean;
 }
 
@@ -15,6 +16,7 @@ export function ActivityBar({
   onSelectModule,
   hasActiveDrawing,
   hasAnnotations = false,
+  hasMetrology = false,
   hasMeasurements = false,
 }: ActivityBarProps) {
   const { t } = useI18n();
@@ -38,6 +40,13 @@ export function ActivityBar({
       shortLabel: t("activity.annotationsShort"),
       icon: Table2,
       indicator: hasAnnotations,
+    },
+    {
+      id: "metrology",
+      label: t("activity.metrology"),
+      shortLabel: t("activity.metrologyShort"),
+      icon: DraftingCompass,
+      indicator: hasMetrology,
     },
     {
       id: "measurement",

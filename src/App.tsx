@@ -17,6 +17,7 @@ import { DiscussionSidebar } from "./components/DiscussionSidebar";
 import { DrawingListSidebar } from "./components/DrawingListSidebar";
 import { GridSidebar } from "./components/GridSidebar";
 import { MeasurementWorkspace } from "./components/MeasurementWorkspace";
+import { MetrologyWorkspace } from "./components/MetrologyWorkspace";
 import { MenuBar } from "./components/MenuBar";
 import { PagesSidebar } from "./components/PagesSidebar";
 import {
@@ -179,6 +180,8 @@ import {
   pickSaveProjectFile,
   releaseProjectLock,
   removeDrawingBytes,
+  removeProjectAssetBytes,
+  importProjectAssetBytes,
   saveAppSettings,
   saveProject,
   syncMcpProjectState,
@@ -191,6 +194,13 @@ import {
   shouldBlockWindowClose,
   shouldClearDirtyAfterSave,
 } from "./lib/viewerState";
+import {
+  collectReferencedAssetIds,
+  createMetrologyDesign,
+  duplicateMetrologyDesign,
+  previewMetrologyDesignRebind,
+  rebindMetrologyDesignToAnnotset,
+} from "./lib/metrology";
 import type {
   ActiveModule,
   AnnotationKind,
@@ -203,6 +213,8 @@ import type {
   MarkerPosition,
   MeasurementDataset,
   MeasurementType,
+  MetrologyDesign,
+  MetrologySubModule,
   Part,
   PointGroup,
   PointGroupCalibration,
@@ -212,6 +224,7 @@ import type {
 
 const EMPTY_POINT_GROUPS: PointGroup[] = [];
 const EMPTY_MEASUREMENTS: MeasurementDataset[] = [];
+const EMPTY_METROLOGY_DESIGNS: MetrologyDesign[] = [];
 
 interface StatusMessage {
   kind: "info" | "error";
@@ -252,6 +265,14 @@ export default function App() {
   >(null);
   const [measurementKindTab, setMeasurementKindTab] =
     useState<MeasurementViewTab>("dimensions");
+  const [activeMetrologyDesignId, setActiveMetrologyDesignId] = useState<
+    string | null
+  >(null);
+  const [activeMetrologySubModule, setActiveMetrologySubModule] =
+    useState<MetrologySubModule>("design");
+  const [activeMetrologyDimensionId, setActiveMetrologyDimensionId] = useState<
+    string | null
+  >(null);
   const [annotationsLocateRequest, setAnnotationsLocateRequest] = useState<{
     id: string;
     key: number;
@@ -719,6 +740,13 @@ export default function App() {
     return project.measurements.filter((m) => m.partId === activePartId);
   }, [project?.measurements, activePartId]);
 
+  const activePartMetrologyDesigns = useMemo(() => {
+    if (!project?.metrologyDesigns || !activePartId) {
+      return EMPTY_METROLOGY_DESIGNS;
+    }
+    return project.metrologyDesigns.filter((d) => d.partId === activePartId);
+  }, [project?.metrologyDesigns, activePartId]);
+
   const activeDrawingDimensions = useMemo(() => {
     if (!project?.dimensions || !activeDrawingId) return [];
     return project.dimensions.filter((d) => {
@@ -965,6 +993,9 @@ export default function App() {
     setEditingDimensionId(null);
     setPlacingDimensionId(null);
     setAutoEditDrawingVersionRequest(null);
+    setActiveMetrologyDesignId(null);
+    setActiveMetrologySubModule("design");
+    setActiveMetrologyDimensionId(null);
     setIsDirty(false);
     setActiveModule("project");
     showStatus("info", t("app.statusCreatedProject"));
@@ -1016,6 +1047,7 @@ export default function App() {
       const restoredModule: ActiveModule =
         ws?.activeModule === "drawing" ||
         ws?.activeModule === "annotations" ||
+        ws?.activeModule === "metrology" ||
         ws?.activeModule === "measurement" ||
         ws?.activeModule === "project"
           ? ws.activeModule
@@ -1068,6 +1100,23 @@ export default function App() {
             )?.id ?? null,
       );
       setMeasurementKindTab(normalizeMeasurementViewTab(ws?.measurementKindTab));
+      const validMtdIds = new Set(
+        (normalized.metrologyDesigns ?? []).map((d) => d.id),
+      );
+      setActiveMetrologyDesignId(
+        ws?.activeMetrologyDesignId && validMtdIds.has(ws.activeMetrologyDesignId)
+          ? ws.activeMetrologyDesignId
+          : (normalized.metrologyDesigns ?? []).find(
+              (d) => d.partId === initialPartId,
+            )?.id ?? null,
+      );
+      setActiveMetrologySubModule(
+        ws?.activeMetrologySubModule === "verification" ||
+          ws?.activeMetrologySubModule === "msa"
+          ? ws.activeMetrologySubModule
+          : "design",
+      );
+      setActiveMetrologyDimensionId(ws?.activeMetrologyDimensionId ?? null);
       setPdfBytes(restoredPdfBytes);
       setProjectDrawingSortMode(restoredSortMode);
       setExpandedDrawingIds(restoredExpanded);
@@ -1317,6 +1366,9 @@ export default function App() {
           measurementKindTab,
           measurementScrollLeft: vp.measurementScrollLeft,
           measurementScrollTop: vp.measurementScrollTop,
+          activeMetrologyDesignId,
+          activeMetrologySubModule,
+          activeMetrologyDimensionId,
         };
         const snapshot: ProjectData = {
           ...project,
@@ -1476,6 +1528,9 @@ export default function App() {
     setEditingDimensionId(null);
     setPlacingDimensionId(null);
     setAutoEditDrawingVersionRequest(null);
+    setActiveMetrologyDesignId(null);
+    setActiveMetrologySubModule("design");
+    setActiveMetrologyDimensionId(null);
     setIsDirty(false);
     showStatus("info", t("app.statusProjectClosed"));
   }, [project, confirmDiscardIfDirty, showStatus, t]);
@@ -2809,6 +2864,227 @@ export default function App() {
       showStatus,
       t,
     ],
+  );
+
+  const handleCreateMetrologyDesign = useCallback(
+    (params: { drawingId: string; annotsetId: string; name: string }) => {
+      if (!project || !activePartId) return;
+      const existing = project.metrologyDesigns ?? [];
+      const created = createMetrologyDesign({
+        partId: activePartId,
+        drawingId: params.drawingId,
+        annotsetId: params.annotsetId,
+        name: params.name,
+        existingDesigns: existing,
+      });
+      setProject((prev) =>
+        prev
+          ? {
+              ...prev,
+              metrologyDesigns: [...(prev.metrologyDesigns ?? []), created],
+            }
+          : prev,
+      );
+      setActiveMetrologyDesignId(created.id);
+      markDirty();
+      showStatus("info", t("metrology.statusCreated", { name: created.name }));
+    },
+    [activePartId, markDirty, project, showStatus, t],
+  );
+
+  const handleUpdateMetrologyDesign = useCallback(
+    (updated: MetrologyDesign) => {
+      if (!project) return;
+      const nextDesigns = (project.metrologyDesigns ?? []).map((d) =>
+        d.id === updated.id ? updated : d,
+      );
+      const referenced = collectReferencedAssetIds(nextDesigns);
+      const removedAssetIds = (project.assets ?? [])
+        .filter((a) => !referenced.has(a.id))
+        .map((a) => a.id);
+      const nextAssets = (project.assets ?? []).filter((a) =>
+        referenced.has(a.id),
+      );
+      for (const orphanId of removedAssetIds) {
+        void removeProjectAssetBytes(orphanId).catch(() => {});
+      }
+      setProject((prev) =>
+        prev
+          ? {
+              ...prev,
+              metrologyDesigns: nextDesigns,
+              assets: nextAssets,
+            }
+          : prev,
+      );
+      markDirty();
+    },
+    [markDirty, project],
+  );
+
+  const handleRenameMetrologyDesign = useCallback(
+    (designId: string, name: string) => {
+      if (!project) return;
+      const trimmed = name.trim();
+      if (!trimmed) return;
+      const now = new Date().toISOString();
+      setProject((prev) =>
+        prev
+          ? {
+              ...prev,
+              metrologyDesigns: (prev.metrologyDesigns ?? []).map((d) =>
+                d.id === designId ? { ...d, name: trimmed, updatedAt: now } : d,
+              ),
+            }
+          : prev,
+      );
+      markDirty();
+    },
+    [markDirty, project],
+  );
+
+  const handleDuplicateMetrologyDesign = useCallback(
+    (designId: string) => {
+      if (!project) return;
+      const existing = project.metrologyDesigns ?? [];
+      const source = existing.find((d) => d.id === designId);
+      if (!source) return;
+      const cloned = duplicateMetrologyDesign({
+        source,
+        existingDesigns: existing,
+      });
+      setProject((prev) =>
+        prev
+          ? {
+              ...prev,
+              metrologyDesigns: [...(prev.metrologyDesigns ?? []), cloned],
+            }
+          : prev,
+      );
+      setActiveMetrologyDesignId(cloned.id);
+      markDirty();
+      showStatus("info", t("metrology.statusDuplicated", { name: cloned.name }));
+    },
+    [markDirty, project, showStatus, t],
+  );
+
+  const handleRebindMetrologyDesign = useCallback(
+    (params: {
+      sourceDesignId: string;
+      targetDrawingId: string;
+      targetAnnotsetId: string;
+      name: string;
+    }) => {
+      if (!project) return;
+      const existing = project.metrologyDesigns ?? [];
+      const source = existing.find((d) => d.id === params.sourceDesignId);
+      if (!source) return;
+      const targetDrawing = project.drawings.find(
+        (d) => d.id === params.targetDrawingId,
+      );
+      const preview = previewMetrologyDesignRebind({
+        source,
+        sourceDimensions: project.dimensions,
+        targetDimensions: project.dimensions,
+        targetDrawingId: params.targetDrawingId,
+        targetAnnotsetId: params.targetAnnotsetId,
+      });
+      const rebound = rebindMetrologyDesignToAnnotset({
+        source,
+        targetDrawingId: params.targetDrawingId,
+        targetAnnotsetId: params.targetAnnotsetId,
+        targetPageCount: targetDrawing?.pageCount ?? 1,
+        preview,
+        existingDesigns: existing,
+        name: params.name,
+      });
+      setProject((prev) =>
+        prev
+          ? {
+              ...prev,
+              metrologyDesigns: [...(prev.metrologyDesigns ?? []), rebound],
+            }
+          : prev,
+      );
+      setActiveMetrologyDesignId(rebound.id);
+      markDirty();
+      showStatus("info", t("metrology.statusRebound", { name: rebound.name }));
+    },
+    [markDirty, project, showStatus, t],
+  );
+
+  const handleDeleteMetrologyDesign = useCallback(
+    (designId: string) => {
+      if (!project) return;
+      const existing = project.metrologyDesigns ?? [];
+      const target = existing.find((d) => d.id === designId);
+      if (!target) return;
+      const remaining = existing.filter((d) => d.id !== designId);
+      const referenced = collectReferencedAssetIds(remaining);
+      const removedAssetIds = (project.assets ?? [])
+        .filter((a) => !referenced.has(a.id))
+        .map((a) => a.id);
+      const nextAssets = (project.assets ?? []).filter((a) =>
+        referenced.has(a.id),
+      );
+      for (const orphanId of removedAssetIds) {
+        void removeProjectAssetBytes(orphanId).catch(() => {});
+      }
+      setProject((prev) =>
+        prev
+          ? {
+              ...prev,
+              metrologyDesigns: remaining,
+              assets: nextAssets,
+            }
+          : prev,
+      );
+      if (activeMetrologyDesignId === designId) {
+        const nextForPart = remaining.find((d) => d.partId === activePartId);
+        setActiveMetrologyDesignId(nextForPart?.id ?? null);
+      }
+      markDirty();
+      showStatus("info", t("metrology.statusDeleted", { name: target.name }));
+    },
+    [
+      activeMetrologyDesignId,
+      activePartId,
+      markDirty,
+      project,
+      showStatus,
+      t,
+    ],
+  );
+
+  const handleImportMetrologyImageFile = useCallback(
+    async (file: File): Promise<string | null> => {
+      if (!project) return null;
+      try {
+        const buffer = await file.arrayBuffer();
+        const entry = await importProjectAssetBytes({
+          filename: file.name || "image.png",
+          mimeType: file.type || "image/png",
+          bytes: new Uint8Array(buffer),
+        });
+        setProject((prev) =>
+          prev
+            ? {
+                ...prev,
+                assets: [...(prev.assets ?? []), entry],
+              }
+            : prev,
+        );
+        markDirty();
+        return entry.id;
+      } catch (err) {
+        showStatus(
+          "error",
+          err instanceof Error ? err.message : "Failed to import image.",
+        );
+        return null;
+      }
+    },
+    [markDirty, project, showStatus],
   );
 
   const handleDetachPdf = useCallback(
@@ -5570,6 +5846,7 @@ export default function App() {
           onSelectModule={handleSelectModule}
           hasActiveDrawing={activeDrawingId !== null}
           hasAnnotations={activeDrawingDimensions.length > 0}
+          hasMetrology={activePartMetrologyDesigns.length > 0}
           hasMeasurements={activePartMeasurements.length > 0}
         />
 
@@ -5661,6 +5938,36 @@ export default function App() {
                 onNotify={showStatus}
                 restoreState={annotationsRestoreState}
                 onStateChange={handleAnnotationsStateChange}
+              />
+            </div>
+
+            <div
+              className={
+                activeModule === "metrology"
+                  ? "flex min-h-0 min-w-0 flex-1"
+                  : "hidden"
+              }
+            >
+              <MetrologyWorkspace
+                activePart={activePart}
+                drawings={project.drawings}
+                dimensions={project.dimensions}
+                designs={project.metrologyDesigns ?? EMPTY_METROLOGY_DESIGNS}
+                activeDesignId={activeMetrologyDesignId}
+                activeSubModule={activeMetrologySubModule}
+                activeDimensionId={activeMetrologyDimensionId}
+                onSelectDesign={setActiveMetrologyDesignId}
+                onSelectSubModule={setActiveMetrologySubModule}
+                onSelectDimension={setActiveMetrologyDimensionId}
+                onCreateDesign={handleCreateMetrologyDesign}
+                onUpdateDesign={handleUpdateMetrologyDesign}
+                onRenameDesign={handleRenameMetrologyDesign}
+                onDuplicateDesign={handleDuplicateMetrologyDesign}
+                onRebindDesign={handleRebindMetrologyDesign}
+                onDeleteDesign={handleDeleteMetrologyDesign}
+                onImportImageFile={handleImportMetrologyImageFile}
+                onGoToProject={handleGoToProject}
+                onGoToDrawing={handleMeasurementGoToDrawing}
               />
             </div>
 
