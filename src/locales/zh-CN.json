@@ -1059,7 +1059,7 @@
   "metrology.emptyFiguresHint": "可一键添加关联图纸、导入图片或直接粘贴截图（⌘/Ctrl+V）。",
   "metrology.confirmDeleteFigure": "确定移除图面 “{title}”？",
   "metrology.deleteFigureTitle": "移除图面",
-  "metrology.toolSelect": "选择 / 拖动",
+  "metrology.toolSelect": "选择 / 框选",
   "metrology.toolPoint": "放置点位 (P1…)",
   "metrology.toolLine": "绘制辅助线 (L1…)",
   "metrology.deleteSelectedOverlay": "删除选中的点位或辅助线",
@@ -1072,5 +1072,7 @@
   "metrology.locked": "已锁定",
   "metrology.rebindNeedsReview": "重绑图面：请核对对齐后锁定",
   "metrology.duplicatePointName": "点位编号 “{name}” 在当前尺寸中已存在。",
-  "metrology.duplicateLineName": "辅助线编号 “{name}” 在当前尺寸中已存在。"
+  "metrology.duplicateLineName": "辅助线编号 “{name}” 在当前尺寸中已存在。",
+  "metrology.toolPan": "抓手 / 移动画布",
+  "metrology.deleteCount": "删除 ({count})"
 }

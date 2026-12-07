@@ -12,6 +12,7 @@ import {
   createMetrologyDesign,
   createPdfMetrologyFigure,
   duplicateMetrologyDesign,
+  findOverlaysInNormalizedRect,
   getMetrologyDimensionsForAnnotset,
   getMetrologyEntryStatus,
   getOrCreateMetrologyDimensionEntry,
@@ -319,5 +320,25 @@ describe("metrology domain helpers", () => {
     expect(isMetrologyLineNameTaken(allLines, "l1", "l2")).toBe(true);
     expect(isMetrologyLineNameTaken(allLines, "L2", "l2")).toBe(false);
     expect(isMetrologyLineNameTaken(allLines, "L3", "l2")).toBe(false);
+  });
+
+  it("finds points and auxiliary lines inside a normalized marquee rect", () => {
+    const points = [
+      { id: "p1", name: "P1", x: 0.2, y: 0.2 },
+      { id: "p2", name: "P2", x: 0.8, y: 0.8 },
+    ];
+    const lines = [
+      { id: "l1", name: "L1", x1: 0.15, y1: 0.25, x2: 0.35, y2: 0.25 },
+      { id: "l2", name: "L2", x1: 0.7, y1: 0.7, x2: 0.9, y2: 0.9 },
+    ];
+    const hit = findOverlaysInNormalizedRect({
+      points,
+      lines,
+      minX: 0.1,
+      maxX: 0.4,
+      minY: 0.1,
+      maxY: 0.4,
+    });
+    expect(hit).toEqual({ pointIds: ["p1"], lineIds: ["l1"] });
   });
 });

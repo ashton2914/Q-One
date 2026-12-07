@@ -2,9 +2,11 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   Crosshair,
   Focus,
+  Hand,
   Lock,
   Minus,
   MousePointer2,
+  Pencil,
   Plus,
   RotateCcw,
   Slash,
@@ -22,6 +24,7 @@ import type {
 } from "../types/project";
 import {
   clampNormalizedCoord,
+  findOverlaysInNormalizedRect,
   isMetrologyLineNameTaken,
   isMetrologyPointNameTaken,
   nextMetrologyLineName,
@@ -45,7 +48,7 @@ import {
   loadAppSettings,
 } from "../lib/tauriApi";
 import { useI18n } from "../contexts/I18nContext";
-import { Badge, Button, IconButton } from "./ui";
+import { Badge, Button, FloatingMenu, IconButton } from "./ui";
 
 if (!GlobalWorkerOptions.workerSrc) {
   GlobalWorkerOptions.workerSrc = pdfWorkerUrl;
@@ -55,7 +58,23 @@ const MAX_CANVAS_EDGE = 2400;
 const MIN_ZOOM_FACTOR = 0.25;
 const MAX_ZOOM_FACTOR = 8.0;
 
-type CanvasTool = "select" | "point" | "line";
+type CanvasTool = "pan" | "select" | "point" | "line";
+
+function makeOverlayKey(kind: "point" | "line", id: string): string {
+  return `${kind}:${id}`;
+}
+
+function parseOverlayKey(
+  key: string,
+): { kind: "point" | "line"; id: string } | null {
+  if (key.startsWith("point:")) {
+    return { kind: "point", id: key.slice("point:".length) };
+  }
+  if (key.startsWith("line:")) {
+    return { kind: "line", id: key.slice("line:".length) };
+  }
+  return null;
+}
 
 export interface MetrologyFigureCanvasProps {
   figure: MetrologyFigure;
@@ -103,10 +122,17 @@ export function MetrologyFigureCanvas({
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
-  const [tool, setTool] = useState<CanvasTool>("select");
-  const [selectedItem, setSelectedItem] = useState<{
-    kind: "point" | "line";
-    id: string;
+  const [tool, setTool] = useState<CanvasTool>("pan");
+  const [selectedKeys, setSelectedKeys] = useState<Set<string>>(() => new Set());
+  const [marqueeBox, setMarqueeBox] = useState<{
+    left: number;
+    top: number;
+    width: number;
+    height: number;
+  } | null>(null);
+  const [contextMenu, setContextMenu] = useState<{
+    x: number;
+    y: number;
   } | null>(null);
   const [editingLabel, setEditingLabel] = useState<{
     kind: "point" | "line";
@@ -169,13 +195,29 @@ export function MetrologyFigureCanvas({
   // Reset tool & draft when figure locks or switches
   useEffect(() => {
     if (figure.locked) {
-      setTool("select");
+      setTool("pan");
       setLineDraftStart(null);
       setLineDraftCursor(null);
       setEditingLabel(null);
-      setSelectedItem(null);
+      setSelectedKeys(new Set());
+      setMarqueeBox(null);
+      setContextMenu(null);
     }
   }, [figure.locked, figure.id]);
+
+  useEffect(() => {
+    if (!contextMenu) return;
+    const onPointerDown = () => setContextMenu(null);
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === "Escape") setContextMenu(null);
+    };
+    window.addEventListener("pointerdown", onPointerDown);
+    window.addEventListener("keydown", onKeyDown);
+    return () => {
+      window.removeEventListener("pointerdown", onPointerDown);
+      window.removeEventListener("keydown", onKeyDown);
+    };
+  }, [contextMenu]);
 
   // Load PDF or Image content
   const getOrLoadPdfDoc = useCallback((targetDrawingId: string) => {
@@ -550,7 +592,7 @@ export function MetrologyFigureCanvas({
     [contentSize, effectiveScale, figure.view],
   );
 
-  // Pointer pan & overlay drag state
+  // Pointer pan, marquee select & overlay drag state
   const dragStateRef = useRef<
     | {
         mode: "pan";
@@ -559,6 +601,14 @@ export function MetrologyFigureCanvas({
         startClientY: number;
         startPanX: number;
         startPanY: number;
+        moved: boolean;
+      }
+    | {
+        mode: "marquee";
+        pointerId: number;
+        startClientX: number;
+        startClientY: number;
+        additive: boolean;
         moved: boolean;
       }
     | {
@@ -581,9 +631,30 @@ export function MetrologyFigureCanvas({
     | null
   >(null);
 
+  const selectOverlay = useCallback(
+    (kind: "point" | "line", id: string, additive: boolean) => {
+      const key = makeOverlayKey(kind, id);
+      setSelectedKeys((prev) => {
+        if (!additive) {
+          return new Set([key]);
+        }
+        const next = new Set(prev);
+        if (next.has(key)) {
+          next.delete(key);
+        } else {
+          next.add(key);
+        }
+        return next;
+      });
+    },
+    [],
+  );
+
   const handleViewportPointerDown = (e: React.PointerEvent<HTMLDivElement>) => {
     if (figure.locked || e.button !== 0) return;
     if ((e.target as HTMLElement).closest("[data-canvas-ui='true']")) return;
+    setContextMenu(null);
+    viewportRef.current?.focus();
 
     if (tool === "point") {
       const norm = clientToNormalized(e.clientX, e.clientY);
@@ -598,7 +669,7 @@ export function MetrologyFigureCanvas({
         ...figure,
         points: [...figure.points, nextPt],
       });
-      setSelectedItem({ kind: "point", id: nextPt.id });
+      setSelectedKeys(new Set([makeOverlayKey("point", nextPt.id)]));
       return;
     }
 
@@ -621,14 +692,27 @@ export function MetrologyFigureCanvas({
           ...figure,
           lines: [...figure.lines, nextLine],
         });
-        setSelectedItem({ kind: "line", id: nextLine.id });
+        setSelectedKeys(new Set([makeOverlayKey("line", nextLine.id)]));
         setLineDraftStart(null);
         setLineDraftCursor(null);
       }
       return;
     }
 
-    // Select / Pan mode
+    if (tool === "select") {
+      e.currentTarget.setPointerCapture(e.pointerId);
+      dragStateRef.current = {
+        mode: "marquee",
+        pointerId: e.pointerId,
+        startClientX: e.clientX,
+        startClientY: e.clientY,
+        additive: e.shiftKey || e.metaKey || e.ctrlKey,
+        moved: false,
+      };
+      return;
+    }
+
+    // Hand (Pan) mode
     e.currentTarget.setPointerCapture(e.pointerId);
     dragStateRef.current = {
       mode: "pan",
@@ -662,6 +746,20 @@ export function MetrologyFigureCanvas({
         panX: drag.startPanX + (e.clientX - drag.startClientX),
         panY: drag.startPanY + (e.clientY - drag.startClientY),
       });
+    } else if (drag.mode === "marquee") {
+      const el = viewportRef.current;
+      if (!el) return;
+      const rect = el.getBoundingClientRect();
+      const x1 = Math.max(0, Math.min(rect.width, drag.startClientX - rect.left));
+      const y1 = Math.max(0, Math.min(rect.height, drag.startClientY - rect.top));
+      const x2 = Math.max(0, Math.min(rect.width, e.clientX - rect.left));
+      const y2 = Math.max(0, Math.min(rect.height, e.clientY - rect.top));
+      setMarqueeBox({
+        left: Math.min(x1, x2),
+        top: Math.min(y1, y2),
+        width: Math.abs(x2 - x1),
+        height: Math.abs(y2 - y1),
+      });
     } else if (drag.mode === "point") {
       const norm = clientToNormalized(e.clientX, e.clientY);
       if (!norm) return;
@@ -692,27 +790,54 @@ export function MetrologyFigureCanvas({
     if (e.currentTarget.hasPointerCapture(e.pointerId)) {
       e.currentTarget.releasePointerCapture(e.pointerId);
     }
-    if (!drag.moved && drag.mode === "pan") {
-      setSelectedItem(null);
+    if (drag.mode === "marquee") {
+      if (drag.moved) {
+        const startNorm = clientToNormalized(drag.startClientX, drag.startClientY);
+        const endNorm = clientToNormalized(e.clientX, e.clientY);
+        if (startNorm && endNorm) {
+          const hit = findOverlaysInNormalizedRect({
+            points: figureRef.current.points,
+            lines: figureRef.current.lines,
+            minX: Math.min(startNorm.x, endNorm.x),
+            maxX: Math.max(startNorm.x, endNorm.x),
+            minY: Math.min(startNorm.y, endNorm.y),
+            maxY: Math.max(startNorm.y, endNorm.y),
+          });
+          setSelectedKeys((prev) => {
+            const next = drag.additive ? new Set(prev) : new Set<string>();
+            for (const pid of hit.pointIds) next.add(makeOverlayKey("point", pid));
+            for (const lid of hit.lineIds) next.add(makeOverlayKey("line", lid));
+            return next;
+          });
+        }
+      } else if (!drag.additive) {
+        setSelectedKeys(new Set());
+      }
+      setMarqueeBox(null);
+    } else if (!drag.moved && drag.mode === "pan") {
+      setSelectedKeys(new Set());
     }
     dragStateRef.current = null;
   };
 
   const handleDeleteSelected = useCallback(() => {
-    if (!selectedItem || figureRef.current.locked) return;
-    if (selectedItem.kind === "point") {
-      onChangeFigure({
-        ...figureRef.current,
-        points: figureRef.current.points.filter((p) => p.id !== selectedItem.id),
-      });
-    } else {
-      onChangeFigure({
-        ...figureRef.current,
-        lines: figureRef.current.lines.filter((l) => l.id !== selectedItem.id),
-      });
+    if (selectedKeys.size === 0 || figureRef.current.locked) return;
+    const removePointIds = new Set<string>();
+    const removeLineIds = new Set<string>();
+    for (const key of selectedKeys) {
+      const parsed = parseOverlayKey(key);
+      if (!parsed) continue;
+      if (parsed.kind === "point") removePointIds.add(parsed.id);
+      else removeLineIds.add(parsed.id);
     }
-    setSelectedItem(null);
-  }, [onChangeFigure, selectedItem]);
+    onChangeFigure({
+      ...figureRef.current,
+      points: figureRef.current.points.filter((p) => !removePointIds.has(p.id)),
+      lines: figureRef.current.lines.filter((l) => !removeLineIds.has(l.id)),
+    });
+    setSelectedKeys(new Set());
+    setContextMenu(null);
+  }, [onChangeFigure, selectedKeys]);
 
   const handleCommitLabelEdit = () => {
     if (!editingLabel) return;
@@ -765,33 +890,70 @@ export function MetrologyFigureCanvas({
       return;
     }
     if (e.key === "Escape") {
+      if (contextMenu) {
+        setContextMenu(null);
+        return;
+      }
       if (lineDraftStart) {
         setLineDraftStart(null);
         setLineDraftCursor(null);
         return;
       }
-      if (tool !== "select") {
-        setTool("select");
+      if (tool !== "pan" && tool !== "select") {
+        setTool("pan");
         return;
       }
-      setSelectedItem(null);
+      setSelectedKeys(new Set());
       return;
     }
     if (!figure.locked && !e.metaKey && !e.ctrlKey && !e.altKey) {
       const lower = e.key.toLowerCase();
-      if (lower === "p") {
+      if (lower === "c") {
         e.preventDefault();
-        setTool("point");
-      } else if (lower === "l") {
-        e.preventDefault();
-        setTool("line");
+        setTool("pan");
+        setLineDraftStart(null);
+        setLineDraftCursor(null);
       } else if (lower === "v") {
         e.preventDefault();
         setTool("select");
-      } else if ((e.key === "Delete" || e.key === "Backspace") && selectedItem) {
+        setLineDraftStart(null);
+        setLineDraftCursor(null);
+      } else if (lower === "p") {
+        e.preventDefault();
+        setTool("point");
+        setLineDraftStart(null);
+        setLineDraftCursor(null);
+      } else if (lower === "l") {
+        e.preventDefault();
+        setTool("line");
+      } else if (
+        (e.key === "Delete" || e.key === "Backspace") &&
+        selectedKeys.size > 0
+      ) {
         e.preventDefault();
         handleDeleteSelected();
       }
+    }
+  };
+
+  const openOverlayContextMenu = (
+    e: React.MouseEvent,
+    overlay?: { kind: "point" | "line"; id: string },
+  ) => {
+    if (figure.locked) return;
+    e.preventDefault();
+    e.stopPropagation();
+    viewportRef.current?.focus();
+    if (overlay) {
+      const key = makeOverlayKey(overlay.kind, overlay.id);
+      if (!selectedKeys.has(key)) {
+        setSelectedKeys(new Set([key]));
+      }
+      setContextMenu({ x: e.clientX, y: e.clientY });
+      return;
+    }
+    if (selectedKeys.size > 0) {
+      setContextMenu({ x: e.clientX, y: e.clientY });
     }
   };
 
@@ -816,7 +978,9 @@ export function MetrologyFigureCanvas({
     ? "cursor-default"
     : tool === "point" || tool === "line"
       ? "cursor-crosshair"
-      : "cursor-grab active:cursor-grabbing";
+      : tool === "select"
+        ? "cursor-default"
+        : "cursor-grab active:cursor-grabbing";
 
   const markerBoxViewport = useMemo(() => {
     if (
@@ -852,6 +1016,7 @@ export function MetrologyFigureCanvas({
       tabIndex={0}
       onKeyDown={handleKeyDown}
       onPaste={handlePaste}
+      onContextMenu={(e) => openOverlayContextMenu(e)}
       onPointerDown={handleViewportPointerDown}
       onPointerMove={handleViewportPointerMove}
       onPointerUp={handleViewportPointerUp}
@@ -913,8 +1078,7 @@ export function MetrologyFigureCanvas({
           {figure.lines.map((line) => {
             const p1 = normalizedToViewport(line.x1, line.y1);
             const p2 = normalizedToViewport(line.x2, line.y2);
-            const isSel =
-              selectedItem?.kind === "line" && selectedItem.id === line.id;
+            const isSel = selectedKeys.has(makeOverlayKey("line", line.id));
             return (
               <g key={line.id}>
                 <line
@@ -927,6 +1091,31 @@ export function MetrologyFigureCanvas({
                   strokeDasharray="6 3"
                 />
                 {!figure.locked && (
+                  <line
+                    x1={p1.x}
+                    y1={p1.y}
+                    x2={p2.x}
+                    y2={p2.y}
+                    stroke="transparent"
+                    strokeWidth={10}
+                    className="pointer-events-auto cursor-pointer"
+                    data-canvas-ui="true"
+                    onPointerDown={(ev) => {
+                      if (ev.button !== 0) return;
+                      ev.stopPropagation();
+                      viewportRef.current?.focus();
+                      selectOverlay(
+                        "line",
+                        line.id,
+                        ev.shiftKey || ev.metaKey || ev.ctrlKey,
+                      );
+                    }}
+                    onContextMenu={(ev) =>
+                      openOverlayContextMenu(ev, { kind: "line", id: line.id })
+                    }
+                  />
+                )}
+                {!figure.locked && (
                   <>
                     <circle
                       cx={p1.x}
@@ -938,8 +1127,14 @@ export function MetrologyFigureCanvas({
                       className="pointer-events-auto cursor-move"
                       data-canvas-ui="true"
                       onPointerDown={(ev) => {
+                        if (ev.button !== 0) return;
                         ev.stopPropagation();
-                        setSelectedItem({ kind: "line", id: line.id });
+                        viewportRef.current?.focus();
+                        selectOverlay(
+                          "line",
+                          line.id,
+                          ev.shiftKey || ev.metaKey || ev.ctrlKey,
+                        );
                         viewportRef.current?.setPointerCapture(ev.pointerId);
                         dragStateRef.current = {
                           mode: "line-end",
@@ -951,6 +1146,9 @@ export function MetrologyFigureCanvas({
                           moved: false,
                         };
                       }}
+                      onContextMenu={(ev) =>
+                        openOverlayContextMenu(ev, { kind: "line", id: line.id })
+                      }
                     />
                     <circle
                       cx={p2.x}
@@ -962,8 +1160,14 @@ export function MetrologyFigureCanvas({
                       className="pointer-events-auto cursor-move"
                       data-canvas-ui="true"
                       onPointerDown={(ev) => {
+                        if (ev.button !== 0) return;
                         ev.stopPropagation();
-                        setSelectedItem({ kind: "line", id: line.id });
+                        viewportRef.current?.focus();
+                        selectOverlay(
+                          "line",
+                          line.id,
+                          ev.shiftKey || ev.metaKey || ev.ctrlKey,
+                        );
                         viewportRef.current?.setPointerCapture(ev.pointerId);
                         dragStateRef.current = {
                           mode: "line-end",
@@ -975,6 +1179,9 @@ export function MetrologyFigureCanvas({
                           moved: false,
                         };
                       }}
+                      onContextMenu={(ev) =>
+                        openOverlayContextMenu(ev, { kind: "line", id: line.id })
+                      }
                     />
                   </>
                 )}
@@ -997,8 +1204,7 @@ export function MetrologyFigureCanvas({
 
           {figure.points.map((pt) => {
             const pos = normalizedToViewport(pt.x, pt.y);
-            const isSel =
-              selectedItem?.kind === "point" && selectedItem.id === pt.id;
+            const isSel = selectedKeys.has(makeOverlayKey("point", pt.id));
             return (
               <g key={pt.id}>
                 <circle
@@ -1015,9 +1221,14 @@ export function MetrologyFigureCanvas({
                   }
                   data-canvas-ui="true"
                   onPointerDown={(ev) => {
-                    if (figure.locked) return;
+                    if (figure.locked || ev.button !== 0) return;
                     ev.stopPropagation();
-                    setSelectedItem({ kind: "point", id: pt.id });
+                    viewportRef.current?.focus();
+                    selectOverlay(
+                      "point",
+                      pt.id,
+                      ev.shiftKey || ev.metaKey || ev.ctrlKey,
+                    );
                     viewportRef.current?.setPointerCapture(ev.pointerId);
                     dragStateRef.current = {
                       mode: "point",
@@ -1028,11 +1239,27 @@ export function MetrologyFigureCanvas({
                       moved: false,
                     };
                   }}
+                  onContextMenu={(ev) =>
+                    openOverlayContextMenu(ev, { kind: "point", id: pt.id })
+                  }
                 />
               </g>
             );
           })}
         </svg>
+      )}
+
+      {/* Marquee Selection Rectangle */}
+      {marqueeBox && (
+        <div
+          className="pointer-events-none absolute z-20 border border-blue-400 bg-blue-500/15"
+          style={{
+            left: marqueeBox.left,
+            top: marqueeBox.top,
+            width: marqueeBox.width,
+            height: marqueeBox.height,
+          }}
+        />
       )}
 
       {/* Crisp HTML Pill Labels for Points & Lines */}
@@ -1042,8 +1269,7 @@ export function MetrologyFigureCanvas({
           const p2 = normalizedToViewport(line.x2, line.y2);
           const mx = (p1.x + p2.x) / 2;
           const my = (p1.y + p2.y) / 2;
-          const isSel =
-            selectedItem?.kind === "line" && selectedItem.id === line.id;
+          const isSel = selectedKeys.has(makeOverlayKey("line", line.id));
           const isEditing =
             editingLabel?.kind === "line" && editingLabel.id === line.id;
 
@@ -1075,9 +1301,17 @@ export function MetrologyFigureCanvas({
                   onClick={(e) => {
                     e.stopPropagation();
                     if (!figure.locked) {
-                      setSelectedItem({ kind: "line", id: line.id });
+                      viewportRef.current?.focus();
+                      selectOverlay(
+                        "line",
+                        line.id,
+                        e.shiftKey || e.metaKey || e.ctrlKey,
+                      );
                     }
                   }}
+                  onContextMenu={(e) =>
+                    openOverlayContextMenu(e, { kind: "line", id: line.id })
+                  }
                   onDoubleClick={(e) => {
                     e.stopPropagation();
                     if (!figure.locked) {
@@ -1104,8 +1338,7 @@ export function MetrologyFigureCanvas({
       {contentSize &&
         figure.points.map((pt) => {
           const pos = normalizedToViewport(pt.x, pt.y);
-          const isSel =
-            selectedItem?.kind === "point" && selectedItem.id === pt.id;
+          const isSel = selectedKeys.has(makeOverlayKey("point", pt.id));
           const isEditing =
             editingLabel?.kind === "point" && editingLabel.id === pt.id;
 
@@ -1137,9 +1370,17 @@ export function MetrologyFigureCanvas({
                   onClick={(e) => {
                     e.stopPropagation();
                     if (!figure.locked) {
-                      setSelectedItem({ kind: "point", id: pt.id });
+                      viewportRef.current?.focus();
+                      selectOverlay(
+                        "point",
+                        pt.id,
+                        e.shiftKey || e.metaKey || e.ctrlKey,
+                      );
                     }
                   }}
+                  onContextMenu={(e) =>
+                    openOverlayContextMenu(e, { kind: "point", id: pt.id })
+                  }
                   onDoubleClick={(e) => {
                     e.stopPropagation();
                     if (!figure.locked) {
@@ -1182,6 +1423,20 @@ export function MetrologyFigureCanvas({
         >
           <div className="flex items-center gap-1">
             <IconButton
+              variant={tool === "pan" ? "subtle" : "ghost"}
+              size="xs"
+              aria-label={t("metrology.toolPan")}
+              title={`${t("metrology.toolPan")} (C)`}
+              onClick={() => {
+                setTool("pan");
+                setLineDraftStart(null);
+                setLineDraftCursor(null);
+              }}
+              className={tool === "pan" ? "bg-surface-raised text-ink-primary" : ""}
+            >
+              <Hand className="h-3.5 w-3.5" />
+            </IconButton>
+            <IconButton
               variant={tool === "select" ? "subtle" : "ghost"}
               size="xs"
               aria-label={t("metrology.toolSelect")}
@@ -1221,12 +1476,12 @@ export function MetrologyFigureCanvas({
             >
               <Slash className="h-3.5 w-3.5" />
             </IconButton>
-            {selectedItem && (
+            {selectedKeys.size > 0 && (
               <IconButton
                 variant="danger"
                 size="xs"
                 aria-label={t("metrology.deleteSelectedOverlay")}
-                title={t("metrology.deleteSelectedOverlay")}
+                title={`${t("metrology.deleteSelectedOverlay")} (Del)`}
                 onClick={handleDeleteSelected}
               >
                 <Trash2 className="h-3.5 w-3.5" />
@@ -1319,6 +1574,57 @@ export function MetrologyFigureCanvas({
             {t("metrology.unlockFigure")}
           </Button>
         </div>
+      )}
+
+      {/* Right-Click Context Menu */}
+      {contextMenu && selectedKeys.size > 0 && !figure.locked && (
+        <FloatingMenu
+          x={contextMenu.x}
+          y={contextMenu.y}
+          onPointerDown={(e) => e.stopPropagation()}
+          className="w-44 py-1"
+        >
+          {selectedKeys.size === 1 && (() => {
+            const onlyKey = Array.from(selectedKeys)[0];
+            const parsed = parseOverlayKey(onlyKey);
+            if (!parsed) return null;
+            const currentName =
+              parsed.kind === "point"
+                ? figure.points.find((p) => p.id === parsed.id)?.name
+                : figure.lines.find((l) => l.id === parsed.id)?.name;
+            if (!currentName) return null;
+            return (
+              <button
+                type="button"
+                onClick={() => {
+                  setEditingLabel({
+                    kind: parsed.kind,
+                    id: parsed.id,
+                    value: currentName,
+                  });
+                  setContextMenu(null);
+                }}
+                className="flex w-full items-center gap-2 px-3 py-1.5 text-left text-xs text-ink-secondary hover:bg-surface-raised hover:text-ink-primary"
+              >
+                <Pencil className="h-3.5 w-3.5" />
+                {t("metrology.rename")}
+              </button>
+            );
+          })()}
+          <button
+            type="button"
+            onClick={handleDeleteSelected}
+            className="flex w-full items-center justify-between px-3 py-1.5 text-left text-xs text-rose-400 hover:bg-rose-950/50"
+          >
+            <span className="flex items-center gap-2">
+              <Trash2 className="h-3.5 w-3.5" />
+              {selectedKeys.size > 1
+                ? t("metrology.deleteCount", { count: selectedKeys.size })
+                : t("metrology.delete")}
+            </span>
+            <span className="font-mono text-[10px] text-rose-300/70">Del</span>
+          </button>
+        </FloatingMenu>
       )}
 
       {/* Loading / Error State */}

@@ -378,6 +378,30 @@ export function isMetrologyLineNameTaken(
   );
 }
 
+export function findOverlaysInNormalizedRect(params: {
+  points: readonly MetrologyPoint[];
+  lines: readonly MetrologyAuxLine[];
+  minX: number;
+  maxX: number;
+  minY: number;
+  maxY: number;
+}): { pointIds: string[]; lineIds: string[] } {
+  const { points, lines, minX, maxX, minY, maxY } = params;
+  const inRect = (x: number, y: number) =>
+    x >= minX && x <= maxX && y >= minY && y <= maxY;
+
+  const pointIds = points.filter((p) => inRect(p.x, p.y)).map((p) => p.id);
+  const lineIds = lines
+    .filter((l) => {
+      const mx = (l.x1 + l.x2) / 2;
+      const my = (l.y1 + l.y2) / 2;
+      return inRect(l.x1, l.y1) || inRect(l.x2, l.y2) || inRect(mx, my);
+    })
+    .map((l) => l.id);
+
+  return { pointIds, lineIds };
+}
+
 export function createPdfMetrologyFigure(params: {
   drawingId: string;
   page: number;

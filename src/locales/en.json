@@ -1059,7 +1059,7 @@
   "metrology.emptyFiguresHint": "Add the linked drawing, import an image, or paste from clipboard (⌘/Ctrl+V).",
   "metrology.confirmDeleteFigure": "Remove figure \"{title}\"?",
   "metrology.deleteFigureTitle": "Remove Figure",
-  "metrology.toolSelect": "Select / Pan",
+  "metrology.toolSelect": "Select / Marquee",
   "metrology.toolPoint": "Place Point (P1…)",
   "metrology.toolLine": "Draw Aux Line (L1…)",
   "metrology.deleteSelectedOverlay": "Delete selected point or line",
@@ -1072,5 +1072,7 @@
   "metrology.locked": "Locked",
   "metrology.rebindNeedsReview": "Rebound: verify alignment & lock",
   "metrology.duplicatePointName": "Point name \"{name}\" is already used in this dimension.",
-  "metrology.duplicateLineName": "Auxiliary line name \"{name}\" is already used in this dimension."
+  "metrology.duplicateLineName": "Auxiliary line name \"{name}\" is already used in this dimension.",
+  "metrology.toolPan": "Hand / Pan",
+  "metrology.deleteCount": "Delete ({count})"
 }

@@ -1059,7 +1059,7 @@
   "metrology.emptyFiguresHint": "Ajoutez le dessin lié, importez une image ou collez depuis le presse-papiers (⌘/Ctrl+V).",
   "metrology.confirmDeleteFigure": "Retirer la figure « {title} » ?",
   "metrology.deleteFigureTitle": "Retirer la figure",
-  "metrology.toolSelect": "Sélectionner / Déplacer",
+  "metrology.toolSelect": "Sélection / Zone",
   "metrology.toolPoint": "Placer un point (P1…)",
   "metrology.toolLine": "Tracer une ligne auxiliaire (L1…)",
   "metrology.deleteSelectedOverlay": "Supprimer le point ou la ligne sélectionné",
@@ -1072,5 +1072,7 @@
   "metrology.locked": "Verrouillé",
   "metrology.rebindNeedsReview": "Relié : vérifier l’alignement et verrouiller",
   "metrology.duplicatePointName": "Le nom de point « {name} » est déjà utilisé dans cette dimension.",
-  "metrology.duplicateLineName": "Le nom de ligne auxiliaire « {name} » est déjà utilisé dans cette dimension."
+  "metrology.duplicateLineName": "Le nom de ligne auxiliaire « {name} » est déjà utilisé dans cette dimension.",
+  "metrology.toolPan": "Main / Déplacer",
+  "metrology.deleteCount": "Supprimer ({count})"
 }
