@@ -1,4 +1,10 @@
-import type { DrawingEntry, Part, ProjectData } from "../types/project";
+import type {
+  Dimension,
+  DrawingEntry,
+  MeasurementDataset,
+  Part,
+  ProjectData,
+} from "../types/project";
 import { CURRENT_SCHEMA_VERSION } from "./dimensions";
 import { ensureDrawingAnnotationRevisions } from "./annotationRevisions";
 import { rebindSamePageLinkedPoints } from "./pointGroups";
@@ -390,8 +396,21 @@ export function normalizeLoadedProject(project: ProjectData): ProjectData {
   const dimensions = rebindSamePageLinkedPoints(
     project.dimensions.map((d) => {
       const drawingId = d.drawingId ?? d.marker?.drawingId ?? defaultDrawingId;
+      const legacy = d as unknown as Record<string, unknown>;
+      const migratedKind =
+        (d.kind as string | undefined) === "non_dimensional"
+          ? ("requirement" as const)
+          : d.kind;
+      const legacyInputMode = legacy.nonDimInputMode as
+        | Dimension["requirementInputMode"]
+        | undefined;
+      const { nonDimInputMode: _droppedInputMode, ...restDim } = legacy;
+      void _droppedInputMode;
+      const requirementInputMode = d.requirementInputMode ?? legacyInputMode;
       return {
-        ...d,
+        ...(restDim as unknown as Dimension),
+        ...(migratedKind !== undefined ? { kind: migratedKind } : {}),
+        ...(requirementInputMode !== undefined ? { requirementInputMode } : {}),
         drawingId,
         annotationRevisionId: resolveRevisionId(
           drawingId,
@@ -415,19 +434,44 @@ export function normalizeLoadedProject(project: ProjectData): ProjectData {
 
   const measurements = (
     Array.isArray(project.measurements) ? project.measurements : []
-  ).map((m) => ({
-    ...m,
-    attributeColumns: Array.isArray(m.attributeColumns)
-      ? m.attributeColumns
-      : [],
-    rows: Array.isArray(m.rows)
-      ? m.rows.map((r) => ({
-          ...r,
-          attributes: r.attributes ?? {},
-          values: r.values ?? {},
-        }))
-      : [],
-  }));
+  ).map((m) => {
+    const legacy = m as unknown as Record<string, unknown>;
+    const legacyColumnModes = legacy.nonDimColumnModes as
+      | MeasurementDataset["requirementColumnModes"]
+      | undefined;
+    const { nonDimColumnModes: _droppedColModes, ...restMeas } = legacy;
+    void _droppedColModes;
+    const requirementColumnModes =
+      m.requirementColumnModes ?? legacyColumnModes;
+    return {
+      ...(restMeas as unknown as MeasurementDataset),
+      ...(requirementColumnModes !== undefined
+        ? { requirementColumnModes }
+        : {}),
+      attributeColumns: Array.isArray(m.attributeColumns)
+        ? m.attributeColumns
+        : [],
+      rows: Array.isArray(m.rows)
+        ? m.rows.map((r) => ({
+            ...r,
+            attributes: r.attributes ?? {},
+            values: r.values ?? {},
+          }))
+        : [],
+    };
+  });
+
+  const workspaceState = project.workspaceState
+    ? {
+        ...project.workspaceState,
+        ...(project.workspaceState.annotationsCategory === "non_dimensional"
+          ? { annotationsCategory: "requirement" }
+          : {}),
+        ...(project.workspaceState.measurementKindTab === "non_dimensional"
+          ? { measurementKindTab: "requirement" }
+          : {}),
+      }
+    : project.workspaceState;
 
   return {
     ...project,
@@ -436,5 +480,6 @@ export function normalizeLoadedProject(project: ProjectData): ProjectData {
     dimensions,
     pointGroups,
     measurements,
+    ...(workspaceState !== undefined ? { workspaceState } : {}),
   };
 }

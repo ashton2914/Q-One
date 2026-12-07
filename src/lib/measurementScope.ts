@@ -1,7 +1,7 @@
 import type {
   Dimension,
   MeasurementDataset,
-  MeasurementNonDimInputMode,
+  MeasurementRequirementInputMode,
   MeasurementSampleRow,
   PointGroup,
 } from "../types/project";
@@ -24,7 +24,7 @@ export type PrimaryMeasurableKind = Exclude<MeasurableAnnotationKind, "point">;
 export const PRIMARY_MEASURABLE_KINDS: readonly PrimaryMeasurableKind[] = [
   "linear",
   "gdt",
-  "non_dimensional",
+  "requirement",
 ] as const;
 
 export type ScopeStatusFilter = "all" | "included" | "excluded" | "has_data";
@@ -211,7 +211,9 @@ export function filterMeasurementColumnsByScope(
   dimensions: readonly Dimension[],
   pointGroups: readonly PointGroup[],
   excludedKeys?: readonly string[],
-  nonDimColumnModes?: Readonly<Record<string, MeasurementNonDimInputMode>>,
+  requirementColumnModes?: Readonly<
+    Record<string, MeasurementRequirementInputMode>
+  >,
 ): {
   scoped: Record<MeasurementColumnTab, MeasurementColumnSpec[]>;
   full: Record<MeasurementColumnTab, MeasurementColumnSpec[]>;
@@ -219,7 +221,7 @@ export function filterMeasurementColumnsByScope(
   const full = buildMeasurementColumnsByTab(
     dimensions,
     pointGroups,
-    nonDimColumnModes,
+    requirementColumnModes,
   );
   if (!excludedKeys || excludedKeys.length === 0) {
     return { scoped: full, full };
@@ -239,7 +241,7 @@ export function filterMeasurementColumnsByScope(
   const suppCandidates = buildMeasurementColumnsByTab(
     activeDimsForSupp,
     pointGroups,
-    nonDimColumnModes,
+    requirementColumnModes,
   ).supplemental;
 
   const scopedSupplementalCols = suppCandidates.filter((suppCol) => {

@@ -2597,7 +2597,7 @@ export const MeasurementGrid = memo(function MeasurementGrid({
                       </span>
                     </div>
                     <div className="flex shrink-0 items-center gap-1">
-                      {spec.kind === "non_dimensional" &&
+                      {spec.kind === "requirement" &&
                         (spec.inputMode === "boolean" ||
                           spec.inputMode === "text") && (
                           <span
@@ -2608,8 +2608,8 @@ export const MeasurementGrid = memo(function MeasurementGrid({
                             }`}
                           >
                             {spec.inputMode === "boolean"
-                              ? t("measurement.nonDimModeShortBoolean")
-                              : t("measurement.nonDimModeShortText")}
+                              ? t("measurement.requirementModeShortBoolean")
+                              : t("measurement.requirementModeShortText")}
                           </span>
                         )}
                       {spec.instanceLabel && (
@@ -2672,7 +2672,7 @@ export const MeasurementGrid = memo(function MeasurementGrid({
               const width = visibleMeasWidths[idx] ?? DEFAULT_MEAS_WIDTH;
               const colIdx = attrCount + gridWindow.startCol + idx;
               const isColSel = isColFullySelected(colIdx);
-              const isNonDim = spec.kind === "non_dimensional";
+              const isRequirement = spec.kind === "requirement";
               const gdtSpec =
                 (spec.kind === "gdt" || spec.dimension.kind === "gdt") &&
                 spec.dimension.gdt
@@ -2726,11 +2726,11 @@ export const MeasurementGrid = memo(function MeasurementGrid({
                       ? contentEl.scrollHeight > contentEl.clientHeight + 1 ||
                         contentEl.scrollWidth > contentEl.clientWidth + 1
                       : false;
-                    const hasNonDimText =
-                      isNonDim &&
+                    const hasRequirementText =
+                      isRequirement &&
                       spec.specPrimary.trim().length > 0 &&
                       spec.specPrimary.trim() !== "—";
-                    if (!hasNonDimText && !isOverflowing) return;
+                    if (!hasRequirementText && !isOverflowing) return;
                     const rect = e.currentTarget.getBoundingClientRect();
                     setMenu({
                       kind: "specPreview",
@@ -2759,7 +2759,7 @@ export const MeasurementGrid = memo(function MeasurementGrid({
                     style={{ maxHeight: specMaxHeight }}
                     className="overflow-hidden"
                   >
-                    {isNonDim ? (
+                    {isRequirement ? (
                       <div className="whitespace-pre-wrap break-words font-mono text-[11px] leading-[1.35] font-medium text-ink-secondary">
                         {spec.specPrimary}
                       </div>

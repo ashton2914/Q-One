@@ -34,7 +34,7 @@ import {
   renameMeasurementAttributeColumn,
   reorderMeasurementAttributeColumns,
   resolveRevisionById,
-  setMeasurementNonDimColumnMode,
+  setMeasurementRequirementColumnMode,
 } from "../measurements";
 import { renameAnnotationRevision } from "../annotationRevisions";
 
@@ -117,7 +117,7 @@ describe("buildMeasurementTemplateColumns", () => {
     });
     const nonDim = makeDim({
       id: "nd-1",
-      kind: "non_dimensional",
+      kind: "requirement",
       name: "N1",
       notes: "Anodize Black Matte",
     });
@@ -144,7 +144,7 @@ describe("buildMeasurementTemplateColumns", () => {
     expect(gdtCols[0].specPrimary).toContain("Ø0.05");
     expect(gdtCols[0].specSecondary).toContain("A | B");
 
-    const nonDimCols = buildMeasurementTemplateColumns(allDims, pointGroups, "non_dimensional");
+    const nonDimCols = buildMeasurementTemplateColumns(allDims, pointGroups, "requirement");
     expect(nonDimCols).toHaveLength(1);
     expect(nonDimCols[0].specPrimary).toBe("Anodize Black Matte");
     expect(nonDimCols[0].isNumeric).toBe(true);
@@ -167,14 +167,14 @@ describe("buildMeasurementTemplateColumns", () => {
     expect(countMeasurementColumnsByKind(allDims, pointGroups)).toEqual({
       linear: 3,
       gdt: 2,
-      non_dimensional: 1,
+      requirement: 1,
       point: 6,
     });
 
     const grouped = buildMeasurementColumnsByKind(allDims, pointGroups);
     expect(grouped.linear).toEqual(linearCols);
     expect(grouped.gdt).toEqual(gdtCols);
-    expect(grouped.non_dimensional).toEqual(nonDimCols);
+    expect(grouped.requirement).toEqual(nonDimCols);
     expect(grouped.point).toEqual(pointCols);
 
     const sampleRow = {
@@ -428,7 +428,7 @@ describe("buildMeasurementTemplateColumns", () => {
 
     const nonDimMulti = makeDim({
       id: "nd-2",
-      kind: "non_dimensional",
+      kind: "requirement",
       name: "N2",
       quantity: 2,
       notes: "Torque",
@@ -473,7 +473,7 @@ describe("buildMeasurementTemplateColumns", () => {
       ["pos-standalone#2", "402-2", "F4"],
     ]);
 
-    expect(byKind.non_dimensional.map((c) => [c.key, c.headerId, c.instanceLabel])).toEqual([
+    expect(byKind.requirement.map((c) => [c.key, c.headerId, c.instanceLabel])).toEqual([
       ["nd-2#1", "N2-1", "F3"],
       ["nd-2#2", "N2-2", "F4"],
     ]);
@@ -525,7 +525,7 @@ describe("buildMeasurementTemplateColumns", () => {
     });
     const nonDim = makeDim({
       id: "dim-nd",
-      kind: "non_dimensional",
+      kind: "requirement",
       name: "501",
       notes: "Visual",
       linkedPointIds: ["pt-nd"],
@@ -706,15 +706,15 @@ describe("MeasurementDataset lifecycle and grid edits", () => {
     const cols = buildMeasurementTemplateColumns(
       [
         makeDim({ id: "lin-1", kind: "linear", name: "101" }),
-        makeDim({ id: "nd-1", kind: "non_dimensional", name: "N1", notes: "Finish" }),
+        makeDim({ id: "nd-1", kind: "requirement", name: "N1", notes: "Finish" }),
       ],
       [],
       "linear",
     );
     const nonDimCols = buildMeasurementTemplateColumns(
-      [makeDim({ id: "nd-1", kind: "non_dimensional", name: "N1", notes: "Finish" })],
+      [makeDim({ id: "nd-1", kind: "requirement", name: "N1", notes: "Finish" })],
       [],
-      "non_dimensional",
+      "requirement",
     );
 
     const { nextDataset, changed } = applyMeasurementCellEdits(
@@ -1239,19 +1239,19 @@ describe("MeasurementDataset lifecycle and grid edits", () => {
 
     const ndText = makeDim({
       id: "nd-text",
-      kind: "non_dimensional",
+      kind: "requirement",
       name: "N1",
       notes: "Visual Finish",
     });
     const ndNum = makeDim({
       id: "nd-num",
-      kind: "non_dimensional",
+      kind: "requirement",
       name: "N2",
       notes: "Roughness Ra",
     });
     const ndBool = makeDim({
       id: "nd-bool",
-      kind: "non_dimensional",
+      kind: "requirement",
       name: "N3",
       notes: "Go/No-Go Gauge",
     });
@@ -1262,9 +1262,9 @@ describe("MeasurementDataset lifecycle and grid edits", () => {
       annotationRevisionId: "rev-1",
       type: "general",
     });
-    const ds1 = setMeasurementNonDimColumnMode(ds0, "nd-text", "text", "2026-12-02T00:00:00Z");
-    const ds2 = setMeasurementNonDimColumnMode(ds1, "nd-bool", "boolean", "2026-12-02T00:01:00Z");
-    expect(ds2.nonDimColumnModes).toEqual({
+    const ds1 = setMeasurementRequirementColumnMode(ds0, "nd-text", "text", "2026-12-02T00:00:00Z");
+    const ds2 = setMeasurementRequirementColumnMode(ds1, "nd-bool", "boolean", "2026-12-02T00:01:00Z");
+    expect(ds2.requirementColumnModes).toEqual({
       "nd-text": "text",
       "nd-bool": "boolean",
     });
@@ -1272,8 +1272,8 @@ describe("MeasurementDataset lifecycle and grid edits", () => {
     const cols = buildMeasurementColumnsByKind(
       [ndText, ndNum, ndBool],
       [],
-      ds2.nonDimColumnModes,
-    ).non_dimensional;
+      ds2.requirementColumnModes,
+    ).requirement;
     expect(cols.map((c) => [c.key, c.inputMode, c.isNumeric])).toEqual([
       ["nd-text", "text", false],
       ["nd-num", "numeric", true],
@@ -1283,8 +1283,8 @@ describe("MeasurementDataset lifecycle and grid edits", () => {
       buildMeasurementTemplateColumns(
         [ndText, ndNum, ndBool],
         [],
-        "non_dimensional",
-        ds2.nonDimColumnModes,
+        "requirement",
+        ds2.requirementColumnModes,
       ),
     ).toEqual(cols);
 
@@ -1309,18 +1309,18 @@ describe("MeasurementDataset lifecycle and grid edits", () => {
     ]);
     expect(cleared.rows[0].values["nd-bool"]).toBeUndefined();
 
-    // Duplicate clones nonDimColumnModes cleanly
+    // Duplicate clones requirementColumnModes cleanly
     const dup = duplicateMeasurementDataset(cleared, [cleared]);
-    expect(dup.nonDimColumnModes).toEqual({
+    expect(dup.requirementColumnModes).toEqual({
       "nd-text": "text",
       "nd-bool": "boolean",
     });
-    expect(dup.nonDimColumnModes).not.toBe(cleared.nonDimColumnModes);
+    expect(dup.requirementColumnModes).not.toBe(cleared.requirementColumnModes);
 
-    // Reverting to default "numeric" removes the key and clears nonDimColumnModes when empty
-    const dsBack1 = setMeasurementNonDimColumnMode(ds2, "nd-text", "numeric");
-    const dsBack2 = setMeasurementNonDimColumnMode(dsBack1, "nd-bool", "numeric");
-    expect(dsBack2.nonDimColumnModes).toBeUndefined();
+    // Reverting to default "numeric" removes the key and clears requirementColumnModes when empty
+    const dsBack1 = setMeasurementRequirementColumnMode(ds2, "nd-text", "numeric");
+    const dsBack2 = setMeasurementRequirementColumnMode(dsBack1, "nd-bool", "numeric");
+    expect(dsBack2.requirementColumnModes).toBeUndefined();
   });
 
   it("normalizes legacy and current measurement view tabs", () => {
@@ -1330,7 +1330,7 @@ describe("MeasurementDataset lifecycle and grid edits", () => {
     expect(normalizeMeasurementViewTab("dimensions")).toBe("dimensions");
     expect(normalizeMeasurementViewTab("linear")).toBe("dimensions");
     expect(normalizeMeasurementViewTab("gdt")).toBe("dimensions");
-    expect(normalizeMeasurementViewTab("non_dimensional")).toBe("dimensions");
+    expect(normalizeMeasurementViewTab("requirement")).toBe("dimensions");
     expect(normalizeMeasurementViewTab(undefined)).toBe("dimensions");
     expect(normalizeMeasurementViewTab("unknown")).toBe("dimensions");
   });
@@ -1367,7 +1367,7 @@ describe("MeasurementDataset lifecycle and grid edits", () => {
       id: "d3",
       balloonNumber: 3,
       name: "3",
-      kind: "non_dimensional",
+      kind: "requirement",
       notes: "No burrs",
       quantity: 2,
     });
@@ -1398,8 +1398,8 @@ describe("MeasurementDataset lifecycle and grid edits", () => {
     expect(byTab.dimensions.map((c) => [c.headerId, c.kind, c.inputMode])).toEqual([
       ["1", "gdt", undefined],
       ["2", "linear", undefined],
-      ["3-1", "non_dimensional", "boolean"],
-      ["3-2", "non_dimensional", "boolean"],
+      ["3-1", "requirement", "boolean"],
+      ["3-2", "requirement", "boolean"],
       ["10", "linear", undefined],
     ]);
 
@@ -1407,32 +1407,32 @@ describe("MeasurementDataset lifecycle and grid edits", () => {
     expect(byTab.supplemental).toEqual(byKind.point);
   });
 
-  it("resolves non_dimensional inputMode from upstream Dimension.nonDimInputMode and overrides legacy nonDimColumnModes", () => {
+  it("resolves non_dimensional inputMode from upstream Dimension.requirementInputMode and overrides legacy requirementColumnModes", () => {
     const dimDefault = makeDim({
       id: "nd-def",
-      kind: "non_dimensional",
+      kind: "requirement",
       name: "101",
       notes: "Torque",
     });
     const dimText = makeDim({
       id: "nd-txt",
-      kind: "non_dimensional",
+      kind: "requirement",
       name: "102",
       notes: "Appearance",
-      nonDimInputMode: "text",
+      requirementInputMode: "text",
     });
     const dimBool = makeDim({
       id: "nd-bool",
-      kind: "non_dimensional",
+      kind: "requirement",
       name: "103",
       notes: "Go/No-Go",
-      nonDimInputMode: "boolean",
+      requirementInputMode: "boolean",
     });
 
     const cols = buildMeasurementColumnsByTab(
       [dimDefault, dimText, dimBool],
       [],
-      // Legacy overrides should be superseded by upstream Dimension.nonDimInputMode
+      // Legacy overrides should be superseded by upstream Dimension.requirementInputMode
       { "nd-txt": "numeric", "nd-bool": "text" },
     ).dimensions;
 

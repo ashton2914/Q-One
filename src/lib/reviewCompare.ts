@@ -77,7 +77,7 @@ function buildPrimaryKey(dim: Dimension): string {
   const page = getAnnotationPage(dim) ?? -1;
   if (kind === "note") return `note::p${page}::${id}`;
   if (kind === "point") return `point::p${page}::${id}`;
-  // Group linear / gdt / non_dimensional together so a kind change on the same ID/page registers as modified
+  // Group linear / gdt / requirement together so a kind change on the same ID/page registers as modified
   return `dim::p${page}::${id}`;
 }
 
@@ -173,10 +173,10 @@ export function diffDimensionPair(
     }
   } else if (
     (baseKind === "note" && curKind === "note") ||
-    (baseKind === "non_dimensional" && curKind === "non_dimensional")
+    (baseKind === "requirement" && curKind === "requirement")
   ) {
     if (
-      baseKind === "non_dimensional" &&
+      baseKind === "requirement" &&
       (base.quantity || 1) !== (current.quantity || 1)
     ) {
       changes.push("Qty");

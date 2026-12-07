@@ -169,8 +169,8 @@ export const AnnotationsWorkspace = memo(function AnnotationsWorkspace({
           return t("annotations.kindLinear");
         case "gdt":
           return "GD&T";
-        case "non_dimensional":
-          return t("annotations.kindNonDimensional");
+        case "requirement":
+          return t("annotations.kindRequirement");
         case "note":
           return t("annotations.kindNote");
         case "point":
@@ -546,7 +546,7 @@ export const AnnotationsWorkspace = memo(function AnnotationsWorkspace({
                 <th className="w-24 px-2.5 py-1.5 text-left">ID</th>
                 {(kind === "linear" ||
                   kind === "gdt" ||
-                  kind === "non_dimensional") && (
+                  kind === "requirement") && (
                   <th className="w-20 px-2.5 py-1.5 text-left">
                     {t("annotations.colType")}
                   </th>
@@ -598,7 +598,7 @@ export const AnnotationsWorkspace = memo(function AnnotationsWorkspace({
                     </th>
                   </>
                 )}
-                {kind === "non_dimensional" && (
+                {kind === "requirement" && (
                   <>
                     <th className="w-14 px-2 py-1.5 text-right">
                       {t("annotations.colQty")}
@@ -676,7 +676,7 @@ export const AnnotationsWorkspace = memo(function AnnotationsWorkspace({
                     </td>
                     {(kind === "linear" ||
                       kind === "gdt" ||
-                      kind === "non_dimensional") && (
+                      kind === "requirement") && (
                       <td className="px-2.5 py-1.5 font-mono">
                         {dim.dimensionType?.trim() ? (
                           <Badge tone="neutral">
@@ -814,7 +814,7 @@ export const AnnotationsWorkspace = memo(function AnnotationsWorkspace({
                       );
                     })()}
 
-                    {kind === "non_dimensional" && (
+                    {kind === "requirement" && (
                       <>
                         <td className="px-2 py-1.5 text-right font-mono text-ink-secondary">
                           {dim.quantity > 1 ? `${dim.quantity}×` : "1"}

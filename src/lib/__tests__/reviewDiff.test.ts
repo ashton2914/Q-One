@@ -41,7 +41,7 @@ describe("reviewDiff", () => {
     expect(isReviewEligibleDimension(makeDim({ kind: "gdt" }))).toBe(true);
     expect(isReviewEligibleDimension(makeDim({ kind: "note" }))).toBe(true);
     expect(
-      isReviewEligibleDimension(makeDim({ kind: "non_dimensional" })),
+      isReviewEligibleDimension(makeDim({ kind: "requirement" })),
     ).toBe(true);
     expect(isReviewEligibleDimension(makeDim({ kind: "point" }))).toBe(false);
     expect(isReviewEligibleDimension(makeDim({ kind: "datum" }))).toBe(false);

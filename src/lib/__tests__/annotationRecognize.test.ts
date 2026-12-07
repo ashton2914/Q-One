@@ -45,8 +45,8 @@ describe("annotationRecognize", () => {
     });
   });
 
-  it("parses Non-Dimensional specs including optional balloon ID and requirement text", () => {
-    const res = parseAnnotationFromRegionText("non_dimensional", [
+  it("parses Requirement specs including optional balloon ID and requirement text", () => {
+    const res = parseAnnotationFromRegionText("requirement", [
       "3-2 TRACKPAD FTF AT C1, C2 and C3 = 165 ± 40 GRAMS. 303",
     ]);
     expect(res?.name).toBe("303");

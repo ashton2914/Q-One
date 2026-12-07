@@ -275,13 +275,13 @@ export const MeasurementWorkspace = memo(function MeasurementWorkspace({
         anchoredDimensions,
         anchoredPointGroups,
         activeDataset?.excludedDimensionIds,
-        activeDataset?.nonDimColumnModes,
+        activeDataset?.requirementColumnModes,
       ),
     [
       anchoredDimensions,
       anchoredPointGroups,
       activeDataset?.excludedDimensionIds,
-      activeDataset?.nonDimColumnModes,
+      activeDataset?.requirementColumnModes,
     ],
   );
 
@@ -478,8 +478,8 @@ export const MeasurementWorkspace = memo(function MeasurementWorkspace({
           return t("annotations.kindLinear");
         case "gdt":
           return "GD&T";
-        case "non_dimensional":
-          return t("annotations.kindNonDimensional");
+        case "requirement":
+          return t("annotations.kindRequirement");
         case "point":
           return t("measurement.kindSupplemental");
       }
