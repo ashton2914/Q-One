@@ -2280,6 +2280,8 @@ export const MeasurementGrid = memo(function MeasurementGrid({
     (gridWindow.leftSpacerWidth > 0 ? 1 : 0) +
     visibleMeasurementColumns.length +
     (gridWindow.rightSpacerWidth > 0 ? 1 : 0);
+  const addRowTrailingColSpan =
+    renderedColCount - 1 - Math.max(1, attrCount);
 
   const commitAttrRename = () => {
     if (!editingAttrId) return;
@@ -3107,6 +3109,67 @@ export const MeasurementGrid = memo(function MeasurementGrid({
             </tr>
           )}
         </tbody>
+
+        <tfoot>
+          <tr className="group/addrow bg-surface-canvas">
+            <td
+              style={{
+                width: ROW_HDR_WIDTH,
+                minWidth: ROW_HDR_WIDTH,
+                maxWidth: ROW_HDR_WIDTH,
+                height: ROW_HEIGHT,
+                left: 0,
+              }}
+              className="sticky z-20 box-border border-b border-r border-border-subtle bg-surface-chrome p-0 text-center transition-colors group-hover/addrow:bg-surface-raised"
+            >
+              <button
+                type="button"
+                onClick={() => onInsertRows(null, "below", 1)}
+                title={t("measurement.addSampleRow")}
+                aria-label={t("measurement.addSampleRow")}
+                className="inline-flex h-5 w-5 items-center justify-center rounded border border-border-control bg-surface-canvas text-ink-muted transition-colors hover:bg-surface-hover hover:text-ink-primary group-hover/addrow:text-ink-primary"
+              >
+                <Plus className="h-3 w-3" />
+              </button>
+            </td>
+            <td
+              colSpan={Math.max(1, attrCount)}
+              style={{
+                width: stickyLeftWidth - ROW_HDR_WIDTH,
+                minWidth: stickyLeftWidth - ROW_HDR_WIDTH,
+                maxWidth: stickyLeftWidth - ROW_HDR_WIDTH,
+                height: ROW_HEIGHT,
+                left: ROW_HDR_WIDTH,
+              }}
+              onClick={
+                attrCount === 0
+                  ? () => onInsertRows(null, "below", 1)
+                  : undefined
+              }
+              className={`sticky z-20 box-border border-b border-b-border-subtle border-r-2 border-r-border-control bg-surface-chrome p-0 transition-colors group-hover/addrow:bg-surface-raised ${
+                attrCount === 0 ? "cursor-pointer" : ""
+              }`}
+            >
+              {attrCount > 0 && (
+                <button
+                  type="button"
+                  onClick={() => onInsertRows(null, "below", 1)}
+                  className="flex h-full w-full items-center px-2 text-left text-[11px] text-ink-subtle transition-colors group-hover/addrow:text-ink-secondary"
+                >
+                  <span className="truncate">{t("measurement.addSampleRow")}</span>
+                </button>
+              )}
+            </td>
+            {addRowTrailingColSpan > 0 && (
+              <td
+                colSpan={addRowTrailingColSpan}
+                style={{ height: ROW_HEIGHT }}
+                onClick={() => onInsertRows(null, "below", 1)}
+                className="box-border cursor-pointer border-b border-border-subtle bg-surface-canvas p-0 transition-colors group-hover/addrow:bg-surface-raised/30"
+              />
+            )}
+          </tr>
+        </tfoot>
       </table>
 
       {/* Context Menu */}
