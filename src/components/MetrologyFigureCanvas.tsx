@@ -427,19 +427,64 @@ export function MetrologyFigureCanvas({
     );
   }, [contentSize, viewportSize.height, viewportSize.width]);
 
-  const effectiveScale = baseScale * figure.view.zoomFactor;
-
-  const centeredPan = useMemo(() => {
-    if (!contentSize || viewportSize.width <= 0 || viewportSize.height <= 0) {
-      return { panX: 0, panY: 0 };
+  const resolvedView: MetrologyFigureView = useMemo(() => {
+    const v = figure.view;
+    const isUntouched = v.zoomFactor === 1 && v.panX === 0 && v.panY === 0;
+    if (!isUntouched || !contentSize || viewportSize.width <= 0 || viewportSize.height <= 0) {
+      return v;
     }
-    const scaledW = contentSize.width * effectiveScale;
-    const scaledH = contentSize.height * effectiveScale;
+    if (
+      figure.sourceKind === "pdf" &&
+      dimension?.marker &&
+      dimension.marker.drawingId === figure.drawingId &&
+      dimension.marker.page === (figure.page ?? 1)
+    ) {
+      const m = dimension.marker;
+      const padX = Math.max(0.06, m.width * 1.4);
+      const padY = Math.max(0.06, m.height * 1.8);
+      const regionW = Math.min(1, m.width + padX * 2) * contentSize.width;
+      const regionH = Math.min(1, m.height + padY * 2) * contentSize.height;
+      const targetEff =
+        Math.min(
+          viewportSize.width / Math.max(1, regionW),
+          viewportSize.height / Math.max(1, regionH),
+        ) * 0.85;
+      const nextZoom = Math.max(
+        MIN_ZOOM_FACTOR,
+        Math.min(MAX_ZOOM_FACTOR, targetEff / baseScale),
+      );
+      const eff = baseScale * nextZoom;
+      const cx = (m.x + m.width / 2) * contentSize.width;
+      const cy = (m.y + m.height / 2) * contentSize.height;
+      return {
+        zoomFactor: nextZoom,
+        panX: viewportSize.width / 2 - cx * eff,
+        panY: viewportSize.height / 2 - cy * eff,
+      };
+    }
+    const scaledW = contentSize.width * baseScale;
+    const scaledH = contentSize.height * baseScale;
     return {
+      zoomFactor: 1,
       panX: (viewportSize.width - scaledW) / 2,
       panY: (viewportSize.height - scaledH) / 2,
     };
-  }, [contentSize, effectiveScale, viewportSize.height, viewportSize.width]);
+  }, [
+    baseScale,
+    contentSize,
+    dimension?.marker,
+    figure.drawingId,
+    figure.page,
+    figure.sourceKind,
+    figure.view,
+    viewportSize.height,
+    viewportSize.width,
+  ]);
+
+  const resolvedViewRef = useRef(resolvedView);
+  resolvedViewRef.current = resolvedView;
+
+  const effectiveScale = baseScale * resolvedView.zoomFactor;
 
   const updateView = useCallback(
     (nextView: MetrologyFigureView) => {
@@ -450,39 +495,6 @@ export function MetrologyFigureCanvas({
     },
     [onChangeFigure],
   );
-
-  const autoCenteredIdRef = useRef<string | null>(null);
-  useEffect(() => {
-    if (!contentSize || viewportSize.width <= 0 || viewportSize.height <= 0) {
-      return;
-    }
-    if (autoCenteredIdRef.current === figure.id) return;
-    if (
-      figure.view.zoomFactor === 1 &&
-      figure.view.panX === 0 &&
-      figure.view.panY === 0
-    ) {
-      autoCenteredIdRef.current = figure.id;
-      updateView({
-        zoomFactor: 1,
-        panX: centeredPan.panX,
-        panY: centeredPan.panY,
-      });
-    } else {
-      autoCenteredIdRef.current = figure.id;
-    }
-  }, [
-    centeredPan.panX,
-    centeredPan.panY,
-    contentSize,
-    figure.id,
-    figure.view.panX,
-    figure.view.panY,
-    figure.view.zoomFactor,
-    updateView,
-    viewportSize.height,
-    viewportSize.width,
-  ]);
 
   const handleResetView = useCallback(() => {
     if (!contentSize || viewportSize.width <= 0 || viewportSize.height <= 0) {
@@ -542,7 +554,7 @@ export function MetrologyFigureCanvas({
   const applyZoomAtPoint = useCallback(
     (nextZoomRaw: number, anchorX: number, anchorY: number) => {
       if (!contentSize) return;
-      const prevView = figureRef.current.view;
+      const prevView = resolvedViewRef.current;
       const nextZoom = Math.max(
         MIN_ZOOM_FACTOR,
         Math.min(MAX_ZOOM_FACTOR, nextZoomRaw),
@@ -586,7 +598,7 @@ export function MetrologyFigureCanvas({
         const anchorX = e.clientX - rect.left;
         const anchorY = e.clientY - rect.top;
         const targetZoom = computeWheelTargetZoom(
-          figureRef.current.view.zoomFactor,
+          resolvedViewRef.current.zoomFactor,
           e.deltaY,
           MIN_ZOOM_FACTOR,
           MAX_ZOOM_FACTOR,
@@ -603,7 +615,7 @@ export function MetrologyFigureCanvas({
           },
           { width: el.clientWidth, height: el.clientHeight },
         );
-        const prev = figureRef.current.view;
+        const prev = resolvedViewRef.current;
         updateView({
           ...prev,
           panX: prev.panX - delta.dx,
@@ -622,7 +634,7 @@ export function MetrologyFigureCanvas({
       const rect = el.getBoundingClientRect();
       const vx = clientX - rect.left;
       const vy = clientY - rect.top;
-      const { panX, panY, zoomFactor } = figureRef.current.view;
+      const { panX, panY, zoomFactor } = resolvedViewRef.current;
       const eff = baseScale * zoomFactor;
       return {
         x: clampNormalizedCoord((vx - panX) / (contentSize.width * eff)),
@@ -635,13 +647,13 @@ export function MetrologyFigureCanvas({
   const normalizedToViewport = useCallback(
     (nx: number, ny: number): { x: number; y: number } => {
       if (!contentSize) return { x: 0, y: 0 };
-      const { panX, panY } = figure.view;
+      const { panX, panY } = resolvedView;
       return {
         x: panX + nx * contentSize.width * effectiveScale,
         y: panY + ny * contentSize.height * effectiveScale,
       };
     },
-    [contentSize, effectiveScale, figure.view],
+    [contentSize, effectiveScale, resolvedView],
   );
 
   const findSnapPoint = useCallback(
@@ -1093,8 +1105,8 @@ export function MetrologyFigureCanvas({
       pointerId: e.pointerId,
       startClientX: e.clientX,
       startClientY: e.clientY,
-      startPanX: figure.view.panX,
-      startPanY: figure.view.panY,
+      startPanX: resolvedView.panX,
+      startPanY: resolvedView.panY,
       moved: false,
     };
   };
@@ -1125,7 +1137,7 @@ export function MetrologyFigureCanvas({
 
     if (drag.mode === "pan") {
       updateView({
-        ...figureRef.current.view,
+        ...resolvedViewRef.current,
         panX: drag.startPanX + (e.clientX - drag.startClientX),
         panY: drag.startPanY + (e.clientY - drag.startClientY),
       });
@@ -1412,14 +1424,14 @@ export function MetrologyFigureCanvas({
       } else if (lower === "q" || e.key === "-") {
         e.preventDefault();
         applyZoomAtPoint(
-          figure.view.zoomFactor / 1.2,
+          resolvedView.zoomFactor / 1.2,
           viewportSize.width / 2,
           viewportSize.height / 2,
         );
       } else if (lower === "e" || e.key === "+" || e.key === "=") {
         e.preventDefault();
         applyZoomAtPoint(
-          figure.view.zoomFactor * 1.2,
+          resolvedView.zoomFactor * 1.2,
           viewportSize.width / 2,
           viewportSize.height / 2,
         );
@@ -1572,7 +1584,7 @@ export function MetrologyFigureCanvas({
         style={{
           width: contentSize?.width ?? 0,
           height: contentSize?.height ?? 0,
-          transform: `translate(${figure.view.panX}px, ${figure.view.panY}px) scale(${effectiveScale})`,
+          transform: `translate(${resolvedView.panX}px, ${resolvedView.panY}px) scale(${effectiveScale})`,
           transformOrigin: "0 0",
         }}
       >
@@ -2509,7 +2521,7 @@ export function MetrologyFigureCanvas({
               title={`${t("metrology.zoomOut")} (Q)`}
               onClick={() =>
                 applyZoomAtPoint(
-                  figure.view.zoomFactor / 1.2,
+                  resolvedView.zoomFactor / 1.2,
                   viewportSize.width / 2,
                   viewportSize.height / 2,
                 )
@@ -2520,7 +2532,7 @@ export function MetrologyFigureCanvas({
               <span className="font-mono text-[9px] text-ink-subtle">Q</span>
             </button>
             <span className="min-w-9 text-center font-mono text-[10px] text-ink-muted">
-              {Math.round(figure.view.zoomFactor * 100)}%
+              {Math.round(resolvedView.zoomFactor * 100)}%
             </span>
             <button
               type="button"
@@ -2528,7 +2540,7 @@ export function MetrologyFigureCanvas({
               title={`${t("metrology.zoomIn")} (E)`}
               onClick={() =>
                 applyZoomAtPoint(
-                  figure.view.zoomFactor * 1.2,
+                  resolvedView.zoomFactor * 1.2,
                   viewportSize.width / 2,
                   viewportSize.height / 2,
                 )

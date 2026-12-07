@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import {
   FileText,
   ImagePlus,
@@ -15,8 +15,10 @@ import type {
   MetrologyPoint,
 } from "../types/project";
 import {
+  canRemoveMetrologyFigure,
   createImageMetrologyFigure,
   createPdfMetrologyFigure,
+  ensureDefaultLabDrawingFigures,
 } from "../lib/metrology";
 import { confirmAction } from "../lib/confirm";
 import { useI18n } from "../contexts/I18nContext";
@@ -52,24 +54,41 @@ export function MetrologyFigureQuadrant({
 }: MetrologyFigureQuadrantProps) {
   const { t } = useI18n();
   const fileInputRef = useRef<HTMLInputElement>(null);
+  const effectiveFigures = useMemo(
+    () =>
+      mode === "lab"
+        ? ensureDefaultLabDrawingFigures({
+            figures,
+            dimension,
+            boundDrawingId,
+            titlePrefix: t("metrology.drawingTabPrefix"),
+          })
+        : figures,
+    [boundDrawingId, dimension, figures, mode, t],
+  );
   const [activeFigureId, setActiveFigureId] = useState<string | null>(
-    figures[0]?.id ?? null,
+    effectiveFigures[0]?.id ?? null,
   );
   const [renamingId, setRenamingId] = useState<string | null>(null);
   const [renameValue, setRenameValue] = useState("");
 
   useEffect(() => {
-    if (figures.length === 0) {
+    if (effectiveFigures.length === 0) {
       setActiveFigureId(null);
       return;
     }
-    if (!activeFigureId || !figures.some((f) => f.id === activeFigureId)) {
-      setActiveFigureId(figures[0].id);
+    if (
+      !activeFigureId ||
+      !effectiveFigures.some((f) => f.id === activeFigureId)
+    ) {
+      setActiveFigureId(effectiveFigures[0].id);
     }
-  }, [activeFigureId, figures]);
+  }, [activeFigureId, effectiveFigures]);
 
   const activeFigure =
-    figures.find((f) => f.id === activeFigureId) ?? figures[0] ?? null;
+    effectiveFigures.find((f) => f.id === activeFigureId) ??
+    effectiveFigures[0] ??
+    null;
 
   const handleAddLinkedDrawing = () => {
     const drawingId = dimension?.drawingId ?? boundDrawingId;
@@ -79,7 +98,7 @@ export function MetrologyFigureQuadrant({
       page,
       title: `${t("metrology.drawingTabPrefix")} P${page}`,
     });
-    onChangeFigures([...figures, nextFig]);
+    onChangeFigures([...effectiveFigures, nextFig]);
     setActiveFigureId(nextFig.id);
   };
 
@@ -91,17 +110,18 @@ export function MetrologyFigureQuadrant({
       assetId,
       title: baseName,
     });
-    onChangeFigures([...figures, nextFig]);
+    onChangeFigures([...effectiveFigures, nextFig]);
     setActiveFigureId(nextFig.id);
   };
 
   const handleRemoveFigure = async (fig: MetrologyFigure) => {
+    if (!canRemoveMetrologyFigure(mode, effectiveFigures, fig.id)) return;
     const ok = await confirmAction(
       t("metrology.confirmDeleteFigure", { title: fig.title }),
       { title: t("metrology.deleteFigureTitle"), kind: "warning" },
     );
     if (!ok) return;
-    onChangeFigures(figures.filter((f) => f.id !== fig.id));
+    onChangeFigures(effectiveFigures.filter((f) => f.id !== fig.id));
   };
 
   const handleCommitRename = () => {
@@ -109,7 +129,9 @@ export function MetrologyFigureQuadrant({
     const trimmed = renameValue.trim();
     if (trimmed) {
       onChangeFigures(
-        figures.map((f) => (f.id === renamingId ? { ...f, title: trimmed } : f)),
+        effectiveFigures.map((f) =>
+          f.id === renamingId ? { ...f, title: trimmed } : f,
+        ),
       );
     }
     setRenamingId(null);
@@ -158,9 +180,14 @@ export function MetrologyFigureQuadrant({
               ? t("metrology.labFiguresTitle")
               : t("metrology.gageFiguresTitle")}
           </span>
-          {figures.map((fig) => {
+          {effectiveFigures.map((fig) => {
             const isSel = activeFigure?.id === fig.id;
             const isEditing = renamingId === fig.id;
+            const canRemove = canRemoveMetrologyFigure(
+              mode,
+              effectiveFigures,
+              fig.id,
+            );
             return (
               <div
                 key={fig.id}
@@ -205,15 +232,17 @@ export function MetrologyFigureQuadrant({
                     {fig.title}
                   </button>
                 )}
-                <IconButton
-                  variant="ghost"
-                  size="xs"
-                  aria-label={t("metrology.deleteFigureTitle")}
-                  onClick={() => void handleRemoveFigure(fig)}
-                  className="h-3.5 w-3.5 opacity-0 group-hover:opacity-100"
-                >
-                  <X className="h-2.5 w-2.5" />
-                </IconButton>
+                {canRemove && (
+                  <IconButton
+                    variant="ghost"
+                    size="xs"
+                    aria-label={t("metrology.deleteFigureTitle")}
+                    onClick={() => void handleRemoveFigure(fig)}
+                    className="h-3.5 w-3.5 opacity-0 group-hover:opacity-100"
+                  >
+                    <X className="h-2.5 w-2.5" />
+                  </IconButton>
+                )}
               </div>
             );
           })}
@@ -254,7 +283,7 @@ export function MetrologyFigureQuadrant({
             allDimensionEllipses={allDimensionEllipses}
             onChangeFigure={(nextFig) =>
               onChangeFigures(
-                figures.map((f) => (f.id === nextFig.id ? nextFig : f)),
+                effectiveFigures.map((f) => (f.id === nextFig.id ? nextFig : f)),
               )
             }
             onPasteImageFile={(file) => void handleImportImage(file)}

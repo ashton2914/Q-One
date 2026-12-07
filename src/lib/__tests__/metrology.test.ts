@@ -12,6 +12,8 @@ import {
   createMetrologyDesign,
   createPdfMetrologyFigure,
   duplicateMetrologyDesign,
+  ensureDefaultLabDrawingFigures,
+  canRemoveMetrologyFigure,
   findOverlaysInNormalizedRect,
   getMetrologyDimensionsForAnnotset,
   getMetrologyEntryStatus,
@@ -345,5 +347,35 @@ describe("metrology domain helpers", () => {
       circleIds: [],
       ellipseIds: [],
     });
+  });
+
+  it("ensures at least one PDF drawing in Lab figures and prevents deleting the last one", () => {
+    const dim = makeDim({ id: "dim-9", drawingId: "drw-1", page: 2, marker: null });
+    const imgOnly = createImageMetrologyFigure({ assetId: "a1", idFactory: () => "img-1" });
+
+    const ensured = ensureDefaultLabDrawingFigures({
+      figures: [imgOnly],
+      dimension: dim,
+      boundDrawingId: "drw-1",
+    });
+    expect(ensured).toHaveLength(2);
+    expect(ensured[0].sourceKind).toBe("pdf");
+    expect(ensured[0].drawingId).toBe("drw-1");
+    expect(ensured[0].page).toBe(2);
+
+    // Cannot delete the only PDF figure in Lab mode, but can delete the image figure
+    expect(canRemoveMetrologyFigure("lab", ensured, ensured[0].id)).toBe(false);
+    expect(canRemoveMetrologyFigure("lab", ensured, imgOnly.id)).toBe(true);
+
+    // With 2 PDF figures in Lab mode, either can be deleted
+    const secondPdf = createPdfMetrologyFigure({
+      drawingId: "drw-1",
+      page: 1,
+      idFactory: () => "pdf-2",
+    });
+    expect(canRemoveMetrologyFigure("lab", [...ensured, secondPdf], ensured[0].id)).toBe(true);
+
+    // In Gage mode, any figure can be deleted
+    expect(canRemoveMetrologyFigure("gage", [ensured[0]], ensured[0].id)).toBe(true);
   });
 });

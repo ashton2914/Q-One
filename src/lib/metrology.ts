@@ -571,6 +571,46 @@ export function toggleMetrologyFigureLock(
   };
 }
 
+export function ensureDefaultLabDrawingFigures(params: {
+  figures: readonly MetrologyFigure[];
+  dimension: Dimension | null;
+  boundDrawingId: string;
+  titlePrefix?: string;
+}): MetrologyFigure[] {
+  const { figures, dimension, boundDrawingId, titlePrefix = "Drawing" } = params;
+  if (figures.some((f) => f.sourceKind === "pdf")) {
+    return [...figures];
+  }
+  const drawingId = dimension?.drawingId ?? boundDrawingId;
+  const page = Math.max(1, dimension?.marker?.page ?? dimension?.page ?? 1);
+  const defaultPdf: MetrologyFigure = {
+    id: `default-pdf-${dimension?.id ?? "dim"}`,
+    title: `${titlePrefix} P${page}`,
+    sourceKind: "pdf",
+    drawingId,
+    page,
+    assetId: null,
+    view: { zoomFactor: 1, panX: 0, panY: 0 },
+    points: [],
+    lines: [],
+    locked: false,
+    needsReview: false,
+  };
+  return [defaultPdf, ...figures];
+}
+
+export function canRemoveMetrologyFigure(
+  mode: "lab" | "gage",
+  figures: readonly MetrologyFigure[],
+  figureId: string,
+): boolean {
+  if (mode === "gage") return true;
+  const target = figures.find((f) => f.id === figureId);
+  if (!target || target.sourceKind !== "pdf") return true;
+  const pdfCount = figures.filter((f) => f.sourceKind === "pdf").length;
+  return pdfCount > 1;
+}
+
 export interface MetrologyRebindPreview {
   targetDrawingId: string;
   targetAnnotsetId: string;
