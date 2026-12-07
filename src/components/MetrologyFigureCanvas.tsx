@@ -127,6 +127,12 @@ export interface MetrologyFigureCanvasProps {
   allDimensionLines: readonly MetrologyAuxLine[];
   allDimensionCircles: readonly MetrologyCircle[];
   allDimensionEllipses: readonly MetrologyEllipse[];
+  highlightRequest?: {
+    figureId: string;
+    elementKind: "point" | "line" | "circle" | "ellipse";
+    elementId: string;
+    key: number;
+  } | null;
   onChangeFigure: (next: MetrologyFigure) => void;
   onPasteImageFile?: (file: File) => void;
   onNotify?: (kind: "info" | "error", text: string) => void;
@@ -145,6 +151,7 @@ export function MetrologyFigureCanvas({
   allDimensionLines,
   allDimensionCircles,
   allDimensionEllipses,
+  highlightRequest,
   onChangeFigure,
   onPasteImageFile,
   onNotify,
@@ -186,6 +193,22 @@ export function MetrologyFigureCanvas({
     id: string;
     value: string;
   } | null>(null);
+  const [highlightedOverlay, setHighlightedOverlay] = useState<{
+    kind: OverlayKind;
+    id: string;
+  } | null>(null);
+
+  useEffect(() => {
+    if (!highlightRequest || highlightRequest.figureId !== figure.id) return;
+    setHighlightedOverlay({
+      kind: highlightRequest.elementKind,
+      id: highlightRequest.elementId,
+    });
+    const timer = window.setTimeout(() => {
+      setHighlightedOverlay(null);
+    }, 2600);
+    return () => window.clearTimeout(timer);
+  }, [figure.id, highlightRequest]);
 
   // Multi-point CAD construction draft state (line / circle / ellipse / midline)
   const [draftPicks, setDraftPicks] = useState<DraftPick[]>([]);
@@ -1637,16 +1660,32 @@ export function MetrologyFigureCanvas({
             const rxPx = circle.rx * contentSize.width * effectiveScale;
             const ryPx = circle.ry * contentSize.height * effectiveScale;
             const isSel = selectedKeys.has(makeOverlayKey("circle", circle.id));
+            const isHi =
+              highlightedOverlay?.kind === "circle" &&
+              highlightedOverlay.id === circle.id;
             return (
               <g key={circle.id}>
+                {isHi && (
+                  <ellipse
+                    cx={c.x}
+                    cy={c.y}
+                    rx={Math.max(1, rxPx)}
+                    ry={Math.max(1, ryPx)}
+                    fill="none"
+                    stroke="#34d399"
+                    strokeWidth={7}
+                    strokeOpacity={0.45}
+                    className="animate-pulse"
+                  />
+                )}
                 <ellipse
                   cx={c.x}
                   cy={c.y}
                   rx={Math.max(1, rxPx)}
                   ry={Math.max(1, ryPx)}
                   fill="none"
-                  stroke={isSel ? "#3b82f6" : "#34d399"}
-                  strokeWidth={isSel ? 2.2 : 1.6}
+                  stroke={isSel || isHi ? "#3b82f6" : "#34d399"}
+                  strokeWidth={isSel || isHi ? 2.4 : 1.6}
                   strokeDasharray="5 3"
                 />
                 <circle cx={c.x} cy={c.y} r={2.5} fill="#34d399" />
@@ -1689,8 +1728,25 @@ export function MetrologyFigureCanvas({
             const rxPx = el.rx * contentSize.width * effectiveScale;
             const ryPx = el.ry * contentSize.height * effectiveScale;
             const isSel = selectedKeys.has(makeOverlayKey("ellipse", el.id));
+            const isHi =
+              highlightedOverlay?.kind === "ellipse" &&
+              highlightedOverlay.id === el.id;
             return (
               <g key={el.id}>
+                {isHi && (
+                  <ellipse
+                    cx={c.x}
+                    cy={c.y}
+                    rx={Math.max(1, rxPx)}
+                    ry={Math.max(1, ryPx)}
+                    transform={`rotate(${el.rotationDeg} ${c.x} ${c.y})`}
+                    fill="none"
+                    stroke="#fbbf24"
+                    strokeWidth={7}
+                    strokeOpacity={0.45}
+                    className="animate-pulse"
+                  />
+                )}
                 <ellipse
                   cx={c.x}
                   cy={c.y}
@@ -1698,8 +1754,8 @@ export function MetrologyFigureCanvas({
                   ry={Math.max(1, ryPx)}
                   transform={`rotate(${el.rotationDeg} ${c.x} ${c.y})`}
                   fill="none"
-                  stroke={isSel ? "#3b82f6" : "#fbbf24"}
-                  strokeWidth={isSel ? 2.2 : 1.6}
+                  stroke={isSel || isHi ? "#3b82f6" : "#fbbf24"}
+                  strokeWidth={isSel || isHi ? 2.4 : 1.6}
                   strokeDasharray="5 3"
                 />
                 <circle cx={c.x} cy={c.y} r={2.5} fill="#fbbf24" />
@@ -1742,23 +1798,38 @@ export function MetrologyFigureCanvas({
             const p1 = normalizedToViewport(line.x1, line.y1);
             const p2 = normalizedToViewport(line.x2, line.y2);
             const isSel = selectedKeys.has(makeOverlayKey("line", line.id));
+            const isHi =
+              highlightedOverlay?.kind === "line" &&
+              highlightedOverlay.id === line.id;
             const isMidline =
               line.constructionKind === "midline_lines" ||
               line.constructionKind === "midline_points";
-            const strokeColor = isSel
+            const strokeColor = isSel || isHi
               ? "#3b82f6"
               : isMidline
                 ? "#22d3ee"
                 : "#38bdf8";
             return (
               <g key={line.id}>
+                {isHi && (
+                  <line
+                    x1={p1.x}
+                    y1={p1.y}
+                    x2={p2.x}
+                    y2={p2.y}
+                    stroke="#38bdf8"
+                    strokeWidth={8}
+                    strokeOpacity={0.45}
+                    className="animate-pulse"
+                  />
+                )}
                 <line
                   x1={p1.x}
                   y1={p1.y}
                   x2={p2.x}
                   y2={p2.y}
                   stroke={strokeColor}
-                  strokeWidth={isSel ? 2.2 : 1.6}
+                  strokeWidth={isSel || isHi ? 2.4 : 1.6}
                   strokeDasharray={isMidline ? "8 3 2 3" : "6 3"}
                 />
                 {!figure.locked && (
@@ -1946,13 +2017,27 @@ export function MetrologyFigureCanvas({
           {figure.points.map((pt) => {
             const pos = normalizedToViewport(pt.x, pt.y);
             const isSel = selectedKeys.has(makeOverlayKey("point", pt.id));
+            const isHi =
+              highlightedOverlay?.kind === "point" &&
+              highlightedOverlay.id === pt.id;
             return (
               <g key={pt.id}>
+                {isHi && (
+                  <circle
+                    cx={pos.x}
+                    cy={pos.y}
+                    r={12}
+                    fill="none"
+                    stroke="#c084fc"
+                    strokeWidth={2.5}
+                    className="animate-ping"
+                  />
+                )}
                 <circle
                   cx={pos.x}
                   cy={pos.y}
-                  r={isSel ? 5.5 : 4.5}
-                  fill={isSel ? "#3b82f6" : "#c084fc"}
+                  r={isSel || isHi ? 6 : 4.5}
+                  fill={isSel || isHi ? "#3b82f6" : "#c084fc"}
                   stroke="#0a0a0a"
                   strokeWidth={1.5}
                   className={

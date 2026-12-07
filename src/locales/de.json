@@ -1088,5 +1088,8 @@
   "metrology.cadFitLine": "Linie einpassen",
   "metrology.cadFitCircle": "Kreis einpassen",
   "metrology.cadFitEllipse": "Ellipse einpassen",
-  "metrology.cadMidline": "Mittellinie konstruieren"
+  "metrology.cadMidline": "Mittellinie konstruieren",
+  "metrology.mentionHint": "@ eingeben für MTD oder Annot",
+  "metrology.mentionGroupMtd": "MTD-Elemente",
+  "metrology.mentionGroupAnnot": "Annot-Maße"
 }

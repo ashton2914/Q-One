@@ -35,11 +35,18 @@ import {
   previewMetrologyDesignRebind,
   updateMetrologyDimensionEntry,
 } from "../lib/metrology";
-import { getAnnotationKind } from "../lib/annotations";
+import {
+  buildMetrologyMentionCandidates,
+  type MetrologyMentionCandidate,
+} from "../lib/metrologyMentions";
+import { MetrologyProcessQuadrant } from "./MetrologyProcessQuadrant";
+import {
+  MetrologyFigureQuadrant,
+  type MetrologyFigureHighlightRequest,
+} from "./MetrologyFigureQuadrant";
 import { confirmAction } from "../lib/confirm";
 import { useI18n } from "../contexts/I18nContext";
-import { MetrologyProcessQuadrant } from "./MetrologyProcessQuadrant";
-import { MetrologyFigureQuadrant } from "./MetrologyFigureQuadrant";
+import { getAnnotationKind } from "../lib/annotations";
 import {
   Badge,
   Button,
@@ -291,6 +298,38 @@ export const MetrologyWorkspace = memo(function MetrologyWorkspace({
     () => (currentEntry ? collectEntryEllipses(currentEntry) : []),
     [currentEntry],
   );
+
+  const mentionCandidates = useMemo(
+    () =>
+      buildMetrologyMentionCandidates({
+        entry: currentEntry,
+        scopedDimensions,
+      }),
+    [currentEntry, scopedDimensions],
+  );
+
+  const [highlightState, setHighlightState] = useState<{
+    figureMode: "lab" | "gage";
+    request: MetrologyFigureHighlightRequest;
+  } | null>(null);
+
+  const handleClickMtdMention = (
+    candidate: Extract<MetrologyMentionCandidate, { group: "mtd" }>,
+  ) => {
+    setHighlightState((prev) => ({
+      figureMode: candidate.figureMode,
+      request: {
+        figureId: candidate.figureId,
+        elementKind: candidate.elementKind,
+        elementId: candidate.elementId,
+        key: (prev?.request.key ?? 0) + 1,
+      },
+    }));
+  };
+
+  const handleClickAnnotMention = (dimensionId: string) => {
+    onSelectDimension(dimensionId);
+  };
 
   const handleUpdateCurrentEntry = (
     updater: (
@@ -677,6 +716,9 @@ export const MetrologyWorkspace = memo(function MetrologyWorkspace({
                 <MetrologyProcessQuadrant
                   mode="lab"
                   value={currentEntry.lab}
+                  mentionCandidates={mentionCandidates}
+                  onClickMtdMention={handleClickMtdMention}
+                  onClickAnnotMention={handleClickAnnotMention}
                   onChange={(nextLab) =>
                     handleUpdateCurrentEntry((e) => ({ ...e, lab: nextLab }))
                   }
@@ -686,6 +728,9 @@ export const MetrologyWorkspace = memo(function MetrologyWorkspace({
                 <MetrologyProcessQuadrant
                   mode="gage"
                   value={currentEntry.gage}
+                  mentionCandidates={mentionCandidates}
+                  onClickMtdMention={handleClickMtdMention}
+                  onClickAnnotMention={handleClickAnnotMention}
                   onChange={(nextGage) =>
                     handleUpdateCurrentEntry((e) => ({ ...e, gage: nextGage }))
                   }
@@ -701,6 +746,11 @@ export const MetrologyWorkspace = memo(function MetrologyWorkspace({
                   allDimensionLines={allDimensionLines}
                   allDimensionCircles={allDimensionCircles}
                   allDimensionEllipses={allDimensionEllipses}
+                  highlightRequest={
+                    highlightState?.figureMode === "lab"
+                      ? highlightState.request
+                      : null
+                  }
                   onChangeFigures={(nextFigs) =>
                     handleUpdateCurrentEntry((e) => ({
                       ...e,
@@ -721,6 +771,11 @@ export const MetrologyWorkspace = memo(function MetrologyWorkspace({
                   allDimensionLines={allDimensionLines}
                   allDimensionCircles={allDimensionCircles}
                   allDimensionEllipses={allDimensionEllipses}
+                  highlightRequest={
+                    highlightState?.figureMode === "gage"
+                      ? highlightState.request
+                      : null
+                  }
                   onChangeFigures={(nextFigs) =>
                     handleUpdateCurrentEntry((e) => ({
                       ...e,

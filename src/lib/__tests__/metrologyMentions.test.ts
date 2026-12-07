@@ -1,0 +1,137 @@
+import { describe, expect, it } from "vitest";
+import type { Dimension, MetrologyDimensionEntry } from "../../types/project";
+import {
+  applyMentionInsertion,
+  buildMetrologyMentionCandidates,
+  detectActiveMentionQuery,
+  filterMetrologyMentionCandidates,
+  parseMetrologyStepSegments,
+} from "../metrologyMentions";
+
+function makeEntry(): MetrologyDimensionEntry {
+  return {
+    dimensionId: "dim-1",
+    lab: { equipmentName: "", fixtureName: "", steps: [] },
+    gage: { gageName: "", gageType: "", steps: [] },
+    labFigures: [
+      {
+        id: "fig-lab-1",
+        title: "Drawing P2",
+        sourceKind: "pdf",
+        drawingId: "drw-1",
+        page: 2,
+        view: { zoomFactor: 1, panX: 0, panY: 0 },
+        points: [{ id: "pt-1", name: "P1", x: 0.2, y: 0.3 }],
+        lines: [{ id: "ln-1", name: "L1", x1: 0.1, y1: 0.1, x2: 0.5, y2: 0.1 }],
+        circles: [{ id: "cir-1", name: "C1", cx: 0.4, cy: 0.4, rx: 0.1, ry: 0.1 }],
+        locked: false,
+      },
+    ],
+    gageFigures: [
+      {
+        id: "fig-gage-1",
+        title: "Gage Photo",
+        sourceKind: "image",
+        assetId: "asset-1",
+        view: { zoomFactor: 1, panX: 0, panY: 0 },
+        points: [{ id: "pt-2", name: "P2", x: 0.6, y: 0.6 }],
+        lines: [],
+        ellipses: [
+          {
+            id: "elp-1",
+            name: "E1",
+            cx: 0.5,
+            cy: 0.5,
+            rx: 0.2,
+            ry: 0.1,
+            rotationDeg: 0,
+          },
+        ],
+        locked: false,
+      },
+    ],
+  };
+}
+
+function makeDim(overrides: Partial<Dimension>): Dimension {
+  return {
+    id: "dim-1",
+    drawingId: "drw-1",
+    annotsetId: "as-1",
+    page: 1,
+    kind: "linear",
+    balloonNumber: 1,
+    dimensionType: "CTQ",
+    name: "201",
+    quantity: 1,
+    nominal: "285.65",
+    upperTol: "+0.15",
+    lowerTol: "-0.15",
+    unit: "mm",
+    notes: "",
+    marker: null,
+    ...overrides,
+  };
+}
+
+describe("metrologyMentions", () => {
+  it("builds MTD and Annot candidates and prioritizes MTD elements in filtering", () => {
+    const entry = makeEntry();
+    const dims: Dimension[] = [
+      makeDim({ id: "dim-1", balloonNumber: 1, name: "201" }),
+      makeDim({ id: "dim-p1", balloonNumber: 2, name: "P1" }), // collides with MTD P1
+      makeDim({ id: "dim-multi", balloonNumber: 3, name: "Outer Width" }),
+    ];
+
+    const candidates = buildMetrologyMentionCandidates({
+      entry,
+      scopedDimensions: dims,
+    });
+
+    const filteredP1 = filterMetrologyMentionCandidates(candidates, "p1");
+    expect(filteredP1[0].group).toBe("mtd");
+    expect(filteredP1[0].token).toBe("@P1");
+    expect(filteredP1.some((c) => c.group === "annot")).toBe(true);
+
+    // Multi-word dimension name uses @#<balloonNumber>
+    const multi = candidates.find(
+      (c) => c.group === "annot" && c.dimensionId === "dim-multi",
+    );
+    expect(multi?.token).toBe("@#3");
+  });
+
+  it("detects active @mention query and inserts token cleanly", () => {
+    const q = detectActiveMentionQuery("Measure from @p", 15);
+    expect(q).toEqual({ start: 13, end: 15, query: "p" });
+    expect(detectActiveMentionQuery("email@domain.com", 16)).toBeNull();
+
+    const applied = applyMentionInsertion("Measure from @p", q!, "@P1");
+    expect(applied.nextText).toBe("Measure from @P1 ");
+    expect(applied.nextCursor).toBe("Measure from @P1 ".length);
+  });
+
+  it("parses step text into text and mention segments preferring MTD on collision", () => {
+    const entry = makeEntry();
+    const dims: Dimension[] = [
+      makeDim({ id: "dim-1", balloonNumber: 1, name: "201" }),
+      makeDim({ id: "dim-p1", balloonNumber: 2, name: "P1" }),
+    ];
+    const candidates = buildMetrologyMentionCandidates({
+      entry,
+      scopedDimensions: dims,
+    });
+
+    const segments = parseMetrologyStepSegments(
+      "Probe @P1 and @L1 then check @201.",
+      candidates,
+    );
+    const mentions = segments.filter((s) => s.type === "mention");
+    expect(mentions).toHaveLength(3);
+    expect(mentions[0].candidate.group).toBe("mtd");
+    expect(mentions[1].candidate.group).toBe("mtd");
+    expect(mentions[2].candidate.group).toBe("annot");
+    if (mentions[2].candidate.group === "annot") {
+      expect(mentions[2].candidate.dimensionId).toBe("dim-1");
+    }
+  });
+});

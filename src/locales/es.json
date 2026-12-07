@@ -1088,5 +1088,8 @@
   "metrology.cadFitLine": "Ajustar línea",
   "metrology.cadFitCircle": "Ajustar círculo",
   "metrology.cadFitEllipse": "Ajustar elipse",
-  "metrology.cadMidline": "Construir línea media"
+  "metrology.cadMidline": "Construir línea media",
+  "metrology.mentionHint": "Escribe @ para vincular MTD o Annot",
+  "metrology.mentionGroupMtd": "Elementos MTD",
+  "metrology.mentionGroupAnnot": "Cotas Annot"
 }

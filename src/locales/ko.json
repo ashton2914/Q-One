@@ -1088,5 +1088,8 @@
   "metrology.cadFitLine": "직선 피팅",
   "metrology.cadFitCircle": "원 피팅",
   "metrology.cadFitEllipse": "타원 피팅",
-  "metrology.cadMidline": "중심선 생성"
+  "metrology.cadMidline": "중심선 생성",
+  "metrology.mentionHint": "@ 입력으로 MTD 또는 치수 참조",
+  "metrology.mentionGroupMtd": "MTD 요소",
+  "metrology.mentionGroupAnnot": "Annot 치수"
 }

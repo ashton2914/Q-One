@@ -1088,5 +1088,8 @@
   "metrology.cadFitLine": "多点拟合线",
   "metrology.cadFitCircle": "拟合圆",
   "metrology.cadFitEllipse": "拟合椭圆",
-  "metrology.cadMidline": "构造中线"
+  "metrology.cadMidline": "构造中线",
+  "metrology.mentionHint": "输入 @ 引用 MTD 元素或 Annot 尺寸",
+  "metrology.mentionGroupMtd": "MTD 图面元素",
+  "metrology.mentionGroupAnnot": "Annot 尺寸"
 }

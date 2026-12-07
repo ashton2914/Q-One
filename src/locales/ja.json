@@ -1088,5 +1088,8 @@
   "metrology.cadFitLine": "直線を近似",
   "metrology.cadFitCircle": "円を近似",
   "metrology.cadFitEllipse": "楕円を近似",
-  "metrology.cadMidline": "中心線を作成"
+  "metrology.cadMidline": "中心線を作成",
+  "metrology.mentionHint": "@ で MTD 要素や寸法を引用",
+  "metrology.mentionGroupMtd": "MTD 要素",
+  "metrology.mentionGroupAnnot": "Annot 寸法"
 }

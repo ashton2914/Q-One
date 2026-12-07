@@ -25,6 +25,13 @@ import { useI18n } from "../contexts/I18nContext";
 import { MetrologyFigureCanvas } from "./MetrologyFigureCanvas";
 import { Button, EmptyState, IconButton } from "./ui";
 
+export interface MetrologyFigureHighlightRequest {
+  figureId: string;
+  elementKind: "point" | "line" | "circle" | "ellipse";
+  elementId: string;
+  key: number;
+}
+
 export interface MetrologyFigureQuadrantProps {
   mode: "lab" | "gage";
   figures: MetrologyFigure[];
@@ -34,6 +41,7 @@ export interface MetrologyFigureQuadrantProps {
   allDimensionLines: readonly MetrologyAuxLine[];
   allDimensionCircles: readonly MetrologyCircle[];
   allDimensionEllipses: readonly MetrologyEllipse[];
+  highlightRequest?: MetrologyFigureHighlightRequest | null;
   onChangeFigures: (next: MetrologyFigure[]) => void;
   onImportImageFile: (file: File) => Promise<string | null>;
   onNotify?: (kind: "info" | "error", text: string) => void;
@@ -48,6 +56,7 @@ export function MetrologyFigureQuadrant({
   allDimensionLines,
   allDimensionCircles,
   allDimensionEllipses,
+  highlightRequest,
   onChangeFigures,
   onImportImageFile,
   onNotify,
@@ -84,6 +93,13 @@ export function MetrologyFigureQuadrant({
       setActiveFigureId(effectiveFigures[0].id);
     }
   }, [activeFigureId, effectiveFigures]);
+
+  useEffect(() => {
+    if (!highlightRequest) return;
+    if (effectiveFigures.some((f) => f.id === highlightRequest.figureId)) {
+      setActiveFigureId(highlightRequest.figureId);
+    }
+  }, [effectiveFigures, highlightRequest]);
 
   const activeFigure =
     effectiveFigures.find((f) => f.id === activeFigureId) ??
@@ -281,6 +297,7 @@ export function MetrologyFigureQuadrant({
             allDimensionLines={allDimensionLines}
             allDimensionCircles={allDimensionCircles}
             allDimensionEllipses={allDimensionEllipses}
+            highlightRequest={highlightRequest}
             onChangeFigure={(nextFig) =>
               onChangeFigures(
                 effectiveFigures.map((f) => (f.id === nextFig.id ? nextFig : f)),

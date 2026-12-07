@@ -1,9 +1,11 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import {
   ArrowDown,
   ArrowUp,
+  ArrowUpRight,
   ChevronDown,
   FlaskConical,
+  Pencil,
   Plus,
   Trash2,
   Wrench,
@@ -20,10 +22,17 @@ import {
   removeMetrologyStep,
   updateMetrologyStep,
 } from "../lib/metrology";
+import {
+  applyMentionInsertion,
+  detectActiveMentionQuery,
+  filterMetrologyMentionCandidates,
+  parseMetrologyStepSegments,
+  type MetrologyMentionCandidate,
+} from "../lib/metrologyMentions";
 import { useI18n } from "../contexts/I18nContext";
 import { Button, FloatingMenu, IconButton, Input } from "./ui";
 
-export type MetrologyProcessQuadrantProps =
+export type MetrologyProcessQuadrantProps = (
   | {
       mode: "lab";
       value: MetrologyLabSpec;
@@ -33,16 +42,80 @@ export type MetrologyProcessQuadrantProps =
       mode: "gage";
       value: MetrologyGageSpec;
       onChange: (next: MetrologyGageSpec) => void;
-    };
+    }
+) & {
+  mentionCandidates?: readonly MetrologyMentionCandidate[];
+  onClickMtdMention?: (
+    candidate: Extract<MetrologyMentionCandidate, { group: "mtd" }>,
+  ) => void;
+  onClickAnnotMention?: (dimensionId: string) => void;
+};
+
+type MentionTarget =
+  | { kind: "draft" }
+  | { kind: "step"; stepId: string };
+
+function mtdChipStyle(
+  kind: Extract<MetrologyMentionCandidate, { group: "mtd" }>["elementKind"],
+): string {
+  switch (kind) {
+    case "point":
+      return "border-purple-500/50 bg-purple-950/60 text-purple-200 hover:border-purple-400";
+    case "line":
+      return "border-sky-500/50 bg-sky-950/60 text-sky-200 hover:border-sky-400";
+    case "circle":
+      return "border-emerald-500/50 bg-emerald-950/60 text-emerald-200 hover:border-emerald-400";
+    case "ellipse":
+      return "border-amber-500/50 bg-amber-950/60 text-amber-200 hover:border-amber-400";
+  }
+}
 
 export function MetrologyProcessQuadrant(props: MetrologyProcessQuadrantProps) {
   const { t } = useI18n();
   const [draftStep, setDraftStep] = useState("");
   const draftInputRef = useRef<HTMLInputElement>(null);
+  const stepEditInputRef = useRef<HTMLInputElement>(null);
+
+  const [editingStepId, setEditingStepId] = useState<string | null>(null);
+  const [editingStepValue, setEditingStepValue] = useState("");
+
   const [presetMenuPos, setPresetMenuPos] = useState<{
     x: number;
     y: number;
   } | null>(null);
+
+  const [mentionPopup, setMentionPopup] = useState<{
+    target: MentionTarget;
+    range: { start: number; end: number };
+    query: string;
+    x: number;
+    y: number;
+    activeIndex: number;
+  } | null>(null);
+
+  const mentionCandidates = props.mentionCandidates ?? [];
+
+  const filteredMentions = useMemo(() => {
+    if (!mentionPopup) return [];
+    return filterMetrologyMentionCandidates(
+      mentionCandidates,
+      mentionPopup.query,
+      16,
+    );
+  }, [mentionCandidates, mentionPopup]);
+
+  const mtdMatches = useMemo(
+    () => filteredMentions.filter((c) => c.group === "mtd"),
+    [filteredMentions],
+  );
+  const annotMatches = useMemo(
+    () => filteredMentions.filter((c) => c.group === "annot"),
+    [filteredMentions],
+  );
+  const orderedMatches = useMemo(
+    () => [...mtdMatches, ...annotMatches],
+    [annotMatches, mtdMatches],
+  );
 
   useEffect(() => {
     if (!presetMenuPos) return;
@@ -58,6 +131,13 @@ export function MetrologyProcessQuadrant(props: MetrologyProcessQuadrantProps) {
     };
   }, [presetMenuPos]);
 
+  useEffect(() => {
+    if (!mentionPopup) return;
+    const onPointerDown = () => setMentionPopup(null);
+    window.addEventListener("pointerdown", onPointerDown);
+    return () => window.removeEventListener("pointerdown", onPointerDown);
+  }, [mentionPopup]);
+
   const steps: readonly MetrologyStep[] = props.value.steps;
 
   const updateSteps = (nextSteps: MetrologyStep[]) => {
@@ -72,7 +152,118 @@ export function MetrologyProcessQuadrant(props: MetrologyProcessQuadrantProps) {
     if (!draftStep.trim()) return;
     updateSteps(addMetrologyStep(steps, draftStep));
     setDraftStep("");
+    setMentionPopup(null);
     draftInputRef.current?.focus();
+  };
+
+  const syncMentionState = (
+    inputEl: HTMLInputElement | null,
+    text: string,
+    target: MentionTarget,
+  ) => {
+    if (!inputEl || mentionCandidates.length === 0) {
+      setMentionPopup(null);
+      return;
+    }
+    const cursor = inputEl.selectionStart ?? text.length;
+    const active = detectActiveMentionQuery(text, cursor);
+    if (!active) {
+      setMentionPopup(null);
+      return;
+    }
+    const rect = inputEl.getBoundingClientRect();
+    setMentionPopup({
+      target,
+      range: { start: active.start, end: active.end },
+      query: active.query,
+      x: rect.left,
+      y: rect.bottom + 4,
+      activeIndex: 0,
+    });
+  };
+
+  const commitMentionChoice = (candidate: MetrologyMentionCandidate) => {
+    if (!mentionPopup) return;
+    if (mentionPopup.target.kind === "draft") {
+      const { nextText, nextCursor } = applyMentionInsertion(
+        draftStep,
+        mentionPopup.range,
+        candidate.token,
+      );
+      setDraftStep(nextText);
+      setMentionPopup(null);
+      requestAnimationFrame(() => {
+        draftInputRef.current?.focus();
+        draftInputRef.current?.setSelectionRange(nextCursor, nextCursor);
+      });
+    } else {
+      const { nextText, nextCursor } = applyMentionInsertion(
+        editingStepValue,
+        mentionPopup.range,
+        candidate.token,
+      );
+      setEditingStepValue(nextText);
+      setMentionPopup(null);
+      requestAnimationFrame(() => {
+        stepEditInputRef.current?.focus();
+        stepEditInputRef.current?.setSelectionRange(nextCursor, nextCursor);
+      });
+    }
+  };
+
+  const handleMentionKeyDown = (
+    e: React.KeyboardEvent<HTMLInputElement>,
+  ): boolean => {
+    if (!mentionPopup || orderedMatches.length === 0) return false;
+    if (e.key === "ArrowDown") {
+      e.preventDefault();
+      setMentionPopup((prev) =>
+        prev
+          ? {
+              ...prev,
+              activeIndex: (prev.activeIndex + 1) % orderedMatches.length,
+            }
+          : null,
+      );
+      return true;
+    }
+    if (e.key === "ArrowUp") {
+      e.preventDefault();
+      setMentionPopup((prev) =>
+        prev
+          ? {
+              ...prev,
+              activeIndex:
+                (prev.activeIndex - 1 + orderedMatches.length) %
+                orderedMatches.length,
+            }
+          : null,
+      );
+      return true;
+    }
+    if (e.key === "Enter" || e.key === "Tab") {
+      e.preventDefault();
+      const chosen =
+        orderedMatches[mentionPopup.activeIndex] ?? orderedMatches[0];
+      if (chosen) commitMentionChoice(chosen);
+      return true;
+    }
+    if (e.key === "Escape") {
+      e.preventDefault();
+      setMentionPopup(null);
+      return true;
+    }
+    return false;
+  };
+
+  const commitInlineStepEdit = () => {
+    if (!editingStepId) return;
+    const trimmed = editingStepValue.trim();
+    if (trimmed) {
+      updateSteps(updateMetrologyStep(steps, editingStepId, trimmed));
+    }
+    setEditingStepId(null);
+    setMentionPopup(null);
   };
 
   return (
@@ -215,62 +406,165 @@ export function MetrologyProcessQuadrant(props: MetrologyProcessQuadrantProps) {
 
       {/* Measurement Steps List */}
       <div className="flex min-h-0 flex-1 flex-col overflow-y-auto px-3 py-2">
-        <div className="mb-1.5 text-[11px] text-ink-muted">
-          {t("metrology.measurementSteps")}
+        <div className="mb-1.5 flex items-center justify-between text-[11px] text-ink-muted">
+          <span>{t("metrology.measurementSteps")}</span>
+          <span className="font-mono text-[10px] text-ink-subtle">
+            {t("metrology.mentionHint")}
+          </span>
         </div>
+
         <div className="flex flex-col gap-1.5">
-          {steps.map((step, index) => (
-            <div
-              key={step.id}
-              className="group flex items-center gap-1.5 rounded border border-border-subtle bg-surface-canvas/50 px-2 py-1"
-            >
-              <span className="w-5 shrink-0 font-mono text-[10px] text-ink-subtle">
-                {String(index + 1).padStart(2, "0")}
-              </span>
-              <input
-                type="text"
-                value={step.text}
-                onChange={(e) =>
-                  updateSteps(updateMetrologyStep(steps, step.id, e.target.value))
-                }
-                className="min-w-0 flex-1 bg-transparent text-xs text-ink-primary outline-none placeholder:text-ink-disabled"
-              />
-              <div className="flex shrink-0 items-center gap-0.5 opacity-0 transition-opacity group-hover:opacity-100 focus-within:opacity-100">
-                <IconButton
-                  variant="ghost"
-                  size="xs"
-                  aria-label={t("metrology.moveStepUp")}
-                  disabled={index === 0}
-                  onClick={() =>
-                    updateSteps(moveMetrologyStep(steps, step.id, "up"))
-                  }
-                >
-                  <ArrowUp className="h-3 w-3" />
-                </IconButton>
-                <IconButton
-                  variant="ghost"
-                  size="xs"
-                  aria-label={t("metrology.moveStepDown")}
-                  disabled={index === steps.length - 1}
-                  onClick={() =>
-                    updateSteps(moveMetrologyStep(steps, step.id, "down"))
-                  }
-                >
-                  <ArrowDown className="h-3 w-3" />
-                </IconButton>
-                <IconButton
-                  variant="danger"
-                  size="xs"
-                  aria-label={t("metrology.deleteStep")}
-                  onClick={() =>
-                    updateSteps(removeMetrologyStep(steps, step.id))
-                  }
-                >
-                  <Trash2 className="h-3 w-3" />
-                </IconButton>
+          {steps.map((step, index) => {
+            const isEditing = editingStepId === step.id;
+            const segments = parseMetrologyStepSegments(
+              step.text,
+              mentionCandidates,
+            );
+            return (
+              <div
+                key={step.id}
+                className="group flex items-center gap-1.5 rounded border border-border-subtle bg-surface-canvas/50 px-2 py-1"
+              >
+                <span className="w-5 shrink-0 font-mono text-[10px] text-ink-subtle">
+                  {String(index + 1).padStart(2, "0")}
+                </span>
+
+                {isEditing ? (
+                  <input
+                    ref={stepEditInputRef}
+                    autoFocus
+                    type="text"
+                    value={editingStepValue}
+                    onChange={(e) => {
+                      const val = e.target.value;
+                      setEditingStepValue(val);
+                      syncMentionState(e.currentTarget, val, {
+                        kind: "step",
+                        stepId: step.id,
+                      });
+                    }}
+                    onBlur={() => {
+                      if (!mentionPopup) {
+                        commitInlineStepEdit();
+                      }
+                    }}
+                    onKeyDown={(e) => {
+                      if (e.nativeEvent.isComposing) return;
+                      if (handleMentionKeyDown(e)) return;
+                      if (e.key === "Enter") {
+                        e.preventDefault();
+                        commitInlineStepEdit();
+                      } else if (e.key === "Escape") {
+                        e.preventDefault();
+                        setEditingStepId(null);
+                        setMentionPopup(null);
+                      }
+                    }}
+                    className="min-w-0 flex-1 rounded border border-border-focus bg-surface-chrome px-1.5 py-0.5 text-xs text-ink-primary outline-none"
+                  />
+                ) : (
+                  <div
+                    onClick={() => {
+                      setEditingStepId(step.id);
+                      setEditingStepValue(step.text);
+                    }}
+                    className="flex min-w-0 flex-1 cursor-text flex-wrap items-center gap-1 text-xs text-ink-primary"
+                  >
+                    {segments.map((seg, sIdx) => {
+                      if (seg.type === "text") {
+                        return (
+                          <span key={sIdx} className="whitespace-pre-wrap">
+                            {seg.text}
+                          </span>
+                        );
+                      }
+                      const cand = seg.candidate;
+                      if (cand.group === "mtd") {
+                        return (
+                          <button
+                            key={sIdx}
+                            type="button"
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              props.onClickMtdMention?.(cand);
+                            }}
+                            title={`${cand.subtitle} — ${cand.label}`}
+                            className={`inline-flex items-center gap-1 rounded border px-1.5 py-0.2 font-mono text-[11px] transition-colors ${mtdChipStyle(cand.elementKind)}`}
+                          >
+                            <span className="text-[9px] font-semibold opacity-75">
+                              MTD
+                            </span>
+                            <span>{cand.token}</span>
+                          </button>
+                        );
+                      }
+                      return (
+                        <button
+                          key={sIdx}
+                          type="button"
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            props.onClickAnnotMention?.(cand.dimensionId);
+                          }}
+                          title={`${cand.label} (${cand.subtitle})`}
+                          className="inline-flex items-center gap-0.5 rounded border border-blue-500/40 bg-blue-950/60 px-1.5 py-0.2 font-mono text-[11px] text-blue-300 transition-colors hover:border-blue-400"
+                        >
+                          <span>{cand.token}</span>
+                          <ArrowUpRight className="h-3 w-3 opacity-80" />
+                        </button>
+                      );
+                    })}
+                  </div>
+                )}
+
+                <div className="flex shrink-0 items-center gap-0.5 opacity-0 transition-opacity group-hover:opacity-100 focus-within:opacity-100">
+                  <IconButton
+                    variant="ghost"
+                    size="xs"
+                    aria-label={t("common.edit")}
+                    onClick={() => {
+                      setEditingStepId(step.id);
+                      setEditingStepValue(step.text);
+                    }}
+                  >
+                    <Pencil className="h-3 w-3" />
+                  </IconButton>
+                  <IconButton
+                    variant="ghost"
+                    size="xs"
+                    aria-label={t("metrology.moveStepUp")}
+                    disabled={index === 0}
+                    onClick={() =>
+                      updateSteps(moveMetrologyStep(steps, step.id, "up"))
+                    }
+                  >
+                    <ArrowUp className="h-3 w-3" />
+                  </IconButton>
+                  <IconButton
+                    variant="ghost"
+                    size="xs"
+                    aria-label={t("metrology.moveStepDown")}
+                    disabled={index === steps.length - 1}
+                    onClick={() =>
+                      updateSteps(moveMetrologyStep(steps, step.id, "down"))
+                    }
+                  >
+                    <ArrowDown className="h-3 w-3" />
+                  </IconButton>
+                  <IconButton
+                    variant="danger"
+                    size="xs"
+                    aria-label={t("metrology.deleteStep")}
+                    onClick={() =>
+                      updateSteps(removeMetrologyStep(steps, step.id))
+                    }
+                  >
+                    <Trash2 className="h-3 w-3" />
+                  </IconButton>
+                </div>
               </div>
-            </div>
-          ))}
+            );
+          })}
         </div>
 
         {/* Add Next Step Input */}
@@ -280,9 +574,14 @@ export function MetrologyProcessQuadrant(props: MetrologyProcessQuadrantProps) {
             surface="on-chrome"
             value={draftStep}
             placeholder={t("metrology.addStepPlaceholder")}
-            onChange={(e) => setDraftStep(e.target.value)}
+            onChange={(e) => {
+              const val = e.target.value;
+              setDraftStep(val);
+              syncMentionState(e.currentTarget, val, { kind: "draft" });
+            }}
             onKeyDown={(e) => {
               if (e.nativeEvent.isComposing) return;
+              if (handleMentionKeyDown(e)) return;
               if (e.key === "Enter") {
                 e.preventDefault();
                 handleAddStep();
@@ -300,6 +599,91 @@ export function MetrologyProcessQuadrant(props: MetrologyProcessQuadrantProps) {
           </Button>
         </div>
       </div>
+
+      {/* Portal @Mention Autocomplete Menu */}
+      {mentionPopup && orderedMatches.length > 0 && (
+        <FloatingMenu
+          x={mentionPopup.x}
+          y={mentionPopup.y}
+          maxHeight={260}
+          onPointerDown={(e) => e.stopPropagation()}
+          className="w-72 py-1"
+        >
+          {mtdMatches.length > 0 && (
+            <>
+              <div className="px-2.5 py-1 text-[10px] font-semibold tracking-wider text-emerald-400 uppercase">
+                {t("metrology.mentionGroupMtd")}
+              </div>
+              {mtdMatches.map((cand) => {
+                const idx = orderedMatches.indexOf(cand);
+                const isActive = idx === mentionPopup.activeIndex;
+                return (
+                  <button
+                    key={`mtd-${cand.elementId}`}
+                    type="button"
+                    onMouseDown={(e) => {
+                      e.preventDefault();
+                      commitMentionChoice(cand);
+                    }}
+                    className={`flex w-full items-center justify-between gap-2 px-2.5 py-1.5 text-left text-xs ${
+                      isActive
+                        ? "bg-surface-raised text-ink-primary"
+                        : "text-ink-secondary hover:bg-surface-raised"
+                    }`}
+                  >
+                    <span
+                      className={`rounded border px-1 py-0.2 font-mono text-[10px] ${mtdChipStyle(cand.elementKind)}`}
+                    >
+                      {cand.token}
+                    </span>
+                    <span className="truncate font-mono text-[10px] text-ink-subtle">
+                      {cand.subtitle}
+                    </span>
+                  </button>
+                );
+              })}
+            </>
+          )}
+
+          {mtdMatches.length > 0 && annotMatches.length > 0 && (
+            <div className="my-1 border-t border-border-subtle" />
+          )}
+
+          {annotMatches.length > 0 && (
+            <>
+              <div className="px-2.5 py-1 text-[10px] font-semibold tracking-wider text-blue-400 uppercase">
+                {t("metrology.mentionGroupAnnot")}
+              </div>
+              {annotMatches.map((cand) => {
+                const idx = orderedMatches.indexOf(cand);
+                const isActive = idx === mentionPopup.activeIndex;
+                return (
+                  <button
+                    key={`annot-${cand.dimensionId}`}
+                    type="button"
+                    onMouseDown={(e) => {
+                      e.preventDefault();
+                      commitMentionChoice(cand);
+                    }}
+                    className={`flex w-full items-center justify-between gap-2 px-2.5 py-1.5 text-left text-xs ${
+                      isActive
+                        ? "bg-surface-raised text-ink-primary"
+                        : "text-ink-secondary hover:bg-surface-raised"
+                    }`}
+                  >
+                    <span className="font-mono text-[11px] text-blue-300">
+                      {cand.token}
+                    </span>
+                    <span className="truncate font-mono text-[10px] text-ink-subtle">
+                      {cand.subtitle || cand.label}
+                    </span>
+                  </button>
+                );
+              })}
+            </>
+          )}
+        </FloatingMenu>
+      )}
     </section>
   );
 }
