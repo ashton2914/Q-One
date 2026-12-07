@@ -364,20 +364,21 @@ function DiffCard({
           <div className="mt-0.5 flex flex-wrap items-center gap-1">
             {linkedPoints.map((pt) => {
               const ptPage = pt.marker?.page ?? pt.page ?? null;
+              const ptDisplay = `${pt.name || `#${pt.balloonNumber}`}${ptPage !== null ? ` (P${ptPage})` : ""}`;
               const isDiff =
                 partnerPointNames !== null &&
                 !partnerPointNames.has(normalizeLinkName(pt.name));
               return (
                 <span
                   key={pt.id}
-                  className={`rounded border px-1 py-0.5 font-mono text-[9px] leading-none ${
+                  title={ptDisplay}
+                  className={`max-w-full truncate rounded border px-1 py-0.5 font-mono text-[9px] leading-none ${
                     isDiff
                       ? "border-amber-400/80 bg-amber-500/20 text-amber-200"
                       : "border-purple-500/40 bg-purple-500/15 text-purple-200"
                   }`}
                 >
-                  {pt.name || `#${pt.balloonNumber}`}
-                  {ptPage !== null ? ` (P${ptPage})` : ""}
+                  {ptDisplay}
                 </span>
               );
             })}

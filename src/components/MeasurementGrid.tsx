@@ -2592,7 +2592,10 @@ export const MeasurementGrid = memo(function MeasurementGrid({
                           {spec.dimensionType}
                         </span>
                       )}
-                      <span className="truncate font-mono text-[11px] font-semibold text-ink-primary">
+                      <span
+                        title={spec.headerId}
+                        className="truncate font-mono text-[11px] font-semibold text-ink-primary"
+                      >
                         {spec.headerId}
                       </span>
                     </div>
@@ -2613,7 +2616,10 @@ export const MeasurementGrid = memo(function MeasurementGrid({
                           </span>
                         )}
                       {spec.instanceLabel && (
-                        <span className="rounded bg-surface-raised px-1 py-[1px] font-mono text-[9px] text-ink-muted">
+                        <span
+                          title={spec.instanceLabel}
+                          className="max-w-[72px] truncate rounded bg-surface-raised px-1 py-[1px] font-mono text-[9px] text-ink-muted"
+                        >
                           {spec.instanceLabel}
                         </span>
                       )}

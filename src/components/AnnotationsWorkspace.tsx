@@ -470,12 +470,22 @@ export const AnnotationsWorkspace = memo(function AnnotationsWorkspace({
       <div className="flex flex-wrap gap-1">
         {tokens.map((tok) =>
           tok.kind === "group" ? (
-            <Badge key={`g-${tok.group.id}`} tone="point">
-              {tok.group.name}
+            <Badge
+              key={`g-${tok.group.id}`}
+              tone="point"
+              title={tok.group.name}
+              className="max-w-[180px] min-w-0"
+            >
+              <span className="min-w-0 truncate">{tok.group.name}</span>
             </Badge>
           ) : (
-            <Badge key={`p-${tok.point.id}`} tone="point">
-              {tok.point.name || "—"}
+            <Badge
+              key={`p-${tok.point.id}`}
+              tone="point"
+              title={tok.point.name || undefined}
+              className="max-w-[180px] min-w-0"
+            >
+              <span className="min-w-0 truncate">{tok.point.name || "—"}</span>
             </Badge>
           ),
         )}
@@ -497,8 +507,13 @@ export const AnnotationsWorkspace = memo(function AnnotationsWorkspace({
     return (
       <div className="flex flex-wrap gap-1">
         {labels.map((label, idx) => (
-          <Badge key={`${label}-${idx}`} tone="neutral">
-            {label}
+          <Badge
+            key={`${label}-${idx}`}
+            tone="neutral"
+            title={label}
+            className="max-w-[160px] min-w-0"
+          >
+            <span className="min-w-0 truncate">{label}</span>
           </Badge>
         ))}
       </div>
@@ -667,9 +682,21 @@ export const AnnotationsWorkspace = memo(function AnnotationsWorkspace({
                     </td>
                     <td className="px-2.5 py-1.5 font-mono font-medium text-ink-primary">
                       {kind === "datum" ? (
-                        <Badge tone="warning">{dim.name || "—"}</Badge>
+                        <Badge
+                          tone="warning"
+                          title={dim.name || undefined}
+                          className="max-w-[160px] min-w-0"
+                        >
+                          <span className="min-w-0 truncate">{dim.name || "—"}</span>
+                        </Badge>
                       ) : kind === "point" ? (
-                        <Badge tone="point">{dim.name || "—"}</Badge>
+                        <Badge
+                          tone="point"
+                          title={dim.name || undefined}
+                          className="max-w-[180px] min-w-0"
+                        >
+                          <span className="min-w-0 truncate">{dim.name || "—"}</span>
+                        </Badge>
                       ) : (
                         dim.name || <span className="text-ink-disabled">—</span>
                       )}
@@ -679,8 +706,14 @@ export const AnnotationsWorkspace = memo(function AnnotationsWorkspace({
                       kind === "requirement") && (
                       <td className="px-2.5 py-1.5 font-mono">
                         {dim.dimensionType?.trim() ? (
-                          <Badge tone="neutral">
-                            {dim.dimensionType.trim()}
+                          <Badge
+                            tone="neutral"
+                            title={dim.dimensionType.trim()}
+                            className="max-w-[140px] min-w-0"
+                          >
+                            <span className="min-w-0 truncate">
+                              {dim.dimensionType.trim()}
+                            </span>
                           </Badge>
                         ) : (
                           <span className="text-ink-disabled">—</span>
@@ -855,7 +888,15 @@ export const AnnotationsWorkspace = memo(function AnnotationsWorkspace({
                         <>
                           <td className="px-2.5 py-1.5">
                             {groupName ? (
-                              <Badge tone="neutral">{groupName}</Badge>
+                              <Badge
+                                tone="neutral"
+                                title={groupName}
+                                className="max-w-[140px] min-w-0"
+                              >
+                                <span className="min-w-0 truncate">
+                                  {groupName}
+                                </span>
+                              </Badge>
                             ) : (
                               <span className="text-ink-disabled">—</span>
                             )}
@@ -879,8 +920,13 @@ export const AnnotationsWorkspace = memo(function AnnotationsWorkspace({
                             {ptDatums.length > 0 ? (
                               <div className="flex flex-wrap gap-1">
                                 {ptDatums.map((d, dIdx) => (
-                                  <Badge key={dIdx} tone="warning">
-                                    {d}
+                                  <Badge
+                                    key={dIdx}
+                                    tone="warning"
+                                    title={d}
+                                    className="max-w-[140px] min-w-0"
+                                  >
+                                    <span className="min-w-0 truncate">{d}</span>
                                   </Badge>
                                 ))}
                               </div>
