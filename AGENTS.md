@@ -5,7 +5,7 @@ Q-One is a desktop Quality Management workstation built with **Tauri v2**, **Rea
 ## Repository Map
 
 - `src/App.tsx` — Top-level shell (`MenuBar`, `ActivityBar`, module router, project state, auto-save, dirty tracking)
-- `src/components/` — Feature modules (`ProjectWorkspace`, `PdfViewer`, `DimensionSidebar`, `DrawingListSidebar`, `BalloonOverlay`, `AnnotationsWorkspace`, `SpreadsheetGrid`, `ReviewCompareView`, `PreferencesModal`, `AboutModal`, `WelcomeBlueprintBackdrop`, `QOneLogo`)
+- `src/components/` — Feature modules (`ProjectWorkspace`, `PdfViewer`, `DimensionSidebar`, `DrawingListSidebar`, `BalloonOverlay`, `AnnotationsWorkspace`, `SpreadsheetGrid`, `AnnotsetCompareView`, `PreferencesModal`, `AboutModal`, `WelcomeBlueprintBackdrop`, `QOneLogo`)
 - `src/components/ui/` — Shared zero-dependency UI primitives (`Button`, `IconButton`, `Input`, `Badge`, `Switch`, `Modal`, `FloatingMenu`, `ToolbarGroup`, `PanelHeader`, `EmptyState`, `cn`)
 - `src/index.css` — Tailwind v4 `@theme` semantic design tokens and PDF `.textLayer` CSS
 - `src/lib/` — Pure domain logic, diff/table/recognition/formula helpers, Tauri bridge (`tauriApi.ts`), and unified `confirmAction` (`confirm.ts`), with Vitest tests in `src/lib/__tests__/`

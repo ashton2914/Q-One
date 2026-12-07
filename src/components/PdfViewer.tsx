@@ -89,7 +89,7 @@ import {
 import { evaluateFormulaInput } from "../lib/mathEval";
 import type {
   Dimension,
-  DrawingReviewMode,
+  DrawingAnnotsetMode,
   MarkerPosition,
   PageGridConfig,
   PointGroupCalibration,
@@ -128,11 +128,11 @@ export interface DrawingSwitchOption {
   label: string;
 }
 
-export interface CompareReviewOption {
+export interface CompareAnnotsetOption {
   drawingId: string;
-  revisionId: string;
+  annotsetId: string;
   drawingLabel: string;
-  revisionLabel: string;
+  annotsetLabel: string;
   annotationCount: number;
   isSameDrawing: boolean;
 }
@@ -209,7 +209,7 @@ export interface PdfViewerProps {
   onRunReview?: (dimensionIds: string[] | "all") => void | Promise<void>;
   onAddManualReview?: (dimensionIds: string[], note: string) => void;
   onClearAutoReview?: () => void;
-  compareReviewOptions?: CompareReviewOption[];
+  compareAnnotsetOptions?: CompareAnnotsetOption[];
   onStartCompare?: (drawingId: string, revisionId: string) => void;
   externalViewportSync?: {
     key: number;
@@ -231,7 +231,7 @@ export interface PdfViewerProps {
     page: number;
   }) => void;
   onCancelPlacing: () => void;
-  reviewMode?: DrawingReviewMode;
+  annotsetMode?: DrawingAnnotsetMode;
   pageGrids?: PageGridConfig[];
   gridAddAxis?: "x" | "y" | null;
   onSetGridAddAxis?: (axis: "x" | "y" | null) => void;
@@ -304,7 +304,7 @@ interface PdfPageItemProps {
     width: number,
     height: number,
   ) => void;
-  reviewMode: DrawingReviewMode;
+  annotsetMode: DrawingAnnotsetMode;
   readOnly?: boolean;
   pageGrid?: PageGridConfig | null;
   gridAddAxis?: "x" | "y" | null;
@@ -356,7 +356,7 @@ const PdfPageItem = memo(function PdfPageItem({
   onPointEntryHover,
   onSelectDimension,
   onMoveMarker,
-  reviewMode,
+  annotsetMode,
   readOnly = false,
   pageGrid = null,
   gridAddAxis = null,
@@ -836,8 +836,8 @@ const PdfPageItem = memo(function PdfPageItem({
         }`}
       />
       {drawingId &&
-        reviewMode !== "pages" &&
-        reviewMode !== "grid" &&
+        annotsetMode !== "pages" &&
+        annotsetMode !== "grid" &&
         (isVisible ||
           Boolean(placingDimensionId) ||
           captureMode ||
@@ -870,17 +870,17 @@ const PdfPageItem = memo(function PdfPageItem({
         />
       )}
       {drawingId &&
-        (reviewMode === "grid" ||
-          ((reviewMode === "annotation" || reviewMode === "discussion") &&
+        (annotsetMode === "grid" ||
+          ((annotsetMode === "annotation" || annotsetMode === "discussion") &&
             ((displaySettings.showGrid && Boolean(pageGrid)) ||
               Boolean(highlightedGridZone)))) && (
           <GridOverlay
             page={pageNumber}
             grid={pageGrid}
-            interactive={reviewMode === "grid"}
-            subtle={reviewMode !== "grid" && displaySettings.showGrid}
+            interactive={annotsetMode === "grid"}
+            subtle={annotsetMode !== "grid" && displaySettings.showGrid}
             readOnly={readOnly}
-            addAxis={reviewMode === "grid" ? gridAddAxis : null}
+            addAxis={annotsetMode === "grid" ? gridAddAxis : null}
             highlightedZone={highlightedGridZone}
             onAddLine={onAddGridLine}
             onMoveLine={onMoveGridLine}
@@ -963,13 +963,13 @@ export const PdfViewer = memo(function PdfViewer({
   onRunReview,
   onAddManualReview,
   onClearAutoReview,
-  compareReviewOptions = [],
+  compareAnnotsetOptions = [],
   onStartCompare,
   externalViewportSync = null,
   restoreViewportState,
   onViewportChange,
   onCancelPlacing,
-  reviewMode = "annotation",
+  annotsetMode = "annotation",
   pageGrids = [],
   gridAddAxis = null,
   onSetGridAddAxis,
@@ -1026,10 +1026,10 @@ export const PdfViewer = memo(function PdfViewer({
   const [gridToolOpen, setGridToolOpen] = useState<boolean>(false);
 
   useEffect(() => {
-    if (reviewMode !== "grid" || readOnly) {
+    if (annotsetMode !== "grid" || readOnly) {
       setGridToolOpen(false);
     }
-  }, [reviewMode, readOnly]);
+  }, [annotsetMode, readOnly]);
   const [pointEntryHoverPos, setPointEntryHoverPos] = useState<{
     x: number;
     y: number;
@@ -1497,25 +1497,25 @@ export const PdfViewer = memo(function PdfViewer({
         return;
       }
       if (action.type === "points") {
-        if (reviewMode !== "annotation" || !onTogglePointEntry) return;
+        if (annotsetMode !== "annotation" || !onTogglePointEntry) return;
         e.preventDefault();
         onTogglePointEntry();
         return;
       }
       if (action.type === "move") {
-        if (reviewMode !== "annotation" || readOnly || !onBatchMoveMarkers) return;
+        if (annotsetMode !== "annotation" || readOnly || !onBatchMoveMarkers) return;
         e.preventDefault();
         handleToggleBatchMoveTool();
         return;
       }
       if (action.type === "review") {
-        if (reviewMode !== "annotation" || readOnly || !onRunReview) return;
+        if (annotsetMode !== "annotation" || readOnly || !onRunReview) return;
         e.preventDefault();
         handleToggleReviewTool();
         return;
       }
       if (action.type === "compare") {
-        if (reviewMode !== "annotation" || readOnly || !onStartCompare) return;
+        if (annotsetMode !== "annotation" || readOnly || !onStartCompare) return;
         e.preventDefault();
         setCompareMenuPos((prev) => {
           if (prev) return null;
@@ -1597,7 +1597,7 @@ export const PdfViewer = memo(function PdfViewer({
   }, [
     isActive,
     readOnly,
-    reviewMode,
+    annotsetMode,
     onSetGridAddAxis,
     switchViewerTool,
     onTogglePointEntry,
@@ -2706,7 +2706,7 @@ export const PdfViewer = memo(function PdfViewer({
           </button>
 
           {/* Grid Mode Tool (opens floating Grid sub-toolbar like Points tool) */}
-          {reviewMode === "grid" && !readOnly && (
+          {annotsetMode === "grid" && !readOnly && (
             <button
               type="button"
               onClick={() => {
@@ -2717,7 +2717,7 @@ export const PdfViewer = memo(function PdfViewer({
                 });
               }}
               aria-pressed={gridToolOpen}
-              title={t("reviewModes.grid")}
+              title={t("annotsetModes.grid")}
               className={`inline-flex items-center gap-1 rounded px-2 py-1 text-[11px] transition-colors ${
                 gridToolOpen
                   ? "bg-amber-500/20 text-amber-200 ring-1 ring-amber-400/60"
@@ -2725,12 +2725,12 @@ export const PdfViewer = memo(function PdfViewer({
               }`}
             >
               <Grid3X3 className="h-3.5 w-3.5" />
-              <span className="font-medium">{t("reviewModes.grid")}</span>
+              <span className="font-medium">{t("annotsetModes.grid")}</span>
             </button>
           )}
 
           {/* Annotation Mode Tools */}
-          {reviewMode === "annotation" && !readOnly && onTogglePointEntry && (
+          {annotsetMode === "annotation" && !readOnly && onTogglePointEntry && (
             <button
               type="button"
               onClick={onTogglePointEntry}
@@ -2748,7 +2748,7 @@ export const PdfViewer = memo(function PdfViewer({
               <span className="font-mono text-[10px] opacity-65">P</span>
             </button>
           )}
-          {reviewMode === "annotation" && !readOnly && onBatchMoveMarkers && (
+          {annotsetMode === "annotation" && !readOnly && onBatchMoveMarkers && (
             <button
               type="button"
               onClick={handleToggleBatchMoveTool}
@@ -2766,7 +2766,7 @@ export const PdfViewer = memo(function PdfViewer({
               <span className="font-mono text-[10px] opacity-65">M</span>
             </button>
           )}
-          {reviewMode === "annotation" && !readOnly && onRunReview && (
+          {annotsetMode === "annotation" && !readOnly && onRunReview && (
             <button
               type="button"
               onClick={handleToggleReviewTool}
@@ -2789,7 +2789,7 @@ export const PdfViewer = memo(function PdfViewer({
               <span className="font-mono text-[10px] opacity-65">K</span>
             </button>
           )}
-          {reviewMode === "annotation" && !readOnly && onStartCompare && (
+          {annotsetMode === "annotation" && !readOnly && onStartCompare && (
             <button
               ref={compareButtonRef}
               type="button"
@@ -2832,22 +2832,22 @@ export const PdfViewer = memo(function PdfViewer({
                 {t("viewer.compareMenuHeading")}
               </span>
               <span className="font-mono text-[10px] text-neutral-500">
-                {compareReviewOptions.length}
+                {compareAnnotsetOptions.length}
               </span>
             </div>
-            {compareReviewOptions.length === 0 ? (
+            {compareAnnotsetOptions.length === 0 ? (
               <div className="px-2.5 py-3 text-[11px] leading-relaxed text-neutral-500">
                 {t("viewer.compareEmpty")}
               </div>
             ) : (
               <div className="flex max-h-64 flex-col gap-0.5 overflow-y-auto">
-                {compareReviewOptions.map((opt) => (
+                {compareAnnotsetOptions.map((opt) => (
                   <button
-                    key={`${opt.drawingId}:${opt.revisionId}`}
+                    key={`${opt.drawingId}:${opt.annotsetId}`}
                     type="button"
                     onClick={() => {
                       setCompareMenuPos(null);
-                      onStartCompare(opt.drawingId, opt.revisionId);
+                      onStartCompare(opt.drawingId, opt.annotsetId);
                     }}
                     className="flex w-full items-center justify-between gap-2 rounded px-2 py-1.5 text-left transition-colors hover:bg-neutral-800"
                   >
@@ -2858,7 +2858,7 @@ export const PdfViewer = memo(function PdfViewer({
                         </span>
                         <span className="text-neutral-600">·</span>
                         <span className="truncate text-[11px] text-neutral-300">
-                          {opt.revisionLabel}
+                          {opt.annotsetLabel}
                         </span>
                       </div>
                     </div>
@@ -2942,11 +2942,11 @@ export const PdfViewer = memo(function PdfViewer({
         </div>
       </div>
 
-      {reviewMode === "grid" && gridToolOpen && !readOnly && (
+      {annotsetMode === "grid" && gridToolOpen && !readOnly && (
         <div className="pointer-events-auto absolute left-1/2 top-12 z-30 w-max max-w-[calc(100%-24px)] -translate-x-1/2 rounded-lg border border-neutral-700/90 bg-neutral-950/95 px-3 py-2 text-xs shadow-2xl backdrop-blur-md">
           <div className="flex flex-wrap items-center gap-1.5">
             <span className="rounded bg-amber-500/20 px-1.5 py-0.5 font-mono text-[10px] font-semibold uppercase text-amber-300 ring-1 ring-amber-500/40">
-              {t("reviewModes.grid")} · P{currentPage}
+              {t("annotsetModes.grid")} · P{currentPage}
             </span>
 
             <button
@@ -3764,12 +3764,12 @@ export const PdfViewer = memo(function PdfViewer({
                 onPointEntryHover={setPointEntryHoverPos}
                 onSelectDimension={onSelectDimension}
                 onMoveMarker={onMoveMarker}
-                reviewMode={reviewMode}
+                annotsetMode={annotsetMode}
                 readOnly={readOnly}
                 pageGrid={
                   pageGrids.find((g) => g.page === idx + 1) ?? null
                 }
-                gridAddAxis={reviewMode === "grid" ? gridAddAxis : null}
+                gridAddAxis={annotsetMode === "grid" ? gridAddAxis : null}
                 highlightedGridZone={
                   highlightedGridCell?.page === idx + 1
                     ? highlightedGridCell.zone

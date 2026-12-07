@@ -1,6 +1,6 @@
 use crate::mcp::grid::extract_discussion_mentions;
 use crate::project::{
-    AnnotationRevision, Dimension, DiscussionComment, DiscussionMention, DiscussionThread,
+    Annotset, Dimension, DiscussionComment, DiscussionMention, DiscussionThread,
     GdtDatumRef, GdtSpec, LinkedPointSet, MarkerPosition, PointGroup, PointSpec, ProjectData,
 };
 use serde::{Deserialize, Serialize};
@@ -8,7 +8,7 @@ use std::collections::{HashMap, HashSet};
 use std::time::{SystemTime, UNIX_EPOCH};
 use uuid::Uuid;
 
-pub const AI_REVIEW_PREFIX: &str = "AI Generate - ";
+pub const AI_ANNOTSET_PREFIX: &str = "AI Generate - ";
 
 pub const VALID_ANNOTATION_KINDS: &[&str] = &[
     "linear",
@@ -42,9 +42,9 @@ pub const VALID_GDT_SYMBOLS: &[&str] = &[
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 #[serde(rename_all = "camelCase")]
-pub struct McpCreatedReviewPayload {
+pub struct McpCreatedAnnotsetPayload {
     pub drawing_id: String,
-    pub revision: AnnotationRevision,
+    pub annotset: Annotset,
     pub dimensions: Vec<Dimension>,
     pub point_groups: Vec<PointGroup>,
 }
@@ -114,17 +114,17 @@ pub struct CreateDiscussionInput {
 
 #[derive(Debug, Clone, Deserialize)]
 #[serde(rename_all = "camelCase")]
-pub struct AddReviewDiscussionsInput {
+pub struct AddAnnotsetDiscussionsInput {
     pub drawing_id: String,
-    pub base_review_id: Option<String>,
-    pub base_review_name: Option<String>,
+    pub base_annotset_id: Option<String>,
+    pub base_annotset_name: Option<String>,
     pub title: Option<String>,
     pub discussions: Vec<CreateDiscussionInput>,
 }
 
 #[derive(Debug, Clone, Deserialize)]
 #[serde(rename_all = "camelCase")]
-pub struct CreateReviewInput {
+pub struct CreateAnnotsetInput {
     pub drawing_id: String,
     pub title: String,
     pub dimensions: Vec<CreateDimensionInput>,
@@ -160,13 +160,13 @@ pub fn current_iso_timestamp() -> String {
     format!("{year:04}-{m:02}-{d:02}T{hour:02}:{minute:02}:{second:02}Z")
 }
 
-pub fn normalize_ai_review_title(raw_title: &str, existing: &[AnnotationRevision]) -> String {
+pub fn normalize_ai_annotset_title(raw_title: &str, existing: &[Annotset]) -> String {
     let trimmed = raw_title.trim();
     let lower = trimmed.to_lowercase();
-    let prefix_lower = AI_REVIEW_PREFIX.to_lowercase();
+    let prefix_lower = AI_ANNOTSET_PREFIX.to_lowercase();
 
     let stripped = if lower.starts_with(&prefix_lower) {
-        trimmed[AI_REVIEW_PREFIX.len()..].trim()
+        trimmed[AI_ANNOTSET_PREFIX.len()..].trim()
     } else if lower == "ai generate" || lower == "ai generate -" {
         ""
     } else {
@@ -174,9 +174,9 @@ pub fn normalize_ai_review_title(raw_title: &str, existing: &[AnnotationRevision
     };
 
     let base = if stripped.is_empty() {
-        format!("{AI_REVIEW_PREFIX}Review {}", existing.len() + 1)
+        format!("{AI_ANNOTSET_PREFIX}Annotset {}", existing.len() + 1)
     } else {
-        format!("{AI_REVIEW_PREFIX}{stripped}")
+        format!("{AI_ANNOTSET_PREFIX}{stripped}")
     };
 
     let taken: HashSet<String> = existing
@@ -198,10 +198,10 @@ pub fn normalize_ai_review_title(raw_title: &str, existing: &[AnnotationRevision
     }
 }
 
-pub fn build_validated_review(
+pub fn build_validated_annotset(
     project: &ProjectData,
-    input: CreateReviewInput,
-) -> Result<(McpCreatedReviewPayload, HashMap<String, String>), Vec<String>> {
+    input: CreateAnnotsetInput,
+) -> Result<(McpCreatedAnnotsetPayload, HashMap<String, String>), Vec<String>> {
     let mut errors: Vec<String> = Vec::new();
 
     let drawing = match project.drawings.iter().find(|d| d.id == input.drawing_id) {
@@ -217,7 +217,7 @@ pub fn build_validated_review(
     let max_page = drawing.page_count.max(1);
     let revision_id = format!("rev-{}", Uuid::new_v4());
     let timestamp = current_iso_timestamp();
-    let review_name = normalize_ai_review_title(&input.title, &drawing.annotation_revisions);
+    let annotset_name = normalize_ai_annotset_title(&input.title, &drawing.annotsets);
 
     // First pass: validate per-dimension fields and build tempId -> (realId, kind, page) map
     let mut generated_ids: Vec<String> = Vec::with_capacity(input.dimensions.len());
@@ -548,7 +548,7 @@ pub fn build_validated_review(
         dimensions.push(Dimension {
             id: generated_ids[idx].clone(),
             drawing_id: Some(input.drawing_id.clone()),
-            annotation_revision_id: Some(revision_id.clone()),
+            annotset_id: Some(revision_id.clone()),
             page: resolved_page,
             kind,
             balloon_number: dim.balloon_number.unwrap_or((idx + 1) as u32),
@@ -612,7 +612,7 @@ pub fn build_validated_review(
         point_groups.push(PointGroup {
             id: format!("pg-{}", Uuid::new_v4()),
             drawing_id: input.drawing_id.clone(),
-            annotation_revision_id: Some(revision_id.clone()),
+            annotset_id: Some(revision_id.clone()),
             page: grp.page,
             name: grp.name.trim().to_string(),
             point_ids,
@@ -662,9 +662,9 @@ pub fn build_validated_review(
         return Err(errors);
     }
 
-    let revision = AnnotationRevision {
+    let annotset = Annotset {
         id: revision_id,
-        name: review_name,
+        name: annotset_name,
         created_at: timestamp.clone(),
         updated_at: Some(timestamp),
         locked: false,
@@ -675,9 +675,9 @@ pub fn build_validated_review(
     };
 
     Ok((
-        McpCreatedReviewPayload {
+        McpCreatedAnnotsetPayload {
             drawing_id: input.drawing_id,
-            revision,
+            annotset,
             dimensions,
             point_groups,
         },
@@ -685,10 +685,10 @@ pub fn build_validated_review(
     ))
 }
 
-fn clone_dim_belongs_to_review(
+fn clone_dim_belongs_to_annotset(
     dim: &Dimension,
     drawing: &crate::project::DrawingEntry,
-    review_id: &str,
+    annotset_id: &str,
 ) -> bool {
     let did = dim
         .drawing_id
@@ -697,17 +697,17 @@ fn clone_dim_belongs_to_review(
     if did != Some(drawing.id.as_str()) {
         return false;
     }
-    match dim.annotation_revision_id.as_deref() {
-        Some(rid) => rid == review_id,
+    match dim.annotset_id.as_deref() {
+        Some(rid) => rid == annotset_id,
         None => {
-            let fallback_rev_id = drawing.latest_annotation_revision_id.as_deref().or_else(|| {
+            let fallback_rev_id = drawing.latest_annotset_id.as_deref().or_else(|| {
                 drawing
-                    .annotation_revisions
+                    .annotsets
                     .iter()
-                    .find(|r| !r.name.starts_with(AI_REVIEW_PREFIX))
+                    .find(|r| !r.name.starts_with(AI_ANNOTSET_PREFIX))
                     .map(|r| r.id.as_str())
             });
-            fallback_rev_id == Some(review_id)
+            fallback_rev_id == Some(annotset_id)
         }
     }
 }
@@ -730,13 +730,13 @@ fn remap_mentions(
         .collect()
 }
 
-/// Strictly immutable Scheme A: clones `base_review` (whether locked or unlocked, user or AI)
-/// into a brand-new `AI Generate - ` AnnotationRevision with fresh UUIDs and attaches the new
-/// discussions to the cloned copy, leaving the original review 100% untouched.
-pub fn build_cloned_review_with_discussions(
+/// Strictly immutable Scheme A: clones `base_annotset` (whether locked or unlocked, user or AI)
+/// into a brand-new `AI Generate - ` Annotset with fresh UUIDs and attaches the new
+/// discussions to the cloned copy, leaving the original annotset 100% untouched.
+pub fn build_cloned_annotset_with_discussions(
     project: &ProjectData,
-    input: AddReviewDiscussionsInput,
-) -> Result<(McpCreatedReviewPayload, String, usize), Vec<String>> {
+    input: AddAnnotsetDiscussionsInput,
+) -> Result<(McpCreatedAnnotsetPayload, String, usize), Vec<String>> {
     let mut errors: Vec<String> = Vec::new();
 
     let drawing = match project.drawings.iter().find(|d| d.id == input.drawing_id) {
@@ -749,23 +749,23 @@ pub fn build_cloned_review_with_discussions(
         }
     };
 
-    let base_rev = if let Some(ref rid) = input.base_review_id {
-        drawing.annotation_revisions.iter().find(|r| r.id == *rid)
-    } else if let Some(ref rname) = input.base_review_name {
+    let base_rev = if let Some(ref rid) = input.base_annotset_id {
+        drawing.annotsets.iter().find(|r| r.id == *rid)
+    } else if let Some(ref rname) = input.base_annotset_name {
         let needle = rname.trim().to_lowercase();
         drawing
-            .annotation_revisions
+            .annotsets
             .iter()
             .find(|r| r.name.trim().to_lowercase() == needle)
     } else {
         return Err(vec![
-            "Provide either baseReviewId or baseReviewName.".to_string()
+            "Provide either baseAnnotsetId or baseAnnotsetName.".to_string()
         ]);
     };
 
     let Some(base_rev) = base_rev else {
         return Err(vec![format!(
-            "Base review not found on drawing '{}'.",
+            "Base annotset not found on drawing '{}'.",
             drawing.id
         )]);
     };
@@ -809,13 +809,13 @@ pub fn build_cloned_review_with_discussions(
         .filter(|s| !s.is_empty())
         .map(str::to_string)
         .unwrap_or_else(|| format!("{} - Discussion", base_rev.name));
-    let review_name = normalize_ai_review_title(&raw_title, &drawing.annotation_revisions);
+    let annotset_name = normalize_ai_annotset_title(&raw_title, &drawing.annotsets);
 
     // Clone all dimensions belonging to base_rev with fresh UUIDs
     let base_dims: Vec<&Dimension> = project
         .dimensions
         .iter()
-        .filter(|dim| clone_dim_belongs_to_review(dim, drawing, &base_rev.id))
+        .filter(|dim| clone_dim_belongs_to_annotset(dim, drawing, &base_rev.id))
         .collect();
 
     let mut dim_id_map: HashMap<String, String> = HashMap::with_capacity(base_dims.len());
@@ -829,7 +829,7 @@ pub fn build_cloned_review_with_discussions(
             let mut cloned = (*dim).clone();
             cloned.id = dim_id_map[&dim.id].clone();
             cloned.drawing_id = Some(drawing.id.clone());
-            cloned.annotation_revision_id = Some(new_rev_id.clone());
+            cloned.annotset_id = Some(new_rev_id.clone());
             cloned.linked_point_ids = dim
                 .linked_point_ids
                 .iter()
@@ -862,12 +862,12 @@ pub fn build_cloned_review_with_discussions(
         .iter()
         .filter(|g| {
             g.drawing_id == drawing.id
-                && g.annotation_revision_id.as_deref() == Some(base_rev.id.as_str())
+                && g.annotset_id.as_deref() == Some(base_rev.id.as_str())
         })
         .map(|g| {
             let mut cloned = g.clone();
             cloned.id = format!("pg-{}", Uuid::new_v4());
-            cloned.annotation_revision_id = Some(new_rev_id.clone());
+            cloned.annotset_id = Some(new_rev_id.clone());
             cloned.point_ids = g
                 .point_ids
                 .iter()
@@ -943,9 +943,9 @@ pub fn build_cloned_review_with_discussions(
         });
     }
 
-    let revision = AnnotationRevision {
+    let annotset = Annotset {
         id: new_rev_id,
-        name: review_name,
+        name: annotset_name,
         created_at: timestamp.clone(),
         updated_at: Some(timestamp),
         locked: false,
@@ -956,9 +956,9 @@ pub fn build_cloned_review_with_discussions(
     };
 
     Ok((
-        McpCreatedReviewPayload {
+        McpCreatedAnnotsetPayload {
             drawing_id: drawing.id.clone(),
-            revision,
+            annotset,
             dimensions: cloned_dimensions,
             point_groups: cloned_point_groups,
         },
@@ -995,9 +995,9 @@ mod tests {
                 filename: "housing.pdf".to_string(),
                 archive_path: "drawings/drw-1.pdf".to_string(),
                 page_count: 3,
-                annotation_revisions: vec![AnnotationRevision {
+                annotsets: vec![Annotset {
                     id: "rev-1".to_string(),
-                    name: "Review 1".to_string(),
+                    name: "Annotset 1".to_string(),
                     created_at: "2026-11-30T00:00:00Z".to_string(),
                     updated_at: Some("2026-11-30T00:00:00Z".to_string()),
                     locked: false,
@@ -1006,7 +1006,7 @@ mod tests {
                     page_grids: vec![],
                     discussions: vec![],
                 }],
-                latest_annotation_revision_id: Some("rev-1".to_string()),
+                latest_annotset_id: Some("rev-1".to_string()),
             }],
             dimensions: vec![],
             point_groups: vec![],
@@ -1016,11 +1016,11 @@ mod tests {
     }
 
     #[test]
-    fn normalizes_ai_review_title_prefix_and_deduplicates() {
+    fn normalizes_ai_annotset_title_prefix_and_deduplicates() {
         let existing = vec![
-            AnnotationRevision {
+            Annotset {
                 id: "r1".to_string(),
-                name: "Review 1".to_string(),
+                name: "Annotset 1".to_string(),
                 created_at: String::new(),
                 updated_at: None,
                 locked: false,
@@ -1029,7 +1029,7 @@ mod tests {
                 page_grids: vec![],
                 discussions: vec![],
             },
-            AnnotationRevision {
+            Annotset {
                 id: "r2".to_string(),
                 name: "AI Generate - Pass 1".to_string(),
                 created_at: String::new(),
@@ -1043,27 +1043,27 @@ mod tests {
         ];
 
         assert_eq!(
-            normalize_ai_review_title("Initial Draft", &existing),
+            normalize_ai_annotset_title("Initial Draft", &existing),
             "AI Generate - Initial Draft"
         );
         assert_eq!(
-            normalize_ai_review_title("AI Generate - Fresh", &existing),
+            normalize_ai_annotset_title("AI Generate - Fresh", &existing),
             "AI Generate - Fresh"
         );
         assert_eq!(
-            normalize_ai_review_title("ai generate - Pass 1", &existing),
+            normalize_ai_annotset_title("ai generate - Pass 1", &existing),
             "AI Generate - Pass 1 (2)"
         );
         assert_eq!(
-            normalize_ai_review_title("   ", &existing),
-            "AI Generate - Review 3"
+            normalize_ai_annotset_title("   ", &existing),
+            "AI Generate - Annotset 3"
         );
     }
 
     #[test]
-    fn builds_validated_review_with_all_six_kinds_and_remapped_links() {
+    fn builds_validated_annotset_with_all_six_kinds_and_remapped_links() {
         let project = sample_project();
-        let input = CreateReviewInput {
+        let input = CreateAnnotsetInput {
             drawing_id: "drw-1".to_string(),
             title: "Auto Pass".to_string(),
             dimensions: vec![
@@ -1225,8 +1225,8 @@ mod tests {
             discussions: vec![],
         };
 
-        let (payload, id_map) = build_validated_review(&project, input).unwrap();
-        assert_eq!(payload.revision.name, "AI Generate - Auto Pass");
+        let (payload, id_map) = build_validated_annotset(&project, input).unwrap();
+        assert_eq!(payload.annotset.name, "AI Generate - Auto Pass");
         assert_eq!(payload.dimensions.len(), 6);
         assert_eq!(payload.point_groups.len(), 1);
         let pt_real_id = id_map.get("pt-1").unwrap();
@@ -1243,7 +1243,7 @@ mod tests {
     #[test]
     fn rejects_invalid_fields_and_invalid_temp_id_cross_references() {
         let project = sample_project();
-        let input = CreateReviewInput {
+        let input = CreateAnnotsetInput {
             drawing_id: "drw-1".to_string(),
             title: "Broken".to_string(),
             dimensions: vec![
@@ -1302,7 +1302,7 @@ mod tests {
             discussions: vec![],
         };
 
-        let errs = build_validated_review(&project, input).unwrap_err();
+        let errs = build_validated_annotset(&project, input).unwrap_err();
         assert!(errs.iter().any(|e| e.contains("dimensions[0].notes")));
         assert!(errs.iter().any(|e| e.contains("dimensions[1].tempId")));
         assert!(errs.iter().any(|e| e.contains("dimensions[1].page")));
@@ -1314,7 +1314,7 @@ mod tests {
     #[test]
     fn linked_point_sets_propagate_into_linked_point_ids_and_reject_empty_sets() {
         let project = sample_project();
-        let valid_input = CreateReviewInput {
+        let valid_input = CreateAnnotsetInput {
             drawing_id: "drw-1".to_string(),
             title: "Point Set Pass".to_string(),
             dimensions: vec![
@@ -1370,12 +1370,12 @@ mod tests {
             point_groups: vec![],
             discussions: vec![],
         };
-        let (payload, id_map) = build_validated_review(&project, valid_input).unwrap();
+        let (payload, id_map) = build_validated_annotset(&project, valid_input).unwrap();
         let p1_id = id_map.get("p1").unwrap();
         let lin = payload.dimensions.iter().find(|d| d.name == "101").unwrap();
         assert_eq!(lin.linked_point_ids, vec![p1_id.clone()]);
 
-        let empty_set_input = CreateReviewInput {
+        let empty_set_input = CreateAnnotsetInput {
             drawing_id: "drw-1".to_string(),
             title: "Empty Set".to_string(),
             dimensions: vec![CreateDimensionInput {
@@ -1404,19 +1404,19 @@ mod tests {
             point_groups: vec![],
             discussions: vec![],
         };
-        let errs = build_validated_review(&project, empty_set_input).unwrap_err();
+        let errs = build_validated_annotset(&project, empty_set_input).unwrap_err();
         assert!(errs
             .iter()
             .any(|e| e.contains("dimensions[0].linkedPointSets[0].pointRefs")));
     }
 
     #[test]
-    fn cloned_review_with_discussions_never_mutates_source_even_when_locked_or_ai() {
+    fn cloned_annotset_with_discussions_never_mutates_source_even_when_locked_or_ai() {
         let mut project = sample_project();
-        project.drawings[0].annotation_revisions[0].locked = true;
-        project.drawings[0].annotation_revisions[0].locked_at =
+        project.drawings[0].annotsets[0].locked = true;
+        project.drawings[0].annotsets[0].locked_at =
             Some("2026-12-01T00:00:00Z".to_string());
-        project.drawings[0].annotation_revisions[0].page_grids = vec![crate::project::PageGridConfig {
+        project.drawings[0].annotsets[0].page_grids = vec![crate::project::PageGridConfig {
             page: 1,
             x_lines: vec![0.5],
             y_lines: vec![0.5],
@@ -1429,7 +1429,7 @@ mod tests {
         project.dimensions.push(Dimension {
             id: "orig-dim-1".to_string(),
             drawing_id: Some("drw-1".to_string()),
-            annotation_revision_id: Some("rev-1".to_string()),
+            annotset_id: Some("rev-1".to_string()),
             page: Some(1),
             kind: "linear".to_string(),
             balloon_number: 1,
@@ -1450,12 +1450,12 @@ mod tests {
             marker: None,
         });
 
-        let (payload, base_id, added_count) = build_cloned_review_with_discussions(
+        let (payload, base_id, added_count) = build_cloned_annotset_with_discussions(
             &project,
-            AddReviewDiscussionsInput {
+            AddAnnotsetDiscussionsInput {
                 drawing_id: "drw-1".to_string(),
-                base_review_id: Some("rev-1".to_string()),
-                base_review_name: None,
+                base_annotset_id: Some("rev-1".to_string()),
+                base_annotset_name: None,
                 title: None,
                 discussions: vec![CreateDiscussionInput {
                     content: "Check @P1-A1 and @#101 tolerance stack".to_string(),
@@ -1467,14 +1467,14 @@ mod tests {
 
         assert_eq!(base_id, "rev-1");
         assert_eq!(added_count, 1);
-        assert_ne!(payload.revision.id, "rev-1");
-        assert_eq!(payload.revision.name, "AI Generate - Review 1 - Discussion");
-        assert!(!payload.revision.locked);
-        assert_eq!(payload.revision.page_grids.len(), 1);
+        assert_ne!(payload.annotset.id, "rev-1");
+        assert_eq!(payload.annotset.name, "AI Generate - Annotset 1 - Discussion");
+        assert!(!payload.annotset.locked);
+        assert_eq!(payload.annotset.page_grids.len(), 1);
         assert_eq!(payload.dimensions.len(), 1);
         assert_ne!(payload.dimensions[0].id, "orig-dim-1");
-        assert_eq!(payload.revision.discussions.len(), 1);
-        let mentions = &payload.revision.discussions[0].mentions;
+        assert_eq!(payload.annotset.discussions.len(), 1);
+        let mentions = &payload.annotset.discussions[0].mentions;
         assert_eq!(mentions.len(), 2);
         assert_eq!(mentions[0].token, "@P1-A1");
         assert_eq!(
@@ -1482,21 +1482,21 @@ mod tests {
             Some(payload.dimensions[0].id.as_str())
         );
 
-        // Original review in project remains completely untouched
-        assert_eq!(project.drawings[0].annotation_revisions.len(), 1);
-        assert!(project.drawings[0].annotation_revisions[0].discussions.is_empty());
-        assert!(project.drawings[0].annotation_revisions[0].locked);
+        // Original annotset in project remains completely untouched
+        assert_eq!(project.drawings[0].annotsets.len(), 1);
+        assert!(project.drawings[0].annotsets[0].discussions.is_empty());
+        assert!(project.drawings[0].annotsets[0].locked);
     }
 
     #[test]
-    fn cloned_review_rejects_empty_or_blank_discussions() {
+    fn cloned_annotset_rejects_empty_or_blank_discussions() {
         let project = sample_project();
-        let errs = build_cloned_review_with_discussions(
+        let errs = build_cloned_annotset_with_discussions(
             &project,
-            AddReviewDiscussionsInput {
+            AddAnnotsetDiscussionsInput {
                 drawing_id: "drw-1".to_string(),
-                base_review_id: Some("rev-1".to_string()),
-                base_review_name: None,
+                base_annotset_id: Some("rev-1".to_string()),
+                base_annotset_name: None,
                 title: None,
                 discussions: vec![],
             },

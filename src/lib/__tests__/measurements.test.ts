@@ -21,27 +21,27 @@ import {
   deleteMeasurementSampleRows,
   duplicateMeasurementDataset,
   duplicateMeasurementSampleRows,
-  findLockedReviewsForPart,
+  findLockedAnnotsetsForPart,
   findMeasurementDatasetsForDrawing,
-  findMeasurementDatasetsForReview,
+  findMeasurementDatasetsForAnnotset,
   findSupplementalColumnKeysForDimension,
   getMeasurementGridCellValue,
   insertMeasurementSampleRows,
   normalizeBooleanMeasurementValue,
   normalizeMeasurementViewTab,
   previewMeasurementDatasetRebind,
-  rebindMeasurementDatasetToReview,
+  rebindMeasurementDatasetToAnnotset,
   renameMeasurementAttributeColumn,
   reorderMeasurementAttributeColumns,
-  resolveRevisionById,
+  resolveAnnotsetById,
   setMeasurementRequirementColumnMode,
 } from "../measurements";
-import { renameAnnotationRevision } from "../annotationRevisions";
+import { renameAnnotset } from "../annotsets";
 
 function makeDim(overrides: Partial<Dimension> & { id: string }): Dimension {
   return {
     drawingId: "drw-1",
-    annotationRevisionId: "rev-1",
+    annotsetId: "rev-1",
     page: 1,
     kind: "linear",
     balloonNumber: 1,
@@ -641,7 +641,7 @@ describe("MeasurementDataset lifecycle and grid edits", () => {
     const ds1 = createMeasurementDataset({
       partId: "part-1",
       drawingId: "drw-1",
-      annotationRevisionId: "rev-1",
+      annotsetId: "rev-1",
       type: "fai",
       idFactory,
       timestamp: "2026-12-01T00:00:00Z",
@@ -653,7 +653,7 @@ describe("MeasurementDataset lifecycle and grid edits", () => {
     const ds2 = createMeasurementDataset({
       partId: "part-1",
       drawingId: "drw-1",
-      annotationRevisionId: "rev-1",
+      annotsetId: "rev-1",
       type: "cpk",
       existingDatasets: [ds1],
       idFactory,
@@ -699,7 +699,7 @@ describe("MeasurementDataset lifecycle and grid edits", () => {
     const ds = createMeasurementDataset({
       partId: "part-1",
       drawingId: "drw-1",
-      annotationRevisionId: "rev-1",
+      annotsetId: "rev-1",
       type: "general",
       idFactory,
     });
@@ -757,7 +757,7 @@ describe("MeasurementDataset lifecycle and grid edits", () => {
     const initial = createMeasurementDataset({
       partId: "part-1",
       drawingId: "drw-1",
-      annotationRevisionId: "rev-1",
+      annotsetId: "rev-1",
       type: "fai",
       name: "First Article",
       idFactory,
@@ -793,7 +793,7 @@ describe("MeasurementDataset lifecycle and grid edits", () => {
     expect(asCpk.id).toBe(withData.id);
     expect(asCpk.name).toBe("First Article");
     expect(asCpk.drawingId).toBe("drw-1");
-    expect(asCpk.annotationRevisionId).toBe("rev-1");
+    expect(asCpk.annotsetId).toBe("rev-1");
     expect(asCpk.createdAt).toBe("2026-12-01T00:00:00Z");
     expect(asCpk.attributeColumns).toBe(withData.attributeColumns);
     expect(asCpk.rows).toBe(withData.rows);
@@ -814,7 +814,7 @@ describe("MeasurementDataset lifecycle and grid edits", () => {
     let ds = createMeasurementDataset({
       partId: "part-1",
       drawingId: "drw-1",
-      annotationRevisionId: "rev-1",
+      annotsetId: "rev-1",
       type: "cpk",
       idFactory,
       timestamp: "2026-12-01T00:00:00Z",
@@ -886,7 +886,7 @@ describe("MeasurementDataset lifecycle and grid edits", () => {
     expect(reorderMeasurementAttributeColumns(movedBackward, 0.5, 1)).toBe(movedBackward);
   });
 
-  it("finds locked reviews for a part and measurement references for reviews/drawings", () => {
+  it("finds locked annotsets for a part and measurement references for annotsets/drawings", () => {
     const part: Part = {
       id: "part-1",
       parentId: null,
@@ -904,31 +904,31 @@ describe("MeasurementDataset lifecycle and grid edits", () => {
         filename: "housing.pdf",
         archivePath: "drawings/drw-1.pdf",
         pageCount: 1,
-        annotationRevisions: [
-          { id: "rev-1", name: "Review 1", createdAt: "2026-12-01T00:00:00Z", locked: true, lockedAt: "2026-12-01T01:00:00Z" },
-          { id: "rev-2", name: "Review 2", createdAt: "2026-12-01T02:00:00Z", locked: false },
+        annotsets: [
+          { id: "rev-1", name: "Annotset 1", createdAt: "2026-12-01T00:00:00Z", locked: true, lockedAt: "2026-12-01T01:00:00Z" },
+          { id: "rev-2", name: "Annotset 2", createdAt: "2026-12-01T02:00:00Z", locked: false },
         ],
-        latestAnnotationRevisionId: "rev-2",
+        latestAnnotsetId: "rev-2",
       },
     ];
-    const dims = [makeDim({ id: "d1", drawingId: "drw-1", annotationRevisionId: "rev-1" })];
-    const locked = findLockedReviewsForPart(part, drawings, dims);
+    const dims = [makeDim({ id: "d1", drawingId: "drw-1", annotsetId: "rev-1" })];
+    const locked = findLockedAnnotsetsForPart(part, drawings, dims);
     expect(locked).toHaveLength(1);
-    expect(locked[0].revisionId).toBe("rev-1");
+    expect(locked[0].annotsetId).toBe("rev-1");
     expect(locked[0].dimensionCount).toBe(1);
 
     const ds = createMeasurementDataset({
       partId: "part-1",
       drawingId: "drw-1",
-      annotationRevisionId: "rev-1",
+      annotsetId: "rev-1",
       type: "fai",
     });
-    expect(findMeasurementDatasetsForReview([ds], "drw-1", "rev-1")).toHaveLength(1);
-    expect(findMeasurementDatasetsForReview([ds], "drw-1", "rev-2")).toHaveLength(0);
+    expect(findMeasurementDatasetsForAnnotset([ds], "drw-1", "rev-1")).toHaveLength(1);
+    expect(findMeasurementDatasetsForAnnotset([ds], "drw-1", "rev-2")).toHaveLength(0);
     expect(findMeasurementDatasetsForDrawing([ds], "drw-1")).toHaveLength(1);
 
-    // Renaming the locked review automatically updates all Measurement lookup metadata
-    const renamed = renameAnnotationRevision(
+    // Renaming the locked annotset automatically updates all Measurement lookup metadata
+    const renamed = renameAnnotset(
       drawings,
       "drw-1",
       "rev-1",
@@ -936,19 +936,19 @@ describe("MeasurementDataset lifecycle and grid edits", () => {
     );
     expect(renamed.status).toBe("renamed");
     if (renamed.status === "renamed") {
-      const updatedLocked = findLockedReviewsForPart(part, renamed.drawings, dims);
+      const updatedLocked = findLockedAnnotsetsForPart(part, renamed.drawings, dims);
       expect(updatedLocked).toHaveLength(1);
-      expect(updatedLocked[0].revisionName).toBe("FAI Golden Rev");
-      const meta = resolveRevisionById(
+      expect(updatedLocked[0].annotsetName).toBe("FAI Golden Rev");
+      const meta = resolveAnnotsetById(
         renamed.drawings,
         ds.drawingId,
-        ds.annotationRevisionId,
+        ds.annotsetId,
       );
-      expect(meta?.revision.name).toBe("FAI Golden Rev");
+      expect(meta?.annotset.name).toBe("FAI Golden Rev");
     }
   });
 
-  it("previews review rebinding across cloned IDs and creates a non-destructive rebound copy", () => {
+  it("previews annotset rebinding across cloned IDs and creates a non-destructive rebound copy", () => {
     let localSeq = 0;
     const idFactory = (prefix: string) => `${prefix}-${++localSeq}`;
 
@@ -959,12 +959,12 @@ describe("MeasurementDataset lifecycle and grid edits", () => {
     // - P1: point (x=1, y=2) (unchanged on page 1, fresh id; moved to page 2 in fallback test too)
     // - G1: GD&T flatness 0.05 (unchanged)
     const srcDims: Dimension[] = [
-      makeDim({ id: "s-101", drawingId: "drw-1", annotationRevisionId: "rev-1", page: 1, name: "101", nominal: "10.00", upperTol: "0.05", lowerTol: "0.05" }),
-      makeDim({ id: "s-102", drawingId: "drw-1", annotationRevisionId: "rev-1", page: 1, name: "102", quantity: 2, nominal: "20.00", upperTol: "0.10", lowerTol: "0.10" }),
-      makeDim({ id: "s-103", drawingId: "drw-1", annotationRevisionId: "rev-1", page: 1, name: "103", nominal: "5.00", upperTol: "0.02", lowerTol: "0.02" }),
-      makeDim({ id: "s-p1", drawingId: "drw-1", annotationRevisionId: "rev-1", page: 1, kind: "point", name: "P1", point: { x: "1.0", y: "2.0", z: "", datums: ["A"] } }),
-      makeDim({ id: "s-g1", drawingId: "drw-1", annotationRevisionId: "rev-1", page: 1, kind: "gdt", name: "G1", gdt: { symbol: "flatness", diameterZone: false, tolerance: "0.05", materialCondition: "", datums: [] } }),
-      makeDim({ id: "s-pos", drawingId: "drw-1", annotationRevisionId: "rev-1", page: 1, kind: "gdt", name: "G2", linkedPointIds: ["s-p1"], gdt: { symbol: "position", diameterZone: true, tolerance: "0.10", materialCondition: "", datums: [{ datum: "A", materialCondition: "" }] } }),
+      makeDim({ id: "s-101", drawingId: "drw-1", annotsetId: "rev-1", page: 1, name: "101", nominal: "10.00", upperTol: "0.05", lowerTol: "0.05" }),
+      makeDim({ id: "s-102", drawingId: "drw-1", annotsetId: "rev-1", page: 1, name: "102", quantity: 2, nominal: "20.00", upperTol: "0.10", lowerTol: "0.10" }),
+      makeDim({ id: "s-103", drawingId: "drw-1", annotsetId: "rev-1", page: 1, name: "103", nominal: "5.00", upperTol: "0.02", lowerTol: "0.02" }),
+      makeDim({ id: "s-p1", drawingId: "drw-1", annotsetId: "rev-1", page: 1, kind: "point", name: "P1", point: { x: "1.0", y: "2.0", z: "", datums: ["A"] } }),
+      makeDim({ id: "s-g1", drawingId: "drw-1", annotsetId: "rev-1", page: 1, kind: "gdt", name: "G1", gdt: { symbol: "flatness", diameterZone: false, tolerance: "0.05", materialCondition: "", datums: [] } }),
+      makeDim({ id: "s-pos", drawingId: "drw-1", annotsetId: "rev-1", page: 1, kind: "gdt", name: "G2", linkedPointIds: ["s-p1"], gdt: { symbol: "position", diameterZone: true, tolerance: "0.10", materialCondition: "", datums: [{ datum: "A", materialCondition: "" }] } }),
     ];
 
     // Target review (rev-2 on drw-2, simulating cloned fresh dim IDs + spec edits):
@@ -976,19 +976,19 @@ describe("MeasurementDataset lifecycle and grid edits", () => {
     // - t-g1 matches s-g1 (modified tolerance 0.05 -> 0.03)
     // - t-pos matches s-pos (unchanged)
     const tgtDims: Dimension[] = [
-      makeDim({ id: "t-101", drawingId: "drw-2", annotationRevisionId: "rev-2", page: 1, name: "101", nominal: "10.00", upperTol: "0.05", lowerTol: "0.05" }),
-      makeDim({ id: "t-102", drawingId: "drw-2", annotationRevisionId: "rev-2", page: 1, name: " 102 ", quantity: 1, nominal: "20.50", upperTol: "0.10", lowerTol: "0.10" }),
-      makeDim({ id: "t-104", drawingId: "drw-2", annotationRevisionId: "rev-2", page: 1, name: "104", nominal: "12.00", upperTol: "0.05", lowerTol: "0.05" }),
-      makeDim({ id: "t-p1", drawingId: "drw-2", annotationRevisionId: "rev-2", page: 2, kind: "point", name: "P1", point: { x: "1.0", y: "2.0", z: "3.0", datums: ["A"] } }),
-      makeDim({ id: "t-g1", drawingId: "drw-2", annotationRevisionId: "rev-2", page: 1, kind: "gdt", name: "G1", gdt: { symbol: "flatness", diameterZone: false, tolerance: "0.03", materialCondition: "", datums: [] } }),
-      makeDim({ id: "t-pos", drawingId: "drw-2", annotationRevisionId: "rev-2", page: 1, kind: "gdt", name: "G2", linkedPointIds: ["t-p1"], gdt: { symbol: "position", diameterZone: true, tolerance: "0.10", materialCondition: "", datums: [{ datum: "A", materialCondition: "" }] } }),
+      makeDim({ id: "t-101", drawingId: "drw-2", annotsetId: "rev-2", page: 1, name: "101", nominal: "10.00", upperTol: "0.05", lowerTol: "0.05" }),
+      makeDim({ id: "t-102", drawingId: "drw-2", annotsetId: "rev-2", page: 1, name: " 102 ", quantity: 1, nominal: "20.50", upperTol: "0.10", lowerTol: "0.10" }),
+      makeDim({ id: "t-104", drawingId: "drw-2", annotsetId: "rev-2", page: 1, name: "104", nominal: "12.00", upperTol: "0.05", lowerTol: "0.05" }),
+      makeDim({ id: "t-p1", drawingId: "drw-2", annotsetId: "rev-2", page: 2, kind: "point", name: "P1", point: { x: "1.0", y: "2.0", z: "3.0", datums: ["A"] } }),
+      makeDim({ id: "t-g1", drawingId: "drw-2", annotsetId: "rev-2", page: 1, kind: "gdt", name: "G1", gdt: { symbol: "flatness", diameterZone: false, tolerance: "0.03", materialCondition: "", datums: [] } }),
+      makeDim({ id: "t-pos", drawingId: "drw-2", annotsetId: "rev-2", page: 1, kind: "gdt", name: "G2", linkedPointIds: ["t-p1"], gdt: { symbol: "position", diameterZone: true, tolerance: "0.10", materialCondition: "", datums: [{ datum: "A", materialCondition: "" }] } }),
     ];
 
     const allDims = [...srcDims, ...tgtDims];
     const baseDs = createMeasurementDataset({
       partId: "part-1",
       drawingId: "drw-1",
-      annotationRevisionId: "rev-1",
+      annotsetId: "rev-1",
       type: "fai",
       name: "FAI 1",
       initialRowCount: 2,
@@ -1070,10 +1070,10 @@ describe("MeasurementDataset lifecycle and grid edits", () => {
     expect(preview.deletedCellCount).toBe(3);
 
     // Non-destructive rebound copy
-    const rebound = rebindMeasurementDatasetToReview({
+    const rebound = rebindMeasurementDatasetToAnnotset({
       source: sourceDataset,
       targetDrawingId: "drw-2",
-      targetRevisionId: "rev-2",
+      targetAnnotsetId: "rev-2",
       preview,
       existingDatasets: [sourceDataset],
       name: "FAI 1",
@@ -1084,7 +1084,7 @@ describe("MeasurementDataset lifecycle and grid edits", () => {
     expect(rebound.id).not.toBe(sourceDataset.id);
     expect(rebound.name).toBe("FAI 1 (2)");
     expect(rebound.drawingId).toBe("drw-2");
-    expect(rebound.annotationRevisionId).toBe("rev-2");
+    expect(rebound.annotsetId).toBe("rev-2");
     expect(rebound.type).toBe("fai");
     expect(rebound.attributeColumns).toHaveLength(1);
     expect(rebound.attributeColumns[0].id).not.toBe(attrId);
@@ -1104,7 +1104,7 @@ describe("MeasurementDataset lifecycle and grid edits", () => {
 
     // Source dataset remains completely untouched
     expect(sourceDataset.drawingId).toBe("drw-1");
-    expect(sourceDataset.annotationRevisionId).toBe("rev-1");
+    expect(sourceDataset.annotsetId).toBe("rev-1");
     expect(sourceDataset.rows[0].values["s-103"]).toBe("5.01");
   });
 
@@ -1113,7 +1113,7 @@ describe("MeasurementDataset lifecycle and grid edits", () => {
     let ds = createMeasurementDataset({
       partId: "part-1",
       drawingId: "drw-1",
-      annotationRevisionId: "rev-1",
+      annotsetId: "rev-1",
       type: "cpk",
       idFactory,
     });
@@ -1259,7 +1259,7 @@ describe("MeasurementDataset lifecycle and grid edits", () => {
     const ds0 = createMeasurementDataset({
       partId: "part-1",
       drawingId: "drw-1",
-      annotationRevisionId: "rev-1",
+      annotsetId: "rev-1",
       type: "general",
     });
     const ds1 = setMeasurementRequirementColumnMode(ds0, "nd-text", "text", "2026-12-02T00:00:00Z");
@@ -1445,7 +1445,7 @@ describe("MeasurementDataset lifecycle and grid edits", () => {
     const ds = createMeasurementDataset({
       partId: "part-1",
       drawingId: "drw-1",
-      annotationRevisionId: "rev-1",
+      annotsetId: "rev-1",
       type: "general",
     });
     const { nextDataset } = applyMeasurementCellEdits(ds, cols, [

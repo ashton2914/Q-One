@@ -1,23 +1,24 @@
 import { describe, expect, it } from "vitest";
-import type { Dimension, DrawingEntry, PointGroup } from "../../types/project";
+import type { Dimension, DrawingEntry, PointGroup, ProjectData } from "../../types/project";
 import {
-  duplicateAnnotationRevisionData,
-  ensureDrawingAnnotationRevisions,
-  formatReviewTimestamp,
-  hasAnnotationRevisionNameCollision,
-  isAnnotationRevisionLocked,
-  lockAnnotationRevision,
-  nextAnnotationRevisionName,
-  renameAnnotationRevision,
-  resolveAnnotationRevisionName,
-  resolveLatestAnnotationRevisionId,
-  resolveUniqueAnnotationRevisionName,
-  touchAnnotationRevision,
-  updateAnnotationRevisionReviewResults,
-} from "../annotationRevisions";
+  duplicateAnnotsetData,
+  ensureDrawingAnnotsets,
+  formatAnnotsetTimestamp,
+  hasAnnotsetNameCollision,
+  isAnnotsetLocked,
+  lockAnnotset,
+  nextAnnotsetName,
+  renameAnnotset,
+  resolveAnnotsetName,
+  resolveLatestAnnotsetId,
+  resolveUniqueAnnotsetName,
+  touchAnnotset,
+  updateAnnotsetReviewResults,
+} from "../annotsets";
+import { normalizeLoadedProject } from "../partTree";
 
-describe("annotationRevisions", () => {
-  it("normalizes legacy drawings without revisions into a default Selected Review 1", () => {
+describe("annotsets", () => {
+  it("normalizes legacy drawings without annotsets into a default Selected Annotset 1", () => {
     const legacyDrawing: DrawingEntry = {
       id: "drw-1",
       version: "A",
@@ -25,53 +26,53 @@ describe("annotationRevisions", () => {
       archivePath: "drawings/drw-1.pdf",
       pageCount: 3,
     };
-    const { revisions, latestRevisionId } = ensureDrawingAnnotationRevisions(
+    const { annotsets, latestAnnotsetId } = ensureDrawingAnnotsets(
       legacyDrawing,
       "2026-11-28T00:00:00Z",
     );
-    expect(revisions).toHaveLength(1);
-    expect(revisions[0].name).toBe("Review 1");
-    expect(latestRevisionId).toBe(revisions[0].id);
+    expect(annotsets).toHaveLength(1);
+    expect(annotsets[0].name).toBe("Annotset 1");
+    expect(latestAnnotsetId).toBe(annotsets[0].id);
   });
 
-  it("generates unique sequential review names and resolves selected revision id", () => {
-    const revisions = [
-      { id: "rev-1", name: "Review 1", createdAt: "2026-11-28T00:00:00Z" },
-      { id: "rev-2", name: "Review 2", createdAt: "2026-11-28T00:01:00Z" },
+  it("generates unique sequential annotset names and resolves selected annotset id", () => {
+    const annotsets = [
+      { id: "rev-1", name: "Annotset 1", createdAt: "2026-11-28T00:00:00Z" },
+      { id: "rev-2", name: "Annotset 2", createdAt: "2026-11-28T00:01:00Z" },
     ];
-    expect(nextAnnotationRevisionName(revisions)).toBe("Review 3");
-    expect(hasAnnotationRevisionNameCollision(revisions, "review 1", "rev-2")).toBe(
+    expect(nextAnnotsetName(annotsets)).toBe("Annotset 3");
+    expect(hasAnnotsetNameCollision(annotsets, "annotset 1", "rev-2")).toBe(
       true,
     );
-    expect(hasAnnotationRevisionNameCollision(revisions, "Review 1", "rev-1")).toBe(
+    expect(hasAnnotsetNameCollision(annotsets, "Annotset 1", "rev-1")).toBe(
       false,
     );
-    expect(hasAnnotationRevisionNameCollision(revisions, "Review 3", "rev-2")).toBe(
+    expect(hasAnnotsetNameCollision(annotsets, "Annotset 3", "rev-2")).toBe(
       false,
     );
     expect(
-      ensureDrawingAnnotationRevisions(
+      ensureDrawingAnnotsets(
         {
           id: "drw-dup",
           filename: "dup.pdf",
           archivePath: "drawings/drw-dup.pdf",
           pageCount: 1,
-          annotationRevisions: [
-            { id: "r1", name: "Review 1", createdAt: "2026-11-28T00:00:00Z" },
-            { id: "r2", name: "review 1", createdAt: "2026-11-28T00:01:00Z" },
+          annotsets: [
+            { id: "r1", name: "Annotset 1", createdAt: "2026-11-28T00:00:00Z" },
+            { id: "r2", name: "annotset 1", createdAt: "2026-11-28T00:01:00Z" },
           ],
         },
         "2026-11-28T00:00:00Z",
-      ).revisions.map((r) => r.name),
-    ).toEqual(["Review 1", "review 1 (2)"]);
+      ).annotsets.map((r) => r.name),
+    ).toEqual(["Annotset 1", "annotset 1 (2)"]);
     expect(
-      resolveLatestAnnotationRevisionId({
+      resolveLatestAnnotsetId({
         id: "drw-1",
         filename: "part.pdf",
         archivePath: "drawings/drw-1.pdf",
         pageCount: 1,
-        annotationRevisions: revisions,
-        latestAnnotationRevisionId: "rev-1",
+        annotsets,
+        latestAnnotsetId: "rev-1",
       }),
     ).toBe("rev-1");
   });
@@ -81,7 +82,7 @@ describe("annotationRevisions", () => {
       {
         id: "p1",
         drawingId: "drw-1",
-        annotationRevisionId: "rev-1",
+        annotsetId: "rev-1",
         page: 1,
         kind: "point",
         balloonNumber: 1,
@@ -106,7 +107,7 @@ describe("annotationRevisions", () => {
       {
         id: "n1",
         drawingId: "drw-1",
-        annotationRevisionId: "rev-1",
+        annotsetId: "rev-1",
         page: 1,
         kind: "note",
         balloonNumber: 2,
@@ -123,7 +124,7 @@ describe("annotationRevisions", () => {
       {
         id: "d1",
         drawingId: "drw-1",
-        annotationRevisionId: "rev-1",
+        annotsetId: "rev-1",
         page: 1,
         kind: "linear",
         balloonNumber: 3,
@@ -149,7 +150,7 @@ describe("annotationRevisions", () => {
       {
         id: "other-rev-dim",
         drawingId: "drw-1",
-        annotationRevisionId: "rev-other",
+        annotsetId: "rev-other",
         page: 1,
         kind: "linear",
         balloonNumber: 1,
@@ -169,7 +170,7 @@ describe("annotationRevisions", () => {
       {
         id: "pg-1",
         drawingId: "drw-1",
-        annotationRevisionId: "rev-1",
+        annotsetId: "rev-1",
         page: 1,
         name: "F1",
         pointIds: ["p1"],
@@ -179,10 +180,10 @@ describe("annotationRevisions", () => {
 
     let seq = 1;
     const { clonedDimensions, clonedPointGroups } =
-      duplicateAnnotationRevisionData({
+      duplicateAnnotsetData({
         drawingId: "drw-1",
-        sourceRevisionId: "rev-1",
-        targetRevisionId: "rev-2",
+        sourceAnnotsetId: "rev-1",
+        targetAnnotsetId: "rev-2",
         dimensions: dims,
         pointGroups: groups,
         idFactory: (prefix) => `${prefix}-copy-${seq++}`,
@@ -190,7 +191,7 @@ describe("annotationRevisions", () => {
 
     expect(clonedDimensions).toHaveLength(3);
     expect(clonedPointGroups).toHaveLength(1);
-    expect(clonedDimensions.every((d) => d.annotationRevisionId === "rev-2")).toBe(
+    expect(clonedDimensions.every((d) => d.annotsetId === "rev-2")).toBe(
       true,
     );
 
@@ -202,7 +203,7 @@ describe("annotationRevisions", () => {
     expect(clonedLinear.linkedPointIds).toEqual([clonedPoint.id]);
     expect(clonedLinear.linkedNoteIds).toEqual([clonedNote.id]);
     expect(clonedPointGroups[0].id).not.toBe("pg-1");
-    expect(clonedPointGroups[0].annotationRevisionId).toBe("rev-2");
+    expect(clonedPointGroups[0].annotsetId).toBe("rev-2");
     expect(clonedPointGroups[0].pointIds).toEqual([clonedPoint.id]);
   });
 
@@ -211,7 +212,7 @@ describe("annotationRevisions", () => {
       {
         id: "p1",
         drawingId: "drw-a",
-        annotationRevisionId: "rev-a1",
+        annotsetId: "rev-a1",
         page: 5,
         kind: "point",
         balloonNumber: 1,
@@ -238,7 +239,7 @@ describe("annotationRevisions", () => {
       {
         id: "pg-1",
         drawingId: "drw-a",
-        annotationRevisionId: "rev-a1",
+        annotsetId: "rev-a1",
         page: 5,
         name: "F1",
         pointIds: ["p1"],
@@ -248,19 +249,19 @@ describe("annotationRevisions", () => {
 
     let seq = 1;
     const { clonedDimensions, clonedPointGroups } =
-      duplicateAnnotationRevisionData({
+      duplicateAnnotsetData({
         drawingId: "drw-a",
         targetDrawingId: "drw-b",
         targetDrawingPageCount: 3,
-        sourceRevisionId: "rev-a1",
-        targetRevisionId: "rev-b2",
+        sourceAnnotsetId: "rev-a1",
+        targetAnnotsetId: "rev-b2",
         dimensions: dims,
         pointGroups: groups,
         idFactory: (prefix) => `${prefix}-b-${seq++}`,
       });
 
     expect(clonedDimensions[0].drawingId).toBe("drw-b");
-    expect(clonedDimensions[0].annotationRevisionId).toBe("rev-b2");
+    expect(clonedDimensions[0].annotsetId).toBe("rev-b2");
     expect(clonedDimensions[0].page).toBe(3);
     expect(clonedDimensions[0].marker?.drawingId).toBe("drw-b");
     expect(clonedDimensions[0].marker?.page).toBe(3);
@@ -269,14 +270,14 @@ describe("annotationRevisions", () => {
     expect(clonedPointGroups[0].pointIds).toEqual([clonedDimensions[0].id]);
 
     expect(
-      resolveUniqueAnnotationRevisionName(
-        [{ id: "r1", name: "Review 1", createdAt: "2026-11-28T00:00:00Z" }],
-        "Review 1",
+      resolveUniqueAnnotsetName(
+        [{ id: "r1", name: "Annotset 1", createdAt: "2026-11-28T00:00:00Z" }],
+        "Annotset 1",
       ),
-    ).toBe("Review 1 (2)");
+    ).toBe("Annotset 1 (2)");
     expect(
-      resolveUniqueAnnotationRevisionName(
-        [{ id: "r1", name: "Review 1", createdAt: "2026-11-28T00:00:00Z" }],
+      resolveUniqueAnnotsetName(
+        [{ id: "r1", name: "Annotset 1", createdAt: "2026-11-28T00:00:00Z" }],
         "Vendor A",
       ),
     ).toBe("Vendor A");
@@ -289,32 +290,32 @@ describe("annotationRevisions", () => {
         filename: "part.pdf",
         archivePath: "drawings/drw-1.pdf",
         pageCount: 1,
-        annotationRevisions: [
+        annotsets: [
           {
             id: "rev-1",
-            name: "Review 1",
+            name: "Annotset 1",
             createdAt: "2026-11-28T00:00:00Z",
             updatedAt: "2026-11-28T00:00:00Z",
           },
         ],
-        latestAnnotationRevisionId: "rev-1",
+        latestAnnotsetId: "rev-1",
       },
     ];
-    const touched = touchAnnotationRevision(
+    const touched = touchAnnotset(
       drawings,
       "drw-1",
       "rev-1",
       "2026-11-28T15:30:00Z",
     );
-    expect(touched[0].annotationRevisions?.[0].updatedAt).toBe(
+    expect(touched[0].annotsets?.[0].updatedAt).toBe(
       "2026-11-28T15:30:00Z",
     );
-    expect(formatReviewTimestamp("2026-11-28T15:30:00Z")).toMatch(
+    expect(formatAnnotsetTimestamp("2026-11-28T15:30:00Z")).toMatch(
       /^\d{4}-\d{2}-\d{2} \d{2}:\d{2}$/,
     );
-    expect(formatReviewTimestamp("invalid")).toBe("");
+    expect(formatAnnotsetTimestamp("invalid")).toBe("");
 
-    const withReview = updateAnnotationRevisionReviewResults(
+    const withReview = updateAnnotsetReviewResults(
       touched,
       "drw-1",
       "rev-1",
@@ -327,55 +328,55 @@ describe("annotationRevisions", () => {
       }),
     );
     expect(
-      withReview[0].annotationRevisions?.[0].reviewResults?.["dim-1"]?.status,
+      withReview[0].annotsets?.[0].reviewResults?.["dim-1"]?.status,
     ).toBe("suspicious");
 
-    const cleared = updateAnnotationRevisionReviewResults(
+    const cleared = updateAnnotsetReviewResults(
       withReview,
       "drw-1",
       "rev-1",
       () => ({}),
     );
-    expect(cleared[0].annotationRevisions?.[0].reviewResults).toBeUndefined();
+    expect(cleared[0].annotsets?.[0].reviewResults).toBeUndefined();
   });
 
-  it("locks a review immutably and preserves original lockedAt on repeat lock calls", () => {
+  it("locks an annotset immutably and preserves original lockedAt on repeat lock calls", () => {
     const drawings: DrawingEntry[] = [
       {
         id: "drw-1",
         filename: "part.pdf",
         archivePath: "drawings/drw-1.pdf",
         pageCount: 1,
-        annotationRevisions: [
-          { id: "rev-1", name: "Review 1", createdAt: "2026-12-01T00:00:00Z" },
-          { id: "rev-2", name: "Review 2", createdAt: "2026-12-01T00:05:00Z" },
+        annotsets: [
+          { id: "rev-1", name: "Annotset 1", createdAt: "2026-12-01T00:00:00Z" },
+          { id: "rev-2", name: "Annotset 2", createdAt: "2026-12-01T00:05:00Z" },
         ],
       },
     ];
-    expect(isAnnotationRevisionLocked(drawings[0], "rev-1")).toBe(false);
-    const locked = lockAnnotationRevision(
+    expect(isAnnotsetLocked(drawings[0], "rev-1")).toBe(false);
+    const locked = lockAnnotset(
       drawings,
       "drw-1",
       "rev-1",
       "2026-12-01T01:00:00Z",
     );
-    expect(isAnnotationRevisionLocked(locked[0], "rev-1")).toBe(true);
-    expect(isAnnotationRevisionLocked(locked[0], "rev-2")).toBe(false);
-    expect(locked[0].annotationRevisions?.[0].lockedAt).toBe(
+    expect(isAnnotsetLocked(locked[0], "rev-1")).toBe(true);
+    expect(isAnnotsetLocked(locked[0], "rev-2")).toBe(false);
+    expect(locked[0].annotsets?.[0].lockedAt).toBe(
       "2026-12-01T01:00:00Z",
     );
-    const relocked = lockAnnotationRevision(
+    const relocked = lockAnnotset(
       locked,
       "drw-1",
       "rev-1",
       "2026-12-01T02:00:00Z",
     );
-    expect(relocked[0].annotationRevisions?.[0].lockedAt).toBe(
+    expect(relocked[0].annotsets?.[0].lockedAt).toBe(
       "2026-12-01T01:00:00Z",
     );
   });
 
-  it("renames locked reviews while preserving lock state and enforcing per-drawing uniqueness", () => {
+  it("renames locked annotsets while preserving lock state and enforcing per-drawing uniqueness", () => {
     const drawings: DrawingEntry[] = [
       {
         id: "drw-1",
@@ -383,10 +384,10 @@ describe("annotationRevisions", () => {
         filename: "part-a.pdf",
         archivePath: "drawings/drw-1.pdf",
         pageCount: 1,
-        annotationRevisions: [
+        annotsets: [
           {
             id: "rev-1",
-            name: "Review 1",
+            name: "Annotset 1",
             createdAt: "2026-12-01T00:00:00Z",
             updatedAt: "2026-12-01T00:00:00Z",
             locked: true,
@@ -409,7 +410,7 @@ describe("annotationRevisions", () => {
         filename: "part-b.pdf",
         archivePath: "drawings/drw-2.pdf",
         pageCount: 1,
-        annotationRevisions: [
+        annotsets: [
           {
             id: "rev-3",
             name: "PPAP Frozen",
@@ -422,7 +423,7 @@ describe("annotationRevisions", () => {
     ];
 
     // Rejects case-insensitive duplicate within the same drawing version
-    const collision = renameAnnotationRevision(
+    const collision = renameAnnotset(
       drawings,
       "drw-1",
       "rev-1",
@@ -432,17 +433,17 @@ describe("annotationRevisions", () => {
     expect(collision).toEqual({ status: "collision", name: "fai baseline" });
 
     // Rejects blank names
-    expect(renameAnnotationRevision(drawings, "drw-1", "rev-1", "   ")).toEqual({
+    expect(renameAnnotset(drawings, "drw-1", "rev-1", "   ")).toEqual({
       status: "empty",
     });
 
     // No-op when trimmed name is unchanged
     expect(
-      renameAnnotationRevision(drawings, "drw-1", "rev-1", " Review 1 "),
+      renameAnnotset(drawings, "drw-1", "rev-1", " Annotset 1 "),
     ).toEqual({ status: "unchanged" });
 
-    // Allows renaming a locked review to a name that only exists on a different drawing version
-    const renamed = renameAnnotationRevision(
+    // Allows renaming a locked annotset to a name that only exists on a different drawing version
+    const renamed = renameAnnotset(
       drawings,
       "drw-1",
       "rev-1",
@@ -452,34 +453,121 @@ describe("annotationRevisions", () => {
     expect(renamed.status).toBe("renamed");
     if (renamed.status === "renamed") {
       expect(renamed.name).toBe("PPAP Frozen");
-      const updatedRev = renamed.drawings[0].annotationRevisions?.[0];
+      const updatedRev = renamed.drawings[0].annotsets?.[0];
       expect(updatedRev?.name).toBe("PPAP Frozen");
       expect(updatedRev?.locked).toBe(true);
       expect(updatedRev?.lockedAt).toBe("2026-12-01T01:00:00Z");
       expect(updatedRev?.updatedAt).toBe("2026-12-01T02:00:00Z");
       expect(updatedRev?.reviewResults?.["dim-1"]?.status).toBe("verified");
       expect(
-        resolveAnnotationRevisionName(renamed.drawings, "drw-1", "rev-1"),
+        resolveAnnotsetName(renamed.drawings, "drw-1", "rev-1"),
       ).toBe("PPAP Frozen");
     }
 
-    // Allows case-only rename of the same review without self-collision
-    const caseChange = renameAnnotationRevision(
+    // Allows case-only rename of the same annotset without self-collision
+    const caseChange = renameAnnotset(
       drawings,
       "drw-1",
       "rev-1",
-      "REVIEW 1",
+      "ANNOTSET 1",
       "2026-12-01T02:05:00Z",
     );
     expect(caseChange.status).toBe("renamed");
     if (caseChange.status === "renamed") {
       expect(
-        resolveAnnotationRevisionName(caseChange.drawings, "drw-1", "rev-1"),
-      ).toBe("REVIEW 1");
+        resolveAnnotsetName(caseChange.drawings, "drw-1", "rev-1"),
+      ).toBe("ANNOTSET 1");
     }
 
-    // Missing drawing or revision resolves cleanly
-    expect(resolveAnnotationRevisionName(drawings, "drw-1", "missing")).toBeNull();
-    expect(resolveAnnotationRevisionName(drawings, "missing", "rev-1")).toBeNull();
+    // Missing drawing or annotset resolves cleanly
+    expect(resolveAnnotsetName(drawings, "drw-1", "missing")).toBeNull();
+    expect(resolveAnnotsetName(drawings, "missing", "rev-1")).toBeNull();
+  });
+
+  it("migrates legacy annotationRevision keys in normalizeLoadedProject without overwriting names", () => {
+    const legacyProject = {
+      schemaVersion: 1,
+      projectId: "proj-legacy",
+      name: "Legacy",
+      createdAt: "2026-11-28T00:00:00Z",
+      updatedAt: "2026-11-28T00:00:00Z",
+      parts: [],
+      drawings: [
+        {
+          id: "drw-1",
+          filename: "part.pdf",
+          archivePath: "drawings/drw-1.pdf",
+          pageCount: 1,
+          annotationRevisions: [
+            {
+              id: "rev-1",
+              name: "Review 1",
+              createdAt: "2026-11-28T00:00:00Z",
+            },
+          ],
+          latestAnnotationRevisionId: "rev-1",
+        },
+      ],
+      dimensions: [
+        {
+          id: "dim-1",
+          drawingId: "drw-1",
+          annotationRevisionId: "rev-1",
+          balloonNumber: 1,
+          dimensionType: "",
+          name: "101",
+          quantity: 1,
+          nominal: "10",
+          upperTol: "0.1",
+          lowerTol: "0.1",
+          unit: "mm",
+          notes: "",
+          marker: null,
+        },
+      ],
+      pointGroups: [
+        {
+          id: "pg-1",
+          drawingId: "drw-1",
+          annotationRevisionId: "rev-1",
+          page: 1,
+          name: "P",
+          pointIds: [],
+        },
+      ],
+      measurements: [
+        {
+          id: "m-1",
+          partId: "p-1",
+          drawingId: "drw-1",
+          annotationRevisionId: "rev-1",
+          type: "fai",
+          name: "FAI-1",
+          createdAt: "2026-11-28T00:00:00Z",
+          attributeColumns: [],
+          rows: [],
+        },
+      ],
+      workspaceState: {
+        activeAnnotationRevisionId: "rev-1",
+        drawingReviewMode: "annotation",
+      },
+    } as unknown as ProjectData;
+
+    const normalized = normalizeLoadedProject(legacyProject);
+    expect(normalized.drawings[0].annotsets).toHaveLength(1);
+    expect(normalized.drawings[0].annotsets?.[0].name).toBe("Review 1");
+    expect(normalized.drawings[0].latestAnnotsetId).toBe("rev-1");
+    expect(normalized.dimensions[0].annotsetId).toBe("rev-1");
+    expect(normalized.pointGroups?.[0].annotsetId).toBe("rev-1");
+    expect(normalized.measurements?.[0].annotsetId).toBe("rev-1");
+    expect(normalized.workspaceState?.activeAnnotsetId).toBe("rev-1");
+    expect(normalized.workspaceState?.drawingAnnotsetMode).toBe("annotation");
+    // Legacy keys are stripped
+    expect("annotationRevisions" in normalized.drawings[0]).toBe(false);
+    expect("annotationRevisionId" in normalized.dimensions[0]).toBe(false);
+    expect(
+      "activeAnnotationRevisionId" in (normalized.workspaceState ?? {}),
+    ).toBe(false);
   });
 });

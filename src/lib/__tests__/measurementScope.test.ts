@@ -12,7 +12,7 @@ import {
 function makeDim(overrides: Partial<Dimension> & { id: string }): Dimension {
   return {
     drawingId: "drw-1",
-    annotationRevisionId: "rev-1",
+    annotsetId: "rev-1",
     page: 1,
     kind: "linear",
     balloonNumber: 1,
@@ -36,7 +36,7 @@ function makeDataset(
     id: "meas-1",
     partId: "part-1",
     drawingId: "drw-1",
-    annotationRevisionId: "rev-1",
+    annotsetId: "rev-1",
     type: "fai",
     name: "FAI-01",
     createdAt: "2026-12-04T00:00:00Z",

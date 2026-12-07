@@ -6,7 +6,7 @@ import type {
   ProjectData,
 } from "../types/project";
 import { CURRENT_SCHEMA_VERSION } from "./dimensions";
-import { ensureDrawingAnnotationRevisions } from "./annotationRevisions";
+import { ensureDrawingAnnotsets } from "./annotsets";
 import { rebindSamePageLinkedPoints } from "./pointGroups";
 
 function generateId(): string {
@@ -342,27 +342,41 @@ export function reorderDrawingIds(
 
 export function normalizeLoadedProject(project: ProjectData): ProjectData {
   const drawings: DrawingEntry[] = project.drawings.map((drw) => {
-    const { revisions, latestRevisionId } = ensureDrawingAnnotationRevisions(
-      drw,
+    const rawDrw = drw as DrawingEntry & {
+      annotationRevisions?: DrawingEntry["annotsets"];
+      latestAnnotationRevisionId?: string | null;
+    };
+    const {
+      annotationRevisions: legacyAnnotsets,
+      latestAnnotationRevisionId: legacyLatestId,
+      ...restDrw
+    } = rawDrw;
+    const candidateDrw: DrawingEntry = {
+      ...restDrw,
+      annotsets: restDrw.annotsets ?? legacyAnnotsets,
+      latestAnnotsetId: restDrw.latestAnnotsetId ?? legacyLatestId,
+    };
+    const { annotsets, latestAnnotsetId } = ensureDrawingAnnotsets(
+      candidateDrw,
       project.createdAt,
     );
     return {
-      ...drw,
-      annotationRevisions: revisions,
-      latestAnnotationRevisionId: latestRevisionId,
+      ...candidateDrw,
+      annotsets,
+      latestAnnotsetId,
     };
   });
 
   const defaultDrawingId = drawings[0]?.id ?? null;
-  const revisionIdsByDrawing = new Map<string, Set<string>>();
-  const latestRevisionByDrawing = new Map<string, string>();
+  const annotsetIdsByDrawing = new Map<string, Set<string>>();
+  const latestAnnotsetByDrawing = new Map<string, string>();
   for (const drw of drawings) {
-    revisionIdsByDrawing.set(
+    annotsetIdsByDrawing.set(
       drw.id,
-      new Set((drw.annotationRevisions ?? []).map((r) => r.id)),
+      new Set((drw.annotsets ?? []).map((r) => r.id)),
     );
-    if (drw.latestAnnotationRevisionId) {
-      latestRevisionByDrawing.set(drw.id, drw.latestAnnotationRevisionId);
+    if (drw.latestAnnotsetId) {
+      latestAnnotsetByDrawing.set(drw.id, drw.latestAnnotsetId);
     }
   }
 
@@ -381,78 +395,92 @@ export function normalizeLoadedProject(project: ProjectData): ProjectData {
     ];
   }
 
-  const resolveRevisionId = (
+  const resolveAnnotsetId = (
     drawingId: string | null,
-    existingRevisionId?: string | null,
+    existingAnnotsetId?: string | null,
   ): string | null => {
-    if (!drawingId) return existingRevisionId ?? null;
-    const validIds = revisionIdsByDrawing.get(drawingId);
-    if (existingRevisionId && validIds?.has(existingRevisionId)) {
-      return existingRevisionId;
+    if (!drawingId) return existingAnnotsetId ?? null;
+    const validIds = annotsetIdsByDrawing.get(drawingId);
+    if (existingAnnotsetId && validIds?.has(existingAnnotsetId)) {
+      return existingAnnotsetId;
     }
-    return latestRevisionByDrawing.get(drawingId) ?? null;
+    return latestAnnotsetByDrawing.get(drawingId) ?? null;
   };
 
   const dimensions = rebindSamePageLinkedPoints(
     project.dimensions.map((d) => {
-      const drawingId = d.drawingId ?? d.marker?.drawingId ?? defaultDrawingId;
-      const legacy = d as unknown as Record<string, unknown>;
+      const rawDim = d as typeof d & {
+        annotationRevisionId?: string | null;
+        nonDimInputMode?: Dimension["requirementInputMode"];
+      };
+      const {
+        annotationRevisionId: legacyAnnotsetId,
+        nonDimInputMode: legacyInputMode,
+        ...restDim
+      } = rawDim;
+      const drawingId =
+        restDim.drawingId ?? restDim.marker?.drawingId ?? defaultDrawingId;
       const migratedKind =
-        (d.kind as string | undefined) === "non_dimensional"
+        (restDim.kind as string | undefined) === "non_dimensional"
           ? ("requirement" as const)
-          : d.kind;
-      const legacyInputMode = legacy.nonDimInputMode as
-        | Dimension["requirementInputMode"]
-        | undefined;
-      const { nonDimInputMode: _droppedInputMode, ...restDim } = legacy;
-      void _droppedInputMode;
-      const requirementInputMode = d.requirementInputMode ?? legacyInputMode;
+          : restDim.kind;
+      const requirementInputMode =
+        restDim.requirementInputMode ?? legacyInputMode;
       return {
-        ...(restDim as unknown as Dimension),
+        ...restDim,
         ...(migratedKind !== undefined ? { kind: migratedKind } : {}),
         ...(requirementInputMode !== undefined ? { requirementInputMode } : {}),
         drawingId,
-        annotationRevisionId: resolveRevisionId(
+        annotsetId: resolveAnnotsetId(
           drawingId,
-          d.annotationRevisionId,
+          restDim.annotsetId ?? legacyAnnotsetId,
         ),
-        dimensionType: d.dimensionType ?? "",
-        quantity: d.quantity && d.quantity > 0 ? d.quantity : 1,
+        dimensionType: restDim.dimensionType ?? "",
+        quantity:
+          restDim.quantity && restDim.quantity > 0 ? restDim.quantity : 1,
       };
     }),
   );
 
   const pointGroups = (
     Array.isArray(project.pointGroups) ? project.pointGroups : []
-  ).map((g) => ({
-    ...g,
-    annotationRevisionId: resolveRevisionId(
-      g.drawingId,
-      g.annotationRevisionId,
-    ),
-  }));
+  ).map((g) => {
+    const rawGrp = g as typeof g & { annotationRevisionId?: string | null };
+    const { annotationRevisionId: legacyAnnotsetId, ...restGrp } = rawGrp;
+    return {
+      ...restGrp,
+      annotsetId: resolveAnnotsetId(
+        restGrp.drawingId,
+        restGrp.annotsetId ?? legacyAnnotsetId,
+      ),
+    };
+  });
 
   const measurements = (
     Array.isArray(project.measurements) ? project.measurements : []
   ).map((m) => {
-    const legacy = m as unknown as Record<string, unknown>;
-    const legacyColumnModes = legacy.nonDimColumnModes as
-      | MeasurementDataset["requirementColumnModes"]
-      | undefined;
-    const { nonDimColumnModes: _droppedColModes, ...restMeas } = legacy;
-    void _droppedColModes;
+    const rawM = m as typeof m & {
+      annotationRevisionId?: string;
+      nonDimColumnModes?: MeasurementDataset["requirementColumnModes"];
+    };
+    const {
+      annotationRevisionId: legacyAnnotsetId,
+      nonDimColumnModes: legacyColumnModes,
+      ...restM
+    } = rawM;
     const requirementColumnModes =
-      m.requirementColumnModes ?? legacyColumnModes;
+      restM.requirementColumnModes ?? legacyColumnModes;
     return {
-      ...(restMeas as unknown as MeasurementDataset),
+      ...restM,
+      annotsetId: restM.annotsetId ?? legacyAnnotsetId ?? "",
       ...(requirementColumnModes !== undefined
         ? { requirementColumnModes }
         : {}),
-      attributeColumns: Array.isArray(m.attributeColumns)
-        ? m.attributeColumns
+      attributeColumns: Array.isArray(restM.attributeColumns)
+        ? restM.attributeColumns
         : [],
-      rows: Array.isArray(m.rows)
-        ? m.rows.map((r) => ({
+      rows: Array.isArray(restM.rows)
+        ? restM.rows.map((r) => ({
             ...r,
             attributes: r.attributes ?? {},
             values: r.values ?? {},
@@ -462,15 +490,34 @@ export function normalizeLoadedProject(project: ProjectData): ProjectData {
   });
 
   const workspaceState = project.workspaceState
-    ? {
-        ...project.workspaceState,
-        ...(project.workspaceState.annotationsCategory === "non_dimensional"
-          ? { annotationsCategory: "requirement" }
-          : {}),
-        ...(project.workspaceState.measurementKindTab === "non_dimensional"
-          ? { measurementKindTab: "requirement" }
-          : {}),
-      }
+    ? (() => {
+        const rawWs = project.workspaceState as NonNullable<
+          ProjectData["workspaceState"]
+        > & {
+          activeAnnotationRevisionId?: string | null;
+          drawingReviewMode?: ProjectData["workspaceState"] extends infer W
+            ? W extends { drawingAnnotsetMode?: infer M }
+              ? M
+              : never
+            : never;
+        };
+        const {
+          activeAnnotationRevisionId: legacyActiveId,
+          drawingReviewMode: legacyMode,
+          ...restWs
+        } = rawWs;
+        return {
+          ...restWs,
+          activeAnnotsetId: restWs.activeAnnotsetId ?? legacyActiveId,
+          drawingAnnotsetMode: restWs.drawingAnnotsetMode ?? legacyMode,
+          ...(restWs.annotationsCategory === "non_dimensional"
+            ? { annotationsCategory: "requirement" }
+            : {}),
+          ...(restWs.measurementKindTab === "non_dimensional"
+            ? { measurementKindTab: "requirement" }
+            : {}),
+        };
+      })()
     : project.workspaceState;
 
   return {

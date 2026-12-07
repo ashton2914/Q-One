@@ -8,7 +8,7 @@ This document defines the behavioral and interaction contracts for **Q-One** acr
 
 - **Upstream-to-Downstream Flow**:
   - `Project` owns the BOM part hierarchy and the **Active Part** (`activePartId`).
-  - `Drawing` manages per-part PDF drawing versions and collapsible per-drawing **Reviews** (with a single `Selected` official review per drawing) plus interactive PDF annotation and side-by-side **Compare** mode.
+  - `Drawing` manages per-part PDF drawing versions and collapsible per-drawing **Annotsets** (with a single `Selected` official annotset per drawing) plus interactive PDF annotation and side-by-side **Compare** mode.
   - `Annotations` provides a structured dual-mode (`View` / `Edit`) tabular workspace over the active drawing's annotations with 1-click **Locate on Drawing**.
 - **Actionable Empty States**: Whenever a module lacks required upstream context (no open project, no active part, no attached PDF), render an `<EmptyState />` that explains *what* is missing and provides a direct 1-click CTA (`Attach PDF`, `Go to Project`). Never leave a blank dark panel.
 
@@ -49,7 +49,7 @@ Applies to `AnnotationsWorkspace` and `SpreadsheetGrid` (and any future tabular 
 
 ## 5. Side-by-Side Comparison & Review Diff
 
-Applies to `ReviewCompareView` and the Drawing Review diff tool:
+Applies to `AnnotsetCompareView` and the Drawing Review diff tool:
 - **Synchronized Viewports**: Provide a `Lock / Unlock` sync toggle in the compare header; suppress feedback loops with a short cooldown when programmatically scrolling the partner PDF.
 - **Cross-Pane Navigation**: Clicking a diff card scrolls and highlights the matching region (or union region with linked Points/Notes) in both PDF viewports; clicking a PDF marker scrolls the matching diff card into view.
 - **Flush Diff Banners**: Flagged/suspicious annotations display a flush top status banner and require explicit confirmation/edit-snapshot verification before dismissal.

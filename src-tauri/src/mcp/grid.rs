@@ -410,7 +410,7 @@ mod tests {
             Dimension {
                 id: "dim-101".to_string(),
                 drawing_id: Some("drw-1".to_string()),
-                annotation_revision_id: Some("rev-1".to_string()),
+                annotset_id: Some("rev-1".to_string()),
                 page: Some(1),
                 kind: "linear".to_string(),
                 balloon_number: 1,
@@ -433,7 +433,7 @@ mod tests {
             Dimension {
                 id: "dim-datum".to_string(),
                 drawing_id: Some("drw-1".to_string()),
-                annotation_revision_id: Some("rev-1".to_string()),
+                annotset_id: Some("rev-1".to_string()),
                 page: None,
                 kind: "datum".to_string(),
                 balloon_number: 2,

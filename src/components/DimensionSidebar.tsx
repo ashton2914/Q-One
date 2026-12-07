@@ -75,11 +75,11 @@ import { formatMarkerLocation } from "../lib/drawingGrid";
 import { useI18n } from "../contexts/I18nContext";
 import type { Translator } from "../lib/i18n";
 import { FloatingMenu } from "./ui";
-import { ReviewModeMenu } from "./ReviewModeMenu";
+import { AnnotsetModeMenu } from "./AnnotsetModeMenu";
 import type {
   AnnotationKind,
   Dimension,
-  DrawingReviewMode,
+  DrawingAnnotsetMode,
   GdtDatumRef,
   GdtSpec,
   GdtSymbol,
@@ -93,7 +93,7 @@ import type {
 export interface DimensionSidebarProps {
   isActive?: boolean;
   readOnly?: boolean;
-  onLockReview?: () => void;
+  onLockAnnotset?: () => void;
   onDuplicateToEdit?: () => void;
   dimensions: Dimension[];
   pointGroups?: PointGroup[];
@@ -113,8 +113,8 @@ export interface DimensionSidebarProps {
   } | null;
   activeDrawingFilename?: string | null;
   pageGrids?: PageGridConfig[];
-  reviewMode?: DrawingReviewMode;
-  onSelectReviewMode?: (mode: DrawingReviewMode) => void;
+  annotsetMode?: DrawingAnnotsetMode;
+  onSelectAnnotsetMode?: (mode: DrawingAnnotsetMode) => void;
   openDiscussionCount?: number;
   onBackToDrawings?: () => void;
   onJumpToPage?: (page: number) => void;
@@ -2357,7 +2357,7 @@ const SidebarPageNavRail = memo(function SidebarPageNavRail({
 export const DimensionSidebar = memo(function DimensionSidebar({
   isActive = true,
   readOnly = false,
-  onLockReview,
+  onLockAnnotset,
   onDuplicateToEdit,
   dimensions,
   pointGroups = [],
@@ -2373,8 +2373,8 @@ export const DimensionSidebar = memo(function DimensionSidebar({
   scrollToDimensionRequest = null,
   activeDrawingFilename,
   pageGrids,
-  reviewMode = "annotation",
-  onSelectReviewMode,
+  annotsetMode = "annotation",
+  onSelectAnnotsetMode,
   openDiscussionCount,
   onBackToDrawings,
   onJumpToPage,
@@ -2887,10 +2887,10 @@ export const DimensionSidebar = memo(function DimensionSidebar({
 
       <div className="flex items-center justify-between border-b border-neutral-800 px-3 py-2.5">
         <div className="flex items-center gap-2">
-          {onSelectReviewMode ? (
-            <ReviewModeMenu
-              activeMode={reviewMode}
-              onSelectMode={onSelectReviewMode}
+          {onSelectAnnotsetMode ? (
+            <AnnotsetModeMenu
+              activeMode={annotsetMode}
+              onSelectMode={onSelectAnnotsetMode}
               pageCount={pageCount}
               griddedPageCount={pageGrids?.length ?? 0}
               annotationCount={dimensions.length}
@@ -2944,12 +2944,12 @@ export const DimensionSidebar = memo(function DimensionSidebar({
               </button>
             );
           })()}
-          {!readOnly && onLockReview && (
+          {!readOnly && onLockAnnotset && (
             <button
               type="button"
-              onClick={onLockReview}
-              title={t("drawings.lockReviewTooltip")}
-              aria-label={t("drawings.lockReview")}
+              onClick={onLockAnnotset}
+              title={t("drawings.lockAnnotsetTooltip")}
+              aria-label={t("drawings.lockAnnotset")}
               className="inline-flex items-center gap-1 rounded border border-neutral-800 bg-neutral-900 px-2 py-1 text-[11px] font-medium text-neutral-300 transition-colors hover:border-amber-500/50 hover:bg-amber-500/10 hover:text-amber-300"
             >
               <Lock className="h-3 w-3" />

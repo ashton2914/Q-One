@@ -3,7 +3,7 @@ use crate::mcp::protocol::{handle_jsonrpc_message, JsonRpcOutcome};
 use crate::mcp::tools::{
     execute_get_drawing_pdf, prepare_render_page_request, RenderPageRequest, RenderPageResult,
 };
-use crate::mcp::validation::McpCreatedReviewPayload;
+use crate::mcp::validation::McpCreatedAnnotsetPayload;
 use crate::project::ProjectData;
 use crate::settings::McpSettings;
 use axum::body::Bytes;
@@ -32,7 +32,7 @@ pub struct McpServerStatus {
     pub last_error: Option<String>,
 }
 
-pub type ReviewCreatedHook = Arc<dyn Fn(McpCreatedReviewPayload) + Send + Sync>;
+pub type AnnotsetCreatedHook = Arc<dyn Fn(McpCreatedAnnotsetPayload) + Send + Sync>;
 
 pub type PageRenderFuture = Pin<Box<dyn Future<Output = Result<RenderPageResult, String>> + Send>>;
 pub type PageRenderHook = Arc<dyn Fn(RenderPageRequest) -> PageRenderFuture + Send + Sync>;
@@ -112,7 +112,7 @@ struct HttpHandlerState {
     project: Arc<RwLock<Option<ProjectData>>>,
     drawings_bytes: Arc<Mutex<HashMap<String, Vec<u8>>>>,
     api_key: String,
-    on_review_created: ReviewCreatedHook,
+    on_annotset_created: AnnotsetCreatedHook,
     on_render_page: PageRenderHook,
 }
 
@@ -284,14 +284,14 @@ async fn handle_post_mcp(
                     Ok(prep) => {
                         let meta_drawing_id = prep.request.drawing_id.clone();
                         let meta_page = prep.request.page;
-                        let meta_review_id = prep.request.review_id.clone();
-                        let meta_review_name = prep.request.review_name.clone();
+                        let meta_annotset_id = prep.request.annotset_id.clone();
+                        let meta_annotset_name = prep.request.annotset_name.clone();
                         let meta_page_grid = prep.request.page_grid.clone();
-                        let meta_dims = prep.review_dimensions;
+                        let meta_dims = prep.annotset_dimensions;
                         let meta_all_grids = prep.all_page_grids;
                         let meta_discussions = prep.discussions;
-                        let meta_include_all = prep.include_all_review_annotations;
-                        let meta_total_dims = prep.total_review_dimensions;
+                        let meta_include_all = prep.include_all_annotset_annotations;
+                        let meta_total_dims = prep.total_annotset_dimensions;
                         match (state.on_render_page)(prep.request).await {
                             Ok(rendered) => {
                                 let mut meta_obj = json!({
@@ -299,12 +299,12 @@ async fn handle_post_mcp(
                                     "page": meta_page,
                                     "width": rendered.width,
                                     "height": rendered.height,
-                                    "reviewId": meta_review_id,
-                                    "reviewName": meta_review_name,
+                                    "annotsetId": meta_annotset_id,
+                                    "annotsetName": meta_annotset_name,
                                     "renderedMarkerCount": rendered.rendered_marker_count,
                                     "renderedGrid": rendered.rendered_grid
                                 });
-                                if meta_review_id.is_some() {
+                                if meta_annotset_id.is_some() {
                                     let mut dimension_locations: HashMap<String, String> =
                                         HashMap::new();
                                     for dim in &meta_dims {
@@ -315,8 +315,8 @@ async fn handle_post_mcp(
                                             );
                                         }
                                     }
-                                    meta_obj["totalReviewDimensions"] = json!(meta_total_dims);
-                                    meta_obj["includeAllReviewAnnotations"] =
+                                    meta_obj["totalAnnotsetDimensions"] = json!(meta_total_dims);
+                                    meta_obj["includeAllAnnotsetAnnotations"] =
                                         json!(meta_include_all);
                                     meta_obj["pageGrid"] = json!(meta_page_grid);
                                     meta_obj["dimensions"] = json!(meta_dims);
@@ -377,7 +377,7 @@ async fn handle_post_mcp(
     };
 
     if let Some(payload) = created_payload {
-        (state.on_review_created)(payload);
+        (state.on_annotset_created)(payload);
     }
 
     let mut resp = match outcome {
@@ -435,7 +435,7 @@ pub async fn start_mcp_http_server(
     settings: &McpSettings,
     project: Arc<RwLock<Option<ProjectData>>>,
     drawings_bytes: Arc<Mutex<HashMap<String, Vec<u8>>>>,
-    on_review_created: ReviewCreatedHook,
+    on_annotset_created: AnnotsetCreatedHook,
     on_render_page: PageRenderHook,
 ) -> Result<RunningMcpServer, String> {
     let host = settings.host.trim();
@@ -457,7 +457,7 @@ pub async fn start_mcp_http_server(
         project,
         drawings_bytes,
         api_key: settings.api_key.clone(),
-        on_review_created,
+        on_annotset_created,
         on_render_page,
     };
 
@@ -490,7 +490,7 @@ pub async fn start_mcp_http_server(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::project::{AnnotationRevision, DrawingEntry, CURRENT_SCHEMA_VERSION};
+    use crate::project::{Annotset, DrawingEntry, CURRENT_SCHEMA_VERSION};
     use serde_json::json;
     use std::collections::HashMap;
     use std::sync::atomic::{AtomicUsize, Ordering};
@@ -563,7 +563,7 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn live_http_server_enforces_auth_origin_and_creates_review() {
+    async fn live_http_server_enforces_auth_origin_and_creates_annotset() {
         let project = ProjectData {
             schema_version: CURRENT_SCHEMA_VERSION,
             project_id: "proj-http".to_string(),
@@ -577,9 +577,9 @@ mod tests {
                 filename: "test.pdf".to_string(),
                 archive_path: "drawings/drw-1.pdf".to_string(),
                 page_count: 2,
-                annotation_revisions: vec![AnnotationRevision {
+                annotsets: vec![Annotset {
                     id: "rev-1".to_string(),
-                    name: "Review 1".to_string(),
+                    name: "Annotset 1".to_string(),
                     created_at: "2026-11-30T00:00:00Z".to_string(),
                     updated_at: None,
                     locked: false,
@@ -588,7 +588,7 @@ mod tests {
                     page_grids: vec![],
                     discussions: vec![],
                 }],
-                latest_annotation_revision_id: Some("rev-1".to_string()),
+                latest_annotset_id: Some("rev-1".to_string()),
             }],
             dimensions: vec![],
             point_groups: vec![],
@@ -654,13 +654,13 @@ mod tests {
         let (st, _) = raw_http(addr, "OPTIONS", &[("Origin", "http://localhost:5173")], "").await;
         assert_eq!(st, 204);
 
-        // 5. create_review via X-API-Key succeeds and fires hook
+        // 5. create_annotset via X-API-Key succeeds and fires hook
         let create_body = json!({
             "jsonrpc": "2.0",
             "id": 2,
             "method": "tools/call",
             "params": {
-                "name": "create_review",
+                "name": "create_annotset",
                 "arguments": {
                     "drawingId": "drw-1",
                     "title": "HTTP Pass",
@@ -720,7 +720,7 @@ mod tests {
             "method": "tools/call",
             "params": {
                 "name": "render_drawing_page",
-                "arguments": { "drawingId": "drw-1", "page": 1, "reviewName": "Review 1" }
+                "arguments": { "drawingId": "drw-1", "page": 1, "annotsetName": "Annotset 1" }
             }
         })
         .to_string();

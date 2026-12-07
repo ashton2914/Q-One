@@ -16,7 +16,7 @@ import {
   Undo2,
 } from "lucide-react";
 import type {
-  AnnotationRevision,
+  Annotset,
   Dimension,
   DrawingEntry,
   MeasurementDataset,
@@ -32,7 +32,7 @@ import {
   deleteMeasurementAttributeColumn,
   deleteMeasurementSampleRows,
   duplicateMeasurementSampleRows,
-  findLockedReviewsForPart,
+  findLockedAnnotsetsForPart,
   findSupplementalColumnKeysForDimension,
   insertMeasurementSampleRows,
   nextMeasurementDatasetName,
@@ -77,7 +77,7 @@ export interface MeasurementWorkspaceProps {
   onSelectKindTab: (kind: MeasurementViewTab) => void;
   onCreateDataset: (params: {
     drawingId: string;
-    annotationRevisionId: string;
+    annotsetId: string;
     type: MeasurementType;
     name: string;
   }) => void;
@@ -219,8 +219,8 @@ export const MeasurementWorkspace = memo(function MeasurementWorkspace({
     };
   }, [datasetMenu, typeMenu]);
 
-  const lockedReviewOptions = useMemo(
-    () => findLockedReviewsForPart(activePart, drawings, dimensions),
+  const lockedAnnotsetOptions = useMemo(
+    () => findLockedAnnotsetsForPart(activePart, drawings, dimensions),
     [activePart, drawings, dimensions],
   );
 
@@ -246,7 +246,7 @@ export const MeasurementWorkspace = memo(function MeasurementWorkspace({
       (d) =>
         (d.drawingId ?? d.marker?.drawingId ?? null) ===
           activeDataset.drawingId &&
-        d.annotationRevisionId === activeDataset.annotationRevisionId,
+        d.annotsetId === activeDataset.annotsetId,
     );
   }, [activeDataset, dimensions]);
 
@@ -255,7 +255,7 @@ export const MeasurementWorkspace = memo(function MeasurementWorkspace({
     return pointGroups.filter(
       (g) =>
         g.drawingId === activeDataset.drawingId &&
-        g.annotationRevisionId === activeDataset.annotationRevisionId,
+        g.annotsetId === activeDataset.annotsetId,
     );
   }, [activeDataset, pointGroups]);
 
@@ -342,7 +342,7 @@ export const MeasurementWorkspace = memo(function MeasurementWorkspace({
       if (!current) return;
       onLocateDimensionInDrawing?.(
         current.drawingId,
-        current.annotationRevisionId,
+        current.annotsetId,
         dimensionId,
       );
     },
@@ -355,7 +355,7 @@ export const MeasurementWorkspace = memo(function MeasurementWorkspace({
       if (!current) return;
       onLocateDimensionInAnnotations?.(
         current.drawingId,
-        current.annotationRevisionId,
+        current.annotsetId,
         dimensionId,
       );
     },
@@ -375,35 +375,35 @@ export const MeasurementWorkspace = memo(function MeasurementWorkspace({
   const revisionMetaByKey = useMemo(() => {
     const map = new Map<
       string,
-      { drawing: DrawingEntry; revision: AnnotationRevision }
+      { drawing: DrawingEntry; annotset: Annotset }
     >();
     for (const drawing of drawings) {
-      for (const revision of drawing.annotationRevisions ?? []) {
-        map.set(`${drawing.id}::${revision.id}`, { drawing, revision });
+      for (const revision of drawing.annotsets ?? []) {
+        map.set(`${drawing.id}::${revision.id}`, { drawing, annotset: revision });
       }
     }
     return map;
   }, [drawings]);
 
-  const anchoredReviewMeta = useMemo(() => {
+  const anchoredAnnotsetMeta = useMemo(() => {
     if (!activeDataset) return null;
     return (
       revisionMetaByKey.get(
-        `${activeDataset.drawingId}::${activeDataset.annotationRevisionId}`,
+        `${activeDataset.drawingId}::${activeDataset.annotsetId}`,
       ) ?? null
     );
   }, [activeDataset, revisionMetaByKey]);
 
-  const activeDatasetOtherLockedReviews = useMemo(() => {
+  const activeDatasetOtherLockedAnnotsets = useMemo(() => {
     if (!activeDataset) return [];
-    return lockedReviewOptions.filter(
+    return lockedAnnotsetOptions.filter(
       (opt) =>
         !(
           opt.drawingId === activeDataset.drawingId &&
-          opt.revisionId === activeDataset.annotationRevisionId
+          opt.annotsetId === activeDataset.annotsetId
         ),
     );
-  }, [activeDataset, lockedReviewOptions]);
+  }, [activeDataset, lockedAnnotsetOptions]);
 
   const rebindSourceDataset = useMemo(
     () =>
@@ -413,25 +413,25 @@ export const MeasurementWorkspace = memo(function MeasurementWorkspace({
     [partDatasets, rebindSourceId],
   );
 
-  const rebindSourceReviewMeta = useMemo(() => {
+  const rebindSourceAnnotsetMeta = useMemo(() => {
     if (!rebindSourceDataset) return null;
     return (
       revisionMetaByKey.get(
-        `${rebindSourceDataset.drawingId}::${rebindSourceDataset.annotationRevisionId}`,
+        `${rebindSourceDataset.drawingId}::${rebindSourceDataset.annotsetId}`,
       ) ?? null
     );
   }, [rebindSourceDataset, revisionMetaByKey]);
 
   const rebindTargetOptions = useMemo(() => {
     if (!rebindSourceDataset) return [];
-    return lockedReviewOptions.filter(
+    return lockedAnnotsetOptions.filter(
       (opt) =>
         !(
           opt.drawingId === rebindSourceDataset.drawingId &&
-          opt.revisionId === rebindSourceDataset.annotationRevisionId
+          opt.annotsetId === rebindSourceDataset.annotsetId
         ),
     );
-  }, [rebindSourceDataset, lockedReviewOptions]);
+  }, [rebindSourceDataset, lockedAnnotsetOptions]);
 
   const rebindPreview = useMemo(() => {
     if (!rebindSourceDataset || !rebindTargetKey) return null;
@@ -506,9 +506,9 @@ export const MeasurementWorkspace = memo(function MeasurementWorkspace({
       typeFilter === "all" ? "fai" : typeFilter;
     setNewType(defaultType);
     setNewName(nextMeasurementDatasetName(partDatasets, defaultType));
-    if (lockedReviewOptions.length > 0) {
-      const first = lockedReviewOptions[0];
-      setSelectedLockedKey(`${first.drawingId}::${first.revisionId}`);
+    if (lockedAnnotsetOptions.length > 0) {
+      const first = lockedAnnotsetOptions[0];
+      setSelectedLockedKey(`${first.drawingId}::${first.annotsetId}`);
     } else {
       setSelectedLockedKey("");
     }
@@ -516,11 +516,11 @@ export const MeasurementWorkspace = memo(function MeasurementWorkspace({
   };
 
   const handleCreateSubmit = () => {
-    const [drawingId, annotationRevisionId] = selectedLockedKey.split("::");
-    if (!drawingId || !annotationRevisionId) return;
+    const [drawingId, annotsetId] = selectedLockedKey.split("::");
+    if (!drawingId || !annotsetId) return;
     onCreateDataset({
       drawingId,
-      annotationRevisionId,
+      annotsetId,
       type: newType,
       name:
         newName.trim() || nextMeasurementDatasetName(partDatasets, newType),
@@ -529,19 +529,19 @@ export const MeasurementWorkspace = memo(function MeasurementWorkspace({
   };
 
   const openRebindModal = (dataset: MeasurementDataset) => {
-    const candidates = lockedReviewOptions.filter(
+    const candidates = lockedAnnotsetOptions.filter(
       (opt) =>
         !(
           opt.drawingId === dataset.drawingId &&
-          opt.revisionId === dataset.annotationRevisionId
+          opt.annotsetId === dataset.annotsetId
         ),
     );
     const first = candidates[0] ?? null;
     setRebindSourceId(dataset.id);
-    setRebindTargetKey(first ? `${first.drawingId}::${first.revisionId}` : "");
+    setRebindTargetKey(first ? `${first.drawingId}::${first.annotsetId}` : "");
     setRebindName(
       first
-        ? `${dataset.name} (${first.revisionName})`
+        ? `${dataset.name} (${first.annotsetName})`
         : `${dataset.name} Rebound`,
     );
     setRebindNameDirty(false);
@@ -812,10 +812,10 @@ export const MeasurementWorkspace = memo(function MeasurementWorkspace({
             <Button
               variant="secondary"
               size="xs"
-              disabled={lockedReviewOptions.length === 0}
+              disabled={lockedAnnotsetOptions.length === 0}
               title={
-                lockedReviewOptions.length === 0
-                  ? t("measurement.needLockedReviewTooltip")
+                lockedAnnotsetOptions.length === 0
+                  ? t("measurement.needLockedAnnotsetTooltip")
                   : t("measurement.newDataset")
               }
               onClick={openCreateModal}
@@ -852,13 +852,13 @@ export const MeasurementWorkspace = memo(function MeasurementWorkspace({
         </div>
 
         {/* Locked Review Prerequisite Notice */}
-        {lockedReviewOptions.length === 0 && (
+        {lockedAnnotsetOptions.length === 0 && (
           <div className="m-2.5 rounded-md border border-amber-500/30 bg-amber-500/10 p-2.5 text-[11px] text-amber-200">
             <div className="flex items-start gap-2">
               <Lock className="mt-0.5 h-3.5 w-3.5 shrink-0 text-amber-400" />
               <div className="min-w-0 flex-1 space-y-2">
                 <p className="leading-relaxed">
-                  {t("measurement.noLockedReviewsHint")}
+                  {t("measurement.noLockedAnnotsetsHint")}
                 </p>
                 <Button
                   variant="secondary"
@@ -886,13 +886,13 @@ export const MeasurementWorkspace = memo(function MeasurementWorkspace({
               {filteredDatasets.map((ds) => {
                 const isSelected = ds.id === activeDatasetId;
                 const revMeta = revisionMetaByKey.get(
-                  `${ds.drawingId}::${ds.annotationRevisionId}`,
+                  `${ds.drawingId}::${ds.annotsetId}`,
                 );
                 const drwLabel =
                   revMeta?.drawing.version?.trim() ||
                   revMeta?.drawing.filename ||
                   "—";
-                const revLabel = revMeta?.revision.name || "—";
+                const revLabel = revMeta?.annotset.name || "—";
                 const isEditingName = editingDatasetId === ds.id;
 
                 return (
@@ -996,12 +996,12 @@ export const MeasurementWorkspace = memo(function MeasurementWorkspace({
               icon={<Ruler className="h-6 w-6" />}
               title={t("measurement.emptyTitle")}
               description={
-                lockedReviewOptions.length === 0
-                  ? t("measurement.noLockedReviewsHint")
+                lockedAnnotsetOptions.length === 0
+                  ? t("measurement.noLockedAnnotsetsHint")
                   : t("measurement.emptyDesc")
               }
               actions={
-                lockedReviewOptions.length === 0 ? (
+                lockedAnnotsetOptions.length === 0 ? (
                   <Button
                     variant="primary"
                     size="sm"
@@ -1058,36 +1058,36 @@ export const MeasurementWorkspace = memo(function MeasurementWorkspace({
                 <span className="truncate text-xs font-semibold text-ink-primary">
                   {activeDataset.name}
                 </span>
-                {anchoredReviewMeta && (
+                {anchoredAnnotsetMeta && (
                   <div className="flex shrink-0 items-center gap-1">
                     <button
                       type="button"
                       onClick={() =>
                         onGoToDrawing(
                           activeDataset.drawingId,
-                          activeDataset.annotationRevisionId,
+                          activeDataset.annotsetId,
                         )
                       }
-                      title={t("measurement.openAnchoredReviewTooltip")}
+                      title={t("measurement.openAnchoredAnnotsetTooltip")}
                       className="inline-flex shrink-0 items-center gap-1 rounded border border-amber-500/35 bg-amber-500/10 px-2 py-0.5 font-mono text-[10px] text-amber-200 transition-colors hover:bg-amber-500/20"
                     >
                       <Lock className="h-2.5 w-2.5 text-amber-400" />
                       <span>
-                        {anchoredReviewMeta.drawing.version?.trim() ||
-                          anchoredReviewMeta.drawing.filename}{" "}
-                        · {anchoredReviewMeta.revision.name}
+                        {anchoredAnnotsetMeta.drawing.version?.trim() ||
+                          anchoredAnnotsetMeta.drawing.filename}{" "}
+                        · {anchoredAnnotsetMeta.annotset.name}
                       </span>
                     </button>
                     <IconButton
                       variant="ghost"
                       size="xs"
-                      aria-label={t("measurement.rebindReview")}
+                      aria-label={t("measurement.rebindAnnotset")}
                       title={
-                        activeDatasetOtherLockedReviews.length === 0
+                        activeDatasetOtherLockedAnnotsets.length === 0
                           ? t("measurement.rebindNoOtherLockedTooltip")
-                          : t("measurement.rebindReviewTooltip")
+                          : t("measurement.rebindAnnotsetTooltip")
                       }
-                      disabled={activeDatasetOtherLockedReviews.length === 0}
+                      disabled={activeDatasetOtherLockedAnnotsets.length === 0}
                       onClick={() => openRebindModal(activeDataset)}
                     >
                       <RefreshCw className="h-3 w-3" />
@@ -1324,11 +1324,11 @@ export const MeasurementWorkspace = memo(function MeasurementWorkspace({
 
           <div className="space-y-1.5">
             <label className="block text-[11px] font-medium text-ink-muted">
-              {t("measurement.anchorReviewLabel")}
+              {t("measurement.anchorAnnotsetLabel")}
             </label>
             <div className="max-h-48 space-y-1 overflow-y-auto rounded-md border border-border-control bg-surface-canvas p-1.5">
-              {lockedReviewOptions.map((opt) => {
-                const key = `${opt.drawingId}::${opt.revisionId}`;
+              {lockedAnnotsetOptions.map((opt) => {
+                const key = `${opt.drawingId}::${opt.annotsetId}`;
                 const selected = selectedLockedKey === key;
                 return (
                   <button
@@ -1344,7 +1344,7 @@ export const MeasurementWorkspace = memo(function MeasurementWorkspace({
                     <span className="flex min-w-0 items-center gap-1.5 font-mono">
                       <Lock className="h-3 w-3 shrink-0 text-amber-400" />
                       <span className="truncate">
-                        {opt.drawingLabel} · {opt.revisionName}
+                        {opt.drawingLabel} · {opt.annotsetName}
                       </span>
                     </span>
                     <span className="shrink-0 font-mono text-[10px] text-ink-subtle">
@@ -1466,13 +1466,13 @@ export const MeasurementWorkspace = memo(function MeasurementWorkspace({
                   {rebindSourceDataset.name}
                 </span>
               </div>
-              {rebindSourceReviewMeta && (
+              {rebindSourceAnnotsetMeta && (
                 <span className="flex items-center gap-1 font-mono text-[11px] text-ink-muted">
                   <Lock className="h-3 w-3 text-amber-400" />
                   <span>
-                    {rebindSourceReviewMeta.drawing.version?.trim() ||
-                      rebindSourceReviewMeta.drawing.filename}{" "}
-                    · {rebindSourceReviewMeta.revision.name}
+                    {rebindSourceAnnotsetMeta.drawing.version?.trim() ||
+                      rebindSourceAnnotsetMeta.drawing.filename}{" "}
+                    · {rebindSourceAnnotsetMeta.annotset.name}
                   </span>
                 </span>
               )}
@@ -1481,7 +1481,7 @@ export const MeasurementWorkspace = memo(function MeasurementWorkspace({
             {/* Target Locked Review */}
             <div className="space-y-1.5">
               <label className="block text-[11px] font-medium text-ink-muted">
-                {t("measurement.rebindTargetReviewLabel")}
+                {t("measurement.rebindTargetAnnotsetLabel")}
               </label>
               {rebindTargetOptions.length === 0 ? (
                 <div className="rounded-md border border-amber-500/30 bg-amber-500/10 p-3 text-xs text-amber-200">
@@ -1508,7 +1508,7 @@ export const MeasurementWorkspace = memo(function MeasurementWorkspace({
               ) : (
                 <div className="max-h-36 space-y-1 overflow-y-auto rounded-md border border-border-control bg-surface-canvas p-1.5">
                   {rebindTargetOptions.map((opt) => {
-                    const key = `${opt.drawingId}::${opt.revisionId}`;
+                    const key = `${opt.drawingId}::${opt.annotsetId}`;
                     const selected = rebindTargetKey === key;
                     return (
                       <button
@@ -1518,7 +1518,7 @@ export const MeasurementWorkspace = memo(function MeasurementWorkspace({
                           setRebindTargetKey(key);
                           if (!rebindNameDirty) {
                             setRebindName(
-                              `${rebindSourceDataset.name} (${opt.revisionName})`,
+                              `${rebindSourceDataset.name} (${opt.annotsetName})`,
                             );
                           }
                         }}
@@ -1531,7 +1531,7 @@ export const MeasurementWorkspace = memo(function MeasurementWorkspace({
                         <span className="flex min-w-0 items-center gap-1.5 font-mono">
                           <Lock className="h-3 w-3 shrink-0 text-amber-400" />
                           <span className="truncate">
-                            {opt.drawingLabel} · {opt.revisionName}
+                            {opt.drawingLabel} · {opt.annotsetName}
                           </span>
                         </span>
                         <span className="shrink-0 font-mono text-[10px] text-ink-subtle">
@@ -1774,7 +1774,7 @@ export const MeasurementWorkspace = memo(function MeasurementWorkspace({
                 className="flex w-full items-center gap-2 px-3 py-1.5 text-left text-ink-secondary hover:bg-surface-raised hover:text-ink-primary"
               >
                 <RefreshCw className="h-3.5 w-3.5 text-ink-muted" />
-                {t("measurement.rebindReviewEllipsis")}
+                {t("measurement.rebindAnnotsetEllipsis")}
               </button>
               <div className="my-1 border-t border-border-subtle" />
               {renderTypeMenuSection(target.id, target.type, () =>

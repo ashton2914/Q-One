@@ -61,7 +61,7 @@ Do **not** repurpose semantic colors for unrelated meanings.
 | :--- | :--- | :--- |
 | **Primary CTA** | `bg-neutral-100 text-neutral-950 hover:bg-white` (`<Button variant="primary" />`) | Primary actions (`New Project`, `Add Part`, `Done`, `Attach PDF`, `Check for Updates`) — monochrome to match the B1 logo |
 | **Selection / Focus / Placement** | `--color-accent-selection` (`#3b82f6` / `blue-500`, `blue-400`) | Active module left rail, selected annotation/box/ring, placing-mode banner, drag-reorder drop indicator, Compare badge, standard `Switch` on-state (`bg-blue-600`) |
-| **Active Entity / Success / Added** | `--color-accent-active` (`#34d399` / `emerald-400`, `emerald-500`) | Active Part / Drawing / Selected Review indicator, info/success toast, `LINEAR` badge, diff **Added (`+N`)** cards/chips |
+| **Active Entity / Success / Added** | `--color-accent-active` (`#34d399` / `emerald-400`, `emerald-500`) | Active Part / Drawing / Selected Annotset indicator, info/success toast, `LINEAR` badge, diff **Added (`+N`)** cards/chips |
 | **Attention / Version / Datum / Modified** | `--color-accent-warning` (`#fbbf24` / `amber-400`, `amber-500`) | Unsaved dirty dot, `Latest` star badge, `DATUM` & GD&T modifiers, pre-release/dev `Switch` (`tone="warning"`), diff **Modified (`~N`)** cards/chips |
 | **Destructive / Error / Default Box / Removed** | `--color-accent-danger` (`#f43f5e` / `rose-500`, `rose-400`, `rose-950`) | Delete/Unlink hover states, error toast/banner, unselected dimension region boxes on PDF, diff **Removed (`-N`)** cards/chips |
 | **Point Annotation** | `--color-accent-point` (`#c084fc` / `purple-400`, `purple-600`) | `POINT` badges and unselected point marker dots/labels on PDF |
@@ -86,10 +86,10 @@ Do **not** repurpose semantic colors for unrelated meanings.
 
 ## 6. Layout Shell Anatomy & Z-Index Contract
 
-- **`MenuBar`**: Fixed `h-9` (36px), `z-40`. Left: `<QOneLogo />` (18px) + `Q-One` + top-level menus (`File`, `About`). Right: middle-truncated multi-segment breadcrumb (`Project / Part / Drawing / Review`, technical segments `idx >= 2` in `font-mono text-[11px]`) + amber dirty dot.
+- **`MenuBar`**: Fixed `h-9` (36px), `z-40`. Left: `<QOneLogo />` (18px) + `Q-One` + top-level menus (`File`, `About`). Right: middle-truncated multi-segment breadcrumb (`Project / Part / Drawing / Annotset`, technical segments `idx >= 2` in `font-mono text-[11px]`) + amber dirty dot.
 - **`ActivityBar`**: Fixed `w-12` (48px), vertical `40×40px` icon+label buttons (`Project`, `Drawing`, `Annotations` with `shortLabel: "Annot."`), 2px `blue-500` left active indicator rail, emerald dot when inactive and populated.
-- **Module Sub-Toolbar**: Fixed `h-10` (40px) — or `h-11` (44px) for `ReviewCompareView` split headers — `border-b border-border-subtle bg-surface-chrome/90 px-3`.
-- **Module Sidebar**: Unified `w-[356px]` for Drawing/Annotations sidebars (with slide transition between Level 1 Drawings/Reviews and Level 2 Annotations), `border-r border-border-subtle bg-surface-chrome`.
+- **Module Sub-Toolbar**: Fixed `h-10` (40px) — or `h-11` (44px) for `AnnotsetCompareView` split headers — `border-b border-border-subtle bg-surface-chrome/90 px-3`.
+- **Module Sidebar**: Unified `w-[356px]` for Drawing/Annotations sidebars (with slide transition between Level 1 Drawings/Annotsets and Level 2 Annotations), `border-r border-border-subtle bg-surface-chrome`.
 - **Z-Index Layers**:
   - `z-10`: PDF selectable `TextLayer`
   - `z-20`: Resting canvas/PDF markers

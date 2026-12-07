@@ -16,7 +16,7 @@ import type {
   Dimension,
   DiscussionMention,
   DiscussionThread,
-  DrawingReviewMode,
+  DrawingAnnotsetMode,
   PageGridConfig,
 } from "../types/project";
 import {
@@ -28,10 +28,10 @@ import {
   parseDiscussionSegments,
   type DiscussionMentionCandidate,
 } from "../lib/discussions";
-import { formatReviewTimestamp } from "../lib/annotationRevisions";
+import { formatAnnotsetTimestamp } from "../lib/annotsets";
 import { confirmAction } from "../lib/confirm";
 import { useI18n } from "../contexts/I18nContext";
-import { ReviewModeMenu } from "./ReviewModeMenu";
+import { AnnotsetModeMenu } from "./AnnotsetModeMenu";
 import { Button } from "./ui/Button";
 import { EmptyState } from "./ui/EmptyState";
 import { FloatingMenu } from "./ui/FloatingMenu";
@@ -344,7 +344,7 @@ export interface DiscussionSidebarProps {
   dimensions: Dimension[];
   discussions: DiscussionThread[];
   activeDrawingFilename?: string;
-  onSelectMode: (mode: DrawingReviewMode) => void;
+  onSelectMode: (mode: DrawingAnnotsetMode) => void;
   onAddDiscussion: (content: string, mentions: DiscussionMention[]) => void;
   onAddComment: (
     threadId: string,
@@ -460,7 +460,7 @@ export function DiscussionSidebar({
 
       <div className="flex items-center justify-between border-b border-border-subtle px-3 py-2.5">
         <div className="flex items-center gap-2">
-          <ReviewModeMenu
+          <AnnotsetModeMenu
             activeMode="discussion"
             onSelectMode={onSelectMode}
             pageCount={pageCount}
@@ -556,7 +556,7 @@ export function DiscussionSidebar({
                         </span>
                       )}
                       <span className="font-mono text-[10px] text-ink-subtle">
-                        {formatReviewTimestamp(thread.createdAt)}
+                        {formatAnnotsetTimestamp(thread.createdAt)}
                       </span>
                     </div>
 
@@ -616,7 +616,7 @@ export function DiscussionSidebar({
                         >
                           <div className="mb-0.5 flex items-center justify-between gap-2">
                             <span className="font-mono text-[10px] text-ink-subtle">
-                              {formatReviewTimestamp(cmt.createdAt)}
+                              {formatAnnotsetTimestamp(cmt.createdAt)}
                             </span>
                             <button
                               type="button"

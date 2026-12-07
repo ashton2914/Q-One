@@ -17,7 +17,7 @@ const sampleDims: Dimension[] = [
   {
     id: "dim-1",
     drawingId: "drw-1",
-    annotationRevisionId: "rev-1",
+    annotsetId: "rev-1",
     page: 1,
     kind: "linear",
     balloonNumber: 157,
@@ -41,7 +41,7 @@ const sampleDims: Dimension[] = [
   {
     id: "dim-pt-1",
     drawingId: "drw-1",
-    annotationRevisionId: "rev-1",
+    annotsetId: "rev-1",
     page: 1,
     kind: "point",
     balloonNumber: 0,

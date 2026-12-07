@@ -1,8 +1,8 @@
-use crate::mcp::compare::{build_review_comparison, CompareDiffStatus};
+use crate::mcp::compare::{build_annotset_comparison, CompareDiffStatus};
 use crate::mcp::grid::format_marker_location;
 use crate::mcp::validation::{
-    build_cloned_review_with_discussions, build_validated_review, current_iso_timestamp,
-    AddReviewDiscussionsInput, CreateReviewInput, McpCreatedReviewPayload, AI_REVIEW_PREFIX,
+    build_cloned_annotset_with_discussions, build_validated_annotset, current_iso_timestamp,
+    AddAnnotsetDiscussionsInput, CreateAnnotsetInput, McpCreatedAnnotsetPayload, AI_ANNOTSET_PREFIX,
     VALID_ANNOTATION_KINDS, VALID_GDT_SYMBOLS, VALID_MATERIAL_CONDITIONS, VALID_UNITS,
 };
 use crate::project::{Dimension, DiscussionThread, DrawingEntry, PageGridConfig, ProjectData};
@@ -19,8 +19,8 @@ pub struct RenderPageRequest {
     pub drawing_id: String,
     pub page: u32,
     pub scale: f64,
-    pub review_id: Option<String>,
-    pub review_name: Option<String>,
+    pub annotset_id: Option<String>,
+    pub annotset_name: Option<String>,
     pub dimensions: Vec<Dimension>,
     #[serde(default)]
     pub page_grid: Option<PageGridConfig>,
@@ -29,11 +29,11 @@ pub struct RenderPageRequest {
 #[derive(Debug, Clone)]
 pub struct PreparedRenderPage {
     pub request: RenderPageRequest,
-    pub review_dimensions: Vec<Dimension>,
+    pub annotset_dimensions: Vec<Dimension>,
     pub all_page_grids: Vec<PageGridConfig>,
     pub discussions: Vec<DiscussionThread>,
-    pub include_all_review_annotations: bool,
-    pub total_review_dimensions: usize,
+    pub include_all_annotset_annotations: bool,
+    pub total_annotset_dimensions: usize,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -96,7 +96,7 @@ fn sanitize_export_filename(filename: &str) -> String {
 pub struct ToolExecutionOutcome {
     pub text: String,
     pub is_error: bool,
-    pub created_review: Option<McpCreatedReviewPayload>,
+    pub created_annotset: Option<McpCreatedAnnotsetPayload>,
 }
 
 impl ToolExecutionOutcome {
@@ -104,7 +104,7 @@ impl ToolExecutionOutcome {
         Self {
             text: serde_json::to_string_pretty(&val).unwrap_or_else(|_| "{}".to_string()),
             is_error: false,
-            created_review: None,
+            created_annotset: None,
         }
     }
 
@@ -112,7 +112,7 @@ impl ToolExecutionOutcome {
         Self {
             text: msg.into(),
             is_error: true,
-            created_review: None,
+            created_annotset: None,
         }
     }
 }
@@ -227,7 +227,7 @@ pub fn list_tool_definitions() -> Vec<Value> {
     vec![
         json!({
             "name": "get_project_overview",
-            "description": "Return metadata for the currently open Q-One project, including its BOM parts hierarchy and all attached drawings with page counts and review counts. Call this first to obtain valid drawingId values.",
+            "description": "Return metadata for the currently open Q-One project, including its BOM parts hierarchy and all attached drawings with page counts and annotset counts. Call this first to obtain valid drawingId values.",
             "inputSchema": {
                 "type": "object",
                 "properties": {},
@@ -241,14 +241,14 @@ pub fn list_tool_definitions() -> Vec<Value> {
             }
         }),
         json!({
-            "name": "list_reviews",
-            "description": "List all Reviews (AnnotationRevisions) across the currently open Q-One project, or filtered to a single drawingId, including annotation counts broken down by kind.",
+            "name": "list_annotsets",
+            "description": "List all Annotsets across the currently open Q-One project, or filtered to a single drawingId, including annotation counts broken down by kind.",
             "inputSchema": {
                 "type": "object",
                 "properties": {
                     "drawingId": {
                         "type": "string",
-                        "description": "Optional drawing ID to filter reviews to a single drawing."
+                        "description": "Optional drawing ID to filter annotsets to a single drawing."
                     }
                 },
                 "additionalProperties": false
@@ -261,22 +261,22 @@ pub fn list_tool_definitions() -> Vec<Value> {
             }
         }),
         json!({
-            "name": "get_review",
-            "description": "Fetch the complete contents of a specific Review, including revision metadata, all dimensions/annotations, and all point groups.",
+            "name": "get_annotset",
+            "description": "Fetch the complete contents of a specific Annotset, including metadata, all dimensions/annotations, and all point groups.",
             "inputSchema": {
                 "type": "object",
                 "properties": {
                     "drawingId": {
                         "type": "string",
-                        "description": "The drawing ID containing the review."
+                        "description": "The drawing ID containing the annotset."
                     },
-                    "reviewId": {
+                    "annotsetId": {
                         "type": "string",
-                        "description": "Exact review (AnnotationRevision) ID. Provide either reviewId or reviewName."
+                        "description": "Exact annotset ID. Provide either annotsetId or annotsetName."
                     },
-                    "reviewName": {
+                    "annotsetName": {
                         "type": "string",
-                        "description": "Case-insensitive review title (e.g. 'Review 1'). Provide either reviewId or reviewName."
+                        "description": "Case-insensitive annotset title (e.g. 'Annotset 1'). Provide either annotsetId or annotsetName."
                     }
                 },
                 "required": ["drawingId"],
@@ -290,17 +290,17 @@ pub fn list_tool_definitions() -> Vec<Value> {
             }
         }),
         json!({
-            "name": "search_reviews",
-            "description": "Search annotations across all existing Reviews in the open project by text query, drawingId, reviewId, annotation kind, or page number.",
+            "name": "search_annotsets",
+            "description": "Search annotations across all existing Annotsets in the open project by text query, drawingId, annotsetId, annotation kind, or page number.",
             "inputSchema": {
                 "type": "object",
                 "properties": {
                     "query": {
                         "type": "string",
-                        "description": "Case-insensitive substring matching review name, dimension name, dimensionType, nominal, notes, GD&T symbol/tolerance/datums, or point coordinates."
+                        "description": "Case-insensitive substring matching annotset name, dimension name, dimensionType, nominal, notes, GD&T symbol/tolerance/datums, or point coordinates."
                     },
                     "drawingId": { "type": "string" },
-                    "reviewId": { "type": "string" },
+                    "annotsetId": { "type": "string" },
                     "kind": {
                         "type": "string",
                         "enum": VALID_ANNOTATION_KINDS
@@ -353,7 +353,7 @@ pub fn list_tool_definitions() -> Vec<Value> {
         }),
         json!({
             "name": "render_drawing_page",
-            "description": "Render a specific page of a drawing as a native MCP PNG image. When reviewId or reviewName is omitted, returns the clean original drawing page; when provided, overlays all markers, balloon numbers, point labels, and the page Grid lines/zone labels from that Review onto the rendered page, and returns the page's annotations (with grid zone locations), pageGrid config, and the Review's discussions in the accompanying JSON.",
+            "description": "Render a specific page of a drawing as a native MCP PNG image. When annotsetId or annotsetName is omitted, returns the clean original drawing page; when provided, overlays all markers, balloon numbers, point labels, and the page Grid lines/zone labels from that Annotset onto the rendered page, and returns the page's annotations (with grid zone locations), pageGrid config, and the Annotset's discussions in the accompanying JSON.",
             "inputSchema": {
                 "type": "object",
                 "properties": {
@@ -366,13 +366,13 @@ pub fn list_tool_definitions() -> Vec<Value> {
                         "minimum": 1,
                         "description": "1-based page number to render (1..=pageCount)."
                     },
-                    "reviewId": {
+                    "annotsetId": {
                         "type": "string",
-                        "description": "Optional Review ID whose markers/balloons, Grid lines, annotations, and discussions should be included."
+                        "description": "Optional Annotset ID whose markers/balloons, Grid lines, annotations, and discussions should be included."
                     },
-                    "reviewName": {
+                    "annotsetName": {
                         "type": "string",
-                        "description": "Optional case-insensitive Review name whose markers/balloons, Grid lines, annotations, and discussions should be included (ignored if reviewId is provided)."
+                        "description": "Optional case-insensitive Annotset name whose markers/balloons, Grid lines, annotations, and discussions should be included (ignored if annotsetId is provided)."
                     },
                     "scale": {
                         "type": "number",
@@ -381,10 +381,10 @@ pub fn list_tool_definitions() -> Vec<Value> {
                         "default": 2.0,
                         "description": "Render scale factor (0.5 to 4.0, default 2.0 for crisp CAD dimension legibility)."
                     },
-                    "includeAllReviewAnnotations": {
+                    "includeAllAnnotsetAnnotations": {
                         "type": "boolean",
                         "default": false,
-                        "description": "When true, include all annotations across every page of the Review instead of only the requested page (plus datums)."
+                        "description": "When true, include all annotations across every page of the Annotset instead of only the requested page (plus datums)."
                     }
                 },
                 "required": ["drawingId", "page"],
@@ -398,34 +398,34 @@ pub fn list_tool_definitions() -> Vec<Value> {
             }
         }),
         json!({
-            "name": "compare_reviews",
-            "description": "Compare two Reviews (same drawing or across different drawings/revisions) using Q-One's canonical annotation diffing logic, returning summary counts and per-row diffs (same, modified, added, removed) with changedFields.",
+            "name": "compare_annotsets",
+            "description": "Compare two Annotsets (same drawing or across different drawings/revisions) using Q-One's canonical annotation diffing logic, returning summary counts and per-row diffs (same, modified, added, removed) with changedFields.",
             "inputSchema": {
                 "type": "object",
                 "properties": {
                     "baseDrawingId": {
                         "type": "string",
-                        "description": "Drawing ID containing the baseline Review."
+                        "description": "Drawing ID containing the baseline Annotset."
                     },
-                    "baseReviewId": {
+                    "baseAnnotsetId": {
                         "type": "string",
-                        "description": "Baseline Review ID. Provide either baseReviewId or baseReviewName."
+                        "description": "Baseline Annotset ID. Provide either baseAnnotsetId or baseAnnotsetName."
                     },
-                    "baseReviewName": {
+                    "baseAnnotsetName": {
                         "type": "string",
-                        "description": "Case-insensitive baseline Review name. Provide either baseReviewId or baseReviewName."
+                        "description": "Case-insensitive baseline Annotset name. Provide either baseAnnotsetId or baseAnnotsetName."
                     },
                     "currentDrawingId": {
                         "type": "string",
-                        "description": "Drawing ID containing the current Review (defaults to baseDrawingId when omitted)."
+                        "description": "Drawing ID containing the current Annotset (defaults to baseDrawingId when omitted)."
                     },
-                    "currentReviewId": {
+                    "currentAnnotsetId": {
                         "type": "string",
-                        "description": "Current Review ID. Provide either currentReviewId or currentReviewName."
+                        "description": "Current Annotset ID. Provide either currentAnnotsetId or currentAnnotsetName."
                     },
-                    "currentReviewName": {
+                    "currentAnnotsetName": {
                         "type": "string",
-                        "description": "Case-insensitive current Review name. Provide either currentReviewId or currentReviewName."
+                        "description": "Case-insensitive current Annotset name. Provide either currentAnnotsetId or currentAnnotsetName."
                     },
                     "statusFilter": {
                         "type": "array",
@@ -447,8 +447,8 @@ pub fn list_tool_definitions() -> Vec<Value> {
             }
         }),
         json!({
-            "name": "create_review",
-            "description": "Atomically create a brand-new Review with its complete set of annotations, optional point groups, and optional discussions on a target drawing. Append-only: NEVER modifies or deletes any existing review (including prior AI-generated reviews) and never changes the drawing's Selected review. The review title is automatically prefixed with 'AI Generate - ' and deduplicated if needed.",
+            "name": "create_annotset",
+            "description": "Atomically create a brand-new Annotset with its complete set of annotations, optional point groups, and optional discussions on a target drawing. Append-only: NEVER modifies or deletes any existing annotset (including prior AI-generated annotsets) and never changes the drawing's Selected annotset. The annotset title is automatically prefixed with 'AI Generate - ' and deduplicated if needed.",
             "inputSchema": {
                 "type": "object",
                 "properties": {
@@ -458,11 +458,11 @@ pub fn list_tool_definitions() -> Vec<Value> {
                     },
                     "title": {
                         "type": "string",
-                        "description": "Descriptive review title. Automatically prefixed with 'AI Generate - ' (e.g. 'Rev A Pass 1' -> 'AI Generate - Rev A Pass 1')."
+                        "description": "Descriptive annotset title. Automatically prefixed with 'AI Generate - ' (e.g. 'Rev A Pass 1' -> 'AI Generate - Rev A Pass 1')."
                     },
                     "dimensions": {
                         "type": "array",
-                        "description": "Complete list of annotations for this new review.",
+                        "description": "Complete list of annotations for this new annotset.",
                         "items": dimension_item_schema()
                     },
                     "pointGroups": {
@@ -502,31 +502,31 @@ pub fn list_tool_definitions() -> Vec<Value> {
             }
         }),
         json!({
-            "name": "add_review_discussions",
-            "description": "Record compliance findings or review notes as Discussions based on an existing Review. STRICTLY IMMUTABLE: NEVER modifies the source Review (locked or unlocked, user or AI). Instead, clones the source Review (annotations, pointGroups, pageGrids, and existing discussions) into a brand-new 'AI Generate - ' Review copy and appends the new discussions to that copy.",
+            "name": "add_annotset_discussions",
+            "description": "Record compliance findings or review notes as Discussions based on an existing Annotset. STRICTLY IMMUTABLE: NEVER modifies the source Annotset (locked or unlocked, user or AI). Instead, clones the source Annotset (annotations, pointGroups, pageGrids, and existing discussions) into a brand-new 'AI Generate - ' Annotset copy and appends the new discussions to that copy.",
             "inputSchema": {
                 "type": "object",
                 "properties": {
                     "drawingId": {
                         "type": "string",
-                        "description": "Drawing ID containing the source Review."
+                        "description": "Drawing ID containing the source Annotset."
                     },
-                    "baseReviewId": {
+                    "baseAnnotsetId": {
                         "type": "string",
-                        "description": "Source Review ID to clone. Provide either baseReviewId or baseReviewName."
+                        "description": "Source Annotset ID to clone. Provide either baseAnnotsetId or baseAnnotsetName."
                     },
-                    "baseReviewName": {
+                    "baseAnnotsetName": {
                         "type": "string",
-                        "description": "Case-insensitive source Review name to clone. Provide either baseReviewId or baseReviewName."
+                        "description": "Case-insensitive source Annotset name to clone. Provide either baseAnnotsetId or baseAnnotsetName."
                     },
                     "title": {
                         "type": "string",
-                        "description": "Optional title for the new cloned Review (automatically prefixed with 'AI Generate - ')."
+                        "description": "Optional title for the new cloned Annotset (automatically prefixed with 'AI Generate - ')."
                     },
                     "discussions": {
                         "type": "array",
                         "minItems": 1,
-                        "description": "One or more discussion threads to add to the new Review copy. Supports @P1, @P1-A1, @#101, @Pt:P1, @Datum:A, @Note:N1 mentions.",
+                        "description": "One or more discussion threads to add to the new Annotset copy. Supports @P1, @P1-A1, @#101, @Pt:P1, @Datum:A, @Note:N1 mentions.",
                         "items": {
                             "type": "object",
                             "properties": {
@@ -556,27 +556,27 @@ fn dim_drawing_id(dim: &Dimension) -> Option<&str> {
         .or_else(|| dim.marker.as_ref().map(|m| m.drawing_id.as_str()))
 }
 
-fn dim_belongs_to_review(dim: &Dimension, drawing: &DrawingEntry, review_id: &str) -> bool {
+fn dim_belongs_to_annotset(dim: &Dimension, drawing: &DrawingEntry, annotset_id: &str) -> bool {
     if dim_drawing_id(dim) != Some(drawing.id.as_str()) {
         return false;
     }
-    match dim.annotation_revision_id.as_deref() {
-        Some(rid) => rid == review_id,
+    match dim.annotset_id.as_deref() {
+        Some(rid) => rid == annotset_id,
         None => {
-            let fallback_rev_id = drawing.latest_annotation_revision_id.as_deref().or_else(|| {
+            let fallback_rev_id = drawing.latest_annotset_id.as_deref().or_else(|| {
                 drawing
-                    .annotation_revisions
+                    .annotsets
                     .iter()
-                    .find(|r| !r.name.starts_with(AI_REVIEW_PREFIX))
+                    .find(|r| !r.name.starts_with(AI_ANNOTSET_PREFIX))
                     .map(|r| r.id.as_str())
             });
-            fallback_rev_id == Some(review_id)
+            fallback_rev_id == Some(annotset_id)
         }
     }
 }
 
-fn dim_matches_query(dim: &Dimension, review_name: &str, q_lower: &str) -> bool {
-    if review_name.to_lowercase().contains(q_lower)
+fn dim_matches_query(dim: &Dimension, annotset_name: &str, q_lower: &str) -> bool {
+    if annotset_name.to_lowercase().contains(q_lower)
         || dim.name.to_lowercase().contains(q_lower)
         || dim.dimension_type.to_lowercase().contains(q_lower)
         || dim.nominal.to_lowercase().contains(q_lower)
@@ -609,24 +609,24 @@ fn dim_matches_query(dim: &Dimension, review_name: &str, q_lower: &str) -> bool 
 
 #[derive(Debug, Deserialize)]
 #[serde(rename_all = "camelCase")]
-struct ListReviewsArgs {
+struct ListAnnotsetsArgs {
     drawing_id: Option<String>,
 }
 
 #[derive(Debug, Deserialize)]
 #[serde(rename_all = "camelCase")]
-struct GetReviewArgs {
+struct GetAnnotsetArgs {
     drawing_id: String,
-    review_id: Option<String>,
-    review_name: Option<String>,
+    annotset_id: Option<String>,
+    annotset_name: Option<String>,
 }
 
 #[derive(Debug, Deserialize)]
 #[serde(rename_all = "camelCase")]
-struct SearchReviewsArgs {
+struct SearchAnnotsetsArgs {
     query: Option<String>,
     drawing_id: Option<String>,
-    review_id: Option<String>,
+    annotset_id: Option<String>,
     kind: Option<String>,
     page: Option<u32>,
     limit: Option<usize>,
@@ -645,22 +645,22 @@ struct GetDrawingPdfArgs {
 struct RenderDrawingPageArgs {
     drawing_id: String,
     page: u32,
-    review_id: Option<String>,
-    review_name: Option<String>,
+    annotset_id: Option<String>,
+    annotset_name: Option<String>,
     scale: Option<f64>,
     #[serde(default)]
-    include_all_review_annotations: bool,
+    include_all_annotset_annotations: bool,
 }
 
 #[derive(Debug, Deserialize)]
 #[serde(rename_all = "camelCase")]
-struct CompareReviewsArgs {
+struct CompareAnnotsetsArgs {
     base_drawing_id: String,
-    base_review_id: Option<String>,
-    base_review_name: Option<String>,
+    base_annotset_id: Option<String>,
+    base_annotset_name: Option<String>,
     current_drawing_id: Option<String>,
-    current_review_id: Option<String>,
-    current_review_name: Option<String>,
+    current_annotset_id: Option<String>,
+    current_annotset_name: Option<String>,
     #[serde(default)]
     status_filter: Vec<String>,
 }
@@ -751,29 +751,29 @@ pub fn prepare_render_page_request(
         .unwrap_or(2.0)
         .clamp(0.5, 4.0);
 
-    if parsed.review_id.is_some() || parsed.review_name.is_some() {
-        let target_rev = if let Some(ref rid) = parsed.review_id {
-            drawing.annotation_revisions.iter().find(|r| r.id == *rid)
-        } else if let Some(ref rname) = parsed.review_name {
+    if parsed.annotset_id.is_some() || parsed.annotset_name.is_some() {
+        let target_rev = if let Some(ref rid) = parsed.annotset_id {
+            drawing.annotsets.iter().find(|r| r.id == *rid)
+        } else if let Some(ref rname) = parsed.annotset_name {
             let needle = rname.trim().to_lowercase();
             drawing
-                .annotation_revisions
+                .annotsets
                 .iter()
                 .find(|r| r.name.trim().to_lowercase() == needle)
         } else {
             None
         };
         let Some(rev) = target_rev else {
-            return Err(format!("Review not found on drawing '{}'.", drawing.id));
+            return Err(format!("Annotset not found on drawing '{}'.", drawing.id));
         };
 
         let all_rev_dims: Vec<Dimension> = project
             .dimensions
             .iter()
-            .filter(|dim| dim_belongs_to_review(dim, drawing, &rev.id))
+            .filter(|dim| dim_belongs_to_annotset(dim, drawing, &rev.id))
             .cloned()
             .collect();
-        let total_review_dimensions = all_rev_dims.len();
+        let total_annotset_dimensions = all_rev_dims.len();
 
         let page_marker_dims: Vec<Dimension> = all_rev_dims
             .iter()
@@ -784,7 +784,7 @@ pub fn prepare_render_page_request(
             .cloned()
             .collect();
 
-        let review_dimensions = if parsed.include_all_review_annotations {
+        let annotset_dimensions = if parsed.include_all_annotset_annotations {
             all_rev_dims
         } else {
             all_rev_dims
@@ -811,16 +811,16 @@ pub fn prepare_render_page_request(
                 drawing_id: drawing.id.clone(),
                 page: parsed.page,
                 scale,
-                review_id: Some(rev.id.clone()),
-                review_name: Some(rev.name.clone()),
+                annotset_id: Some(rev.id.clone()),
+                annotset_name: Some(rev.name.clone()),
                 dimensions: page_marker_dims,
                 page_grid,
             },
-            review_dimensions,
+            annotset_dimensions,
             all_page_grids: rev.page_grids.clone(),
             discussions: rev.discussions.clone(),
-            include_all_review_annotations: parsed.include_all_review_annotations,
-            total_review_dimensions,
+            include_all_annotset_annotations: parsed.include_all_annotset_annotations,
+            total_annotset_dimensions,
         })
     } else {
         Ok(PreparedRenderPage {
@@ -829,16 +829,16 @@ pub fn prepare_render_page_request(
                 drawing_id: drawing.id.clone(),
                 page: parsed.page,
                 scale,
-                review_id: None,
-                review_name: None,
+                annotset_id: None,
+                annotset_name: None,
                 dimensions: Vec::new(),
                 page_grid: None,
             },
-            review_dimensions: Vec::new(),
+            annotset_dimensions: Vec::new(),
             all_page_grids: Vec::new(),
             discussions: Vec::new(),
-            include_all_review_annotations: parsed.include_all_review_annotations,
-            total_review_dimensions: 0,
+            include_all_annotset_annotations: parsed.include_all_annotset_annotations,
+            total_annotset_dimensions: 0,
         })
     }
 }
@@ -865,8 +865,8 @@ pub fn execute_tool(
                         "version": d.version,
                         "filename": d.filename,
                         "pageCount": d.page_count,
-                        "reviewCount": d.annotation_revisions.len(),
-                        "latestAnnotationRevisionId": d.latest_annotation_revision_id
+                        "annotsetCount": d.annotsets.len(),
+                        "latestAnnotsetId": d.latest_annotset_id
                     })
                 })
                 .collect();
@@ -879,8 +879,8 @@ pub fn execute_tool(
                 "drawings": drawings
             }))
         }
-        "list_reviews" => {
-            let parsed: ListReviewsArgs = match serde_json::from_value(args) {
+        "list_annotsets" => {
+            let parsed: ListAnnotsetsArgs = match serde_json::from_value(args) {
                 Ok(v) => v,
                 Err(e) => return ToolExecutionOutcome::err(format!("Invalid arguments: {e}")),
             };
@@ -891,14 +891,14 @@ pub fn execute_tool(
                     ));
                 }
             }
-            let mut reviews = Vec::new();
+            let mut annotsets = Vec::new();
             for drawing in &project.drawings {
                 if let Some(ref did) = parsed.drawing_id {
                     if drawing.id != *did {
                         continue;
                     }
                 }
-                for rev in &drawing.annotation_revisions {
+                for rev in &drawing.annotsets {
                     let mut counts: HashMap<&str, usize> = HashMap::from([
                         ("linear", 0),
                         ("gdt", 0),
@@ -909,7 +909,7 @@ pub fn execute_tool(
                     ]);
                     let mut dim_count = 0usize;
                     for dim in &project.dimensions {
-                        if dim_belongs_to_review(dim, drawing, &rev.id) {
+                        if dim_belongs_to_annotset(dim, drawing, &rev.id) {
                             dim_count += 1;
                             if let Some(entry) = counts.get_mut(dim.kind.as_str()) {
                                 *entry += 1;
@@ -921,7 +921,7 @@ pub fn execute_tool(
                         .iter()
                         .filter(|g| {
                             g.drawing_id == drawing.id
-                                && g.annotation_revision_id.as_deref() == Some(rev.id.as_str())
+                                && g.annotset_id.as_deref() == Some(rev.id.as_str())
                         })
                         .count();
                     let open_discussion_count = rev
@@ -929,13 +929,13 @@ pub fn execute_tool(
                         .iter()
                         .filter(|d| d.status != "resolved")
                         .count();
-                    reviews.push(json!({
+                    annotsets.push(json!({
                         "drawingId": drawing.id,
                         "drawingFilename": drawing.filename,
                         "drawingVersion": drawing.version,
-                        "reviewId": rev.id,
+                        "annotsetId": rev.id,
                         "name": rev.name,
-                        "isSelected": drawing.latest_annotation_revision_id.as_deref() == Some(rev.id.as_str()),
+                        "isSelected": drawing.latest_annotset_id.as_deref() == Some(rev.id.as_str()),
                         "locked": rev.locked,
                         "lockedAt": rev.locked_at,
                         "createdAt": rev.created_at,
@@ -949,10 +949,10 @@ pub fn execute_tool(
                     }));
                 }
             }
-            ToolExecutionOutcome::ok_json(json!({ "reviews": reviews }))
+            ToolExecutionOutcome::ok_json(json!({ "annotsets": annotsets }))
         }
-        "get_review" => {
-            let parsed: GetReviewArgs = match serde_json::from_value(args) {
+        "get_annotset" => {
+            let parsed: GetAnnotsetArgs = match serde_json::from_value(args) {
                 Ok(v) => v,
                 Err(e) => return ToolExecutionOutcome::err(format!("Invalid arguments: {e}")),
             };
@@ -962,22 +962,22 @@ pub fn execute_tool(
                     parsed.drawing_id
                 ));
             };
-            let target_rev = if let Some(ref rid) = parsed.review_id {
-                drawing.annotation_revisions.iter().find(|r| r.id == *rid)
-            } else if let Some(ref rname) = parsed.review_name {
+            let target_rev = if let Some(ref rid) = parsed.annotset_id {
+                drawing.annotsets.iter().find(|r| r.id == *rid)
+            } else if let Some(ref rname) = parsed.annotset_name {
                 let needle = rname.trim().to_lowercase();
                 drawing
-                    .annotation_revisions
+                    .annotsets
                     .iter()
                     .find(|r| r.name.trim().to_lowercase() == needle)
             } else {
                 let available: Vec<String> = drawing
-                    .annotation_revisions
+                    .annotsets
                     .iter()
                     .map(|r| format!("{} ({})", r.name, r.id))
                     .collect();
                 return ToolExecutionOutcome::err(format!(
-                    "Provide either reviewId or reviewName. Available reviews for drawing '{}': {}",
+                    "Provide either annotsetId or annotsetName. Available annotsets for drawing '{}': {}",
                     drawing.id,
                     if available.is_empty() {
                         "(none)".to_string()
@@ -988,21 +988,21 @@ pub fn execute_tool(
             };
             let Some(rev) = target_rev else {
                 return ToolExecutionOutcome::err(format!(
-                    "Review not found on drawing '{}'.",
+                    "Annotset not found on drawing '{}'.",
                     drawing.id
                 ));
             };
             let dims: Vec<&Dimension> = project
                 .dimensions
                 .iter()
-                .filter(|dim| dim_belongs_to_review(dim, drawing, &rev.id))
+                .filter(|dim| dim_belongs_to_annotset(dim, drawing, &rev.id))
                 .collect();
             let groups: Vec<_> = project
                 .point_groups
                 .iter()
                 .filter(|g| {
                     g.drawing_id == drawing.id
-                        && g.annotation_revision_id.as_deref() == Some(rev.id.as_str())
+                        && g.annotset_id.as_deref() == Some(rev.id.as_str())
                 })
                 .collect();
             let mut dimension_locations: HashMap<String, String> = HashMap::new();
@@ -1021,14 +1021,14 @@ pub fn execute_tool(
                     "filename": drawing.filename,
                     "pageCount": drawing.page_count
                 },
-                "review": {
+                "annotset": {
                     "id": rev.id,
                     "name": rev.name,
                     "createdAt": rev.created_at,
                     "updatedAt": rev.updated_at,
                     "locked": rev.locked,
                     "lockedAt": rev.locked_at,
-                    "isSelected": drawing.latest_annotation_revision_id.as_deref() == Some(rev.id.as_str()),
+                    "isSelected": drawing.latest_annotset_id.as_deref() == Some(rev.id.as_str()),
                     "reviewResults": rev.review_results
                 },
                 "dimensions": dims,
@@ -1038,8 +1038,8 @@ pub fn execute_tool(
                 "discussions": rev.discussions
             }))
         }
-        "search_reviews" => {
-            let parsed: SearchReviewsArgs = match serde_json::from_value(args) {
+        "search_annotsets" => {
+            let parsed: SearchAnnotsetsArgs = match serde_json::from_value(args) {
                 Ok(v) => v,
                 Err(e) => return ToolExecutionOutcome::err(format!("Invalid arguments: {e}")),
             };
@@ -1060,14 +1060,14 @@ pub fn execute_tool(
                         continue;
                     }
                 }
-                for rev in &drawing.annotation_revisions {
-                    if let Some(ref rid) = parsed.review_id {
+                for rev in &drawing.annotsets {
+                    if let Some(ref rid) = parsed.annotset_id {
                         if rev.id != *rid {
                             continue;
                         }
                     }
                     for dim in &project.dimensions {
-                        if !dim_belongs_to_review(dim, drawing, &rev.id) {
+                        if !dim_belongs_to_annotset(dim, drawing, &rev.id) {
                             continue;
                         }
                         if let Some(ref kind) = parsed.kind {
@@ -1091,8 +1091,8 @@ pub fn execute_tool(
                             matches.push(json!({
                                 "drawingId": drawing.id,
                                 "drawingFilename": drawing.filename,
-                                "reviewId": rev.id,
-                                "reviewName": rev.name,
+                                "annotsetId": rev.id,
+                                "annotsetName": rev.name,
                                 "dimension": dim
                             }));
                         }
@@ -1106,8 +1106,8 @@ pub fn execute_tool(
                 "matches": matches
             }))
         }
-        "compare_reviews" => {
-            let parsed: CompareReviewsArgs = match serde_json::from_value(args) {
+        "compare_annotsets" => {
+            let parsed: CompareAnnotsetsArgs = match serde_json::from_value(args) {
                 Ok(v) => v,
                 Err(e) => return ToolExecutionOutcome::err(format!("Invalid arguments: {e}")),
             };
@@ -1117,22 +1117,22 @@ pub fn execute_tool(
                     parsed.base_drawing_id
                 ));
             };
-            let base_rev = if let Some(ref rid) = parsed.base_review_id {
-                base_drawing.annotation_revisions.iter().find(|r| r.id == *rid)
-            } else if let Some(ref rname) = parsed.base_review_name {
+            let base_rev = if let Some(ref rid) = parsed.base_annotset_id {
+                base_drawing.annotsets.iter().find(|r| r.id == *rid)
+            } else if let Some(ref rname) = parsed.base_annotset_name {
                 let needle = rname.trim().to_lowercase();
                 base_drawing
-                    .annotation_revisions
+                    .annotsets
                     .iter()
                     .find(|r| r.name.trim().to_lowercase() == needle)
             } else {
                 return ToolExecutionOutcome::err(
-                    "Provide either baseReviewId or baseReviewName.",
+                    "Provide either baseAnnotsetId or baseAnnotsetName.",
                 );
             };
             let Some(base_rev) = base_rev else {
                 return ToolExecutionOutcome::err(format!(
-                    "Base review not found on drawing '{}'.",
+                    "Base annotset not found on drawing '{}'.",
                     base_drawing.id
                 ));
             };
@@ -1147,22 +1147,22 @@ pub fn execute_tool(
                     cur_drawing_id
                 ));
             };
-            let cur_rev = if let Some(ref rid) = parsed.current_review_id {
-                cur_drawing.annotation_revisions.iter().find(|r| r.id == *rid)
-            } else if let Some(ref rname) = parsed.current_review_name {
+            let cur_rev = if let Some(ref rid) = parsed.current_annotset_id {
+                cur_drawing.annotsets.iter().find(|r| r.id == *rid)
+            } else if let Some(ref rname) = parsed.current_annotset_name {
                 let needle = rname.trim().to_lowercase();
                 cur_drawing
-                    .annotation_revisions
+                    .annotsets
                     .iter()
                     .find(|r| r.name.trim().to_lowercase() == needle)
             } else {
                 return ToolExecutionOutcome::err(
-                    "Provide either currentReviewId or currentReviewName.",
+                    "Provide either currentAnnotsetId or currentAnnotsetName.",
                 );
             };
             let Some(cur_rev) = cur_rev else {
                 return ToolExecutionOutcome::err(format!(
-                    "Current review not found on drawing '{}'.",
+                    "Current annotset not found on drawing '{}'.",
                     cur_drawing.id
                 ));
             };
@@ -1170,17 +1170,17 @@ pub fn execute_tool(
             let base_dims: Vec<Dimension> = project
                 .dimensions
                 .iter()
-                .filter(|dim| dim_belongs_to_review(dim, base_drawing, &base_rev.id))
+                .filter(|dim| dim_belongs_to_annotset(dim, base_drawing, &base_rev.id))
                 .cloned()
                 .collect();
             let cur_dims: Vec<Dimension> = project
                 .dimensions
                 .iter()
-                .filter(|dim| dim_belongs_to_review(dim, cur_drawing, &cur_rev.id))
+                .filter(|dim| dim_belongs_to_annotset(dim, cur_drawing, &cur_rev.id))
                 .cloned()
                 .collect();
 
-            let mut comparison = build_review_comparison(&base_dims, &cur_dims);
+            let mut comparison = build_annotset_comparison(&base_dims, &cur_dims);
             if !parsed.status_filter.is_empty() {
                 let allowed: std::collections::HashSet<String> = parsed
                     .status_filter
@@ -1203,30 +1203,30 @@ pub fn execute_tool(
                     "drawingId": base_drawing.id,
                     "drawingFilename": base_drawing.filename,
                     "drawingVersion": base_drawing.version,
-                    "reviewId": base_rev.id,
-                    "reviewName": base_rev.name
+                    "annotsetId": base_rev.id,
+                    "annotsetName": base_rev.name
                 },
                 "current": {
                     "drawingId": cur_drawing.id,
                     "drawingFilename": cur_drawing.filename,
                     "drawingVersion": cur_drawing.version,
-                    "reviewId": cur_rev.id,
-                    "reviewName": cur_rev.name
+                    "annotsetId": cur_rev.id,
+                    "annotsetName": cur_rev.name
                 },
                 "summary": comparison.summary,
                 "rows": comparison.rows
             }))
         }
-        "create_review" => {
-            let parsed: CreateReviewInput = match serde_json::from_value(args) {
+        "create_annotset" => {
+            let parsed: CreateAnnotsetInput = match serde_json::from_value(args) {
                 Ok(v) => v,
                 Err(e) => {
                     return ToolExecutionOutcome::err(format!(
-                        "Invalid create_review payload: {e}"
+                        "Invalid create_annotset payload: {e}"
                     ))
                 }
             };
-            let (payload, temp_id_map) = match build_validated_review(project, parsed) {
+            let (payload, temp_id_map) = match build_validated_annotset(project, parsed) {
                 Ok(res) => res,
                 Err(errs) => {
                     return ToolExecutionOutcome::err(format!(
@@ -1243,7 +1243,7 @@ pub fn execute_tool(
                 .iter_mut()
                 .find(|d| d.id == payload.drawing_id)
             {
-                drawing.annotation_revisions.push(payload.revision.clone());
+                drawing.annotsets.push(payload.annotset.clone());
             }
             project.dimensions.extend(payload.dimensions.clone());
             project.point_groups.extend(payload.point_groups.clone());
@@ -1251,31 +1251,31 @@ pub fn execute_tool(
 
             let summary = json!({
                 "drawingId": payload.drawing_id,
-                "reviewId": payload.revision.id,
-                "reviewName": payload.revision.name,
-                "createdAt": payload.revision.created_at,
+                "annotsetId": payload.annotset.id,
+                "annotsetName": payload.annotset.name,
+                "createdAt": payload.annotset.created_at,
                 "dimensionCount": payload.dimensions.len(),
                 "pointGroupCount": payload.point_groups.len(),
-                "discussionCount": payload.revision.discussions.len(),
+                "discussionCount": payload.annotset.discussions.len(),
                 "tempIdMap": temp_id_map
             });
             ToolExecutionOutcome {
                 text: serde_json::to_string_pretty(&summary).unwrap_or_else(|_| "{}".to_string()),
                 is_error: false,
-                created_review: Some(payload),
+                created_annotset: Some(payload),
             }
         }
-        "add_review_discussions" => {
-            let parsed: AddReviewDiscussionsInput = match serde_json::from_value(args) {
+        "add_annotset_discussions" => {
+            let parsed: AddAnnotsetDiscussionsInput = match serde_json::from_value(args) {
                 Ok(v) => v,
                 Err(e) => {
                     return ToolExecutionOutcome::err(format!(
-                        "Invalid add_review_discussions payload: {e}"
+                        "Invalid add_annotset_discussions payload: {e}"
                     ))
                 }
             };
-            let (payload, base_review_id, added_discussion_count) =
-                match build_cloned_review_with_discussions(project, parsed) {
+            let (payload, base_annotset_id, added_discussion_count) =
+                match build_cloned_annotset_with_discussions(project, parsed) {
                     Ok(res) => res,
                     Err(errs) => {
                         return ToolExecutionOutcome::err(format!(
@@ -1292,7 +1292,7 @@ pub fn execute_tool(
                 .iter_mut()
                 .find(|d| d.id == payload.drawing_id)
             {
-                drawing.annotation_revisions.push(payload.revision.clone());
+                drawing.annotsets.push(payload.annotset.clone());
             }
             project.dimensions.extend(payload.dimensions.clone());
             project.point_groups.extend(payload.point_groups.clone());
@@ -1300,23 +1300,23 @@ pub fn execute_tool(
 
             let summary = json!({
                 "drawingId": payload.drawing_id,
-                "sourceReviewId": base_review_id,
-                "reviewId": payload.revision.id,
-                "reviewName": payload.revision.name,
-                "createdAt": payload.revision.created_at,
+                "sourceAnnotsetId": base_annotset_id,
+                "annotsetId": payload.annotset.id,
+                "annotsetName": payload.annotset.name,
+                "createdAt": payload.annotset.created_at,
                 "dimensionCount": payload.dimensions.len(),
                 "pointGroupCount": payload.point_groups.len(),
                 "addedDiscussionCount": added_discussion_count,
-                "totalDiscussionCount": payload.revision.discussions.len()
+                "totalDiscussionCount": payload.annotset.discussions.len()
             });
             ToolExecutionOutcome {
                 text: serde_json::to_string_pretty(&summary).unwrap_or_else(|_| "{}".to_string()),
                 is_error: false,
-                created_review: Some(payload),
+                created_annotset: Some(payload),
             }
         }
         unknown => ToolExecutionOutcome::err(format!(
-            "Unknown tool '{unknown}'. Available tools: get_project_overview, list_reviews, get_review, search_reviews, get_drawing_pdf, render_drawing_page, compare_reviews, create_review, add_review_discussions."
+            "Unknown tool '{unknown}'. Available tools: get_project_overview, list_annotsets, get_annotset, search_annotsets, get_drawing_pdf, render_drawing_page, compare_annotsets, create_annotset, add_annotset_discussions."
         )),
     }
 }
@@ -1325,7 +1325,7 @@ pub fn execute_tool(
 mod tests {
     use super::*;
     use crate::project::{
-        AnnotationRevision, Dimension, DrawingEntry, Part, CURRENT_SCHEMA_VERSION,
+        Annotset, Dimension, DrawingEntry, Part, CURRENT_SCHEMA_VERSION,
     };
     use serde_json::json;
     use std::collections::HashMap;
@@ -1354,9 +1354,9 @@ mod tests {
                     filename: "bracket.pdf".to_string(),
                     archive_path: "drawings/drw-1.pdf".to_string(),
                     page_count: 2,
-                    annotation_revisions: vec![AnnotationRevision {
+                    annotsets: vec![Annotset {
                         id: "rev-1".to_string(),
-                        name: "Review 1".to_string(),
+                        name: "Annotset 1".to_string(),
                         created_at: "2026-11-30T00:00:00Z".to_string(),
                         updated_at: Some("2026-11-30T00:00:00Z".to_string()),
                         locked: false,
@@ -1365,7 +1365,7 @@ mod tests {
                         page_grids: vec![],
                         discussions: vec![],
                     }],
-                    latest_annotation_revision_id: Some("rev-1".to_string()),
+                    latest_annotset_id: Some("rev-1".to_string()),
                 },
                 DrawingEntry {
                     id: "drw-legacy".to_string(),
@@ -1373,14 +1373,14 @@ mod tests {
                     filename: "legacy.pdf".to_string(),
                     archive_path: "drawings/drw-legacy.pdf".to_string(),
                     page_count: 1,
-                    annotation_revisions: vec![],
-                    latest_annotation_revision_id: None,
+                    annotsets: vec![],
+                    latest_annotset_id: None,
                 },
             ],
             dimensions: vec![Dimension {
                 id: "dim-1".to_string(),
                 drawing_id: Some("drw-1".to_string()),
-                annotation_revision_id: Some("rev-1".to_string()),
+                annotset_id: Some("rev-1".to_string()),
                 page: Some(1),
                 kind: "linear".to_string(),
                 balloon_number: 1,
@@ -1417,14 +1417,14 @@ mod tests {
             names,
             vec![
                 "get_project_overview",
-                "list_reviews",
-                "get_review",
-                "search_reviews",
+                "list_annotsets",
+                "get_annotset",
+                "search_annotsets",
                 "get_drawing_pdf",
                 "render_drawing_page",
-                "compare_reviews",
-                "create_review",
-                "add_review_discussions"
+                "compare_annotsets",
+                "create_annotset",
+                "add_annotset_discussions"
             ]
         );
     }
@@ -1465,9 +1465,9 @@ mod tests {
     }
 
     #[test]
-    fn prepare_render_page_request_filters_review_dimensions_for_page() {
+    fn prepare_render_page_request_filters_annotset_dimensions_for_page() {
         let mut proj = sample_project();
-        proj.drawings[0].annotation_revisions[0].page_grids.push(PageGridConfig {
+        proj.drawings[0].annotsets[0].page_grids.push(PageGridConfig {
             page: 1,
             x_lines: vec![0.5],
             y_lines: vec![0.5],
@@ -1482,7 +1482,7 @@ mod tests {
             json!({
                 "drawingId": "drw-1",
                 "page": 1,
-                "reviewName": "Review 1",
+                "annotsetName": "Annotset 1",
                 "scale": 2.5
             }),
         )
@@ -1490,21 +1490,21 @@ mod tests {
         let req = &prepared.request;
         assert_eq!(req.drawing_id, "drw-1");
         assert_eq!(req.page, 1);
-        assert_eq!(req.review_id.as_deref(), Some("rev-1"));
-        assert_eq!(req.review_name.as_deref(), Some("Review 1"));
+        assert_eq!(req.annotset_id.as_deref(), Some("rev-1"));
+        assert_eq!(req.annotset_name.as_deref(), Some("Annotset 1"));
         assert_eq!(req.scale, 2.5);
         assert_eq!(req.dimensions.len(), 1);
         assert_eq!(req.dimensions[0].id, "dim-1");
         assert!(req.page_grid.is_some());
-        assert_eq!(prepared.review_dimensions.len(), 1);
+        assert_eq!(prepared.annotset_dimensions.len(), 1);
 
-        // Clean page without review returns empty dimensions
+        // Clean page without annotset returns empty dimensions
         let clean = prepare_render_page_request(
             Some(&proj),
             json!({ "drawingId": "drw-1", "page": 2 }),
         )
         .unwrap();
-        assert!(clean.request.review_id.is_none());
+        assert!(clean.request.annotset_id.is_none());
         assert!(clean.request.dimensions.is_empty());
         assert!(clean.request.page_grid.is_none());
 
@@ -1534,15 +1534,15 @@ mod tests {
         assert_eq!(ov_val["name"], "Bracket");
         assert_eq!(ov_val["drawings"].as_array().unwrap().len(), 2);
 
-        let listed = execute_tool(&mut proj, "list_reviews", json!({}));
+        let listed = execute_tool(&mut proj, "list_annotsets", json!({}));
         assert!(!listed.is_error);
         let list_val: Value = serde_json::from_str(&listed.text).unwrap();
-        assert_eq!(list_val["reviews"].as_array().unwrap().len(), 1);
+        assert_eq!(list_val["annotsets"].as_array().unwrap().len(), 1);
 
         let got = execute_tool(
             &mut proj,
-            "get_review",
-            json!({ "drawingId": "drw-1", "reviewName": "Review 1" }),
+            "get_annotset",
+            json!({ "drawingId": "drw-1", "annotsetName": "Annotset 1" }),
         );
         assert!(!got.is_error);
         let got_val: Value = serde_json::from_str(&got.text).unwrap();
@@ -1550,7 +1550,7 @@ mod tests {
 
         let searched = execute_tool(
             &mut proj,
-            "search_reviews",
+            "search_annotsets",
             json!({ "query": "mounting", "kind": "linear" }),
         );
         assert!(!searched.is_error);
@@ -1559,13 +1559,13 @@ mod tests {
     }
 
     #[test]
-    fn create_review_is_append_only_and_preserves_existing_reviews_and_selected() {
+    fn create_annotset_is_append_only_and_preserves_existing_annotsets_and_selected() {
         let mut proj = Some(sample_project());
         let original_dim = proj.as_ref().unwrap().dimensions[0].clone();
 
         let out = execute_tool(
             &mut proj,
-            "create_review",
+            "create_annotset",
             json!({
                 "drawingId": "drw-1",
                 "title": "First AI Pass",
@@ -1582,13 +1582,13 @@ mod tests {
             }),
         );
         assert!(!out.is_error, "unexpected error: {}", out.text);
-        let created = out.created_review.expect("should return created payload");
-        assert_eq!(created.revision.name, "AI Generate - First AI Pass");
+        let created = out.created_annotset.expect("should return created payload");
+        assert_eq!(created.annotset.name, "AI Generate - First AI Pass");
 
         let p = proj.as_ref().unwrap();
-        assert_eq!(p.drawings[0].annotation_revisions.len(), 2);
+        assert_eq!(p.drawings[0].annotsets.len(), 2);
         assert_eq!(
-            p.drawings[0].latest_annotation_revision_id.as_deref(),
+            p.drawings[0].latest_annotset_id.as_deref(),
             Some("rev-1")
         );
         assert_eq!(p.dimensions[0], original_dim);
@@ -1596,12 +1596,12 @@ mod tests {
     }
 
     #[test]
-    fn legacy_none_revision_dims_do_not_double_count_or_leak_into_ai_reviews() {
+    fn legacy_none_revision_dims_do_not_double_count_or_leak_into_ai_annotsets() {
         let mut project = sample_project();
-        // Add a second revision to drw-1 and make rev-2 the latest, plus a legacy None-revision dim
-        project.drawings[0].annotation_revisions.push(AnnotationRevision {
+        // Add a second annotset to drw-1 and make rev-2 the latest, plus a legacy None-annotset dim
+        project.drawings[0].annotsets.push(Annotset {
             id: "rev-2".to_string(),
-            name: "Review 2".to_string(),
+            name: "Annotset 2".to_string(),
             created_at: "2026-11-30T01:00:00Z".to_string(),
             updated_at: None,
             locked: false,
@@ -1610,11 +1610,11 @@ mod tests {
             page_grids: vec![],
             discussions: vec![],
         });
-        project.drawings[0].latest_annotation_revision_id = Some("rev-2".to_string());
+        project.drawings[0].latest_annotset_id = Some("rev-2".to_string());
         project.dimensions.push(Dimension {
             id: "dim-none-rev".to_string(),
             drawing_id: Some("drw-1".to_string()),
-            annotation_revision_id: None,
+            annotset_id: None,
             page: Some(1),
             kind: "datum".to_string(),
             balloon_number: 2,
@@ -1634,11 +1634,11 @@ mod tests {
             linked_note_ids: vec![],
             marker: None,
         });
-        // Add a legacy None-revision dim on drw-legacy (which has empty annotation_revisions)
+        // Add a legacy None-annotset dim on drw-legacy (which has empty annotsets)
         project.dimensions.push(Dimension {
             id: "dim-legacy-unassigned".to_string(),
             drawing_id: Some("drw-legacy".to_string()),
-            annotation_revision_id: None,
+            annotset_id: None,
             page: Some(1),
             kind: "datum".to_string(),
             balloon_number: 1,
@@ -1662,18 +1662,18 @@ mod tests {
         let mut opt = Some(project);
 
         // rev-1 should have 1 dim (dim-1), rev-2 should have 1 dim (dim-none-rev) — NOT double-counted!
-        let r1 = execute_tool(&mut opt, "get_review", json!({ "drawingId": "drw-1", "reviewId": "rev-1" }));
+        let r1 = execute_tool(&mut opt, "get_annotset", json!({ "drawingId": "drw-1", "annotsetId": "rev-1" }));
         let r1_val: Value = serde_json::from_str(&r1.text).unwrap();
         assert_eq!(r1_val["dimensions"].as_array().unwrap().len(), 1);
 
-        let r2 = execute_tool(&mut opt, "get_review", json!({ "drawingId": "drw-1", "reviewId": "rev-2" }));
+        let r2 = execute_tool(&mut opt, "get_annotset", json!({ "drawingId": "drw-1", "annotsetId": "rev-2" }));
         let r2_val: Value = serde_json::from_str(&r2.text).unwrap();
         assert_eq!(r2_val["dimensions"].as_array().unwrap().len(), 1);
 
-        // Creating an AI review on drw-legacy must NOT attribute dim-legacy-unassigned to the new AI review
+        // Creating an AI annotset on drw-legacy must NOT attribute dim-legacy-unassigned to the new AI annotset
         let created = execute_tool(
             &mut opt,
-            "create_review",
+            "create_annotset",
             json!({
                 "drawingId": "drw-legacy",
                 "title": "Legacy AI Pass",
@@ -1681,11 +1681,11 @@ mod tests {
             }),
         );
         assert!(!created.is_error);
-        let ai_rev_id = created.created_review.unwrap().revision.id;
+        let ai_rev_id = created.created_annotset.unwrap().annotset.id;
         let ai_got = execute_tool(
             &mut opt,
-            "get_review",
-            json!({ "drawingId": "drw-legacy", "reviewId": ai_rev_id }),
+            "get_annotset",
+            json!({ "drawingId": "drw-legacy", "annotsetId": ai_rev_id }),
         );
         let ai_val: Value = serde_json::from_str(&ai_got.text).unwrap();
         assert_eq!(ai_val["dimensions"].as_array().unwrap().len(), 1);
@@ -1693,12 +1693,12 @@ mod tests {
     }
 
     #[test]
-    fn compare_reviews_and_add_review_discussions_follow_strict_immutability() {
+    fn compare_annotsets_and_add_annotset_discussions_follow_strict_immutability() {
         let mut proj = Some(sample_project());
-        // Create a second AI review with a modified nominal and added datum
+        // Create a second AI annotset with a modified nominal and added datum
         let created = execute_tool(
             &mut proj,
-            "create_review",
+            "create_annotset",
             json!({
                 "drawingId": "drw-1",
                 "title": "Second Pass",
@@ -1716,15 +1716,15 @@ mod tests {
             }),
         );
         assert!(!created.is_error);
-        let second_rev_id = created.created_review.unwrap().revision.id;
+        let second_rev_id = created.created_annotset.unwrap().annotset.id;
 
         let cmp = execute_tool(
             &mut proj,
-            "compare_reviews",
+            "compare_annotsets",
             json!({
                 "baseDrawingId": "drw-1",
-                "baseReviewId": "rev-1",
-                "currentReviewId": second_rev_id,
+                "baseAnnotsetId": "rev-1",
+                "currentAnnotsetId": second_rev_id,
                 "statusFilter": ["modified", "added"]
             }),
         );
@@ -1734,28 +1734,28 @@ mod tests {
         assert_eq!(cmp_val["summary"]["added"], 1);
         assert_eq!(cmp_val["rows"].as_array().unwrap().len(), 2);
 
-        // Add discussion based on rev-1: must create a NEW AI review and leave rev-1 untouched
+        // Add discussion based on rev-1: must create a NEW AI annotset and leave rev-1 untouched
         let disc_out = execute_tool(
             &mut proj,
-            "add_review_discussions",
+            "add_annotset_discussions",
             json!({
                 "drawingId": "drw-1",
-                "baseReviewId": "rev-1",
+                "baseAnnotsetId": "rev-1",
                 "discussions": [
                     { "content": "Non-compliant pitch on @#101 at @P1" }
                 ]
             }),
         );
-        assert!(!disc_out.is_error, "add_review_discussions failed: {}", disc_out.text);
-        let disc_payload = disc_out.created_review.unwrap();
-        assert_ne!(disc_payload.revision.id, "rev-1");
-        assert_eq!(disc_payload.revision.discussions.len(), 1);
+        assert!(!disc_out.is_error, "add_annotset_discussions failed: {}", disc_out.text);
+        let disc_payload = disc_out.created_annotset.unwrap();
+        assert_ne!(disc_payload.annotset.id, "rev-1");
+        assert_eq!(disc_payload.annotset.discussions.len(), 1);
 
         let p = proj.as_ref().unwrap();
-        assert_eq!(p.drawings[0].annotation_revisions.len(), 3);
-        assert!(p.drawings[0].annotation_revisions[0].discussions.is_empty());
+        assert_eq!(p.drawings[0].annotsets.len(), 3);
+        assert!(p.drawings[0].annotsets[0].discussions.is_empty());
         assert_eq!(
-            p.drawings[0].latest_annotation_revision_id.as_deref(),
+            p.drawings[0].latest_annotset_id.as_deref(),
             Some("rev-1")
         );
     }

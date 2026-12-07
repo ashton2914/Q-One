@@ -1,5 +1,5 @@
 import type {
-  AnnotationRevision,
+  Annotset,
   Dimension,
   DimensionReviewEntry,
   DiscussionThread,
@@ -8,15 +8,15 @@ import type {
   PointGroup,
 } from "../types/project";
 
-export function makeDefaultAnnotationRevisionId(drawingId: string): string {
+export function makeDefaultAnnotsetId(drawingId: string): string {
   return `rev-${drawingId}-1`;
 }
 
-export function createAnnotationRevision(
+export function createAnnotset(
   name: string,
   id?: string,
   createdAt?: string,
-): AnnotationRevision {
+): Annotset {
   const generatedId =
     id ??
     (typeof crypto !== "undefined" && typeof crypto.randomUUID === "function"
@@ -25,16 +25,16 @@ export function createAnnotationRevision(
   const timestamp = createdAt ?? new Date().toISOString();
   return {
     id: generatedId,
-    name: name.trim() || "Review 1",
+    name: name.trim() || "Annotset 1",
     createdAt: timestamp,
     updatedAt: timestamp,
   };
 }
 
-export function touchAnnotationRevision(
+export function touchAnnotset(
   drawings: readonly DrawingEntry[],
   drawingId: string,
-  revisionId: string,
+  annotsetId: string,
   timestamp?: string,
 ): DrawingEntry[] {
   const now = timestamp ?? new Date().toISOString();
@@ -42,29 +42,27 @@ export function touchAnnotationRevision(
     d.id === drawingId
       ? {
           ...d,
-          annotationRevisions: (d.annotationRevisions ?? []).map((r) =>
-            r.id === revisionId ? { ...r, updatedAt: now } : r,
+          annotsets: (d.annotsets ?? []).map((r) =>
+            r.id === annotsetId ? { ...r, updatedAt: now } : r,
           ),
         }
       : d,
   );
 }
 
-export function isAnnotationRevisionLocked(
+export function isAnnotsetLocked(
   drawing: DrawingEntry | null | undefined,
-  revisionId: string | null | undefined,
+  annotsetId: string | null | undefined,
 ): boolean {
-  if (!drawing || !revisionId) return false;
-  const rev = (drawing.annotationRevisions ?? []).find(
-    (r) => r.id === revisionId,
-  );
+  if (!drawing || !annotsetId) return false;
+  const rev = (drawing.annotsets ?? []).find((r) => r.id === annotsetId);
   return Boolean(rev?.locked);
 }
 
-export function lockAnnotationRevision(
+export function lockAnnotset(
   drawings: readonly DrawingEntry[],
   drawingId: string,
-  revisionId: string,
+  annotsetId: string,
   timestamp?: string,
 ): DrawingEntry[] {
   const now = timestamp ?? new Date().toISOString();
@@ -72,8 +70,8 @@ export function lockAnnotationRevision(
     d.id === drawingId
       ? {
           ...d,
-          annotationRevisions: (d.annotationRevisions ?? []).map((r) =>
-            r.id === revisionId
+          annotsets: (d.annotsets ?? []).map((r) =>
+            r.id === annotsetId
               ? { ...r, locked: true, lockedAt: r.lockedAt ?? now }
               : r,
           ),
@@ -82,10 +80,10 @@ export function lockAnnotationRevision(
   );
 }
 
-export function updateAnnotationRevisionReviewResults(
+export function updateAnnotsetReviewResults(
   drawings: readonly DrawingEntry[],
   drawingId: string,
-  revisionId: string,
+  annotsetId: string,
   updater: (
     prev: Record<string, DimensionReviewEntry>,
   ) => Record<string, DimensionReviewEntry>,
@@ -94,8 +92,8 @@ export function updateAnnotationRevisionReviewResults(
     d.id === drawingId
       ? {
           ...d,
-          annotationRevisions: (d.annotationRevisions ?? []).map((r) => {
-            if (r.id !== revisionId) return r;
+          annotsets: (d.annotsets ?? []).map((r) => {
+            if (r.id !== annotsetId) return r;
             const next = updater(r.reviewResults ?? {});
             return {
               ...r,
@@ -107,10 +105,10 @@ export function updateAnnotationRevisionReviewResults(
   );
 }
 
-export function updateAnnotationRevisionPageGrids(
+export function updateAnnotsetPageGrids(
   drawings: readonly DrawingEntry[],
   drawingId: string,
-  revisionId: string,
+  annotsetId: string,
   updater: (prev: PageGridConfig[]) => PageGridConfig[],
   timestamp?: string,
 ): DrawingEntry[] {
@@ -119,8 +117,8 @@ export function updateAnnotationRevisionPageGrids(
     d.id === drawingId
       ? {
           ...d,
-          annotationRevisions: (d.annotationRevisions ?? []).map((r) => {
-            if (r.id !== revisionId) return r;
+          annotsets: (d.annotsets ?? []).map((r) => {
+            if (r.id !== annotsetId) return r;
             const next = updater(r.pageGrids ?? []);
             return {
               ...r,
@@ -133,10 +131,10 @@ export function updateAnnotationRevisionPageGrids(
   );
 }
 
-export function updateAnnotationRevisionDiscussions(
+export function updateAnnotsetDiscussions(
   drawings: readonly DrawingEntry[],
   drawingId: string,
-  revisionId: string,
+  annotsetId: string,
   updater: (prev: DiscussionThread[]) => DiscussionThread[],
   timestamp?: string,
 ): DrawingEntry[] {
@@ -145,8 +143,8 @@ export function updateAnnotationRevisionDiscussions(
     d.id === drawingId
       ? {
           ...d,
-          annotationRevisions: (d.annotationRevisions ?? []).map((r) => {
-            if (r.id !== revisionId) return r;
+          annotsets: (d.annotsets ?? []).map((r) => {
+            if (r.id !== annotsetId) return r;
             const next = updater(r.discussions ?? []);
             return {
               ...r,
@@ -159,7 +157,7 @@ export function updateAnnotationRevisionDiscussions(
   );
 }
 
-export function formatReviewTimestamp(iso?: string | null): string {
+export function formatAnnotsetTimestamp(iso?: string | null): string {
   if (!iso) return "";
   const date = new Date(iso);
   if (Number.isNaN(date.getTime())) return "";
@@ -167,20 +165,20 @@ export function formatReviewTimestamp(iso?: string | null): string {
   return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())} ${pad(date.getHours())}:${pad(date.getMinutes())}`;
 }
 
-export function hasAnnotationRevisionNameCollision(
-  revisions: readonly AnnotationRevision[],
+export function hasAnnotsetNameCollision(
+  annotsets: readonly Annotset[],
   candidateName: string,
-  excludeRevisionId?: string,
+  excludeAnnotsetId?: string,
 ): boolean {
   const normalized = candidateName.trim().toLowerCase();
   if (!normalized) return false;
-  return revisions.some(
+  return annotsets.some(
     (r) =>
-      r.id !== excludeRevisionId && r.name.trim().toLowerCase() === normalized,
+      r.id !== excludeAnnotsetId && r.name.trim().toLowerCase() === normalized,
   );
 }
 
-export type RenameAnnotationRevisionResult =
+export type RenameAnnotsetResult =
   | { status: "renamed"; drawings: DrawingEntry[]; name: string }
   | { status: "unchanged" }
   | { status: "empty" }
@@ -188,27 +186,27 @@ export type RenameAnnotationRevisionResult =
   | { status: "collision"; name: string };
 
 /**
- * Renames a review (including locked reviews, whose annotation contents remain immutable)
+ * Renames an annotset (including locked annotsets, whose annotation contents remain immutable)
  * while enforcing case-insensitive uniqueness within the same drawing version.
  */
-export function renameAnnotationRevision(
+export function renameAnnotset(
   drawings: readonly DrawingEntry[],
   drawingId: string,
-  revisionId: string,
+  annotsetId: string,
   nextName: string,
   timestamp?: string,
-): RenameAnnotationRevisionResult {
+): RenameAnnotsetResult {
   const trimmed = nextName.trim();
   if (!trimmed) return { status: "empty" };
 
   const drawing = drawings.find((d) => d.id === drawingId);
   if (!drawing) return { status: "not_found" };
 
-  const revisions = drawing.annotationRevisions ?? [];
-  const current = revisions.find((r) => r.id === revisionId);
+  const annotsets = drawing.annotsets ?? [];
+  const current = annotsets.find((r) => r.id === annotsetId);
   if (!current) return { status: "not_found" };
 
-  if (hasAnnotationRevisionNameCollision(revisions, trimmed, revisionId)) {
+  if (hasAnnotsetNameCollision(annotsets, trimmed, annotsetId)) {
     return { status: "collision", name: trimmed };
   }
 
@@ -221,8 +219,8 @@ export function renameAnnotationRevision(
     d.id === drawingId
       ? {
           ...d,
-          annotationRevisions: (d.annotationRevisions ?? []).map((r) =>
-            r.id === revisionId ? { ...r, name: trimmed, updatedAt: now } : r,
+          annotsets: (d.annotsets ?? []).map((r) =>
+            r.id === annotsetId ? { ...r, name: trimmed, updatedAt: now } : r,
           ),
         }
       : d,
@@ -230,47 +228,44 @@ export function renameAnnotationRevision(
   return { status: "renamed", drawings: nextDrawings, name: trimmed };
 }
 
-export function resolveAnnotationRevisionName(
+export function resolveAnnotsetName(
   drawings: readonly DrawingEntry[],
   drawingId: string | null | undefined,
-  revisionId: string | null | undefined,
+  annotsetId: string | null | undefined,
 ): string | null {
-  if (!drawingId || !revisionId) return null;
+  if (!drawingId || !annotsetId) return null;
   const drawing = drawings.find((d) => d.id === drawingId);
   if (!drawing) return null;
-  const revision = (drawing.annotationRevisions ?? []).find(
-    (r) => r.id === revisionId,
-  );
-  return revision ? revision.name : null;
+  const annotset = (drawing.annotsets ?? []).find((r) => r.id === annotsetId);
+  return annotset ? annotset.name : null;
 }
 
 /**
- * Ensures a DrawingEntry always has at least one annotation revision, unique revision names,
- * and a valid latestAnnotationRevisionId.
+ * Ensures a DrawingEntry always has at least one annotset, unique annotset names,
+ * and a valid latestAnnotsetId.
  */
-export function ensureDrawingAnnotationRevisions(
+export function ensureDrawingAnnotsets(
   drawing: DrawingEntry,
   fallbackCreatedAt: string,
 ): {
-  revisions: AnnotationRevision[];
-  latestRevisionId: string;
+  annotsets: Annotset[];
+  latestAnnotsetId: string;
 } {
   const raw =
-    Array.isArray(drawing.annotationRevisions) &&
-    drawing.annotationRevisions.length > 0
-      ? drawing.annotationRevisions
+    Array.isArray(drawing.annotsets) && drawing.annotsets.length > 0
+      ? drawing.annotsets
       : [
           {
-            id: makeDefaultAnnotationRevisionId(drawing.id),
-            name: "Review 1",
+            id: makeDefaultAnnotsetId(drawing.id),
+            name: "Annotset 1",
             createdAt: fallbackCreatedAt,
           },
         ];
 
   // Guarantee unique case-insensitive names within a drawing
   const seen = new Set<string>();
-  const existing: AnnotationRevision[] = raw.map((rev, idx) => {
-    const base = rev.name.trim() || `Review ${idx + 1}`;
+  const existing: Annotset[] = raw.map((rev, idx) => {
+    const base = rev.name.trim() || `Annotset ${idx + 1}`;
     let candidate = base;
     let suffix = 2;
     while (seen.has(candidate.toLowerCase())) {
@@ -285,57 +280,55 @@ export function ensureDrawingAnnotationRevisions(
   });
 
   const hasValidLatest =
-    typeof drawing.latestAnnotationRevisionId === "string" &&
-    existing.some((r) => r.id === drawing.latestAnnotationRevisionId);
-  const latestRevisionId = hasValidLatest
-    ? drawing.latestAnnotationRevisionId!
+    typeof drawing.latestAnnotsetId === "string" &&
+    existing.some((r) => r.id === drawing.latestAnnotsetId);
+  const latestAnnotsetId = hasValidLatest
+    ? drawing.latestAnnotsetId!
     : existing[existing.length - 1].id;
 
   return {
-    revisions: existing,
-    latestRevisionId,
+    annotsets: existing,
+    latestAnnotsetId,
   };
 }
 
-export function resolveLatestAnnotationRevisionId(
+export function resolveLatestAnnotsetId(
   drawing: DrawingEntry | null | undefined,
 ): string | null {
   if (!drawing) return null;
-  const revisions = drawing.annotationRevisions ?? [];
-  if (revisions.length === 0) {
-    return makeDefaultAnnotationRevisionId(drawing.id);
+  const annotsets = drawing.annotsets ?? [];
+  if (annotsets.length === 0) {
+    return makeDefaultAnnotsetId(drawing.id);
   }
   if (
-    drawing.latestAnnotationRevisionId &&
-    revisions.some((r) => r.id === drawing.latestAnnotationRevisionId)
+    drawing.latestAnnotsetId &&
+    annotsets.some((r) => r.id === drawing.latestAnnotsetId)
   ) {
-    return drawing.latestAnnotationRevisionId;
+    return drawing.latestAnnotsetId;
   }
-  return revisions[revisions.length - 1].id;
+  return annotsets[annotsets.length - 1].id;
 }
 
-export function nextAnnotationRevisionName(
-  existing: readonly AnnotationRevision[],
-): string {
+export function nextAnnotsetName(existing: readonly Annotset[]): string {
   const used = new Set(existing.map((r) => r.name.trim().toLowerCase()));
   let idx = existing.length + 1;
-  while (used.has(`review ${idx}`)) {
+  while (used.has(`annotset ${idx}`)) {
     idx += 1;
   }
-  return `Review ${idx}`;
+  return `Annotset ${idx}`;
 }
 
-export function resolveUniqueAnnotationRevisionName(
-  existing: readonly AnnotationRevision[],
+export function resolveUniqueAnnotsetName(
+  existing: readonly Annotset[],
   preferredName: string,
 ): string {
-  const base = preferredName.trim() || nextAnnotationRevisionName(existing);
-  if (!hasAnnotationRevisionNameCollision(existing, base)) {
+  const base = preferredName.trim() || nextAnnotsetName(existing);
+  if (!hasAnnotsetNameCollision(existing, base)) {
     return base;
   }
   let suffix = 2;
   let candidate = `${base} (${suffix})`;
-  while (hasAnnotationRevisionNameCollision(existing, candidate)) {
+  while (hasAnnotsetNameCollision(existing, candidate)) {
     suffix += 1;
     candidate = `${base} (${suffix})`;
   }
@@ -350,16 +343,16 @@ function makeFreshId(prefix: string): string {
 }
 
 /**
- * Deep-clones all dimensions and point groups belonging to (drawingId, sourceRevisionId)
- * into a brand-new isolated annotation revision (on the same or another drawing)
+ * Deep-clones all dimensions and point groups belonging to (drawingId, sourceAnnotsetId)
+ * into a brand-new isolated annotset (on the same or another drawing)
  * with fresh IDs and remapped internal links.
  */
-export function duplicateAnnotationRevisionData(params: {
+export function duplicateAnnotsetData(params: {
   drawingId: string;
   targetDrawingId?: string;
   targetDrawingPageCount?: number;
-  sourceRevisionId: string;
-  targetRevisionId: string;
+  sourceAnnotsetId: string;
+  targetAnnotsetId: string;
   dimensions: readonly Dimension[];
   pointGroups: readonly PointGroup[];
   idFactory?: (prefix: string) => string;
@@ -379,12 +372,12 @@ export function duplicateAnnotationRevisionData(params: {
   const sourceDims = params.dimensions.filter(
     (d) =>
       (d.drawingId ?? d.marker?.drawingId ?? null) === params.drawingId &&
-      d.annotationRevisionId === params.sourceRevisionId,
+      d.annotsetId === params.sourceAnnotsetId,
   );
   const sourceGroups = params.pointGroups.filter(
     (g) =>
       g.drawingId === params.drawingId &&
-      g.annotationRevisionId === params.sourceRevisionId,
+      g.annotsetId === params.sourceAnnotsetId,
   );
 
   const dimIdMap = new Map<string, string>();
@@ -396,7 +389,7 @@ export function duplicateAnnotationRevisionData(params: {
     ...dim,
     id: dimIdMap.get(dim.id)!,
     drawingId: resolvedTargetDrawingId,
-    annotationRevisionId: params.targetRevisionId,
+    annotsetId: params.targetAnnotsetId,
     page:
       dim.page !== undefined && dim.page !== null
         ? clampPage(dim.page)
@@ -444,7 +437,7 @@ export function duplicateAnnotationRevisionData(params: {
     ...grp,
     id: nextId("pg"),
     drawingId: resolvedTargetDrawingId,
-    annotationRevisionId: params.targetRevisionId,
+    annotsetId: params.targetAnnotsetId,
     page: clampPage(grp.page),
     pointIds: grp.pointIds
       .map((pid) => dimIdMap.get(pid))

@@ -12,7 +12,7 @@ export type { McpRenderPageRequest };
 
 const MAX_CANVAS_EDGE = 4096;
 
-export function drawReviewMarkersOnCanvas(
+export function drawAnnotsetMarkersOnCanvas(
   ctx: CanvasRenderingContext2D,
   canvasWidth: number,
   canvasHeight: number,
@@ -174,7 +174,7 @@ export async function renderDrawingPageToPng(
 
     const renderedMarkerCount =
       request.dimensions.length > 0
-        ? drawReviewMarkersOnCanvas(
+        ? drawAnnotsetMarkersOnCanvas(
             ctx,
             canvas.width,
             canvas.height,

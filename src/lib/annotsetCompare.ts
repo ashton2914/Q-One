@@ -22,7 +22,7 @@ export interface CompareDiffSummary {
   removed: number;
 }
 
-export interface ReviewCompareResult {
+export interface AnnotsetCompareResult {
   rows: CompareDiffRow[];
   summary: CompareDiffSummary;
 }
@@ -227,10 +227,10 @@ export function diffDimensionPair(
  * Sorts both base and current annotation lists canonically (flattening all point groups)
  * and aligns them 1-to-1 into Git-style diff rows: same, modified, added, removed.
  */
-export function buildReviewComparison(
+export function buildAnnotsetComparison(
   baseDimensions: readonly Dimension[],
   currentDimensions: readonly Dimension[],
-): ReviewCompareResult {
+): AnnotsetCompareResult {
   const sortedBase = sortDrawingAnnotations(baseDimensions);
   const sortedCurrent = sortDrawingAnnotations(currentDimensions);
 
