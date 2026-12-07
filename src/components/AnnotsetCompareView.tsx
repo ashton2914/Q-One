@@ -16,34 +16,34 @@ import {
 import type { Dimension } from "../types/project";
 import { GDT_SYMBOL_OPTIONS, getAnnotationKind } from "../lib/annotations";
 import {
-  buildReviewComparison,
+  buildAnnotsetComparison,
   type CompareDiffRow,
   type CompareDiffStatus,
-} from "../lib/reviewCompare";
+} from "../lib/annotsetCompare";
 import { computeHighlightUnionRegion } from "../lib/viewerState";
 import { useI18n } from "../contexts/I18nContext";
 import type { Translator } from "../lib/i18n";
 import {
   PdfViewer,
-  type CompareReviewOption,
+  type CompareAnnotsetOption,
   type ScrollToPageRequest,
 } from "./PdfViewer";
 
-export interface ReviewCompareViewProps {
+export interface AnnotsetCompareViewProps {
   baseDrawingId: string;
-  baseRevisionId: string;
+  baseAnnotsetId: string;
   baseDrawingLabel: string;
-  baseRevisionLabel: string;
+  baseAnnotsetLabel: string;
   basePdfBytes: Uint8Array;
   basePageCount: number;
   baseDimensions: Dimension[];
   currentDrawingId: string;
   currentDrawingLabel: string;
-  currentRevisionLabel: string;
+  currentAnnotsetLabel: string;
   currentPdfBytes: Uint8Array;
   currentPageCount: number;
   currentDimensions: Dimension[];
-  compareOptions: CompareReviewOption[];
+  compareOptions: CompareAnnotsetOption[];
   initialScrollTop?: number;
   initialSelectedDimensionId?: string | null;
   initialPdfViewport?: {
@@ -52,7 +52,7 @@ export interface ReviewCompareViewProps {
     scrollTop: number;
     page: number;
   } | null;
-  onSwitchBaseReview: (drawingId: string, revisionId: string) => void;
+  onSwitchBaseAnnotset: (drawingId: string, revisionId: string) => void;
   onExit: (scrollTop?: number) => void;
 }
 
@@ -418,17 +418,17 @@ function DiffCard({
   );
 }
 
-export function ReviewCompareView({
+export function AnnotsetCompareView({
   baseDrawingId,
-  baseRevisionId,
+  baseAnnotsetId,
   baseDrawingLabel,
-  baseRevisionLabel,
+  baseAnnotsetLabel,
   basePdfBytes,
   basePageCount,
   baseDimensions,
   currentDrawingId,
   currentDrawingLabel,
-  currentRevisionLabel,
+  currentAnnotsetLabel,
   currentPdfBytes,
   currentPageCount,
   currentDimensions,
@@ -436,9 +436,9 @@ export function ReviewCompareView({
   initialScrollTop = 0,
   initialSelectedDimensionId = null,
   initialPdfViewport = null,
-  onSwitchBaseReview,
+  onSwitchBaseAnnotset,
   onExit,
-}: ReviewCompareViewProps) {
+}: AnnotsetCompareViewProps) {
   const { t } = useI18n();
   const [filterMode, setFilterMode] = useState<"all" | "changes">("all");
   const [syncPdf, setSyncPdf] = useState<boolean>(true);
@@ -532,18 +532,18 @@ export function ReviewCompareView({
   }, [initialScrollTop]);
 
   const prevBaseIdentityRef = useRef<string>(
-    `${baseDrawingId}::${baseRevisionId}`,
+    `${baseDrawingId}::${baseAnnotsetId}`,
   );
   // Reset Base viewer page count & fit only when user switches base drawing/review after mount
   useEffect(() => {
-    const nextIdentity = `${baseDrawingId}::${baseRevisionId}`;
+    const nextIdentity = `${baseDrawingId}::${baseAnnotsetId}`;
     if (prevBaseIdentityRef.current === nextIdentity) return;
     prevBaseIdentityRef.current = nextIdentity;
     setBaseLoadedPageCount(Math.max(1, basePageCount));
     setBaseCurrentPage(1);
     setBaseFitKey((k) => k + 1);
     setSelectedRowKey(null);
-  }, [baseDrawingId, baseRevisionId, basePageCount]);
+  }, [baseDrawingId, baseAnnotsetId, basePageCount]);
 
   // Escape or L exits compare mode when not typing in a form element
   useEffect(() => {
@@ -570,7 +570,7 @@ export function ReviewCompareView({
 
   // Canonical sort + uncollapsed flat 1-to-1 diff
   const comparison = useMemo(
-    () => buildReviewComparison(baseDimensions, currentDimensions),
+    () => buildAnnotsetComparison(baseDimensions, currentDimensions),
     [baseDimensions, currentDimensions],
   );
 
@@ -857,20 +857,20 @@ export function ReviewCompareView({
               {t("compare.baseLabel")}
             </span>
             <select
-              aria-label={t("compare.selectBaseReviewAria")}
-              value={`${baseDrawingId}::${baseRevisionId}`}
+              aria-label={t("compare.selectBaseAnnotsetAria")}
+              value={`${baseDrawingId}::${baseAnnotsetId}`}
               onChange={(e) => {
                 const [dId, rId] = e.target.value.split("::");
-                if (dId && rId) onSwitchBaseReview(dId, rId);
+                if (dId && rId) onSwitchBaseAnnotset(dId, rId);
               }}
               className="max-w-[240px] truncate rounded border border-neutral-700 bg-neutral-900 px-2 py-1 font-mono text-[11px] text-neutral-100 focus:border-blue-500 focus:outline-none"
             >
               {compareOptions.map((opt) => (
                 <option
-                  key={`${opt.drawingId}::${opt.revisionId}`}
-                  value={`${opt.drawingId}::${opt.revisionId}`}
+                  key={`${opt.drawingId}::${opt.annotsetId}`}
+                  value={`${opt.drawingId}::${opt.annotsetId}`}
                 >
-                  {opt.drawingLabel} · {opt.revisionLabel} ({opt.annotationCount})
+                  {opt.drawingLabel} · {opt.annotsetLabel} ({opt.annotationCount})
                 </option>
               ))}
             </select>
@@ -883,7 +883,7 @@ export function ReviewCompareView({
               {t("compare.currentLabel")}
             </span>
             <span className="truncate rounded border border-neutral-800 bg-neutral-900/80 px-2 py-1 font-mono text-[11px] text-neutral-200">
-              {currentDrawingLabel} · {currentRevisionLabel}
+              {currentDrawingLabel} · {currentAnnotsetLabel}
             </span>
           </div>
         </div>
@@ -998,7 +998,7 @@ export function ReviewCompareView({
             readOnly={true}
             pdfBytes={basePdfBytes}
             drawingId={baseDrawingId}
-            drawingFilename={`${baseDrawingLabel} · ${baseRevisionLabel}`}
+            drawingFilename={`${baseDrawingLabel} · ${baseAnnotsetLabel}`}
             currentPage={baseCurrentPage}
             pageCount={baseLoadedPageCount}
             zoom={baseZoom}
@@ -1034,7 +1034,7 @@ export function ReviewCompareView({
               <span className="truncate">
                 {t("compare.baseHeader", {
                   drawing: baseDrawingLabel,
-                  revision: baseRevisionLabel,
+                  revision: baseAnnotsetLabel,
                 })}
               </span>
               <span className="font-mono text-neutral-500">
@@ -1048,7 +1048,7 @@ export function ReviewCompareView({
               <span className="truncate">
                 {t("compare.currentHeader", {
                   drawing: currentDrawingLabel,
-                  revision: currentRevisionLabel,
+                  revision: currentAnnotsetLabel,
                 })}
               </span>
               <span className="font-mono text-neutral-500">
@@ -1247,7 +1247,7 @@ export function ReviewCompareView({
             readOnly={true}
             pdfBytes={currentPdfBytes}
             drawingId={currentDrawingId}
-            drawingFilename={`${currentDrawingLabel} · ${currentRevisionLabel}`}
+            drawingFilename={`${currentDrawingLabel} · ${currentAnnotsetLabel}`}
             currentPage={currentCurrentPage}
             pageCount={currentLoadedPageCount}
             zoom={currentZoom}

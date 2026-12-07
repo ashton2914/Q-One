@@ -521,17 +521,17 @@ export function replaceDrawingDimensionsOrder(
   allDimensions: readonly Dimension[],
   activeDrawingId: string,
   orderedActiveDimensions: readonly Dimension[],
-  activeAnnotationRevisionId?: string | null,
+  activeAnnotsetId?: string | null,
 ): Dimension[] {
   const belongsToActive = (d: Dimension) => {
     if ((d.drawingId ?? d.marker?.drawingId ?? null) !== activeDrawingId) {
       return false;
     }
     if (
-      activeAnnotationRevisionId !== undefined &&
-      activeAnnotationRevisionId !== null
+      activeAnnotsetId !== undefined &&
+      activeAnnotsetId !== null
     ) {
-      return (d.annotationRevisionId ?? null) === activeAnnotationRevisionId;
+      return (d.annotsetId ?? null) === activeAnnotsetId;
     }
     return true;
   };
@@ -573,7 +573,7 @@ export function insertDimensionsAtSlot(
   activeDrawingId: string,
   newDimensions: readonly Dimension[],
   activeSlot: number,
-  activeAnnotationRevisionId?: string | null,
+  activeAnnotsetId?: string | null,
 ): Dimension[] {
   if (newDimensions.length === 0) return [...allDimensions];
   const belongsToActive = (d: Dimension) => {
@@ -581,10 +581,10 @@ export function insertDimensionsAtSlot(
       return false;
     }
     if (
-      activeAnnotationRevisionId !== undefined &&
-      activeAnnotationRevisionId !== null
+      activeAnnotsetId !== undefined &&
+      activeAnnotsetId !== null
     ) {
-      return (d.annotationRevisionId ?? null) === activeAnnotationRevisionId;
+      return (d.annotsetId ?? null) === activeAnnotsetId;
     }
     return true;
   };
@@ -618,14 +618,14 @@ export function insertDimensionAtSlot(
   activeDrawingId: string,
   newDimension: Dimension,
   activeSlot: number,
-  activeAnnotationRevisionId?: string | null,
+  activeAnnotsetId?: string | null,
 ): Dimension[] {
   return insertDimensionsAtSlot(
     allDimensions,
     activeDrawingId,
     [newDimension],
     activeSlot,
-    activeAnnotationRevisionId,
+    activeAnnotsetId,
   );
 }
 

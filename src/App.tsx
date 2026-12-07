@@ -21,12 +21,12 @@ import { MenuBar } from "./components/MenuBar";
 import { PagesSidebar } from "./components/PagesSidebar";
 import {
   PdfViewer,
-  type CompareReviewOption,
+  type CompareAnnotsetOption,
   type DrawingSwitchOption,
   type PointEntrySession,
   type ScrollToPageRequest,
 } from "./components/PdfViewer";
-import { ReviewCompareView } from "./components/ReviewCompareView";
+import { AnnotsetCompareView } from "./components/AnnotsetCompareView";
 import { ProjectWorkspace } from "./components/ProjectWorkspace";
 import { PreferencesModal } from "./components/PreferencesModal";
 import { ProjectLockModal } from "./components/ProjectLockModal";
@@ -69,20 +69,20 @@ import {
   suggestNextPointIdForGroup,
 } from "./lib/pointGroups";
 import {
-  createAnnotationRevision,
-  duplicateAnnotationRevisionData,
-  lockAnnotationRevision,
-  makeDefaultAnnotationRevisionId,
-  nextAnnotationRevisionName,
-  renameAnnotationRevision,
-  resolveAnnotationRevisionName,
-  resolveLatestAnnotationRevisionId,
-  resolveUniqueAnnotationRevisionName,
-  touchAnnotationRevision,
-  updateAnnotationRevisionDiscussions,
-  updateAnnotationRevisionPageGrids,
-  updateAnnotationRevisionReviewResults,
-} from "./lib/annotationRevisions";
+  createAnnotset,
+  duplicateAnnotsetData,
+  lockAnnotset,
+  makeDefaultAnnotsetId,
+  nextAnnotsetName,
+  renameAnnotset,
+  resolveAnnotsetName,
+  resolveLatestAnnotsetId,
+  resolveUniqueAnnotsetName,
+  touchAnnotset,
+  updateAnnotsetDiscussions,
+  updateAnnotsetPageGrids,
+  updateAnnotsetReviewResults,
+} from "./lib/annotsets";
 import {
   addGridLine,
   copyPageGridToPage,
@@ -107,10 +107,10 @@ import {
   createMeasurementDataset,
   duplicateMeasurementDataset,
   findMeasurementDatasetsForDrawing,
-  findMeasurementDatasetsForReview,
+  findMeasurementDatasetsForAnnotset,
   normalizeMeasurementViewTab,
   previewMeasurementDatasetRebind,
-  rebindMeasurementDatasetToReview,
+  rebindMeasurementDatasetToAnnotset,
   resolveUniqueMeasurementDatasetName,
   type MeasurementViewTab,
 } from "./lib/measurements";
@@ -149,8 +149,8 @@ import { DEFAULT_PDF_DISPLAY_SETTINGS } from "./lib/pdfDisplay";
 import type { AutoEditDrawingVersionRequest } from "./lib/drawingVersionEdit";
 import {
   DEFAULT_MCP_SETTINGS,
-  mergeMcpCreatedReview,
-  type McpCreatedReviewPayload,
+  mergeMcpCreatedAnnotset,
+  type McpCreatedAnnotsetPayload,
   type McpServerStatus,
   type McpSettings,
 } from "./lib/mcp";
@@ -196,7 +196,7 @@ import type {
   Dimension,
   DiscussionMention,
   DrawingEntry,
-  DrawingReviewMode,
+  DrawingAnnotsetMode,
   GridColDirection,
   GridRowDirection,
   MarkerPosition,
@@ -226,8 +226,8 @@ export default function App() {
   const [drawingSidebarView, setDrawingSidebarView] = useState<
     "drawings" | "dimensions"
   >("drawings");
-  const [drawingReviewMode, setDrawingReviewMode] =
-    useState<DrawingReviewMode>("annotation");
+  const [drawingAnnotsetMode, setDrawingAnnotsetMode] =
+    useState<DrawingAnnotsetMode>("annotation");
   const [gridAddAxis, setGridAddAxis] = useState<"x" | "y" | null>(null);
   const [highlightedGridCell, setHighlightedGridCell] = useState<{
     page: number;
@@ -243,7 +243,7 @@ export default function App() {
     useState<AutoEditDrawingVersionRequest | null>(null);
 
   const [activeDrawingId, setActiveDrawingId] = useState<string | null>(null);
-  const [activeAnnotationRevisionId, setActiveAnnotationRevisionId] = useState<
+  const [activeAnnotsetId, setActiveAnnotsetId] = useState<
     string | null
   >(null);
   const [activeMeasurementDatasetId, setActiveMeasurementDatasetId] = useState<
@@ -255,7 +255,7 @@ export default function App() {
     id: string;
     key: number;
   } | null>(null);
-  const [copiedReview, setCopiedReview] = useState<{
+  const [copiedAnnotset, setCopiedAnnotset] = useState<{
     drawingId: string;
     revisionId: string;
   } | null>(null);
@@ -551,20 +551,20 @@ export default function App() {
     let unlisten: (() => void) | null = null;
     let disposed = false;
 
-    void listen<McpCreatedReviewPayload>("mcp://review-created", (event) => {
+    void listen<McpCreatedAnnotsetPayload>("mcp://annotset-created", (event) => {
       const payload = event.payload;
       if (!payload) return;
-      const preview = mergeMcpCreatedReview(mcpProjectRef.current, payload);
+      const preview = mergeMcpCreatedAnnotset(mcpProjectRef.current, payload);
       if (!preview || !preview.merged) return;
       setProject((prev) => {
-        const res = mergeMcpCreatedReview(prev, payload);
+        const res = mergeMcpCreatedAnnotset(prev, payload);
         return res && res.merged ? res.project : prev;
       });
       markDirty();
       const count = payload.dimensions.length;
       setStatus({
         kind: "info",
-        text: `AI created review "${payload.revision.name}" (${count} ${count === 1 ? "annotation" : "annotations"})`,
+        text: `AI created annotset "${payload.annotset.name}" (${count} ${count === 1 ? "annotation" : "annotations"})`,
       });
     })
       .then((fn) => {
@@ -653,14 +653,14 @@ export default function App() {
 
     const latestByDrawing = new Map<string, string | null>();
     for (const drw of project.drawings) {
-      latestByDrawing.set(drw.id, resolveLatestAnnotationRevisionId(drw));
+      latestByDrawing.set(drw.id, resolveLatestAnnotsetId(drw));
     }
 
     for (const dim of project.dimensions) {
       const drwId = dim.drawingId ?? dim.marker?.drawingId ?? null;
       if (!drwId) continue;
       const latestRevId = latestByDrawing.get(drwId) ?? null;
-      const revId = dim.annotationRevisionId ?? latestRevId;
+      const revId = dim.annotsetId ?? latestRevId;
       if (revId) {
         const key = `${drwId}::${revId}`;
         byRevision.set(key, (byRevision.get(key) ?? 0) + 1);
@@ -677,35 +677,35 @@ export default function App() {
 
   const resolvedActiveRevisionId = useMemo(() => {
     if (!activeDrawing) return null;
-    const revisions = activeDrawing.annotationRevisions ?? [];
+    const revisions = activeDrawing.annotsets ?? [];
     if (
-      activeAnnotationRevisionId &&
-      revisions.some((r) => r.id === activeAnnotationRevisionId)
+      activeAnnotsetId &&
+      revisions.some((r) => r.id === activeAnnotsetId)
     ) {
-      return activeAnnotationRevisionId;
+      return activeAnnotsetId;
     }
-    return resolveLatestAnnotationRevisionId(activeDrawing);
-  }, [activeDrawing, activeAnnotationRevisionId]);
+    return resolveLatestAnnotsetId(activeDrawing);
+  }, [activeDrawing, activeAnnotsetId]);
 
-  const activeAnnotationRevision = useMemo(() => {
+  const activeAnnotset = useMemo(() => {
     if (!activeDrawing || !resolvedActiveRevisionId) return null;
     return (
-      (activeDrawing.annotationRevisions ?? []).find(
+      (activeDrawing.annotsets ?? []).find(
         (r) => r.id === resolvedActiveRevisionId,
       ) ?? null
     );
   }, [activeDrawing, resolvedActiveRevisionId]);
 
-  const isActiveRevisionLocked = Boolean(activeAnnotationRevision?.locked);
+  const isActiveRevisionLocked = Boolean(activeAnnotset?.locked);
 
   const activePageGrids = useMemo(
-    () => activeAnnotationRevision?.pageGrids ?? [],
-    [activeAnnotationRevision],
+    () => activeAnnotset?.pageGrids ?? [],
+    [activeAnnotset],
   );
 
   const activeDiscussions = useMemo(
-    () => activeAnnotationRevision?.discussions ?? [],
-    [activeAnnotationRevision],
+    () => activeAnnotset?.discussions ?? [],
+    [activeAnnotset],
   );
 
   const openDiscussionCount = useMemo(
@@ -726,7 +726,7 @@ export default function App() {
       }
       if (!resolvedActiveRevisionId) return true;
       return (
-        (d.annotationRevisionId ?? resolvedActiveRevisionId) ===
+        (d.annotsetId ?? resolvedActiveRevisionId) ===
         resolvedActiveRevisionId
       );
     });
@@ -738,7 +738,7 @@ export default function App() {
       if (g.drawingId !== activeDrawingId) return false;
       if (!resolvedActiveRevisionId) return true;
       return (
-        (g.annotationRevisionId ?? resolvedActiveRevisionId) ===
+        (g.annotsetId ?? resolvedActiveRevisionId) ===
         resolvedActiveRevisionId
       );
     });
@@ -776,7 +776,7 @@ export default function App() {
       cur
         ? {
             ...cur,
-            drawings: touchAnnotationRevision(
+            drawings: touchAnnotset(
               cur.drawings,
               targetDrawingId,
               targetRevisionId,
@@ -822,25 +822,25 @@ export default function App() {
     });
   }, [project?.parts, project?.drawings]);
 
-  const compareReviewOptions = useMemo<CompareReviewOption[]>(() => {
+  const compareAnnotsetOptions = useMemo<CompareAnnotsetOption[]>(() => {
     if (!project?.drawings || !project?.dimensions || !activeDrawingId) return [];
     const activePartDrawingSet = new Set(activePartDrawings.map((ap) => ap.id));
     const orderedDrawings: DrawingEntry[] = [
       ...activePartDrawings,
       ...project.drawings.filter((d) => !activePartDrawingSet.has(d.id)),
     ];
-    const options: CompareReviewOption[] = [];
+    const options: CompareAnnotsetOption[] = [];
     for (const drw of orderedDrawings) {
       const drawingLabel = drw.version?.trim()
         ? `Version: ${drw.version.trim()}`
         : drw.filename;
       const revisions =
-        drw.annotationRevisions && drw.annotationRevisions.length > 0
-          ? drw.annotationRevisions
+        drw.annotsets && drw.annotsets.length > 0
+          ? drw.annotsets
           : [
               {
-                id: makeDefaultAnnotationRevisionId(drw.id),
-                name: "Review 1",
+                id: makeDefaultAnnotsetId(drw.id),
+                name: "Annotset 1",
                 createdAt: "",
                 updatedAt: "",
               },
@@ -855,9 +855,9 @@ export default function App() {
         const count = dimCountByRevision.get(`${drw.id}::${rev.id}`) ?? 0;
         options.push({
           drawingId: drw.id,
-          revisionId: rev.id,
+          annotsetId: rev.id,
           drawingLabel,
-          revisionLabel: rev.name,
+          annotsetLabel: rev.name,
           annotationCount: count,
           isSameDrawing: drw.id === activeDrawingId,
         });
@@ -918,13 +918,13 @@ export default function App() {
 
   const compareBaseDimensions = useMemo(() => {
     if (!project || !compareTarget) return [];
-    const defaultRevId = makeDefaultAnnotationRevisionId(
+    const defaultRevId = makeDefaultAnnotsetId(
       compareTarget.drawingId,
     );
     return project.dimensions.filter(
       (d) =>
         d.drawingId === compareTarget.drawingId &&
-        (d.annotationRevisionId ?? defaultRevId) === compareTarget.revisionId,
+        (d.annotsetId ?? defaultRevId) === compareTarget.revisionId,
     );
   }, [project, compareTarget]);
 
@@ -996,12 +996,12 @@ export default function App() {
         ? normalized.drawings.find((d) => d.id === restoredDrawingId) ?? null
         : null;
       const restoredRevId =
-        ws?.activeAnnotationRevisionId &&
-        restoredDrawing?.annotationRevisions?.some(
-          (r) => r.id === ws.activeAnnotationRevisionId,
+        ws?.activeAnnotsetId &&
+        restoredDrawing?.annotsets?.some(
+          (r) => r.id === ws.activeAnnotsetId,
         )
-          ? ws.activeAnnotationRevisionId
-          : resolveLatestAnnotationRevisionId(restoredDrawing);
+          ? ws.activeAnnotsetId
+          : resolveLatestAnnotsetId(restoredDrawing);
 
       const validPartIds = new Set(normalized.parts.map((p) => p.id));
       const ownerPart = restoredDrawingId
@@ -1025,12 +1025,12 @@ export default function App() {
           ? "dimensions"
           : "drawings";
 
-      const restoredReviewMode: DrawingReviewMode =
-        ws?.drawingReviewMode === "pages" ||
-        ws?.drawingReviewMode === "grid" ||
-        ws?.drawingReviewMode === "annotation" ||
-        ws?.drawingReviewMode === "discussion"
-          ? ws.drawingReviewMode
+      const restoredReviewMode: DrawingAnnotsetMode =
+        ws?.drawingAnnotsetMode === "pages" ||
+        ws?.drawingAnnotsetMode === "grid" ||
+        ws?.drawingAnnotsetMode === "annotation" ||
+        ws?.drawingAnnotsetMode === "discussion"
+          ? ws.drawingAnnotsetMode
           : "annotation";
 
       const restoredSortMode: DrawingSortMode =
@@ -1051,10 +1051,10 @@ export default function App() {
       setSelectedPartId(initialPartId);
       setActivePartId(initialPartId);
       setDrawingSidebarView(restoredSidebarView);
-      setDrawingReviewMode(restoredReviewMode);
+      setDrawingAnnotsetMode(restoredReviewMode);
       setGridAddAxis(null);
       setActiveDrawingId(restoredDrawingId);
-      setActiveAnnotationRevisionId(restoredRevId);
+      setActiveAnnotsetId(restoredRevId);
       const validMeasIds = new Set(
         (normalized.measurements ?? []).map((m) => m.id),
       );
@@ -1083,7 +1083,7 @@ export default function App() {
               (d.drawingId ?? d.marker?.drawingId ?? null) ===
                 restoredDrawingId &&
               (!restoredRevId ||
-                (d.annotationRevisionId ?? restoredRevId) === restoredRevId),
+                (d.annotsetId ?? restoredRevId) === restoredRevId),
           )
         : undefined;
       setSelectedDimensionId(firstDrwDim?.id ?? null);
@@ -1296,9 +1296,9 @@ export default function App() {
           activeModule,
           activePartId,
           activeDrawingId,
-          activeAnnotationRevisionId: resolvedActiveRevisionId,
+          activeAnnotsetId: resolvedActiveRevisionId,
           drawingSidebarView,
-          drawingReviewMode,
+          drawingAnnotsetMode,
           drawingSortMode: projectDrawingSortMode,
           expandedDrawingIds,
           pdfZoom: vp.pdfZoom ?? zoom,
@@ -1383,7 +1383,7 @@ export default function App() {
       activeDrawingId,
       resolvedActiveRevisionId,
       drawingSidebarView,
-      drawingReviewMode,
+      drawingAnnotsetMode,
       projectDrawingSortMode,
       expandedDrawingIds,
       zoom,
@@ -1612,7 +1612,7 @@ export default function App() {
         });
         if (!path) return;
         const imported = await importPdf(path);
-        const defaultRevId = makeDefaultAnnotationRevisionId(
+        const defaultRevId = makeDefaultAnnotsetId(
           imported.drawingId,
         );
         const newDrawing = {
@@ -1621,10 +1621,10 @@ export default function App() {
           filename: imported.filename,
           archivePath: `drawings/${imported.drawingId}.pdf`,
           pageCount: 1,
-          annotationRevisions: [
-            createAnnotationRevision("Review 1", defaultRevId),
+          annotsets: [
+            createAnnotset("Annotset 1", defaultRevId),
           ],
-          latestAnnotationRevisionId: defaultRevId,
+          latestAnnotsetId: defaultRevId,
         };
         setProject((prev) => {
           if (!prev) return prev;
@@ -1641,7 +1641,7 @@ export default function App() {
         if (activePartId === partId) {
           drawingLoadSeqRef.current += 1;
           setActiveDrawingId(imported.drawingId);
-          setActiveAnnotationRevisionId(defaultRevId);
+          setActiveAnnotsetId(defaultRevId);
           setPdfBytes(imported.pdfBytes);
           setCurrentPage(1);
           setSelectedDimensionId(null);
@@ -1720,10 +1720,10 @@ export default function App() {
       if (!project) return;
       const drawing = project.drawings.find((d) => d.id === drawingId);
       if (!drawing) return;
-      const revisions = drawing.annotationRevisions ?? [];
+      const revisions = drawing.annotsets ?? [];
       const sourceRev = revisions.find((r) => r.id === sourceRevisionId);
       const newRev = {
-        ...createAnnotationRevision(nextAnnotationRevisionName(revisions)),
+        ...createAnnotset(nextAnnotsetName(revisions)),
         pageGrids: sourceRev?.pageGrids
           ? sourceRev.pageGrids.map((g) => ({
               ...g,
@@ -1746,10 +1746,10 @@ export default function App() {
           : undefined,
       };
       const { clonedDimensions, clonedPointGroups } =
-        duplicateAnnotationRevisionData({
+        duplicateAnnotsetData({
           drawingId,
-          sourceRevisionId,
-          targetRevisionId: newRev.id,
+          sourceAnnotsetId: sourceRevisionId,
+          targetAnnotsetId: newRev.id,
           dimensions: project.dimensions,
           pointGroups: project.pointGroups ?? [],
         });
@@ -1762,7 +1762,7 @@ export default function App() {
             d.id === drawingId
               ? {
                   ...d,
-                  annotationRevisions: [...(d.annotationRevisions ?? []), newRev],
+                  annotsets: [...(d.annotsets ?? []), newRev],
                 }
               : d,
           ),
@@ -1779,8 +1779,8 @@ export default function App() {
     [project, markDirty, showStatus],
   );
 
-  const handleSelectReviewMode = useCallback(
-    (nextMode: DrawingReviewMode) => {
+  const handleSelectAnnotsetMode = useCallback(
+    (nextMode: DrawingAnnotsetMode) => {
       if (editingDimensionId && nextMode !== "annotation") {
         setEditingDimensionId(null);
       }
@@ -1788,7 +1788,7 @@ export default function App() {
         setPlacingDimensionId(null);
       }
       setGridAddAxis(null);
-      setDrawingReviewMode(nextMode);
+      setDrawingAnnotsetMode(nextMode);
     },
     [editingDimensionId, placingDimensionId],
   );
@@ -1828,7 +1828,7 @@ export default function App() {
         if (!prev) return prev;
         return {
           ...prev,
-          drawings: updateAnnotationRevisionPageGrids(
+          drawings: updateAnnotsetPageGrids(
             prev.drawings,
             activeDrawingId,
             resolvedActiveRevisionId,
@@ -2117,7 +2117,7 @@ export default function App() {
         if (!prev) return prev;
         return {
           ...prev,
-          drawings: updateAnnotationRevisionDiscussions(
+          drawings: updateAnnotsetDiscussions(
             prev.drawings,
             activeDrawingId,
             resolvedActiveRevisionId,
@@ -2242,11 +2242,11 @@ export default function App() {
     (drawingId: string, revisionId: string) => {
       if (!project) return;
       const drawing = project.drawings.find((d) => d.id === drawingId);
-      const rev = drawing?.annotationRevisions?.find(
+      const rev = drawing?.annotsets?.find(
         (r) => r.id === revisionId,
       );
       if (!drawing || !rev) return;
-      setCopiedReview({
+      setCopiedAnnotset({
         drawingId,
         revisionId,
       });
@@ -2260,35 +2260,35 @@ export default function App() {
 
   const handlePasteAnnotationRevision = useCallback(
     (targetDrawingId: string) => {
-      if (!project || !copiedReview) return;
+      if (!project || !copiedAnnotset) return;
       const sourceDrawing = project.drawings.find(
-        (d) => d.id === copiedReview.drawingId,
+        (d) => d.id === copiedAnnotset.drawingId,
       );
-      const sourceRev = sourceDrawing?.annotationRevisions?.find(
-        (r) => r.id === copiedReview.revisionId,
+      const sourceRev = sourceDrawing?.annotsets?.find(
+        (r) => r.id === copiedAnnotset.revisionId,
       );
       const targetDrawing = project.drawings.find(
         (d) => d.id === targetDrawingId,
       );
       if (!sourceDrawing || !sourceRev || !targetDrawing) {
-        setCopiedReview(null);
+        setCopiedAnnotset(null);
         showStatus("error", "Copied review is no longer available");
         return;
       }
 
-      const targetRevisions = targetDrawing.annotationRevisions ?? [];
-      const uniqueName = resolveUniqueAnnotationRevisionName(
+      const targetRevisions = targetDrawing.annotsets ?? [];
+      const uniqueName = resolveUniqueAnnotsetName(
         targetRevisions,
         sourceRev.name,
       );
-      const newRev = createAnnotationRevision(uniqueName);
+      const newRev = createAnnotset(uniqueName);
       const { clonedDimensions, clonedPointGroups } =
-        duplicateAnnotationRevisionData({
-          drawingId: copiedReview.drawingId,
+        duplicateAnnotsetData({
+          drawingId: copiedAnnotset.drawingId,
           targetDrawingId,
           targetDrawingPageCount: targetDrawing.pageCount,
-          sourceRevisionId: copiedReview.revisionId,
-          targetRevisionId: newRev.id,
+          sourceAnnotsetId: copiedAnnotset.revisionId,
+          targetAnnotsetId: newRev.id,
           dimensions: project.dimensions,
           pointGroups: project.pointGroups ?? [],
         });
@@ -2301,7 +2301,7 @@ export default function App() {
             d.id === targetDrawingId
               ? {
                   ...d,
-                  annotationRevisions: [...(d.annotationRevisions ?? []), newRev],
+                  annotsets: [...(d.annotsets ?? []), newRev],
                 }
               : d,
           ),
@@ -2318,7 +2318,7 @@ export default function App() {
         `Pasted "${newRev.name}" into ${targetLabel} (${clonedDimensions.length} annotations)`,
       );
     },
-    [project, copiedReview, markDirty, showStatus],
+    [project, copiedAnnotset, markDirty, showStatus],
   );
 
   const handleCreateBlankAnnotationRevision = useCallback(
@@ -2326,9 +2326,9 @@ export default function App() {
       if (!project) return;
       const drawing = project.drawings.find((d) => d.id === drawingId);
       if (!drawing) return;
-      const revisions = drawing.annotationRevisions ?? [];
-      const newRev = createAnnotationRevision(
-        nextAnnotationRevisionName(revisions),
+      const revisions = drawing.annotsets ?? [];
+      const newRev = createAnnotset(
+        nextAnnotsetName(revisions),
       );
       setProject((prev) => {
         if (!prev) return prev;
@@ -2338,7 +2338,7 @@ export default function App() {
             d.id === drawingId
               ? {
                   ...d,
-                  annotationRevisions: [...(d.annotationRevisions ?? []), newRev],
+                  annotsets: [...(d.annotsets ?? []), newRev],
                 }
               : d,
           ),
@@ -2353,7 +2353,7 @@ export default function App() {
   const handleRenameAnnotationRevision = useCallback(
     (drawingId: string, revisionId: string, name: string) => {
       if (!project) return;
-      const result = renameAnnotationRevision(
+      const result = renameAnnotset(
         project.drawings,
         drawingId,
         revisionId,
@@ -2370,7 +2370,7 @@ export default function App() {
       const now = new Date().toISOString();
       setProject((prev) => {
         if (!prev) return prev;
-        const applied = renameAnnotationRevision(
+        const applied = renameAnnotset(
           prev.drawings,
           drawingId,
           revisionId,
@@ -2392,7 +2392,7 @@ export default function App() {
     (drawingId: string, revisionId: string) => {
       if (!project) return;
       const drawing = project.drawings.find((d) => d.id === drawingId);
-      const targetRev = drawing?.annotationRevisions?.find(
+      const targetRev = drawing?.annotsets?.find(
         (r) => r.id === revisionId,
       );
       setProject((prev) => {
@@ -2401,7 +2401,7 @@ export default function App() {
           ...prev,
           drawings: prev.drawings.map((d) =>
             d.id === drawingId
-              ? { ...d, latestAnnotationRevisionId: revisionId }
+              ? { ...d, latestAnnotsetId: revisionId }
               : d,
           ),
         };
@@ -2419,18 +2419,18 @@ export default function App() {
       if (!project) return;
       const drawing = project.drawings.find((d) => d.id === drawingId);
       if (!drawing) return;
-      const revisions = drawing.annotationRevisions ?? [];
+      const revisions = drawing.annotsets ?? [];
       if (revisions.length <= 1) {
-        showStatus("info", t("app.statusCannotDeleteOnlyReview"));
+        showStatus("info", t("app.statusCannotDeleteOnlyAnnotset"));
         return;
       }
       const targetRev = revisions.find((r) => r.id === revisionId);
       if (!targetRev) return;
       if (targetRev.locked) {
-        showStatus("error", t("app.statusCannotDeleteLockedReview"));
+        showStatus("error", t("app.statusCannotDeleteLockedAnnotset"));
         return;
       }
-      const linkedMeas = findMeasurementDatasetsForReview(
+      const linkedMeas = findMeasurementDatasetsForAnnotset(
         project.measurements,
         drawingId,
         revisionId,
@@ -2438,7 +2438,7 @@ export default function App() {
       if (linkedMeas.length > 0) {
         showStatus(
           "error",
-          t("app.statusReviewReferencedByMeasurements", {
+          t("app.statusAnnotsetReferencedByMeasurements", {
             count: linkedMeas.length,
           }),
         );
@@ -2448,22 +2448,22 @@ export default function App() {
       const count = project.dimensions.filter(
         (d) =>
           (d.drawingId ?? d.marker?.drawingId ?? null) === drawingId &&
-          d.annotationRevisionId === revisionId,
+          d.annotsetId === revisionId,
       ).length;
 
       const confirmed = await confirmAction(
         count > 0
-          ? t("app.confirmDeleteReviewWithCount", { name: targetRev.name, count })
-          : t("app.confirmDeleteReview", { name: targetRev.name }),
-        { title: t("app.deleteReviewTitle"), kind: "warning" },
+          ? t("app.confirmDeleteAnnotsetWithCount", { name: targetRev.name, count })
+          : t("app.confirmDeleteAnnotset", { name: targetRev.name }),
+        { title: t("app.deleteAnnotsetTitle"), kind: "warning" },
       );
       if (!confirmed) return;
 
       const remainingRevs = revisions.filter((r) => r.id !== revisionId);
       const nextLatestId =
-        drawing.latestAnnotationRevisionId === revisionId
+        drawing.latestAnnotsetId === revisionId
           ? remainingRevs[remainingRevs.length - 1]?.id ?? null
-          : drawing.latestAnnotationRevisionId ?? null;
+          : drawing.latestAnnotsetId ?? null;
 
       setProject((prev) => {
         if (!prev) return prev;
@@ -2473,8 +2473,8 @@ export default function App() {
             d.id === drawingId
               ? {
                   ...d,
-                  annotationRevisions: remainingRevs,
-                  latestAnnotationRevisionId: nextLatestId,
+                  annotsets: remainingRevs,
+                  latestAnnotsetId: nextLatestId,
                 }
               : d,
           ),
@@ -2482,14 +2482,14 @@ export default function App() {
             (d) =>
               !(
                 (d.drawingId ?? d.marker?.drawingId ?? null) === drawingId &&
-                d.annotationRevisionId === revisionId
+                d.annotsetId === revisionId
               ),
           ),
           pointGroups: (prev.pointGroups ?? []).filter(
             (g) =>
               !(
                 g.drawingId === drawingId &&
-                g.annotationRevisionId === revisionId
+                g.annotsetId === revisionId
               ),
           ),
         };
@@ -2499,7 +2499,7 @@ export default function App() {
         activeDrawingId === drawingId &&
         resolvedActiveRevisionId === revisionId
       ) {
-        setActiveAnnotationRevisionId(nextLatestId);
+        setActiveAnnotsetId(nextLatestId);
         setSelectedDimensionId(null);
         setPlacingDimensionId(null);
         setEditingDimensionId(null);
@@ -2521,14 +2521,14 @@ export default function App() {
     async (drawingId: string, revisionId: string) => {
       if (!project) return;
       const drawing = project.drawings.find((d) => d.id === drawingId);
-      const rev = drawing?.annotationRevisions?.find(
+      const rev = drawing?.annotsets?.find(
         (r) => r.id === revisionId,
       );
       if (!drawing || !rev || rev.locked) return;
 
       const confirmed = await confirmAction(
-        t("app.confirmLockReview", { name: rev.name }),
-        { title: t("drawings.lockReview"), kind: "warning" },
+        t("app.confirmLockAnnotset", { name: rev.name }),
+        { title: t("drawings.lockAnnotset"), kind: "warning" },
       );
       if (!confirmed) return;
 
@@ -2537,7 +2537,7 @@ export default function App() {
         if (!prev) return prev;
         return {
           ...prev,
-          drawings: lockAnnotationRevision(
+          drawings: lockAnnotset(
             prev.drawings,
             drawingId,
             revisionId,
@@ -2555,7 +2555,7 @@ export default function App() {
         setPointCaptureState(null);
       }
       markDirty();
-      showStatus("info", t("app.statusLockedReview", { name: rev.name }));
+      showStatus("info", t("app.statusLockedAnnotset", { name: rev.name }));
     },
     [
       project,
@@ -2570,7 +2570,7 @@ export default function App() {
   const handleCreateMeasurementDataset = useCallback(
     (params: {
       drawingId: string;
-      annotationRevisionId: string;
+      annotsetId: string;
       type: MeasurementType;
       name: string;
     }) => {
@@ -2581,7 +2581,7 @@ export default function App() {
       const created = createMeasurementDataset({
         partId: activePartId,
         drawingId: params.drawingId,
-        annotationRevisionId: params.annotationRevisionId,
+        annotsetId: params.annotsetId,
         type: params.type,
         name: params.name,
         existingDatasets: existing,
@@ -2743,10 +2743,10 @@ export default function App() {
       const siblings = (project.measurements ?? []).filter(
         (m) => m.partId === source.partId,
       );
-      const rebound = rebindMeasurementDatasetToReview({
+      const rebound = rebindMeasurementDatasetToAnnotset({
         source,
         targetDrawingId: params.targetDrawingId,
-        targetRevisionId: params.targetRevisionId,
+        targetAnnotsetId: params.targetRevisionId,
         preview,
         existingDatasets: siblings,
         name: params.name,
@@ -3015,21 +3015,21 @@ export default function App() {
       }
       const targetDrawing = project.drawings.find((d) => d.id === drawingId);
       const nextRevId =
-        revisionId ?? resolveLatestAnnotationRevisionId(targetDrawing);
+        revisionId ?? resolveLatestAnnotsetId(targetDrawing);
       try {
         if (drawingId !== activeDrawingId || !pdfBytes) {
           const seq = ++drawingLoadSeqRef.current;
           const bytes = await getDrawingBytes(drawingId);
           if (drawingLoadSeqRef.current !== seq) return;
           setActiveDrawingId(drawingId);
-          setActiveAnnotationRevisionId(nextRevId);
+          setActiveAnnotsetId(nextRevId);
           setPdfBytes(bytes);
           setCurrentPage(1);
           setSelectedDimensionId(null);
           setPlacingDimensionId(null);
           setFitRequestKey((k) => k + 1);
         } else if (nextRevId !== resolvedActiveRevisionId) {
-          setActiveAnnotationRevisionId(nextRevId);
+          setActiveAnnotsetId(nextRevId);
           setSelectedDimensionId(null);
           setPlacingDimensionId(null);
         }
@@ -3087,7 +3087,7 @@ export default function App() {
         (d) =>
           (d.drawingId ?? d.marker?.drawingId ?? null) === activeDrawingId &&
           (!resolvedActiveRevisionId ||
-            (d.annotationRevisionId ?? resolvedActiveRevisionId) ===
+            (d.annotsetId ?? resolvedActiveRevisionId) ===
               resolvedActiveRevisionId),
       );
       if (active.length < 2) return prev;
@@ -3107,8 +3107,8 @@ export default function App() {
   }, [activeDrawingId, resolvedActiveRevisionId, markDirty, showStatus]);
 
   const activeReviewResults = useMemo<Record<string, DimensionReviewEntry>>(
-    () => activeAnnotationRevision?.reviewResults ?? {},
-    [activeAnnotationRevision],
+    () => activeAnnotset?.reviewResults ?? {},
+    [activeAnnotset],
   );
 
   const activeReviewCount = useMemo(
@@ -3170,7 +3170,7 @@ export default function App() {
           prev
             ? {
                 ...prev,
-                drawings: updateAnnotationRevisionReviewResults(
+                drawings: updateAnnotsetReviewResults(
                   prev.drawings,
                   targetDrawingId,
                   targetRevisionId,
@@ -3234,7 +3234,7 @@ export default function App() {
         prev
           ? {
               ...prev,
-              drawings: updateAnnotationRevisionReviewResults(
+              drawings: updateAnnotsetReviewResults(
                 prev.drawings,
                 targetDrawingId,
                 targetRevisionId,
@@ -3284,7 +3284,7 @@ export default function App() {
       prev
         ? {
             ...prev,
-            drawings: updateAnnotationRevisionReviewResults(
+            drawings: updateAnnotsetReviewResults(
               prev.drawings,
               targetDrawingId,
               targetRevisionId,
@@ -3320,7 +3320,7 @@ export default function App() {
         prev
           ? {
               ...prev,
-              drawings: updateAnnotationRevisionReviewResults(
+              drawings: updateAnnotsetReviewResults(
                 prev.drawings,
                 targetDrawingId,
                 targetRevisionId,
@@ -3351,7 +3351,7 @@ export default function App() {
         prev
           ? {
               ...prev,
-              drawings: updateAnnotationRevisionReviewResults(
+              drawings: updateAnnotsetReviewResults(
                 prev.drawings,
                 targetDrawingId,
                 targetRevisionId,
@@ -3413,7 +3413,7 @@ export default function App() {
           (d) =>
             (d.drawingId ?? d.marker?.drawingId ?? null) === activeDrawingId &&
             (!resolvedActiveRevisionId ||
-              (d.annotationRevisionId ?? resolvedActiveRevisionId) ===
+              (d.annotsetId ?? resolvedActiveRevisionId) ===
                 resolvedActiveRevisionId),
         );
         const reordered = reorderWithinSection(
@@ -3487,7 +3487,7 @@ export default function App() {
 
       const nextDim = {
         ...createDimension(activeDrawingDimensions, activeDrawingId, owningPage),
-        annotationRevisionId: resolvedActiveRevisionId,
+        annotsetId: resolvedActiveRevisionId,
       };
       editingOriginRef.current = { id: nextDim.id, isNew: true, snapshot: null };
 
@@ -3542,7 +3542,7 @@ export default function App() {
 
       const nextGroup = {
         ...createPointGroup(selectedPoints, activeDrawingId, page),
-        annotationRevisionId: resolvedActiveRevisionId,
+        annotsetId: resolvedActiveRevisionId,
       };
       setProject((prev) => {
         if (!prev) return prev;
@@ -3994,7 +3994,7 @@ export default function App() {
       );
       const newPoint: Dimension = {
         ...baseDim,
-        annotationRevisionId: resolvedActiveRevisionId,
+        annotsetId: resolvedActiveRevisionId,
         kind: "point",
         name: desiredName,
         dimensionType: "",
@@ -4032,7 +4032,7 @@ export default function App() {
       if (!resolvedGroupId) {
         const createdGroup = {
           ...createPointGroup([newPoint], activeDrawingId, page),
-          annotationRevisionId: resolvedActiveRevisionId,
+          annotsetId: resolvedActiveRevisionId,
           calibration: savedCal,
         };
         resolvedGroupId = createdGroup.id;
@@ -4121,7 +4121,7 @@ export default function App() {
       }
       const dup = {
         ...duplicateDimension(source, activeDrawingDimensions),
-        annotationRevisionId: resolvedActiveRevisionId,
+        annotsetId: resolvedActiveRevisionId,
       };
       const insertSlot = sourceIdx + 1;
       editingOriginRef.current = { id: dup.id, isNew: true, snapshot: null };
@@ -4179,7 +4179,7 @@ export default function App() {
       if (sources.length === 0) return;
 
       const dups = duplicateDimensionsBatch(sources, activeDrawingDimensions).map(
-        (d) => ({ ...d, annotationRevisionId: resolvedActiveRevisionId }),
+        (d) => ({ ...d, annotsetId: resolvedActiveRevisionId }),
       );
       const insertSlot = lastSourceIdx + 1;
       setProject((prev) =>
@@ -4928,13 +4928,13 @@ export default function App() {
       if (!activeDrawingId) return;
       const stampedDims = nextDrawingDimensions.map((d) => ({
         ...d,
-        annotationRevisionId:
-          d.annotationRevisionId ?? resolvedActiveRevisionId,
+        annotsetId:
+          d.annotsetId ?? resolvedActiveRevisionId,
       }));
       const stampedGroups = nextDrawingPointGroups?.map((g) => ({
         ...g,
-        annotationRevisionId:
-          g.annotationRevisionId ?? resolvedActiveRevisionId,
+        annotsetId:
+          g.annotsetId ?? resolvedActiveRevisionId,
       }));
       setProject((prev) => {
         if (!prev) return prev;
@@ -4953,7 +4953,7 @@ export default function App() {
                   !(
                     g.drawingId === activeDrawingId &&
                     (!resolvedActiveRevisionId ||
-                      (g.annotationRevisionId ?? resolvedActiveRevisionId) ===
+                      (g.annotsetId ?? resolvedActiveRevisionId) ===
                         resolvedActiveRevisionId)
                   ),
               ),
@@ -4991,7 +4991,7 @@ export default function App() {
         const base = createDimension(working, activeDrawingId, null);
         let nextDim: Dimension = {
           ...base,
-          annotationRevisionId: resolvedActiveRevisionId,
+          annotsetId: resolvedActiveRevisionId,
           kind,
           name: "",
           page: null,
@@ -5046,7 +5046,7 @@ export default function App() {
       );
       let nextDim: Dimension = {
         ...base,
-        annotationRevisionId: resolvedActiveRevisionId,
+        annotsetId: resolvedActiveRevisionId,
         kind,
         name: "",
         page: null,
@@ -5316,7 +5316,7 @@ export default function App() {
     resolvedActiveRevisionId,
     handleDuplicateAnnotationRevision,
   ]);
-  const handleLockActiveReview = useMemo(() => {
+  const handleLockActiveAnnotset = useMemo(() => {
     if (!activeDrawingId || !resolvedActiveRevisionId || isActiveRevisionLocked) {
       return undefined;
     }
@@ -5396,9 +5396,9 @@ export default function App() {
     const drwLabel = activeDrawing.version?.trim()
       ? `Version: ${activeDrawing.version.trim()}`
       : activeDrawing.filename;
-    const revLabel = activeAnnotationRevision?.name?.trim();
+    const revLabel = activeAnnotset?.name?.trim();
     return revLabel ? `${drwLabel} · ${revLabel}` : drwLabel;
-  }, [activeDrawing, activeAnnotationRevision]);
+  }, [activeDrawing, activeAnnotset]);
   const handleDeletePointGroupCb = useCallback(
     (id: string) => {
       void handleDeletePointGroup(id);
@@ -5452,14 +5452,14 @@ export default function App() {
     },
     [activePart, handleDetachPdf],
   );
-  const copiedReviewName = useMemo(() => {
-    if (!project?.drawings || !copiedReview) return null;
-    return resolveAnnotationRevisionName(
+  const copiedAnnotsetName = useMemo(() => {
+    if (!project?.drawings || !copiedAnnotset) return null;
+    return resolveAnnotsetName(
       project.drawings,
-      copiedReview.drawingId,
-      copiedReview.revisionId,
+      copiedAnnotset.drawingId,
+      copiedAnnotset.revisionId,
     );
-  }, [project?.drawings, copiedReview]);
+  }, [project?.drawings, copiedAnnotset]);
   const handleLockRevisionCb = useCallback(
     (drwId: string, revId: string) => {
       void handleLockAnnotationRevision(drwId, revId);
@@ -5554,7 +5554,7 @@ export default function App() {
             : null
         }
         reviewLabel={
-          activeDrawing ? (activeAnnotationRevision?.name ?? "Review 1") : null
+          activeDrawing ? (activeAnnotset?.name ?? "Annotset 1") : null
         }
         isDirty={isDirty}
         hasProject={project !== null}
@@ -5756,18 +5756,18 @@ export default function App() {
                 compareBasePdfBytes &&
                 activeDrawing &&
                 pdfBytes && (
-                  <ReviewCompareView
+                  <AnnotsetCompareView
                     baseDrawingId={compareBaseDrawing.id}
-                    baseRevisionId={compareTarget.revisionId}
+                    baseAnnotsetId={compareTarget.revisionId}
                     baseDrawingLabel={
                       compareBaseDrawing.version?.trim()
                         ? `Version: ${compareBaseDrawing.version.trim()}`
                         : compareBaseDrawing.filename
                     }
-                    baseRevisionLabel={
-                      compareBaseDrawing.annotationRevisions?.find(
+                    baseAnnotsetLabel={
+                      compareBaseDrawing.annotsets?.find(
                         (r) => r.id === compareTarget.revisionId,
-                      )?.name ?? "Review 1"
+                      )?.name ?? "Annotset 1"
                     }
                     basePdfBytes={compareBasePdfBytes}
                     basePageCount={compareBaseDrawing.pageCount || 1}
@@ -5778,15 +5778,15 @@ export default function App() {
                         ? `Version: ${activeDrawing.version.trim()}`
                         : activeDrawing.filename
                     }
-                    currentRevisionLabel={
-                      activeDrawing.annotationRevisions?.find(
+                    currentAnnotsetLabel={
+                      activeDrawing.annotsets?.find(
                         (r) => r.id === resolvedActiveRevisionId,
-                      )?.name ?? "Review 1"
+                      )?.name ?? "Annotset 1"
                     }
                     currentPdfBytes={pdfBytes}
                     currentPageCount={pageCount}
                     currentDimensions={activeDrawingDimensions}
-                    compareOptions={compareReviewOptions}
+                    compareOptions={compareAnnotsetOptions}
                     initialScrollTop={
                       viewportSnapshotRef.current.dimensionSidebarScrollTop ?? 0
                     }
@@ -5800,7 +5800,7 @@ export default function App() {
                         viewportSnapshotRef.current.pdfCurrentPage ??
                         currentPage,
                     }}
-                    onSwitchBaseReview={(dId, rId) =>
+                    onSwitchBaseAnnotset={(dId, rId) =>
                       void handleStartCompare(dId, rId)
                     }
                     onExit={(exitScrollTop) => {
@@ -5848,7 +5848,7 @@ export default function App() {
                         }`}
                       >
                         {(() => {
-                          if (drawingReviewMode === "pages") {
+                          if (drawingAnnotsetMode === "pages") {
                             return (
                               <PagesSidebar
                                 isActive={
@@ -5864,14 +5864,14 @@ export default function App() {
                                 pageGrids={activePageGrids}
                                 annotationCount={activeDrawingDimensions.length}
                                 openDiscussionCount={openDiscussionCount}
-                                onSelectMode={handleSelectReviewMode}
+                                onSelectMode={handleSelectAnnotsetMode}
                                 onJumpToPage={handleJumpToPage}
                                 onBackToDrawings={handleBackToDrawings}
                               />
                             );
                           }
 
-                          if (drawingReviewMode === "grid") {
+                          if (drawingAnnotsetMode === "grid") {
                             return (
                               <GridSidebar
                                 readOnly={isActiveRevisionLocked}
@@ -5881,7 +5881,7 @@ export default function App() {
                                 dimensions={activeDrawingDimensions}
                                 activeDrawingFilename={reviewHeaderFilename}
                                 openDiscussionCount={openDiscussionCount}
-                                onSelectMode={handleSelectReviewMode}
+                                onSelectMode={handleSelectAnnotsetMode}
                                 onJumpToPage={handleJumpToPage}
                                 onCopyGridToPage={handleCopyGridToPage}
                                 onClearPageGrid={handleClearPageGrid}
@@ -5895,7 +5895,7 @@ export default function App() {
                             );
                           }
 
-                          if (drawingReviewMode === "discussion") {
+                          if (drawingAnnotsetMode === "discussion") {
                             return (
                               <DiscussionSidebar
                                 pageCount={pageCount}
@@ -5903,7 +5903,7 @@ export default function App() {
                                 dimensions={activeDrawingDimensions}
                                 discussions={activeDiscussions}
                                 activeDrawingFilename={reviewHeaderFilename}
-                                onSelectMode={handleSelectReviewMode}
+                                onSelectMode={handleSelectAnnotsetMode}
                                 onAddDiscussion={handleAddDiscussion}
                                 onAddComment={handleAddDiscussionComment}
                                 onToggleResolved={
@@ -5926,10 +5926,10 @@ export default function App() {
                           }
                           readOnly={isActiveRevisionLocked}
                           pageGrids={activePageGrids}
-                          reviewMode={drawingReviewMode}
-                          onSelectReviewMode={handleSelectReviewMode}
+                          annotsetMode={drawingAnnotsetMode}
+                          onSelectAnnotsetMode={handleSelectAnnotsetMode}
                           openDiscussionCount={openDiscussionCount}
-                          onLockReview={handleLockActiveReview}
+                          onLockAnnotset={handleLockActiveAnnotset}
                           onDuplicateToEdit={handleDuplicateActiveRevisionToEdit}
                           dimensions={activeDrawingDimensions}
                           pointGroups={activeDrawingPointGroups}
@@ -5999,7 +5999,7 @@ export default function App() {
                           activePart={activePart}
                           drawings={activePartDrawings}
                           activeDrawingId={activeDrawingId}
-                          activeAnnotationRevisionId={resolvedActiveRevisionId}
+                          activeAnnotsetId={resolvedActiveRevisionId}
                           latestDrawingId={activePartLatestDrawingId}
                           dimCountByRevision={dimCountByRevision}
                           onUploadPdf={handleDrawingSidebarUploadPdf}
@@ -6008,7 +6008,7 @@ export default function App() {
                           onReorderDrawings={handleDrawingSidebarReorderDrawings}
                           onMarkLatest={handleDrawingSidebarMarkLatest}
                           onRemoveDrawing={handleDrawingSidebarRemoveDrawing}
-                          copiedReviewName={copiedReviewName}
+                          copiedAnnotsetName={copiedAnnotsetName}
                           onCopyAnnotationRevision={
                             handleCopyAnnotationRevision
                           }
@@ -6105,15 +6105,15 @@ export default function App() {
                 onClearAutoReview={
                   isActiveRevisionLocked ? undefined : handleClearAutoReviewCb
                 }
-                compareReviewOptions={compareReviewOptions}
+                compareAnnotsetOptions={compareAnnotsetOptions}
                 onStartCompare={handleStartCompareCb}
                 restoreViewportState={pdfRestoreState}
                 onViewportChange={handlePdfViewportChange}
                 onCancelPlacing={handleCancelPlacing}
                 readOnly={isActiveRevisionLocked}
-                reviewMode={
+                annotsetMode={
                   drawingSidebarView === "dimensions"
-                    ? drawingReviewMode
+                    ? drawingAnnotsetMode
                     : "annotation"
                 }
                 pageGrids={activePageGrids}

@@ -1,27 +1,27 @@
 use crate::mcp::tools::{execute_tool, list_tool_definitions};
-use crate::mcp::validation::McpCreatedReviewPayload;
+use crate::mcp::validation::McpCreatedAnnotsetPayload;
 use crate::project::ProjectData;
 use serde_json::{json, Value};
 
 pub const MCP_PROTOCOL_VERSION: &str = "2025-03-26";
 
 pub const MCP_SERVER_INSTRUCTIONS: &str = "\
-Q-One Built-in MCP Server (Read + Immutable Append-Only Review Creation).
+Q-One Built-in MCP Server (Read + Immutable Append-Only Annotset Creation).
 
 Data Model:
-- An open Q-One project contains BOM Parts, Drawings (PDFs with pageCount), and per-drawing Reviews (AnnotationRevisions).
-- Each Review owns isolated Dimensions (6 kinds: 'linear', 'gdt', 'non_dimensional', 'note', 'point', 'datum'), optional PointGroups, per-page Grid configurations (pageGrids), and Discussion threads (discussions).
+- An open Q-One project contains BOM Parts, Drawings (PDFs with pageCount), and per-drawing Annotsets (annotation sets).
+- Each Annotset owns isolated Dimensions (6 kinds: 'linear', 'gdt', 'non_dimensional', 'note', 'point', 'datum'), optional PointGroups, per-page Grid configurations (pageGrids), and Discussion threads (discussions).
 
 Recommended Workflow:
 1. Call 'get_project_overview' to inspect the open project and obtain valid drawingId and pageCount values.
-2. Call 'get_drawing_pdf' to export the original PDF file (or base64) for local analysis, or 'render_drawing_page' to view a drawing page as a PNG image (when reviewId/reviewName is provided, overlays markers/balloons and page Grid lines/zone labels, and returns page annotations with grid zones, pageGrid, and review discussions).
-3. Call 'list_reviews', 'get_review', or 'search_reviews' to inspect existing reviews, annotations, pageGrids, and discussions.
-4. Call 'compare_reviews' to diff any two Reviews (same drawing or cross-drawing) and obtain same/modified/added/removed rows.
-5. Call 'create_review' to create a brand-new Review (with optional discussions), or 'add_review_discussions' to clone an existing Review into a new 'AI Generate - ' copy with new Discussions (e.g. compliance findings).
+2. Call 'get_drawing_pdf' to export the original PDF file (or base64) for local analysis, or 'render_drawing_page' to view a drawing page as a PNG image (when annotsetId/annotsetName is provided, overlays markers/balloons and page Grid lines/zone labels, and returns page annotations with grid zones, pageGrid, and annotset discussions).
+3. Call 'list_annotsets', 'get_annotset', or 'search_annotsets' to inspect existing annotsets, annotations, pageGrids, and discussions.
+4. Call 'compare_annotsets' to diff any two Annotsets (same drawing or cross-drawing) and obtain same/modified/added/removed rows.
+5. Call 'create_annotset' to create a brand-new Annotset (with optional discussions), or 'add_annotset_discussions' to clone an existing Annotset into a new 'AI Generate - ' copy with new Discussions (e.g. compliance findings).
 
 Strict Immutability Rules:
-- You CANNOT modify, rename, append to, or delete ANY existing review (locked or unlocked, user-created or previously AI-created), nor change the drawing's Selected review.
-- Any write ('create_review' or 'add_review_discussions') always creates a brand-new Review automatically prefixed with 'AI Generate - ' and deduplicated if needed.
+- You CANNOT modify, rename, append to, or delete ANY existing annotset (locked or unlocked, user-created or previously AI-created), nor change the drawing's Selected annotset.
+- Any write ('create_annotset' or 'add_annotset_discussions') always creates a brand-new Annotset automatically prefixed with 'AI Generate - ' and deduplicated if needed.
 - Required fields per kind: 'linear' requires nominal; 'gdt' requires gdt.{symbol, tolerance}; 'non_dimensional' and 'note' require notes; 'point' requires point.{x|y|z}; all kinds except 'datum' require page (1..=pageCount).
 - Cross-references: Assign local 'tempId' values to 'point' and 'note' dimensions to link them via linkedPointRefs, linkedPointSets, linkedNoteRefs, and pointGroups.";
 
@@ -52,7 +52,7 @@ fn jsonrpc_error(id: Value, code: i64, message: impl Into<String>) -> Value {
 pub fn handle_jsonrpc_message(
     project: &mut Option<ProjectData>,
     raw_body: &[u8],
-) -> (JsonRpcOutcome, Option<McpCreatedReviewPayload>) {
+) -> (JsonRpcOutcome, Option<McpCreatedAnnotsetPayload>) {
     let value: Value = match serde_json::from_slice(raw_body) {
         Ok(v) => v,
         Err(e) => {
@@ -166,7 +166,7 @@ pub fn handle_jsonrpc_message(
             });
             (
                 JsonRpcOutcome::Response(jsonrpc_result(id, result)),
-                outcome.created_review,
+                outcome.created_annotset,
             )
         }
         other => (

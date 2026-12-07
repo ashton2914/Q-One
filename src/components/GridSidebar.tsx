@@ -13,7 +13,7 @@ import {
 } from "lucide-react";
 import type {
   Dimension,
-  DrawingReviewMode,
+  DrawingAnnotsetMode,
   PageGridConfig,
 } from "../types/project";
 import { getAnnotationPage } from "../lib/dimensions";
@@ -22,7 +22,7 @@ import {
   getEffectiveRowLabels,
 } from "../lib/drawingGrid";
 import { useI18n } from "../contexts/I18nContext";
-import { ReviewModeMenu } from "./ReviewModeMenu";
+import { AnnotsetModeMenu } from "./AnnotsetModeMenu";
 import { EmptyState } from "./ui/EmptyState";
 
 interface InlineLabelChipProps {
@@ -106,7 +106,7 @@ export interface GridSidebarProps {
   dimensions: Dimension[];
   activeDrawingFilename?: string;
   openDiscussionCount?: number;
-  onSelectMode: (mode: DrawingReviewMode) => void;
+  onSelectMode: (mode: DrawingAnnotsetMode) => void;
   onJumpToPage: (page: number) => void;
   onCopyGridToPage: (sourcePage: number, targetPage: number) => void;
   onClearPageGrid: (page: number) => void;
@@ -180,7 +180,7 @@ export function GridSidebar({
 
       <div className="flex items-center justify-between border-b border-border-subtle px-3 py-2.5">
         <div className="flex items-center gap-2">
-          <ReviewModeMenu
+          <AnnotsetModeMenu
             activeMode="grid"
             onSelectMode={onSelectMode}
             pageCount={pageCount}

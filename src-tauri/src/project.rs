@@ -96,8 +96,8 @@ pub struct Dimension {
     pub id: String,
     #[serde(default)]
     pub drawing_id: Option<String>,
-    #[serde(default)]
-    pub annotation_revision_id: Option<String>,
+    #[serde(default, alias = "annotationRevisionId")]
+    pub annotset_id: Option<String>,
     #[serde(default)]
     pub page: Option<u32>,
     #[serde(default = "default_annotation_kind")]
@@ -236,7 +236,7 @@ pub struct DiscussionThread {
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 #[serde(rename_all = "camelCase")]
-pub struct AnnotationRevision {
+pub struct Annotset {
     pub id: String,
     pub name: String,
     #[serde(default)]
@@ -268,10 +268,10 @@ pub struct DrawingEntry {
     pub filename: String,
     pub archive_path: String,
     pub page_count: u32,
-    #[serde(default)]
-    pub annotation_revisions: Vec<AnnotationRevision>,
-    #[serde(default)]
-    pub latest_annotation_revision_id: Option<String>,
+    #[serde(default, alias = "annotationRevisions")]
+    pub annotsets: Vec<Annotset>,
+    #[serde(default, alias = "latestAnnotationRevisionId")]
+    pub latest_annotset_id: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
@@ -296,8 +296,8 @@ pub struct PointGroupCalibration {
 pub struct PointGroup {
     pub id: String,
     pub drawing_id: String,
-    #[serde(default)]
-    pub annotation_revision_id: Option<String>,
+    #[serde(default, alias = "annotationRevisionId")]
+    pub annotset_id: Option<String>,
     pub page: u32,
     pub name: String,
     #[serde(default)]
@@ -331,7 +331,8 @@ pub struct MeasurementDataset {
     pub id: String,
     pub part_id: String,
     pub drawing_id: String,
-    pub annotation_revision_id: String,
+    #[serde(alias = "annotationRevisionId")]
+    pub annotset_id: String,
     #[serde(rename = "type")]
     pub dataset_type: String,
     pub name: String,
@@ -355,9 +356,11 @@ pub struct ProjectWorkspaceState {
     pub active_module: Option<String>,
     pub active_part_id: Option<String>,
     pub active_drawing_id: Option<String>,
-    pub active_annotation_revision_id: Option<String>,
+    #[serde(alias = "activeAnnotationRevisionId")]
+    pub active_annotset_id: Option<String>,
     pub drawing_sidebar_view: Option<String>,
-    pub drawing_review_mode: Option<String>,
+    #[serde(alias = "drawingReviewMode")]
+    pub drawing_annotset_mode: Option<String>,
     pub drawing_sort_mode: Option<String>,
     #[serde(default)]
     pub expanded_drawing_ids: Vec<String>,
@@ -532,13 +535,38 @@ pub fn write_qone_atomic(
     Ok(())
 }
 
-pub fn read_qone(path: &Path) -> Result<(ProjectData, HashMap<String, Vec<u8>>), String> {
+const LEGACY_ANNOTSET_JSON_KEYS: [&str; 5] = [
+    "annotationRevisions",
+    "latestAnnotationRevisionId",
+    "annotationRevisionId",
+    "activeAnnotationRevisionId",
+    "drawingReviewMode",
+];
+
+fn json_value_has_legacy_annotset_keys(val: &serde_json::Value) -> bool {
+    match val {
+        serde_json::Value::Object(map) => {
+            for key in LEGACY_ANNOTSET_JSON_KEYS {
+                if map.contains_key(key) {
+                    return true;
+                }
+            }
+            map.values().any(json_value_has_legacy_annotset_keys)
+        }
+        serde_json::Value::Array(arr) => arr.iter().any(json_value_has_legacy_annotset_keys),
+        _ => false,
+    }
+}
+
+pub fn read_qone_with_migration(
+    path: &Path,
+) -> Result<(ProjectData, HashMap<String, Vec<u8>>, bool), String> {
     let file = File::open(path)
         .map_err(|e| format!("Failed to open project file '{}': {}", path.display(), e))?;
     let mut archive = ZipArchive::new(file)
         .map_err(|e| format!("Project file is not a valid .qone archive: {}", e))?;
 
-    let project: ProjectData = {
+    let (project, needs_migration): (ProjectData, bool) = {
         let mut json_entry = archive
             .by_name("project.json")
             .map_err(|_| "Archive is missing project.json.".to_string())?;
@@ -546,8 +574,12 @@ pub fn read_qone(path: &Path) -> Result<(ProjectData, HashMap<String, Vec<u8>>),
         json_entry
             .read_to_string(&mut json_text)
             .map_err(|e| format!("Failed to read project.json: {}", e))?;
-        serde_json::from_str(&json_text)
-            .map_err(|e| format!("Invalid project.json format: {}", e))?
+        let raw_value: serde_json::Value = serde_json::from_str(&json_text)
+            .map_err(|e| format!("Invalid project.json format: {}", e))?;
+        let needs_migration = json_value_has_legacy_annotset_keys(&raw_value);
+        let project: ProjectData = serde_json::from_value(raw_value)
+            .map_err(|e| format!("Invalid project.json format: {}", e))?;
+        (project, needs_migration)
     };
 
     if project.schema_version != CURRENT_SCHEMA_VERSION {
@@ -573,6 +605,11 @@ pub fn read_qone(path: &Path) -> Result<(ProjectData, HashMap<String, Vec<u8>>),
         drawings_map.insert(drawing.id.clone(), pdf_bytes);
     }
 
+    Ok((project, drawings_map, needs_migration))
+}
+
+pub fn read_qone(path: &Path) -> Result<(ProjectData, HashMap<String, Vec<u8>>), String> {
+    let (project, drawings_map, _) = read_qone_with_migration(path)?;
     Ok((project, drawings_map))
 }
 
@@ -722,7 +759,11 @@ pub fn open_project(
         Some(acquire_project_lock(target_path, force)?)
     };
 
-    let (project, drawings_map) = read_qone(target_path)?;
+    let (project, drawings_map, needs_migration) = read_qone_with_migration(target_path)?;
+    if needs_migration {
+        // Best-effort auto-migration of legacy annotationRevision* keys on open
+        let _ = write_qone_atomic(target_path, &project, &drawings_map);
+    }
     let active_drawing_id = project.drawings.first().map(|d| d.id.clone());
     let pdf_bytes = active_drawing_id
         .as_ref()
@@ -800,8 +841,8 @@ mod tests {
                     filename: "c_cover_asm.pdf".to_string(),
                     archive_path: "drawings/drw-1.pdf".to_string(),
                     page_count: 10,
-                    annotation_revisions: vec![
-                        AnnotationRevision {
+                    annotsets: vec![
+                        Annotset {
                             id: "rev-drw-1-1".to_string(),
                             name: "Rev 1".to_string(),
                             created_at: "2026-11-28T00:00:00Z".to_string(),
@@ -855,7 +896,7 @@ mod tests {
                                 }],
                             }],
                         },
-                        AnnotationRevision {
+                        Annotset {
                             id: "rev-drw-1-2".to_string(),
                             name: "Disputed Copy".to_string(),
                             created_at: "2026-11-28T01:00:00Z".to_string(),
@@ -867,7 +908,7 @@ mod tests {
                             discussions: vec![],
                         },
                     ],
-                    latest_annotation_revision_id: Some("rev-drw-1-1".to_string()),
+                    latest_annotset_id: Some("rev-drw-1-1".to_string()),
                 },
                 DrawingEntry {
                     id: "drw-2".to_string(),
@@ -875,15 +916,15 @@ mod tests {
                     filename: "metal_c_cover.pdf".to_string(),
                     archive_path: "drawings/drw-2.pdf".to_string(),
                     page_count: 4,
-                    annotation_revisions: vec![],
-                    latest_annotation_revision_id: None,
+                    annotsets: vec![],
+                    latest_annotset_id: None,
                 },
             ],
             dimensions: vec![
                 Dimension {
                     id: "dim-1".to_string(),
                     drawing_id: Some("drw-1".to_string()),
-                    annotation_revision_id: Some("rev-drw-1-1".to_string()),
+                    annotset_id: Some("rev-drw-1-1".to_string()),
                     page: Some(1),
                     kind: "linear".to_string(),
                     balloon_number: 1,
@@ -913,7 +954,7 @@ mod tests {
                 Dimension {
                     id: "dim-2".to_string(),
                     drawing_id: Some("drw-2".to_string()),
-                    annotation_revision_id: None,
+                    annotset_id: None,
                     page: None,
                     kind: "gdt".to_string(),
                     balloon_number: 1,
@@ -952,7 +993,7 @@ mod tests {
             point_groups: vec![PointGroup {
                 id: "grp-1".to_string(),
                 drawing_id: "drw-1".to_string(),
-                annotation_revision_id: Some("rev-drw-1-1".to_string()),
+                annotset_id: Some("rev-drw-1-1".to_string()),
                 page: 1,
                 name: "F1~F3".to_string(),
                 point_ids: vec!["pt-1".to_string(), "pt-2".to_string(), "pt-3".to_string()],
@@ -970,9 +1011,9 @@ mod tests {
                 active_module: Some("drawing".to_string()),
                 active_part_id: Some("part-root".to_string()),
                 active_drawing_id: Some("drw-1".to_string()),
-                active_annotation_revision_id: Some("rev-drw-1-1".to_string()),
+                active_annotset_id: Some("rev-drw-1-1".to_string()),
                 drawing_sidebar_view: Some("dimensions".to_string()),
-                drawing_review_mode: Some("annotation".to_string()),
+                drawing_annotset_mode: Some("annotation".to_string()),
                 drawing_sort_mode: Some("alpha_desc".to_string()),
                 expanded_drawing_ids: vec!["drw-1".to_string()],
                 pdf_zoom: Some(1.75),
@@ -995,7 +1036,7 @@ mod tests {
                 id: "meas-1".to_string(),
                 part_id: "part-1".to_string(),
                 drawing_id: "drw-1".to_string(),
-                annotation_revision_id: "rev-drw-1-1".to_string(),
+                annotset_id: "rev-drw-1-1".to_string(),
                 dataset_type: "fai".to_string(),
                 name: "FAI-01".to_string(),
                 created_at: "2026-12-01T00:00:00Z".to_string(),
@@ -1302,5 +1343,118 @@ mod tests {
             roundtrip.excluded_dimension_ids,
             vec!["dim-1".to_string(), "dim-2".to_string()]
         );
+    }
+
+    #[test]
+    fn test_read_qone_migrates_legacy_annotation_revision_keys() {
+        let dir = tempdir().unwrap();
+        let legacy_path = dir.path().join("legacy_annotset.qone");
+        let legacy_json = r#"{
+          "schemaVersion": 1,
+          "projectId": "proj-legacy-rev",
+          "name": "Legacy Review Project",
+          "createdAt": "2026-11-28T00:00:00Z",
+          "updatedAt": "2026-11-28T00:00:00Z",
+          "drawings": [
+            {
+              "id": "drw-1",
+              "filename": "part.pdf",
+              "archivePath": "drawings/drw-1.pdf",
+              "pageCount": 1,
+              "annotationRevisions": [
+                {
+                  "id": "rev-1",
+                  "name": "Review 1",
+                  "createdAt": "2026-11-28T00:00:00Z",
+                  "reviewResults": {
+                    "dim-1": { "dimensionId": "dim-1", "status": "verified", "diffs": [] }
+                  }
+                }
+              ],
+              "latestAnnotationRevisionId": "rev-1"
+            }
+          ],
+          "dimensions": [
+            {
+              "id": "dim-1",
+              "drawingId": "drw-1",
+              "annotationRevisionId": "rev-1",
+              "balloonNumber": 1,
+              "name": "101",
+              "nominal": "10.00",
+              "upperTol": "+0.05",
+              "lowerTol": "-0.05",
+              "unit": "mm",
+              "notes": "",
+              "marker": null
+            }
+          ],
+          "pointGroups": [
+            {
+              "id": "pg-1",
+              "drawingId": "drw-1",
+              "annotationRevisionId": "rev-1",
+              "page": 1,
+              "name": "PG1",
+              "pointIds": []
+            }
+          ],
+          "measurements": [
+            {
+              "id": "m-1",
+              "partId": "p-1",
+              "drawingId": "drw-1",
+              "annotationRevisionId": "rev-1",
+              "type": "fai",
+              "name": "FAI-1",
+              "createdAt": "2026-11-28T00:00:00Z",
+              "attributeColumns": [],
+              "rows": []
+            }
+          ],
+          "workspaceState": {
+            "activeAnnotationRevisionId": "rev-1",
+            "drawingReviewMode": "annotation"
+          }
+        }"#;
+
+        {
+            let mut z = ZipWriter::new(File::create(&legacy_path).unwrap());
+            z.start_file("project.json", SimpleFileOptions::default())
+                .unwrap();
+            z.write_all(legacy_json.as_bytes()).unwrap();
+            z.start_file(
+                "drawings/drw-1.pdf",
+                SimpleFileOptions::default().compression_method(CompressionMethod::Stored),
+            )
+            .unwrap();
+            z.write_all(&sample_pdf("MIGRATE")).unwrap();
+            z.finish().unwrap();
+        }
+
+        let (project, drawings_map, needs_migration) =
+            read_qone_with_migration(&legacy_path).unwrap();
+        assert!(needs_migration);
+        assert_eq!(project.drawings[0].annotsets.len(), 1);
+        assert_eq!(project.drawings[0].annotsets[0].name, "Review 1");
+        assert!(project.drawings[0].annotsets[0]
+            .review_results
+            .contains_key("dim-1"));
+        assert_eq!(
+            project.drawings[0].latest_annotset_id.as_deref(),
+            Some("rev-1")
+        );
+        assert_eq!(project.dimensions[0].annotset_id.as_deref(), Some("rev-1"));
+        assert_eq!(project.point_groups[0].annotset_id.as_deref(), Some("rev-1"));
+        assert_eq!(project.measurements[0].annotset_id, "rev-1");
+        let ws = project.workspace_state.as_ref().unwrap();
+        assert_eq!(ws.active_annotset_id.as_deref(), Some("rev-1"));
+        assert_eq!(ws.drawing_annotset_mode.as_deref(), Some("annotation"));
+
+        // Rewriting atomically eliminates legacy keys
+        write_qone_atomic(&legacy_path, &project, &drawings_map).unwrap();
+        let (reloaded, _, still_needs_migration) = read_qone_with_migration(&legacy_path).unwrap();
+        assert!(!still_needs_migration);
+        assert_eq!(reloaded, project);
     }
 }

@@ -23,7 +23,7 @@ export interface MeasurementDataset {
   id: string;
   partId: string;
   drawingId: string;
-  annotationRevisionId: string;
+  annotsetId: string;
   type: MeasurementType;
   name: string;
   createdAt: string;
@@ -94,8 +94,8 @@ export interface MarkerPosition {
 export interface Dimension {
   id: string;
   drawingId: string | null;
-  /** Annotation revision (copy) within the drawing; defaults to the drawing's Latest revision. */
-  annotationRevisionId?: string | null;
+  /** Annotset within the drawing; defaults to the drawing's Selected annotset. */
+  annotsetId?: string | null;
   /** Target/owning page for this annotation (persists across unmarked/redraw states) */
   page?: number | null;
   kind?: AnnotationKind;
@@ -155,7 +155,7 @@ export interface DimensionReviewEntry {
   flaggedSnapshot?: string;
 }
 
-export type DrawingReviewMode = "pages" | "grid" | "annotation" | "discussion";
+export type DrawingAnnotsetMode = "pages" | "grid" | "annotation" | "discussion";
 
 export type GridRowDirection = "top_to_bottom" | "bottom_to_top";
 export type GridColDirection = "left_to_right" | "right_to_left";
@@ -218,19 +218,19 @@ export interface DiscussionThread {
   comments: DiscussionComment[];
 }
 
-export interface AnnotationRevision {
+export interface Annotset {
   id: string;
   name: string;
   createdAt: string;
   updatedAt?: string;
-  /** Once locked, the review becomes an immutable read-only snapshot anchored by measurement datasets. */
+  /** Once locked, the annotset becomes an immutable read-only snapshot anchored by measurement datasets. */
   locked?: boolean;
   lockedAt?: string;
   /** Persisted Review tool results keyed by dimension ID. */
   reviewResults?: Record<string, DimensionReviewEntry>;
-  /** Per-page engineering drawing grid definitions for this review. */
+  /** Per-page engineering drawing grid definitions for this annotset. */
   pageGrids?: PageGridConfig[];
-  /** Per-review issue discussion threads with @ mentions and comments. */
+  /** Per-annotset issue discussion threads with @ mentions and comments. */
   discussions?: DiscussionThread[];
 }
 
@@ -240,8 +240,8 @@ export interface DrawingEntry {
   filename: string;
   archivePath: string;
   pageCount: number;
-  annotationRevisions?: AnnotationRevision[];
-  latestAnnotationRevisionId?: string | null;
+  annotsets?: Annotset[];
+  latestAnnotsetId?: string | null;
 }
 
 export interface PointGroupCalibration {
@@ -262,8 +262,8 @@ export interface PointGroupCalibration {
 export interface PointGroup {
   id: string;
   drawingId: string;
-  /** Annotation revision (copy) within the drawing; defaults to the drawing's Latest revision. */
-  annotationRevisionId?: string | null;
+  /** Annotset within the drawing; defaults to the drawing's Selected annotset. */
+  annotsetId?: string | null;
   page: number;
   name: string;
   pointIds: string[];
@@ -276,9 +276,9 @@ export interface ProjectWorkspaceState {
   activeModule?: ActiveModule;
   activePartId?: string | null;
   activeDrawingId?: string | null;
-  activeAnnotationRevisionId?: string | null;
+  activeAnnotsetId?: string | null;
   drawingSidebarView?: "drawings" | "dimensions";
-  drawingReviewMode?: DrawingReviewMode;
+  drawingAnnotsetMode?: DrawingAnnotsetMode;
   drawingSortMode?: "custom" | "alpha_asc" | "alpha_desc";
   expandedDrawingIds?: string[];
   pdfZoom?: number | null;

@@ -5,9 +5,9 @@ import {
   buildMcpEndpointUrl,
   generateMcpApiKey,
   isLoopbackHost,
-  mergeMcpCreatedReview,
+  mergeMcpCreatedAnnotset,
   normalizeMcpSettings,
-  type McpCreatedReviewPayload,
+  type McpCreatedAnnotsetPayload,
 } from "../mcp";
 import type { ProjectData } from "../../types/project";
 
@@ -26,22 +26,22 @@ function makeSampleProject(): ProjectData {
         filename: "part.pdf",
         archivePath: "drawings/drw-1.pdf",
         pageCount: 2,
-        annotationRevisions: [
+        annotsets: [
           {
             id: "rev-1",
-            name: "Review 1",
+            name: "Annotset 1",
             createdAt: "2026-11-30T00:00:00Z",
             updatedAt: "2026-11-30T00:00:00Z",
           },
         ],
-        latestAnnotationRevisionId: "rev-1",
+        latestAnnotsetId: "rev-1",
       },
     ],
     dimensions: [
       {
         id: "dim-existing",
         drawingId: "drw-1",
-        annotationRevisionId: "rev-1",
+        annotsetId: "rev-1",
         page: 1,
         kind: "linear",
         balloonNumber: 1,
@@ -134,11 +134,11 @@ describe("MCP frontend helpers", () => {
     expect(key).toMatch(/^[0-9a-f]{32}$/);
   });
 
-  it("merges MCP-created review incrementally without clobbering existing edits or Selected review", () => {
+  it("merges MCP-created annotset incrementally without clobbering existing edits or Selected annotset", () => {
     const base = makeSampleProject();
-    const payload: McpCreatedReviewPayload = {
+    const payload: McpCreatedAnnotsetPayload = {
       drawingId: "drw-1",
-      revision: {
+      annotset: {
         id: "rev-ai-1",
         name: "AI Generate - Pass 1",
         createdAt: "2026-11-30T01:00:00Z",
@@ -148,7 +148,7 @@ describe("MCP frontend helpers", () => {
         {
           id: "dim-ai-1",
           drawingId: "drw-1",
-          annotationRevisionId: "rev-ai-1",
+          annotsetId: "rev-ai-1",
           page: 1,
           kind: "datum",
           balloonNumber: 1,
@@ -170,24 +170,24 @@ describe("MCP frontend helpers", () => {
       pointGroups: [],
     };
 
-    const res = mergeMcpCreatedReview(base, payload);
+    const res = mergeMcpCreatedAnnotset(base, payload);
     expect(res).not.toBeNull();
     expect(res!.merged).toBe(true);
-    expect(res!.project.drawings[0].annotationRevisions).toHaveLength(2);
-    expect(res!.project.drawings[0].latestAnnotationRevisionId).toBe("rev-1");
+    expect(res!.project.drawings[0].annotsets).toHaveLength(2);
+    expect(res!.project.drawings[0].latestAnnotsetId).toBe("rev-1");
     expect(res!.project.dimensions).toHaveLength(2);
     expect(res!.project.dimensions[0].notes).toBe("User concurrent edit");
 
-    // Idempotent on duplicate revision ID
-    const dup = mergeMcpCreatedReview(res!.project, payload);
+    // Idempotent on duplicate annotset ID
+    const dup = mergeMcpCreatedAnnotset(res!.project, payload);
     expect(dup).not.toBeNull();
     expect(dup!.merged).toBe(false);
-    expect(dup!.project.drawings[0].annotationRevisions).toHaveLength(2);
+    expect(dup!.project.drawings[0].annotsets).toHaveLength(2);
 
     // Returns null for null project or unknown drawing
-    expect(mergeMcpCreatedReview(null, payload)).toBeNull();
+    expect(mergeMcpCreatedAnnotset(null, payload)).toBeNull();
     expect(
-      mergeMcpCreatedReview(base, { ...payload, drawingId: "missing" }),
+      mergeMcpCreatedAnnotset(base, { ...payload, drawingId: "missing" }),
     ).toBeNull();
   });
 
@@ -197,7 +197,7 @@ describe("MCP frontend helpers", () => {
     expect(isTauriRuntime({ __TAURI_INTERNALS__: {} })).toBe(true);
   });
 
-  it("computes pixel overlay specs for placed review markers and skips unplaced ones", async () => {
+  it("computes pixel overlay specs for placed annotset markers and skips unplaced ones", async () => {
     const { computeRenderedMarkers } = await import("../mcp");
     const base = makeSampleProject();
     const placedDims = [
@@ -270,13 +270,13 @@ describe("MCP frontend helpers", () => {
     expect(spec.labels[3]).toEqual({ zone: "B2", x: 500, y: 400 });
   });
 
-  it("preserves pageGrids and discussions when merging MCP created reviews", () => {
+  it("preserves pageGrids and discussions when merging MCP created annotsets", () => {
     const base = makeSampleProject();
-    const payload: McpCreatedReviewPayload = {
+    const payload: McpCreatedAnnotsetPayload = {
       drawingId: "drw-1",
-      revision: {
+      annotset: {
         id: "rev-ai-disc",
-        name: "AI Generate - Review 1 - Discussion",
+        name: "AI Generate - Annotset 1 - Discussion",
         createdAt: "2026-12-03T00:00:00Z",
         pageGrids: [{ page: 1, xLines: [0.5], yLines: [0.5] }],
         discussions: [
@@ -292,9 +292,9 @@ describe("MCP frontend helpers", () => {
       dimensions: [],
       pointGroups: [],
     };
-    const res = mergeMcpCreatedReview(base, payload);
+    const res = mergeMcpCreatedAnnotset(base, payload);
     expect(res?.merged).toBe(true);
-    const mergedRev = res!.project.drawings[0].annotationRevisions?.[1];
+    const mergedRev = res!.project.drawings[0].annotsets?.[1];
     expect(mergedRev).toBeDefined();
     expect(mergedRev!.pageGrids).toHaveLength(1);
     expect(mergedRev!.discussions).toHaveLength(1);

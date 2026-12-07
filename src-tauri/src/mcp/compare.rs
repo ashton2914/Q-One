@@ -35,7 +35,7 @@ pub struct CompareDiffSummary {
 
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
-pub struct ReviewCompareResult {
+pub struct AnnotsetCompareResult {
     pub rows: Vec<CompareDiffRow>,
     pub summary: CompareDiffSummary,
 }
@@ -398,10 +398,10 @@ pub fn diff_dimension_pair(
     changes
 }
 
-pub fn build_review_comparison(
+pub fn build_annotset_comparison(
     base_dimensions: &[Dimension],
     current_dimensions: &[Dimension],
-) -> ReviewCompareResult {
+) -> AnnotsetCompareResult {
     let sorted_base = sort_drawing_annotations(base_dimensions);
     let sorted_current = sort_drawing_annotations(current_dimensions);
 
@@ -520,7 +520,7 @@ pub fn build_review_comparison(
         });
     }
 
-    ReviewCompareResult { rows, summary }
+    AnnotsetCompareResult { rows, summary }
 }
 
 #[cfg(test)]
@@ -531,7 +531,7 @@ mod tests {
         Dimension {
             id: id.to_string(),
             drawing_id: Some("drw-1".to_string()),
-            annotation_revision_id: Some("rev-1".to_string()),
+            annotset_id: Some("rev-1".to_string()),
             page,
             kind: kind.to_string(),
             balloon_number: 1,
@@ -568,7 +568,7 @@ mod tests {
             make_dim("c-4", "linear", "103", Some(2), "8.00"),
         ];
 
-        let result = build_review_comparison(&base, &current);
+        let result = build_annotset_comparison(&base, &current);
         assert_eq!(result.summary.total, 4);
         assert_eq!(result.summary.same, 1);
         assert_eq!(result.summary.modified, 1);
@@ -602,7 +602,7 @@ mod tests {
         let mut c_dim = make_dim("c-dim", "linear", "101", Some(1), "10.0");
         c_dim.linked_point_ids = vec!["c-pt".to_string()];
 
-        let res = build_review_comparison(&[b_pt, b_dim], &[c_pt, c_dim]);
+        let res = build_annotset_comparison(&[b_pt, b_dim], &[c_pt, c_dim]);
         assert_eq!(res.summary.same, 2);
         assert_eq!(res.summary.modified, 0);
     }

@@ -1,6 +1,6 @@
 import type {
   AnnotationKind,
-  AnnotationRevision,
+  Annotset,
   Dimension,
   DrawingEntry,
   GdtSymbol,
@@ -24,7 +24,7 @@ import {
 } from "./dimensions";
 import { evaluateFormulaInput } from "./mathEval";
 import { resolveLinkedPointDisplayTokens } from "./pointGroups";
-import { diffDimensionPair, normId } from "./reviewCompare";
+import { diffDimensionPair, normId } from "./annotsetCompare";
 import type { CellEdit } from "./annotationTable";
 
 export type MeasurableAnnotationKind =
@@ -90,11 +90,11 @@ export interface MeasurementColumnSpec {
   dimension: Dimension;
 }
 
-export interface LockedReviewOption {
+export interface LockedAnnotsetOption {
   drawingId: string;
   drawingLabel: string;
-  revisionId: string;
-  revisionName: string;
+  annotsetId: string;
+  annotsetName: string;
   lockedAt?: string;
   dimensionCount: number;
 }
@@ -1060,7 +1060,7 @@ export function createMeasurementSampleRow(
 export function createMeasurementDataset(params: {
   partId: string;
   drawingId: string;
-  annotationRevisionId: string;
+  annotsetId: string;
   type: MeasurementType;
   name?: string;
   existingDatasets?: readonly MeasurementDataset[];
@@ -1080,7 +1080,7 @@ export function createMeasurementDataset(params: {
     id: nextId("meas"),
     partId: params.partId,
     drawingId: params.drawingId,
-    annotationRevisionId: params.annotationRevisionId,
+    annotsetId: params.annotsetId,
     type: params.type,
     name,
     createdAt: now,
@@ -1200,26 +1200,26 @@ export interface MeasurementRebindPreview {
   keyMapping: Record<string, string>;
 }
 
-function getReviewDimensions(
+function getAnnotsetDimensions(
   dimensions: readonly Dimension[],
   drawingId: string,
-  revisionId: string,
+  annotsetId: string,
 ): Dimension[] {
   return dimensions.filter(
     (d) =>
       (d.drawingId ?? d.marker?.drawingId ?? null) === drawingId &&
-      d.annotationRevisionId === revisionId,
+      d.annotsetId === annotsetId,
   );
 }
 
-function getReviewPointGroups(
+function getAnnotsetPointGroups(
   pointGroups: readonly PointGroup[],
   drawingId: string,
-  revisionId: string,
+  annotsetId: string,
 ): PointGroup[] {
   return pointGroups.filter(
     (g) =>
-      g.drawingId === drawingId && g.annotationRevisionId === revisionId,
+      g.drawingId === drawingId && g.annotsetId === annotsetId,
   );
 }
 
@@ -1322,22 +1322,22 @@ export function previewMeasurementDatasetRebind(params: {
     targetRevisionId,
   } = params;
 
-  const sourceDims = getReviewDimensions(
+  const sourceDims = getAnnotsetDimensions(
     dimensions,
     dataset.drawingId,
-    dataset.annotationRevisionId,
+    dataset.annotsetId,
   );
-  const sourcePointGroups = getReviewPointGroups(
+  const sourcePointGroups = getAnnotsetPointGroups(
     pointGroups,
     dataset.drawingId,
-    dataset.annotationRevisionId,
+    dataset.annotsetId,
   );
-  const targetDims = getReviewDimensions(
+  const targetDims = getAnnotsetDimensions(
     dimensions,
     targetDrawingId,
     targetRevisionId,
   );
-  const targetPointGroups = getReviewPointGroups(
+  const targetPointGroups = getAnnotsetPointGroups(
     pointGroups,
     targetDrawingId,
     targetRevisionId,
@@ -1487,10 +1487,10 @@ export function previewMeasurementDatasetRebind(params: {
  * with `row.values` remapped through `preview.keyMapping` and unmapped keys dropped.
  * The original `source` dataset is never mutated.
  */
-export function rebindMeasurementDatasetToReview(params: {
+export function rebindMeasurementDatasetToAnnotset(params: {
   source: MeasurementDataset;
   targetDrawingId: string;
-  targetRevisionId: string;
+  targetAnnotsetId: string;
   preview: MeasurementRebindPreview;
   existingDatasets: readonly MeasurementDataset[];
   name?: string;
@@ -1500,7 +1500,7 @@ export function rebindMeasurementDatasetToReview(params: {
   const {
     source,
     targetDrawingId,
-    targetRevisionId,
+    targetAnnotsetId,
     preview,
     existingDatasets,
   } = params;
@@ -1541,7 +1541,7 @@ export function rebindMeasurementDatasetToReview(params: {
     id: idFactory("meas"),
     partId: source.partId,
     drawingId: targetDrawingId,
-    annotationRevisionId: targetRevisionId,
+    annotsetId: targetAnnotsetId,
     type: source.type,
     name: uniqueName,
     createdAt: now,
@@ -1815,15 +1815,15 @@ export function applyMeasurementCellEdits(
   };
 }
 
-export function findMeasurementDatasetsForReview(
+export function findMeasurementDatasetsForAnnotset(
   datasets: readonly MeasurementDataset[] | undefined,
   drawingId: string,
-  revisionId: string,
+  annotsetId: string,
 ): MeasurementDataset[] {
   if (!datasets || datasets.length === 0) return [];
   return datasets.filter(
     (d) =>
-      d.drawingId === drawingId && d.annotationRevisionId === revisionId,
+      d.drawingId === drawingId && d.annotsetId === annotsetId,
   );
 }
 
@@ -1835,31 +1835,31 @@ export function findMeasurementDatasetsForDrawing(
   return datasets.filter((d) => d.drawingId === drawingId);
 }
 
-export function findLockedReviewsForPart(
+export function findLockedAnnotsetsForPart(
   part: Part | null | undefined,
   drawings: readonly DrawingEntry[],
   dimensions: readonly Dimension[],
-): LockedReviewOption[] {
+): LockedAnnotsetOption[] {
   if (!part) return [];
   const drawingMap = new Map(drawings.map((d) => [d.id, d]));
-  const options: LockedReviewOption[] = [];
+  const options: LockedAnnotsetOption[] = [];
 
   for (const drawingId of part.drawingIds) {
     const drw = drawingMap.get(drawingId);
     if (!drw) continue;
     const drawingLabel = drw.version?.trim() || drw.filename;
-    for (const rev of drw.annotationRevisions ?? []) {
+    for (const rev of drw.annotsets ?? []) {
       if (!rev.locked) continue;
       const dimensionCount = dimensions.filter(
         (d) =>
           (d.drawingId ?? d.marker?.drawingId ?? null) === drw.id &&
-          d.annotationRevisionId === rev.id,
+          d.annotsetId === rev.id,
       ).length;
       options.push({
         drawingId: drw.id,
         drawingLabel,
-        revisionId: rev.id,
-        revisionName: rev.name,
+        annotsetId: rev.id,
+        annotsetName: rev.name,
         lockedAt: rev.lockedAt,
         dimensionCount,
       });
@@ -1869,16 +1869,16 @@ export function findLockedReviewsForPart(
   return options;
 }
 
-export function resolveRevisionById(
+export function resolveAnnotsetById(
   drawings: readonly DrawingEntry[],
   drawingId: string,
-  revisionId: string,
-): { drawing: DrawingEntry; revision: AnnotationRevision } | null {
+  annotsetId: string,
+): { drawing: DrawingEntry; annotset: Annotset } | null {
   const drawing = drawings.find((d) => d.id === drawingId);
   if (!drawing) return null;
-  const revision = (drawing.annotationRevisions ?? []).find(
-    (r) => r.id === revisionId,
+  const annotset = (drawing.annotsets ?? []).find(
+    (r) => r.id === annotsetId,
   );
-  if (!revision) return null;
-  return { drawing, revision };
+  if (!annotset) return null;
+  return { drawing, annotset };
 }

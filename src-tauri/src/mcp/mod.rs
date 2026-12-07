@@ -9,7 +9,7 @@ use crate::mcp::server::{
     format_endpoint_url, start_mcp_http_server, McpServerStatus, PageRenderHook, RunningMcpServer,
 };
 use crate::mcp::tools::{RenderPageRequest, RenderPageResult};
-use crate::mcp::validation::McpCreatedReviewPayload;
+use crate::mcp::validation::McpCreatedAnnotsetPayload;
 use crate::project::ProjectData;
 use crate::settings::{load_app_settings, save_app_settings, McpSettings};
 use serde::Deserialize;
@@ -17,7 +17,7 @@ use std::collections::{HashMap, HashSet};
 use std::sync::{Arc, Mutex, RwLock};
 use tauri::{AppHandle, Emitter};
 
-pub const MCP_REVIEW_CREATED_EVENT: &str = "mcp://review-created";
+pub const MCP_ANNOTSET_CREATED_EVENT: &str = "mcp://annotset-created";
 pub const MCP_RENDER_PAGE_REQUEST_EVENT: &str = "mcp://render-page-request";
 
 struct McpRuntime {
@@ -32,7 +32,7 @@ type PendingRenderMap =
 pub struct McpState {
     project: Arc<RwLock<Option<ProjectData>>>,
     drawings_bytes: Arc<Mutex<HashMap<String, Vec<u8>>>>,
-    pending_created: Arc<Mutex<Vec<(String, McpCreatedReviewPayload)>>>,
+    pending_created: Arc<Mutex<Vec<(String, McpCreatedAnnotsetPayload)>>>,
     pending_renders: PendingRenderMap,
     runtime: Mutex<McpRuntime>,
     reconfigure_lock: tokio::sync::Mutex<()>,
@@ -59,10 +59,10 @@ impl McpState {
             reconfigure_lock: tokio::sync::Mutex::new(()),
         }
     }
-    pub fn record_pending_created_review(
+    pub fn record_pending_created_annotset(
         &self,
         project_id: &str,
-        payload: McpCreatedReviewPayload,
+        payload: McpCreatedAnnotsetPayload,
     ) {
         let mut pending = match self.pending_created.lock() {
             Ok(g) => g,
@@ -88,9 +88,9 @@ impl McpState {
                     .iter()
                     .find(|d| d.id == payload.drawing_id)
                     .is_some_and(|d| {
-                        d.annotation_revisions
+                        d.annotsets
                             .iter()
-                            .any(|r| r.id == payload.revision.id)
+                            .any(|r| r.id == payload.annotset.id)
                     });
                 if already_present {
                     continue;
@@ -100,7 +100,7 @@ impl McpState {
                     .iter_mut()
                     .find(|d| d.id == payload.drawing_id)
                 {
-                    drawing.annotation_revisions.push(payload.revision.clone());
+                    drawing.annotsets.push(payload.annotset.clone());
                     let existing_dim_ids: HashSet<String> =
                         incoming.dimensions.iter().map(|d| d.id.clone()).collect();
                     for dim in &payload.dimensions {
@@ -186,7 +186,7 @@ impl McpState {
             let app_clone = app.clone();
             let project_ref = self.project.clone();
             let pending_ref = self.pending_created.clone();
-            let hook = Arc::new(move |payload: McpCreatedReviewPayload| {
+            let hook = Arc::new(move |payload: McpCreatedAnnotsetPayload| {
                 let current_project_id = project_ref
                     .read()
                     .ok()
@@ -196,7 +196,7 @@ impl McpState {
                         pending.push((pid, payload.clone()));
                     }
                 }
-                let _ = app_clone.emit(MCP_REVIEW_CREATED_EVENT, payload);
+                let _ = app_clone.emit(MCP_ANNOTSET_CREATED_EVENT, payload);
             });
 
             let render_app = app.clone();
@@ -337,12 +337,12 @@ pub async fn apply_mcp_settings(
 mod tests {
     use super::*;
     use crate::mcp::tools::execute_tool;
-    use crate::project::{AnnotationRevision, DrawingEntry, CURRENT_SCHEMA_VERSION};
+    use crate::project::{Annotset, DrawingEntry, CURRENT_SCHEMA_VERSION};
     use serde_json::json;
     use std::collections::HashMap;
 
     #[test]
-    fn sync_project_snapshot_preserves_unacknowledged_mcp_created_review() {
+    fn sync_project_snapshot_preserves_unacknowledged_mcp_created_annotset() {
         let base_project = ProjectData {
             schema_version: CURRENT_SCHEMA_VERSION,
             project_id: "proj-sync".to_string(),
@@ -356,9 +356,9 @@ mod tests {
                 filename: "sync.pdf".to_string(),
                 archive_path: "drawings/drw-1.pdf".to_string(),
                 page_count: 1,
-                annotation_revisions: vec![AnnotationRevision {
+                annotsets: vec![Annotset {
                     id: "rev-1".to_string(),
-                    name: "Review 1".to_string(),
+                    name: "Annotset 1".to_string(),
                     created_at: "2026-11-30T00:00:00Z".to_string(),
                     updated_at: None,
                     locked: false,
@@ -367,7 +367,7 @@ mod tests {
                     page_grids: vec![],
                     discussions: vec![],
                 }],
-                latest_annotation_revision_id: Some("rev-1".to_string()),
+                latest_annotset_id: Some("rev-1".to_string()),
             }],
             dimensions: vec![],
             point_groups: vec![],
@@ -378,33 +378,33 @@ mod tests {
         let state = McpState::default();
         state.sync_project_snapshot(Some(base_project.clone())).unwrap();
 
-        // Simulate create_review in Rust
+        // Simulate create_annotset in Rust
         let created = {
             let mut guard = state.project.write().unwrap();
             execute_tool(
                 &mut guard,
-                "create_review",
+                "create_annotset",
                 json!({
                     "drawingId": "drw-1",
                     "title": "Race Pass",
                     "dimensions": [{ "kind": "datum", "name": "A" }]
                 }),
             )
-            .created_review
+            .created_annotset
             .unwrap()
         };
-        state.record_pending_created_review(&base_project.project_id, created.clone());
+        state.record_pending_created_annotset(&base_project.project_id, created.clone());
 
-        // Now a stale frontend snapshot arrives BEFORE frontend merged mcp://review-created
+        // Now a stale frontend snapshot arrives BEFORE frontend merged mcp://annotset-created
         state.sync_project_snapshot(Some(base_project)).unwrap();
         let guard = state.project.read().unwrap();
         let proj = guard.as_ref().unwrap();
-        assert_eq!(proj.drawings[0].annotation_revisions.len(), 2);
+        assert_eq!(proj.drawings[0].annotsets.len(), 2);
         assert!(proj
             .drawings[0]
-            .annotation_revisions
+            .annotsets
             .iter()
-            .any(|r| r.id == created.revision.id));
+            .any(|r| r.id == created.annotset.id));
         assert_eq!(proj.dimensions.len(), 1);
     }
 }

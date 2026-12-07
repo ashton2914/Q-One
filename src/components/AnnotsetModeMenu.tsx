@@ -7,34 +7,34 @@ import {
   Grid3X3,
   MessageSquare,
 } from "lucide-react";
-import type { DrawingReviewMode } from "../types/project";
+import type { DrawingAnnotsetMode } from "../types/project";
 import { useI18n } from "../contexts/I18nContext";
 import { FloatingMenu } from "./ui/FloatingMenu";
 
-export interface ReviewModeMenuProps {
-  activeMode: DrawingReviewMode;
-  onSelectMode: (mode: DrawingReviewMode) => void;
+export interface AnnotsetModeMenuProps {
+  activeMode: DrawingAnnotsetMode;
+  onSelectMode: (mode: DrawingAnnotsetMode) => void;
   pageCount?: number;
   griddedPageCount?: number;
   annotationCount?: number;
   openDiscussionCount?: number;
 }
 
-const MODE_ORDER: DrawingReviewMode[] = [
+const MODE_ORDER: DrawingAnnotsetMode[] = [
   "pages",
   "grid",
   "annotation",
   "discussion",
 ];
 
-export function ReviewModeMenu({
+export function AnnotsetModeMenu({
   activeMode,
   onSelectMode,
   pageCount,
   griddedPageCount,
   annotationCount,
   openDiscussionCount,
-}: ReviewModeMenuProps) {
+}: AnnotsetModeMenuProps) {
   const { t } = useI18n();
   const [open, setOpen] = useState(false);
   const triggerRef = useRef<HTMLButtonElement | null>(null);
@@ -67,18 +67,18 @@ export function ReviewModeMenu({
     };
   }, [open]);
 
-  const getModeMeta = (mode: DrawingReviewMode) => {
+  const getModeMeta = (mode: DrawingAnnotsetMode) => {
     switch (mode) {
       case "pages":
         return {
-          label: t("reviewModes.pages"),
+          label: t("annotsetModes.pages"),
           icon: Files,
           badge:
             pageCount !== undefined && pageCount > 0 ? String(pageCount) : null,
         };
       case "grid":
         return {
-          label: t("reviewModes.grid"),
+          label: t("annotsetModes.grid"),
           icon: Grid3X3,
           badge:
             griddedPageCount !== undefined && griddedPageCount > 0
@@ -87,14 +87,14 @@ export function ReviewModeMenu({
         };
       case "annotation":
         return {
-          label: t("reviewModes.annotation"),
+          label: t("annotsetModes.annotation"),
           icon: Crosshair,
           badge:
             annotationCount !== undefined ? String(annotationCount) : null,
         };
       case "discussion":
         return {
-          label: t("reviewModes.discussion"),
+          label: t("annotsetModes.discussion"),
           icon: MessageSquare,
           badge:
             openDiscussionCount !== undefined && openDiscussionCount > 0

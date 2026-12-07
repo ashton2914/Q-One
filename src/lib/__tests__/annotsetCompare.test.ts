@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { Dimension } from "../../types/project";
-import { buildReviewComparison } from "../reviewCompare";
+import { buildAnnotsetComparison } from "../annotsetCompare";
 
 function makeDim(overrides: Partial<Dimension>): Dimension {
   return {
@@ -29,7 +29,7 @@ function makeDim(overrides: Partial<Dimension>): Dimension {
   };
 }
 
-describe("reviewCompare", () => {
+describe("annotsetCompare", () => {
   it("classifies same, modified, added, and removed dimensions in canonical sorted order", () => {
     const base: Dimension[] = [
       makeDim({ id: "b-202", name: "202", page: 2, nominal: "20.00" }),
@@ -61,7 +61,7 @@ describe("reviewCompare", () => {
       }),
     ];
 
-    const result = buildReviewComparison(base, current);
+    const result = buildAnnotsetComparison(base, current);
 
     expect(result.summary).toEqual({
       total: 5,
@@ -89,7 +89,7 @@ describe("reviewCompare", () => {
     expect(modRow.changedFields).toEqual(["Nominal"]);
   });
 
-  it("compares linked points and notes by resolved name across reviews", () => {
+  it("compares linked points and notes by resolved name across annotsets", () => {
     const base: Dimension[] = [
       makeDim({ id: "bp-f1", kind: "point", name: "F1", page: 1 }),
       makeDim({ id: "bp-f2", kind: "point", name: "F2", page: 1 }),
@@ -133,7 +133,7 @@ describe("reviewCompare", () => {
       }),
     ];
 
-    const result = buildReviewComparison(base, current);
+    const result = buildAnnotsetComparison(base, current);
     const row301 = result.rows.find((r) => r.current?.name === "301")!;
     const row302 = result.rows.find((r) => r.current?.name === "302")!;
 

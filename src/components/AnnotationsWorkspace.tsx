@@ -976,7 +976,7 @@ export const AnnotationsWorkspace = memo(function AnnotationsWorkspace({
             <button
               type="button"
               disabled={readOnly}
-              title={readOnly ? t("drawings.lockedReviewBannerDesc") : undefined}
+              title={readOnly ? t("drawings.lockedAnnotsetBannerDesc") : undefined}
               onClick={() => {
                 if (!readOnly) handleSetMode("edit");
               }}
@@ -1098,7 +1098,7 @@ export const AnnotationsWorkspace = memo(function AnnotationsWorkspace({
           <div className="flex min-w-0 items-center gap-2">
             <Lock className="h-3.5 w-3.5 shrink-0 text-amber-400" />
             <span className="truncate">
-              {t("drawings.lockedReviewBannerDesc")}
+              {t("drawings.lockedAnnotsetBannerDesc")}
             </span>
           </div>
           {onDuplicateToEdit && (

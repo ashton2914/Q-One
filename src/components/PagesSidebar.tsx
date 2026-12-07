@@ -1,9 +1,9 @@
 import { useEffect, useRef, useState } from "react";
 import { getDocument, type PDFDocumentProxy } from "pdfjs-dist";
 import { ChevronLeft, FileText } from "lucide-react";
-import type { DrawingReviewMode, PageGridConfig } from "../types/project";
+import type { DrawingAnnotsetMode, PageGridConfig } from "../types/project";
 import { useI18n } from "../contexts/I18nContext";
-import { ReviewModeMenu } from "./ReviewModeMenu";
+import { AnnotsetModeMenu } from "./AnnotsetModeMenu";
 import { EmptyState } from "./ui/EmptyState";
 
 export interface PagesSidebarProps {
@@ -16,7 +16,7 @@ export interface PagesSidebarProps {
   pageGrids?: PageGridConfig[];
   annotationCount?: number;
   openDiscussionCount?: number;
-  onSelectMode: (mode: DrawingReviewMode) => void;
+  onSelectMode: (mode: DrawingAnnotsetMode) => void;
   onJumpToPage: (page: number) => void;
   onBackToDrawings?: () => void;
 }
@@ -140,7 +140,7 @@ export function PagesSidebar({
 
       <div className="flex items-center justify-between border-b border-border-subtle px-3 py-2.5">
         <div className="flex items-center gap-2">
-          <ReviewModeMenu
+          <AnnotsetModeMenu
             activeMode="pages"
             onSelectMode={onSelectMode}
             pageCount={pageCount}

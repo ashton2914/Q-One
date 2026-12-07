@@ -1,6 +1,6 @@
 import type { DrawingEntry, Part, ProjectData } from "../types/project";
 import { CURRENT_SCHEMA_VERSION } from "./dimensions";
-import { ensureDrawingAnnotationRevisions } from "./annotationRevisions";
+import { ensureDrawingAnnotsets } from "./annotsets";
 import { rebindSamePageLinkedPoints } from "./pointGroups";
 
 function generateId(): string {
@@ -336,27 +336,41 @@ export function reorderDrawingIds(
 
 export function normalizeLoadedProject(project: ProjectData): ProjectData {
   const drawings: DrawingEntry[] = project.drawings.map((drw) => {
-    const { revisions, latestRevisionId } = ensureDrawingAnnotationRevisions(
-      drw,
+    const rawDrw = drw as DrawingEntry & {
+      annotationRevisions?: DrawingEntry["annotsets"];
+      latestAnnotationRevisionId?: string | null;
+    };
+    const {
+      annotationRevisions: legacyAnnotsets,
+      latestAnnotationRevisionId: legacyLatestId,
+      ...restDrw
+    } = rawDrw;
+    const candidateDrw: DrawingEntry = {
+      ...restDrw,
+      annotsets: restDrw.annotsets ?? legacyAnnotsets,
+      latestAnnotsetId: restDrw.latestAnnotsetId ?? legacyLatestId,
+    };
+    const { annotsets, latestAnnotsetId } = ensureDrawingAnnotsets(
+      candidateDrw,
       project.createdAt,
     );
     return {
-      ...drw,
-      annotationRevisions: revisions,
-      latestAnnotationRevisionId: latestRevisionId,
+      ...candidateDrw,
+      annotsets,
+      latestAnnotsetId,
     };
   });
 
   const defaultDrawingId = drawings[0]?.id ?? null;
-  const revisionIdsByDrawing = new Map<string, Set<string>>();
-  const latestRevisionByDrawing = new Map<string, string>();
+  const annotsetIdsByDrawing = new Map<string, Set<string>>();
+  const latestAnnotsetByDrawing = new Map<string, string>();
   for (const drw of drawings) {
-    revisionIdsByDrawing.set(
+    annotsetIdsByDrawing.set(
       drw.id,
-      new Set((drw.annotationRevisions ?? []).map((r) => r.id)),
+      new Set((drw.annotsets ?? []).map((r) => r.id)),
     );
-    if (drw.latestAnnotationRevisionId) {
-      latestRevisionByDrawing.set(drw.id, drw.latestAnnotationRevisionId);
+    if (drw.latestAnnotsetId) {
+      latestAnnotsetByDrawing.set(drw.id, drw.latestAnnotsetId);
     }
   }
 
@@ -375,59 +389,97 @@ export function normalizeLoadedProject(project: ProjectData): ProjectData {
     ];
   }
 
-  const resolveRevisionId = (
+  const resolveAnnotsetId = (
     drawingId: string | null,
-    existingRevisionId?: string | null,
+    existingAnnotsetId?: string | null,
   ): string | null => {
-    if (!drawingId) return existingRevisionId ?? null;
-    const validIds = revisionIdsByDrawing.get(drawingId);
-    if (existingRevisionId && validIds?.has(existingRevisionId)) {
-      return existingRevisionId;
+    if (!drawingId) return existingAnnotsetId ?? null;
+    const validIds = annotsetIdsByDrawing.get(drawingId);
+    if (existingAnnotsetId && validIds?.has(existingAnnotsetId)) {
+      return existingAnnotsetId;
     }
-    return latestRevisionByDrawing.get(drawingId) ?? null;
+    return latestAnnotsetByDrawing.get(drawingId) ?? null;
   };
 
   const dimensions = rebindSamePageLinkedPoints(
     project.dimensions.map((d) => {
-      const drawingId = d.drawingId ?? d.marker?.drawingId ?? defaultDrawingId;
+      const rawDim = d as typeof d & { annotationRevisionId?: string | null };
+      const { annotationRevisionId: legacyAnnotsetId, ...restDim } = rawDim;
+      const drawingId =
+        restDim.drawingId ?? restDim.marker?.drawingId ?? defaultDrawingId;
       return {
-        ...d,
+        ...restDim,
         drawingId,
-        annotationRevisionId: resolveRevisionId(
+        annotsetId: resolveAnnotsetId(
           drawingId,
-          d.annotationRevisionId,
+          restDim.annotsetId ?? legacyAnnotsetId,
         ),
-        dimensionType: d.dimensionType ?? "",
-        quantity: d.quantity && d.quantity > 0 ? d.quantity : 1,
+        dimensionType: restDim.dimensionType ?? "",
+        quantity:
+          restDim.quantity && restDim.quantity > 0 ? restDim.quantity : 1,
       };
     }),
   );
 
   const pointGroups = (
     Array.isArray(project.pointGroups) ? project.pointGroups : []
-  ).map((g) => ({
-    ...g,
-    annotationRevisionId: resolveRevisionId(
-      g.drawingId,
-      g.annotationRevisionId,
-    ),
-  }));
+  ).map((g) => {
+    const rawGrp = g as typeof g & { annotationRevisionId?: string | null };
+    const { annotationRevisionId: legacyAnnotsetId, ...restGrp } = rawGrp;
+    return {
+      ...restGrp,
+      annotsetId: resolveAnnotsetId(
+        restGrp.drawingId,
+        restGrp.annotsetId ?? legacyAnnotsetId,
+      ),
+    };
+  });
 
   const measurements = (
     Array.isArray(project.measurements) ? project.measurements : []
-  ).map((m) => ({
-    ...m,
-    attributeColumns: Array.isArray(m.attributeColumns)
-      ? m.attributeColumns
-      : [],
-    rows: Array.isArray(m.rows)
-      ? m.rows.map((r) => ({
-          ...r,
-          attributes: r.attributes ?? {},
-          values: r.values ?? {},
-        }))
-      : [],
-  }));
+  ).map((m) => {
+    const rawM = m as typeof m & { annotationRevisionId?: string };
+    const { annotationRevisionId: legacyAnnotsetId, ...restM } = rawM;
+    return {
+      ...restM,
+      annotsetId: restM.annotsetId ?? legacyAnnotsetId ?? "",
+      attributeColumns: Array.isArray(restM.attributeColumns)
+        ? restM.attributeColumns
+        : [],
+      rows: Array.isArray(restM.rows)
+        ? restM.rows.map((r) => ({
+            ...r,
+            attributes: r.attributes ?? {},
+            values: r.values ?? {},
+          }))
+        : [],
+    };
+  });
+
+  const workspaceState = project.workspaceState
+    ? (() => {
+        const rawWs = project.workspaceState as NonNullable<
+          ProjectData["workspaceState"]
+        > & {
+          activeAnnotationRevisionId?: string | null;
+          drawingReviewMode?: ProjectData["workspaceState"] extends infer W
+            ? W extends { drawingAnnotsetMode?: infer M }
+              ? M
+              : never
+            : never;
+        };
+        const {
+          activeAnnotationRevisionId: legacyActiveId,
+          drawingReviewMode: legacyMode,
+          ...restWs
+        } = rawWs;
+        return {
+          ...restWs,
+          activeAnnotsetId: restWs.activeAnnotsetId ?? legacyActiveId,
+          drawingAnnotsetMode: restWs.drawingAnnotsetMode ?? legacyMode,
+        };
+      })()
+    : project.workspaceState;
 
   return {
     ...project,
@@ -436,5 +488,6 @@ export function normalizeLoadedProject(project: ProjectData): ProjectData {
     dimensions,
     pointGroups,
     measurements,
+    workspaceState,
   };
 }

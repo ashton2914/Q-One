@@ -21,10 +21,10 @@ import {
 } from "lucide-react";
 import type { DrawingEntry, Part } from "../types/project";
 import {
-  formatReviewTimestamp,
-  hasAnnotationRevisionNameCollision,
-  resolveLatestAnnotationRevisionId,
-} from "../lib/annotationRevisions";
+  formatAnnotsetTimestamp,
+  hasAnnotsetNameCollision,
+  resolveLatestAnnotsetId,
+} from "../lib/annotsets";
 import {
   reorderDrawingIds,
   sortDrawings,
@@ -42,7 +42,7 @@ export interface DrawingListSidebarProps {
   activePart: Part | null;
   drawings: DrawingEntry[];
   activeDrawingId: string | null;
-  activeAnnotationRevisionId: string | null;
+  activeAnnotsetId: string | null;
   latestDrawingId: string | null;
   dimCountByRevision: Map<string, number>;
   onUploadPdf: () => void;
@@ -51,7 +51,7 @@ export interface DrawingListSidebarProps {
   onReorderDrawings: (orderedDrawingIds: string[]) => void;
   onMarkLatest: (drawingId: string) => void;
   onRemoveDrawing: (drawingId: string) => void;
-  copiedReviewName: string | null;
+  copiedAnnotsetName: string | null;
   onCopyAnnotationRevision: (drawingId: string, revisionId: string) => void;
   onPasteAnnotationRevision: (targetDrawingId: string) => void;
   onDuplicateAnnotationRevision: (
@@ -83,7 +83,7 @@ export const DrawingListSidebar = memo(function DrawingListSidebar({
   activePart,
   drawings,
   activeDrawingId,
-  activeAnnotationRevisionId,
+  activeAnnotsetId,
   latestDrawingId,
   dimCountByRevision,
   onUploadPdf,
@@ -92,7 +92,7 @@ export const DrawingListSidebar = memo(function DrawingListSidebar({
   onReorderDrawings,
   onMarkLatest,
   onRemoveDrawing,
-  copiedReviewName,
+  copiedAnnotsetName,
   onCopyAnnotationRevision,
   onPasteAnnotationRevision,
   onDuplicateAnnotationRevision,
@@ -541,8 +541,8 @@ export const DrawingListSidebar = memo(function DrawingListSidebar({
                   const isLatest = drw.id === latestDrawingId;
                   const isEditingVersion = editingDrawingId === drw.id;
                   const isExpanded = expandedDrawingIds.has(drw.id);
-                  const revisions = drw.annotationRevisions ?? [];
-                  const latestRevId = resolveLatestAnnotationRevisionId(drw);
+                  const revisions = drw.annotsets ?? [];
+                  const latestRevId = resolveLatestAnnotsetId(drw);
                   const isDragged =
                     dragState?.active === true && dragState.sourceId === drw.id;
                   const showDropBefore =
@@ -714,13 +714,13 @@ export const DrawingListSidebar = memo(function DrawingListSidebar({
                               <>
                                 <span>·</span>
                                 <span
-                                  title={t("drawings.reviewCount", {
+                                  title={t("drawings.annotsetCount", {
                                     count: revisions.length,
                                   })}
                                   className="inline-flex items-center gap-0.5 text-neutral-400"
                                 >
                                   <Layers className="h-2.5 w-2.5 text-neutral-500" />
-                                  {t("drawings.reviewCount", {
+                                  {t("drawings.annotsetCount", {
                                     count: revisions.length,
                                   })}
                                 </span>
@@ -764,7 +764,7 @@ export const DrawingListSidebar = memo(function DrawingListSidebar({
                               const isRevLatest = rev.id === latestRevId;
                               const isRevActive =
                                 isCurrent &&
-                                rev.id === activeAnnotationRevisionId;
+                                rev.id === activeAnnotsetId;
                               const isRevEditing =
                                 editingRevision?.drawingId === drw.id &&
                                 editingRevision.revisionId === rev.id;
@@ -819,7 +819,7 @@ export const DrawingListSidebar = memo(function DrawingListSidebar({
                                         {isRevEditing ? (
                                           (() => {
                                             const isDuplicateRevName =
-                                              hasAnnotationRevisionNameCollision(
+                                              hasAnnotsetNameCollision(
                                                 revisions,
                                                 draftRevisionName,
                                                 rev.id,
@@ -840,7 +840,7 @@ export const DrawingListSidebar = memo(function DrawingListSidebar({
                                                 }}
                                                 type="text"
                                                 aria-label={t(
-                                                  "drawings.reviewNameAria",
+                                                  "drawings.annotsetNameAria",
                                                 )}
                                                 aria-invalid={
                                                   isDuplicateRevName || undefined
@@ -848,7 +848,7 @@ export const DrawingListSidebar = memo(function DrawingListSidebar({
                                                 title={
                                                   isDuplicateRevName
                                                     ? t(
-                                                        "drawings.duplicateReviewNameTooltip",
+                                                        "drawings.duplicateAnnotsetNameTooltip",
                                                       )
                                                     : undefined
                                                 }
@@ -905,7 +905,7 @@ export const DrawingListSidebar = memo(function DrawingListSidebar({
                                         ) : (
                                           <span
                                             title={t(
-                                              "drawings.renameReviewTooltip",
+                                              "drawings.renameAnnotsetTooltip",
                                             )}
                                             onClick={(e) => {
                                               e.stopPropagation();
@@ -943,7 +943,7 @@ export const DrawingListSidebar = memo(function DrawingListSidebar({
                                         {rev.locked && (
                                           <span
                                             title={t(
-                                              "drawings.lockedReviewTooltip",
+                                              "drawings.lockedAnnotsetTooltip",
                                             )}
                                             className="inline-flex shrink-0 items-center gap-0.5 rounded-full bg-amber-500/15 px-1.5 py-[1px] font-sans text-[9px] font-medium text-amber-300 ring-1 ring-amber-500/40"
                                           >
@@ -954,7 +954,7 @@ export const DrawingListSidebar = memo(function DrawingListSidebar({
                                         {isRevLatest && (
                                           <span
                                             title={t(
-                                              "drawings.selectedReviewTooltip",
+                                              "drawings.selectedAnnotsetTooltip",
                                             )}
                                             className="inline-flex shrink-0 items-center gap-0.5 rounded-full bg-emerald-500/15 px-1.5 py-[1px] font-sans text-[9px] font-medium text-emerald-300 ring-1 ring-emerald-500/40"
                                           >
@@ -965,7 +965,7 @@ export const DrawingListSidebar = memo(function DrawingListSidebar({
                                       </div>
                                       {(() => {
                                         const formattedTime =
-                                          formatReviewTimestamp(
+                                          formatAnnotsetTimestamp(
                                             rev.updatedAt ?? rev.createdAt,
                                           );
                                         if (!formattedTime) return null;
@@ -1007,20 +1007,20 @@ export const DrawingListSidebar = memo(function DrawingListSidebar({
                           <div className="mt-1.5 flex items-center gap-1.5">
                             <button
                               type="button"
-                              title={t("drawings.newReviewTooltip")}
+                              title={t("drawings.newAnnotsetTooltip")}
                               onClick={() =>
                                 onCreateBlankAnnotationRevision(drw.id)
                               }
                               className="flex flex-1 items-center justify-center gap-1 rounded border border-dashed border-neutral-800 bg-neutral-900/50 px-2 py-1 text-[10px] font-medium text-neutral-400 transition-colors hover:border-neutral-600 hover:bg-neutral-800/70 hover:text-neutral-100"
                             >
                               <Plus className="h-3 w-3" />
-                              {t("drawings.newReview")}
+                              {t("drawings.newAnnotset")}
                             </button>
-                            {copiedReviewName && (
+                            {copiedAnnotsetName && (
                               <button
                                 type="button"
-                                title={t("drawings.pasteReviewTooltip", {
-                                  name: copiedReviewName,
+                                title={t("drawings.pasteAnnotsetTooltip", {
+                                  name: copiedAnnotsetName,
                                 })}
                                 onClick={() =>
                                   onPasteAnnotationRevision(drw.id)
@@ -1053,17 +1053,17 @@ export const DrawingListSidebar = memo(function DrawingListSidebar({
           if (!target) return null;
 
           if (contextMenu.kind === "revision") {
-            const revisions = target.annotationRevisions ?? [];
+            const revisions = target.annotsets ?? [];
             const rev = revisions.find((r) => r.id === contextMenu.revisionId);
             if (!rev) return null;
-            const latestRevId = resolveLatestAnnotationRevisionId(target);
+            const latestRevId = resolveLatestAnnotsetId(target);
             const isRevLatest = rev.id === latestRevId;
             return (
               <FloatingMenu
                 x={contextMenu.x}
                 y={contextMenu.y}
                 role="menu"
-                aria-label={t("drawings.reviewActionsAria")}
+                aria-label={t("drawings.annotsetActionsAria")}
                 onPointerDown={(e) => e.stopPropagation()}
                 className="w-48 rounded-md border border-neutral-700 bg-neutral-900 py-1 text-xs shadow-2xl"
               >
@@ -1077,7 +1077,7 @@ export const DrawingListSidebar = memo(function DrawingListSidebar({
                   className="flex w-full items-center gap-2 px-3 py-1.5 text-left text-neutral-200 hover:bg-neutral-800 hover:text-white"
                 >
                   <Copy className="h-3.5 w-3.5 text-neutral-400" />
-                  {t("drawings.copyReview")}
+                  {t("drawings.copyAnnotset")}
                 </button>
                 <button
                   type="button"
@@ -1089,7 +1089,7 @@ export const DrawingListSidebar = memo(function DrawingListSidebar({
                   className="flex w-full items-center gap-2 px-3 py-1.5 text-left text-neutral-200 hover:bg-neutral-800 hover:text-white"
                 >
                   <CopyPlus className="h-3.5 w-3.5 text-neutral-400" />
-                  {t("drawings.duplicateReview")}
+                  {t("drawings.duplicateAnnotset")}
                 </button>
                 <button
                   type="button"
@@ -1113,7 +1113,7 @@ export const DrawingListSidebar = memo(function DrawingListSidebar({
                     className="flex w-full items-center gap-2 px-3 py-1.5 text-left text-neutral-200 hover:bg-neutral-800 hover:text-amber-300"
                   >
                     <Lock className="h-3.5 w-3.5 text-amber-400" />
-                    {t("drawings.lockReview")}
+                    {t("drawings.lockAnnotset")}
                   </button>
                 )}
                 {!isRevLatest && (
@@ -1143,7 +1143,7 @@ export const DrawingListSidebar = memo(function DrawingListSidebar({
                       className="flex w-full items-center gap-2 px-3 py-1.5 text-left text-rose-400 hover:bg-rose-950/60 hover:text-rose-300"
                     >
                       <Trash2 className="h-3.5 w-3.5" />
-                      {t("drawings.deleteReview")}
+                      {t("drawings.deleteAnnotset")}
                     </button>
                   </>
                 )}
@@ -1161,7 +1161,7 @@ export const DrawingListSidebar = memo(function DrawingListSidebar({
               onPointerDown={(e) => e.stopPropagation()}
               className="w-52 rounded-md border border-neutral-700 bg-neutral-900 py-1 text-xs shadow-2xl"
             >
-              {copiedReviewName && (
+              {copiedAnnotsetName && (
                 <>
                   <button
                     type="button"
@@ -1175,8 +1175,8 @@ export const DrawingListSidebar = memo(function DrawingListSidebar({
                   >
                     <ClipboardPaste className="h-3.5 w-3.5 shrink-0" />
                     <span className="truncate">
-                      {t("drawings.pasteNamedReview", {
-                        name: copiedReviewName,
+                      {t("drawings.pasteNamedAnnotset", {
+                        name: copiedAnnotsetName,
                       })}
                     </span>
                   </button>
@@ -1217,7 +1217,7 @@ export const DrawingListSidebar = memo(function DrawingListSidebar({
                 className="flex w-full items-center gap-2 px-3 py-1.5 text-left text-neutral-200 hover:bg-neutral-800 hover:text-white"
               >
                 <Plus className="h-3.5 w-3.5 text-neutral-400" />
-                {t("drawings.newReview")}
+                {t("drawings.newAnnotset")}
               </button>
               <div className="my-1 border-t border-neutral-800" />
               <button

@@ -1,6 +1,6 @@
 import type {
   AnnotationKind,
-  AnnotationRevision,
+  Annotset,
   Dimension,
   PageGridConfig,
   PointGroup,
@@ -18,8 +18,8 @@ export interface McpRenderPageRequest {
   drawingId: string;
   page: number;
   scale: number;
-  reviewId: string | null;
-  reviewName: string | null;
+  annotsetId: string | null;
+  annotsetName: string | null;
   dimensions: Dimension[];
   pageGrid?: PageGridConfig | null;
 }
@@ -67,9 +67,9 @@ export interface McpServerStatus {
   lastError: string | null;
 }
 
-export interface McpCreatedReviewPayload {
+export interface McpCreatedAnnotsetPayload {
   drawingId: string;
-  revision: AnnotationRevision;
+  annotset: Annotset;
   dimensions: Dimension[];
   pointGroups: PointGroup[];
 }
@@ -165,16 +165,16 @@ export function generateMcpApiKey(): string {
   return Array.from(bytes, (b) => b.toString(16).padStart(2, "0")).join("");
 }
 
-export function mergeMcpCreatedReview(
+export function mergeMcpCreatedAnnotset(
   project: ProjectData | null,
-  payload: McpCreatedReviewPayload,
+  payload: McpCreatedAnnotsetPayload,
 ): { project: ProjectData; merged: boolean } | null {
   if (!project) return null;
   const targetDrawing = project.drawings.find((d) => d.id === payload.drawingId);
   if (!targetDrawing) return null;
 
-  const existingRevs = targetDrawing.annotationRevisions ?? [];
-  if (existingRevs.some((r) => r.id === payload.revision.id)) {
+  const existingAnnotsets = targetDrawing.annotsets ?? [];
+  if (existingAnnotsets.some((r) => r.id === payload.annotset.id)) {
     return { project, merged: false };
   }
 
@@ -182,7 +182,7 @@ export function mergeMcpCreatedReview(
     d.id === payload.drawingId
       ? {
           ...d,
-          annotationRevisions: [...(d.annotationRevisions ?? []), payload.revision],
+          annotsets: [...(d.annotsets ?? []), payload.annotset],
         }
       : d,
   );
