@@ -1179,5 +1179,13 @@
   "metrology.arrAllVsStd": "Alle vs. Std",
   "metrology.arrBetweenOps": "Zwischen Prüfern",
   "metrology.chartArrAgreementTitle": "Prüferübereinstimmung (%)",
-  "metrology.arrPartMatrixTitle": "Teile-Übereinstimmungsmatrix"
+  "metrology.arrPartMatrixTitle": "Teile-Übereinstimmungsmatrix",
+  "preferences.display.uiZoomTitle": "Oberflächen-Zoom",
+  "preferences.display.uiZoomDesc": "Skaliert die gesamte Q-One-Benutzeroberfläche passend zur Anzeigedichte (50%–200%).",
+  "preferences.display.uiZoomOutAria": "Oberfläche verkleinern",
+  "preferences.display.uiZoomInAria": "Oberfläche vergrößern",
+  "preferences.display.uiZoomReset": "Zurücksetzen",
+  "preferences.display.uiZoomResetAria": "Oberflächen-Zoom auf 100 % zurücksetzen",
+  "preferences.display.uiZoomShortcutHint": "⌘/Ctrl + / - / 0",
+  "status.uiZoomChanged": "UI-Zoom: {percent}"
 }

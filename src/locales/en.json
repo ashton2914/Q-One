@@ -1179,5 +1179,13 @@
   "metrology.arrAllVsStd": "All vs Std",
   "metrology.arrBetweenOps": "Between Ops",
   "metrology.chartArrAgreementTitle": "Appraiser Agreement (%)",
-  "metrology.arrPartMatrixTitle": "Part-by-Part Agreement Matrix"
+  "metrology.arrPartMatrixTitle": "Part-by-Part Agreement Matrix",
+  "preferences.display.uiZoomTitle": "Interface Zoom",
+  "preferences.display.uiZoomDesc": "Scale the entire Q-One user interface to fit your display density (50%–200%).",
+  "preferences.display.uiZoomOutAria": "Zoom out interface",
+  "preferences.display.uiZoomInAria": "Zoom in interface",
+  "preferences.display.uiZoomReset": "Reset",
+  "preferences.display.uiZoomResetAria": "Reset interface zoom to 100%",
+  "preferences.display.uiZoomShortcutHint": "⌘/Ctrl + / - / 0",
+  "status.uiZoomChanged": "UI zoom: {percent}"
 }

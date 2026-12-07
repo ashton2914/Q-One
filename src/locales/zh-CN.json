@@ -1179,5 +1179,13 @@
   "metrology.arrAllVsStd": "全员 vs 标准",
   "metrology.arrBetweenOps": "操作员间一致",
   "metrology.chartArrAgreementTitle": "评价人一致性百分比 (%)",
-  "metrology.arrPartMatrixTitle": "逐件判定一致性矩阵"
+  "metrology.arrPartMatrixTitle": "逐件判定一致性矩阵",
+  "preferences.display.uiZoomTitle": "界面缩放",
+  "preferences.display.uiZoomDesc": "按显示器分辨率和个人习惯缩放整个 Q-One 用户界面（50%–200%）。",
+  "preferences.display.uiZoomOutAria": "缩小界面",
+  "preferences.display.uiZoomInAria": "放大界面",
+  "preferences.display.uiZoomReset": "重置",
+  "preferences.display.uiZoomResetAria": "将界面缩放重置为 100%",
+  "preferences.display.uiZoomShortcutHint": "⌘/Ctrl + / - / 0",
+  "status.uiZoomChanged": "界面缩放：{percent}"
 }

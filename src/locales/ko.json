@@ -1179,5 +1179,13 @@
   "metrology.arrAllVsStd": "전체 vs 기준",
   "metrology.arrBetweenOps": "측정자 간 일치",
   "metrology.chartArrAgreementTitle": "측정자 일치율 (%)",
-  "metrology.arrPartMatrixTitle": "부품별 일치 매트릭스"
+  "metrology.arrPartMatrixTitle": "부품별 일치 매트릭스",
+  "preferences.display.uiZoomTitle": "인터페이스 배율",
+  "preferences.display.uiZoomDesc": "디스플레이 해상도에 맞게 전체 Q-One 사용자 인터페이스 크기를 조절합니다 (50%–200%).",
+  "preferences.display.uiZoomOutAria": "인터페이스 축소",
+  "preferences.display.uiZoomInAria": "인터페이스 확대",
+  "preferences.display.uiZoomReset": "초기화",
+  "preferences.display.uiZoomResetAria": "인터페이스 배율을 100%로 초기화",
+  "preferences.display.uiZoomShortcutHint": "⌘/Ctrl + / - / 0",
+  "status.uiZoomChanged": "UI 배율: {percent}"
 }

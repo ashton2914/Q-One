@@ -1179,5 +1179,13 @@
   "metrology.arrAllVsStd": "全体 vs 基準",
   "metrology.arrBetweenOps": "測定者間一致",
   "metrology.chartArrAgreementTitle": "測定者一致率 (%)",
-  "metrology.arrPartMatrixTitle": "部品別一致マトリクス"
+  "metrology.arrPartMatrixTitle": "部品別一致マトリクス",
+  "preferences.display.uiZoomTitle": "インターフェース拡大率",
+  "preferences.display.uiZoomDesc": "ディスプレイ解像度に合わせて Q-One の画面全体を拡大・縮小します（50%–200%）。",
+  "preferences.display.uiZoomOutAria": "UI を縮小",
+  "preferences.display.uiZoomInAria": "UI を拡大",
+  "preferences.display.uiZoomReset": "リセット",
+  "preferences.display.uiZoomResetAria": "UI 拡大率を 100% にリセット",
+  "preferences.display.uiZoomShortcutHint": "⌘/Ctrl + / - / 0",
+  "status.uiZoomChanged": "UI 拡大率: {percent}"
 }

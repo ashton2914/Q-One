@@ -1179,5 +1179,13 @@
   "metrology.arrAllVsStd": "Tous vs Std",
   "metrology.arrBetweenOps": "Inter-opérateurs",
   "metrology.chartArrAgreementTitle": "Accord des opérateurs (%)",
-  "metrology.arrPartMatrixTitle": "Matrice d'accord par pièce"
+  "metrology.arrPartMatrixTitle": "Matrice d'accord par pièce",
+  "preferences.display.uiZoomTitle": "Zoom de l’interface",
+  "preferences.display.uiZoomDesc": "Met à l’échelle l’ensemble de l’interface Q-One selon votre écran (50%–200%).",
+  "preferences.display.uiZoomOutAria": "Réduire l’interface",
+  "preferences.display.uiZoomInAria": "Agrandir l’interface",
+  "preferences.display.uiZoomReset": "Réinitialiser",
+  "preferences.display.uiZoomResetAria": "Réinitialiser le zoom de l’interface à 100 %",
+  "preferences.display.uiZoomShortcutHint": "⌘/Ctrl + / - / 0",
+  "status.uiZoomChanged": "Zoom de l’interface : {percent}"
 }

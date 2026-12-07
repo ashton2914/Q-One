@@ -32,6 +32,21 @@ fn default_language() -> String {
     "auto".to_string()
 }
 
+pub const DEFAULT_UI_ZOOM: f64 = 1.0;
+pub const MIN_UI_ZOOM: f64 = 0.5;
+pub const MAX_UI_ZOOM: f64 = 2.0;
+
+pub fn normalize_ui_zoom(value: f64) -> f64 {
+    if !value.is_finite() {
+        return DEFAULT_UI_ZOOM;
+    }
+    (value.clamp(MIN_UI_ZOOM, MAX_UI_ZOOM) * 100.0).round() / 100.0
+}
+
+fn default_ui_zoom() -> f64 {
+    DEFAULT_UI_ZOOM
+}
+
 fn default_auto_save_delay_seconds() -> u32 {
     5
 }
@@ -86,6 +101,8 @@ pub struct AppSettings {
     pub receive_pre_releases: bool,
     #[serde(default = "default_language")]
     pub language: String,
+    #[serde(default = "default_ui_zoom")]
+    pub ui_zoom: f64,
     #[serde(default)]
     pub mcp: McpSettings,
 }
@@ -99,6 +116,7 @@ impl Default for AppSettings {
             auto_save_delay_seconds: default_auto_save_delay_seconds(),
             receive_pre_releases: false,
             language: default_language(),
+            ui_zoom: default_ui_zoom(),
             mcp: McpSettings::default(),
         }
     }
@@ -120,8 +138,10 @@ pub fn load_settings_from_path(path: &Path) -> Result<AppSettings, String> {
     }
     let raw = fs::read_to_string(path)
         .map_err(|e| format!("Failed to read settings file: {e}"))?;
-    serde_json::from_str::<AppSettings>(&raw)
-        .map_err(|e| format!("Failed to parse settings file: {e}"))
+    let mut parsed = serde_json::from_str::<AppSettings>(&raw)
+        .map_err(|e| format!("Failed to parse settings file: {e}"))?;
+    parsed.ui_zoom = normalize_ui_zoom(parsed.ui_zoom);
+    Ok(parsed)
 }
 
 pub fn save_settings_to_path(path: &Path, settings: &AppSettings) -> Result<(), String> {
@@ -129,7 +149,9 @@ pub fn save_settings_to_path(path: &Path, settings: &AppSettings) -> Result<(), 
         fs::create_dir_all(parent)
             .map_err(|e| format!("Failed to create settings directory: {e}"))?;
     }
-    let payload = serde_json::to_string_pretty(settings)
+    let mut normalized = settings.clone();
+    normalized.ui_zoom = normalize_ui_zoom(normalized.ui_zoom);
+    let payload = serde_json::to_string_pretty(&normalized)
         .map_err(|e| format!("Failed to serialize settings: {e}"))?;
     let tmp_path = path.with_extension("json.tmp");
     fs::write(&tmp_path, payload.as_bytes())
@@ -198,6 +220,7 @@ mod tests {
             auto_save_delay_seconds: 10,
             receive_pre_releases: true,
             language: "zh-CN".to_string(),
+            ui_zoom: 1.25,
             mcp: McpSettings::default(),
         };
         save_settings_to_path(&path, &custom).unwrap();
@@ -243,6 +266,27 @@ mod tests {
         assert_eq!(loaded.mcp, McpSettings::default());
         assert_eq!(loaded.drawing_sort_mode, "alpha_asc");
         assert_eq!(loaded.language, "auto");
+        assert_eq!(loaded.ui_zoom, DEFAULT_UI_ZOOM);
+        let _ = fs::remove_dir_all(path.parent().unwrap().parent().unwrap().parent().unwrap());
+    }
+
+    #[test]
+    fn normalizes_out_of_range_and_non_finite_ui_zoom() {
+        assert_eq!(normalize_ui_zoom(f64::NAN), DEFAULT_UI_ZOOM);
+        assert_eq!(normalize_ui_zoom(f64::INFINITY), DEFAULT_UI_ZOOM);
+        assert_eq!(normalize_ui_zoom(0.1), MIN_UI_ZOOM);
+        assert_eq!(normalize_ui_zoom(3.5), MAX_UI_ZOOM);
+        assert_eq!(normalize_ui_zoom(1.1000000000000003), 1.1);
+    }
+
+    #[test]
+    fn saves_and_loads_normalized_ui_zoom_round_trip() {
+        let path = unique_temp_settings_path();
+        let mut custom = AppSettings::default();
+        custom.ui_zoom = 2.75;
+        save_settings_to_path(&path, &custom).unwrap();
+        let loaded = load_settings_from_path(&path).unwrap();
+        assert_eq!(loaded.ui_zoom, MAX_UI_ZOOM);
         let _ = fs::remove_dir_all(path.parent().unwrap().parent().unwrap().parent().unwrap());
     }
 

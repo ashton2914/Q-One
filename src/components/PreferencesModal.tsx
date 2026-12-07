@@ -8,8 +8,11 @@ import {
   EyeOff,
   Globe,
   KeyRound,
+  Minus,
   Plug,
+  Plus,
   RefreshCw,
+  RotateCcw,
   Save,
   Settings,
   SlidersHorizontal,
@@ -31,6 +34,15 @@ import {
   type McpServerStatus,
   type McpSettings,
 } from "../lib/mcp";
+import {
+  DEFAULT_UI_ZOOM,
+  MAX_UI_ZOOM,
+  MIN_UI_ZOOM,
+  UI_ZOOM_PRESETS,
+  formatUiZoomPercent,
+  normalizeUiZoom,
+  stepUiZoom,
+} from "../lib/uiZoom";
 import { Badge, Button, Input, Modal, Switch } from "./ui";
 
 export type PreferenceSectionId =
@@ -353,12 +365,96 @@ export function PreferencesModal({
             {activeSection === "display" && (
               <div className="space-y-5">
                 <div>
-                  <h3 className="text-xs font-semibold uppercase tracking-wider text-neutral-300">
+                  <h3 className="text-xs font-semibold uppercase tracking-wider text-ink-secondary">
                     {t("preferences.display.heading")}
                   </h3>
-                  <p className="mt-1 text-xs text-neutral-500">
+                  <p className="mt-1 text-xs text-ink-subtle">
                     {t("preferences.display.subtitle")}
                   </p>
+                </div>
+
+                <div className="rounded-lg border border-border-subtle bg-surface-canvas/50 p-3.5">
+                  <div className="flex items-start justify-between gap-4">
+                    <div className="min-w-0">
+                      <div className="text-xs font-medium text-ink-primary">
+                        {t("preferences.display.uiZoomTitle")}
+                      </div>
+                      <p className="mt-1 text-[11px] leading-relaxed text-ink-muted">
+                        {t("preferences.display.uiZoomDesc")}
+                      </p>
+                    </div>
+                    <div className="flex shrink-0 items-center gap-1.5">
+                      <Button
+                        variant="secondary"
+                        size="xs"
+                        aria-label={t("preferences.display.uiZoomOutAria")}
+                        disabled={normalizeUiZoom(settings.uiZoom) <= MIN_UI_ZOOM}
+                        onClick={() =>
+                          onUpdateSettings({
+                            uiZoom: stepUiZoom(settings.uiZoom, "out"),
+                          })
+                        }
+                      >
+                        <Minus className="h-3 w-3" />
+                      </Button>
+                      <span className="min-w-[3.25rem] text-center font-mono text-xs font-medium text-ink-primary">
+                        {formatUiZoomPercent(settings.uiZoom)}
+                      </span>
+                      <Button
+                        variant="secondary"
+                        size="xs"
+                        aria-label={t("preferences.display.uiZoomInAria")}
+                        disabled={normalizeUiZoom(settings.uiZoom) >= MAX_UI_ZOOM}
+                        onClick={() =>
+                          onUpdateSettings({
+                            uiZoom: stepUiZoom(settings.uiZoom, "in"),
+                          })
+                        }
+                      >
+                        <Plus className="h-3 w-3" />
+                      </Button>
+                      <Button
+                        variant="ghost"
+                        size="xs"
+                        aria-label={t("preferences.display.uiZoomResetAria")}
+                        disabled={
+                          normalizeUiZoom(settings.uiZoom) === DEFAULT_UI_ZOOM
+                        }
+                        onClick={() =>
+                          onUpdateSettings({ uiZoom: DEFAULT_UI_ZOOM })
+                        }
+                      >
+                        <RotateCcw className="h-3 w-3" />
+                        {t("preferences.display.uiZoomReset")}
+                      </Button>
+                    </div>
+                  </div>
+
+                  <div className="mt-3 flex flex-wrap items-center justify-between gap-2 border-t border-border-subtle pt-2.5">
+                    <div className="inline-flex items-center rounded border border-border-subtle bg-surface-chrome p-0.5 font-mono text-[11px]">
+                      {UI_ZOOM_PRESETS.map((preset) => {
+                        const selected =
+                          normalizeUiZoom(settings.uiZoom) === preset;
+                        return (
+                          <button
+                            key={preset}
+                            type="button"
+                            onClick={() => onUpdateSettings({ uiZoom: preset })}
+                            className={`rounded px-2 py-0.5 transition-colors ${
+                              selected
+                                ? "bg-neutral-700 text-white"
+                                : "text-ink-muted hover:text-ink-primary"
+                            }`}
+                          >
+                            {formatUiZoomPercent(preset)}
+                          </button>
+                        );
+                      })}
+                    </div>
+                    <span className="font-mono text-[10px] text-ink-subtle">
+                      {t("preferences.display.uiZoomShortcutHint")}
+                    </span>
+                  </div>
                 </div>
 
                 <div className="rounded-lg border border-neutral-800 bg-neutral-900/50 p-3.5">
