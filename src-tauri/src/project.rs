@@ -114,8 +114,8 @@ pub struct Dimension {
     pub lower_tol: String,
     pub unit: String,
     pub notes: String,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub non_dim_input_mode: Option<String>,
+    #[serde(default, alias = "nonDimInputMode", skip_serializing_if = "Option::is_none")]
+    pub requirement_input_mode: Option<String>,
     #[serde(default)]
     pub gdt: Option<GdtSpec>,
     #[serde(default)]
@@ -344,8 +344,8 @@ pub struct MeasurementDataset {
     pub attribute_columns: Vec<MeasurementAttributeColumn>,
     #[serde(default)]
     pub rows: Vec<MeasurementSampleRow>,
-    #[serde(default, skip_serializing_if = "HashMap::is_empty")]
-    pub non_dim_column_modes: HashMap<String, String>,
+    #[serde(default, alias = "nonDimColumnModes", skip_serializing_if = "HashMap::is_empty")]
+    pub requirement_column_modes: HashMap<String, String>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub excluded_dimension_ids: Vec<String>,
 }
@@ -558,6 +558,27 @@ fn json_value_has_legacy_annotset_keys(val: &serde_json::Value) -> bool {
     }
 }
 
+pub fn migrate_legacy_project_data(project: &mut ProjectData) -> bool {
+    let mut migrated = false;
+    for dim in &mut project.dimensions {
+        if dim.kind == "non_dimensional" {
+            dim.kind = "requirement".to_string();
+            migrated = true;
+        }
+    }
+    if let Some(ws) = project.workspace_state.as_mut() {
+        if ws.annotations_category.as_deref() == Some("non_dimensional") {
+            ws.annotations_category = Some("requirement".to_string());
+            migrated = true;
+        }
+        if ws.measurement_kind_tab.as_deref() == Some("non_dimensional") {
+            ws.measurement_kind_tab = Some("requirement".to_string());
+            migrated = true;
+        }
+    }
+    migrated
+}
+
 pub fn read_qone_with_migration(
     path: &Path,
 ) -> Result<(ProjectData, HashMap<String, Vec<u8>>, bool), String> {
@@ -566,7 +587,7 @@ pub fn read_qone_with_migration(
     let mut archive = ZipArchive::new(file)
         .map_err(|e| format!("Project file is not a valid .qone archive: {}", e))?;
 
-    let (project, needs_migration): (ProjectData, bool) = {
+    let (mut project, mut needs_migration): (ProjectData, bool) = {
         let mut json_entry = archive
             .by_name("project.json")
             .map_err(|_| "Archive is missing project.json.".to_string())?;
@@ -587,6 +608,10 @@ pub fn read_qone_with_migration(
             "Unsupported .qone schema version {} (expected {}).",
             project.schema_version, CURRENT_SCHEMA_VERSION
         ));
+    }
+
+    if migrate_legacy_project_data(&mut project) {
+        needs_migration = true;
     }
 
     let mut drawings_map = HashMap::with_capacity(project.drawings.len());
@@ -936,7 +961,7 @@ mod tests {
                     lower_tol: "-0.05".to_string(),
                     unit: "mm".to_string(),
                     notes: "Critical mating surface".to_string(),
-                    non_dim_input_mode: None,
+                    requirement_input_mode: None,
                     gdt: None,
                     point: None,
                     linked_point_ids: vec![],
@@ -966,7 +991,7 @@ mod tests {
                     lower_tol: String::new(),
                     unit: "mm".to_string(),
                     notes: "True position".to_string(),
-                    non_dim_input_mode: None,
+                    requirement_input_mode: None,
                     gdt: Some(GdtSpec {
                         symbol: "position".to_string(),
                         diameter_zone: true,
@@ -1059,7 +1084,7 @@ mod tests {
                     ]),
                     values: HashMap::from([("dim-1".to_string(), "25.02".to_string())]),
                 }],
-                non_dim_column_modes: HashMap::from([(
+                requirement_column_modes: HashMap::from([(
                     "nd-1".to_string(),
                     "boolean".to_string(),
                 )]),
@@ -1263,7 +1288,7 @@ mod tests {
     }
 
     #[test]
-    fn test_measurement_dataset_non_dim_column_modes_serde() {
+    fn test_measurement_dataset_requirement_column_modes_serde() {
         let legacy_json = r#"{
             "id": "meas-legacy",
             "partId": "part-1",
@@ -1276,24 +1301,24 @@ mod tests {
             "rows": []
         }"#;
         let parsed: MeasurementDataset = serde_json::from_str(legacy_json).unwrap();
-        assert!(parsed.non_dim_column_modes.is_empty());
+        assert!(parsed.requirement_column_modes.is_empty());
         let reserialized = serde_json::to_string(&parsed).unwrap();
-        assert!(!reserialized.contains("nonDimColumnModes"));
+        assert!(!reserialized.contains("requirementColumnModes"));
 
         let mut with_modes = parsed;
         with_modes
-            .non_dim_column_modes
+            .requirement_column_modes
             .insert("nd-1".to_string(), "numeric".to_string());
         let json_with = serde_json::to_string(&with_modes).unwrap();
-        assert!(json_with.contains("\"nonDimColumnModes\":{\"nd-1\":\"numeric\"}"));
+        assert!(json_with.contains("\"requirementColumnModes\":{\"nd-1\":\"numeric\"}"));
     }
 
     #[test]
-    fn test_dimension_non_dim_input_mode_serde() {
+    fn test_dimension_requirement_input_mode_serde() {
         let legacy_json = r#"{
-            "id": "dim-nd-1",
+            "id": "dim-req-1",
             "drawingId": "drw-1",
-            "kind": "non_dimensional",
+            "kind": "requirement",
             "balloonNumber": 1,
             "name": "101",
             "nominal": "",
@@ -1304,16 +1329,100 @@ mod tests {
             "marker": null
         }"#;
         let parsed: Dimension = serde_json::from_str(legacy_json).unwrap();
-        assert_eq!(parsed.non_dim_input_mode, None);
+        assert_eq!(parsed.requirement_input_mode, None);
         let reserialized = serde_json::to_string(&parsed).unwrap();
-        assert!(!reserialized.contains("nonDimInputMode"));
+        assert!(!reserialized.contains("requirementInputMode"));
 
         let mut with_mode = parsed;
-        with_mode.non_dim_input_mode = Some("boolean".to_string());
+        with_mode.requirement_input_mode = Some("boolean".to_string());
         let json_with = serde_json::to_string(&with_mode).unwrap();
-        assert!(json_with.contains("\"nonDimInputMode\":\"boolean\""));
+        assert!(json_with.contains("\"requirementInputMode\":\"boolean\""));
         let roundtrip: Dimension = serde_json::from_str(&json_with).unwrap();
-        assert_eq!(roundtrip.non_dim_input_mode.as_deref(), Some("boolean"));
+        assert_eq!(roundtrip.requirement_input_mode.as_deref(), Some("boolean"));
+    }
+
+    #[test]
+    fn test_read_qone_migrates_legacy_non_dimensional_project() {
+        let dir = tempdir().unwrap();
+        let path = dir.path().join("legacy.qone");
+        let legacy_project_json = r#"{
+            "schemaVersion": 1,
+            "projectId": "proj-legacy",
+            "name": "Legacy",
+            "createdAt": "2026-12-01T00:00:00Z",
+            "updatedAt": "2026-12-01T00:00:00Z",
+            "parts": [],
+            "drawings": [],
+            "dimensions": [
+                {
+                    "id": "dim-legacy-1",
+                    "drawingId": "drw-1",
+                    "kind": "non_dimensional",
+                    "balloonNumber": 1,
+                    "name": "101",
+                    "nominal": "",
+                    "upperTol": "",
+                    "lowerTol": "",
+                    "unit": "mm",
+                    "notes": "Torque",
+                    "nonDimInputMode": "boolean",
+                    "marker": null
+                }
+            ],
+            "pointGroups": [],
+            "measurements": [
+                {
+                    "id": "meas-1",
+                    "partId": "part-1",
+                    "drawingId": "drw-1",
+                    "annotationRevisionId": "rev-1",
+                    "type": "fai",
+                    "name": "FAI 1",
+                    "createdAt": "2026-12-01T00:00:00Z",
+                    "attributeColumns": [],
+                    "rows": [],
+                    "nonDimColumnModes": { "dim-legacy-1": "text" }
+                }
+            ],
+            "workspaceState": {
+                "annotationsCategory": "non_dimensional",
+                "measurementKindTab": "non_dimensional"
+            }
+        }"#;
+        {
+            let file = File::create(&path).unwrap();
+            let mut zip = ZipWriter::new(file);
+            let options =
+                SimpleFileOptions::default().compression_method(CompressionMethod::Deflated);
+            zip.start_file("project.json", options).unwrap();
+            zip.write_all(legacy_project_json.as_bytes()).unwrap();
+            zip.finish().unwrap();
+        }
+
+        let (project, _) = read_qone(&path).unwrap();
+        assert_eq!(project.dimensions[0].kind, "requirement");
+        assert_eq!(
+            project.dimensions[0].requirement_input_mode.as_deref(),
+            Some("boolean")
+        );
+        assert_eq!(
+            project.measurements[0]
+                .requirement_column_modes
+                .get("dim-legacy-1")
+                .map(String::as_str),
+            Some("text")
+        );
+        let ws = project.workspace_state.as_ref().unwrap();
+        assert_eq!(ws.annotations_category.as_deref(), Some("requirement"));
+        assert_eq!(ws.measurement_kind_tab.as_deref(), Some("requirement"));
+
+        let reserialized = serde_json::to_string(&project).unwrap();
+        assert!(reserialized.contains("\"requirement\""));
+        assert!(reserialized.contains("\"requirementInputMode\""));
+        assert!(reserialized.contains("\"requirementColumnModes\""));
+        assert!(!reserialized.contains("non_dimensional"));
+        assert!(!reserialized.contains("nonDimInputMode"));
+        assert!(!reserialized.contains("nonDimColumnModes"));
     }
 
     #[test]

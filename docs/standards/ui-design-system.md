@@ -67,7 +67,7 @@ Do **not** repurpose semantic colors for unrelated meanings.
 | **Point Annotation** | `--color-accent-point` (`#c084fc` / `purple-400`, `purple-600`) | `POINT` badges and unselected point marker dots/labels on PDF |
 | **GD&T Annotation** | `--color-accent-gdt` (`#22d3ee` / `cyan-400`, `cyan-300`) | `GD&T` kind badges and Feature Control Frame symbol glyphs |
 | **Note Annotation** | `--color-accent-note` (`#38bdf8` / `sky-400`, `sky-300`) | `NOTE` kind badges and note reference chips |
-| **Non-Dimensional** | `border-neutral-600 bg-neutral-800 text-neutral-300` | `NON-DIM` kind badges |
+| **Requirement** | `border-neutral-600 bg-neutral-800 text-neutral-300` | `REQ` kind badges |
 
 ---
 

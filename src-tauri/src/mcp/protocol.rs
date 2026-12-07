@@ -10,7 +10,7 @@ Q-One Built-in MCP Server (Read + Immutable Append-Only Annotset Creation).
 
 Data Model:
 - An open Q-One project contains BOM Parts, Drawings (PDFs with pageCount), and per-drawing Annotsets (annotation sets).
-- Each Annotset owns isolated Dimensions (6 kinds: 'linear', 'gdt', 'non_dimensional', 'note', 'point', 'datum'), optional PointGroups, per-page Grid configurations (pageGrids), and Discussion threads (discussions).
+- Each Annotset owns isolated Dimensions (6 kinds: 'linear', 'gdt', 'requirement', 'note', 'point', 'datum'), optional PointGroups, per-page Grid configurations (pageGrids), and Discussion threads (discussions).
 
 Recommended Workflow:
 1. Call 'get_project_overview' to inspect the open project and obtain valid drawingId and pageCount values.
@@ -22,7 +22,7 @@ Recommended Workflow:
 Strict Immutability Rules:
 - You CANNOT modify, rename, append to, or delete ANY existing annotset (locked or unlocked, user-created or previously AI-created), nor change the drawing's Selected annotset.
 - Any write ('create_annotset' or 'add_annotset_discussions') always creates a brand-new Annotset automatically prefixed with 'AI Generate - ' and deduplicated if needed.
-- Required fields per kind: 'linear' requires nominal; 'gdt' requires gdt.{symbol, tolerance}; 'non_dimensional' and 'note' require notes; 'point' requires point.{x|y|z}; all kinds except 'datum' require page (1..=pageCount).
+- Required fields per kind: 'linear' requires nominal; 'gdt' requires gdt.{symbol, tolerance}; 'requirement' and 'note' require notes; 'point' requires point.{x|y|z}; all kinds except 'datum' require page (1..=pageCount).
 - Cross-references: Assign local 'tempId' values to 'point' and 'note' dimensions to link them via linkedPointRefs, linkedPointSets, linkedNoteRefs, and pointGroups.";
 
 pub enum JsonRpcOutcome {

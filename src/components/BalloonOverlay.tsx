@@ -1150,8 +1150,8 @@ export const BalloonOverlay = memo(function BalloonOverlay({
                     : cand.dimensionType?.trim() ||
                       (cKind === "gdt"
                         ? "GD&T"
-                        : cKind === "non_dimensional"
-                          ? "NON-DIM"
+                        : cKind === "requirement"
+                          ? "REQ"
                           : "DIM");
 
             return (

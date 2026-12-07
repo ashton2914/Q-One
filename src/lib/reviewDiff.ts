@@ -10,7 +10,7 @@ import { parseAnnotationFromRegionText } from "./annotationRecognize";
 export type { DimensionReviewEntry, DimensionReviewStatus };
 
 /**
- * Only Note, Non-Dimensional, Linear, and GD&T annotations with a PDF marker are checked.
+ * Only Note, Requirement, Linear, and GD&T annotations with a PDF marker are checked.
  * Points and Datums are intentionally skipped to prevent noisy false positives.
  */
 export function isReviewEligibleDimension(dim: Dimension): boolean {
@@ -18,7 +18,7 @@ export function isReviewEligibleDimension(dim: Dimension): boolean {
   const kind = getAnnotationKind(dim);
   return (
     kind === "note" ||
-    kind === "non_dimensional" ||
+    kind === "requirement" ||
     kind === "linear" ||
     kind === "gdt"
   );
@@ -89,7 +89,7 @@ export function computeDimensionReviewSnapshot(dim: Dimension): string {
  * Compares an existing annotation against freshly extracted PDF text lines from its marker box.
  * Scoped strictly to:
  * - Note: ID + body (`notes`)
- * - Non-Dimensional: ID + requirement body (`notes`)
+ * - Requirement: ID + requirement body (`notes`)
  * - Linear: ID + spec (`quantity`, `nominal`, `upperTol`, `lowerTol`) — excludes description (`notes`)
  * - GD&T: ID + spec (`symbol`, `diameterZone`, `tolerance`, `materialCondition`, `datums`) — excludes description (`notes`)
  */
@@ -121,7 +121,7 @@ export function compareDimensionWithExtractedLines(
     if (normalizeBodyText(dim.notes) !== normalizeBodyText(parsed.notes)) {
       diffs.push("Note text changed");
     }
-  } else if (kind === "non_dimensional") {
+  } else if (kind === "requirement") {
     if (
       parsed.name &&
       normalizeId(parsed.name) &&

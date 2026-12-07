@@ -266,7 +266,7 @@ export function findTypeCompletion(
 const KIND_ID_LABEL: Record<AnnotationKind, string> = {
   linear: "Dimension ID",
   gdt: "GD&T ID",
-  non_dimensional: "Non-Dim ID",
+  requirement: "Req ID",
   note: "Note #",
   datum: "Datum name",
   point: "Point #",
@@ -411,7 +411,7 @@ function getPageCategoryRank(kind: AnnotationKind): number {
       return 0;
     case "linear":
     case "gdt":
-    case "non_dimensional":
+    case "requirement":
       return 1;
     case "point":
       return 2;
@@ -760,7 +760,7 @@ export function getLinkedPointCountMismatch(
   validPointIds?: ReadonlySet<string>,
 ): LinkedPointCountMismatch | null {
   const kind = getAnnotationKind(dim);
-  if (kind !== "linear" && kind !== "gdt" && kind !== "non_dimensional") {
+  if (kind !== "linear" && kind !== "gdt" && kind !== "requirement") {
     return null;
   }
 

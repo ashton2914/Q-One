@@ -4,7 +4,7 @@ export type ActiveModule = "project" | "drawing" | "annotations" | "measurement"
 
 export type MeasurementType = "fai" | "cpk" | "general";
 
-export type MeasurementNonDimInputMode = "text" | "numeric" | "boolean";
+export type MeasurementRequirementInputMode = "text" | "numeric" | "boolean";
 
 export interface MeasurementAttributeColumn {
   id: string;
@@ -30,8 +30,8 @@ export interface MeasurementDataset {
   updatedAt?: string;
   attributeColumns: MeasurementAttributeColumn[];
   rows: MeasurementSampleRow[];
-  /** Per-dimension input mode overrides for non_dimensional columns (defaults to "text") */
-  nonDimColumnModes?: Record<string, MeasurementNonDimInputMode>;
+  /** Per-dimension input mode overrides for requirement columns (defaults to "numeric") */
+  requirementColumnModes?: Record<string, MeasurementRequirementInputMode>;
   /** Dimension IDs excluded from this dataset's active scope (omitted/empty = all included). Hides columns without deleting `rows[].values`. */
   excludedDimensionIds?: string[];
 }
@@ -39,7 +39,7 @@ export interface MeasurementDataset {
 export type AnnotationKind =
   | "linear"
   | "gdt"
-  | "non_dimensional"
+  | "requirement"
   | "note"
   | "datum"
   | "point";
@@ -108,8 +108,8 @@ export interface Dimension {
   lowerTol: string;
   unit: DimensionUnit;
   notes: string;
-  /** Input mode for `non_dimensional` measurements (omitted = `"numeric"` default). */
-  nonDimInputMode?: MeasurementNonDimInputMode;
+  /** Input mode for `requirement` measurements (omitted = `"numeric"` default). */
+  requirementInputMode?: MeasurementRequirementInputMode;
   gdt?: GdtSpec | null;
   point?: PointSpec | null;
   linkedPointIds?: string[];

@@ -13,7 +13,7 @@ pub const AI_ANNOTSET_PREFIX: &str = "AI Generate - ";
 pub const VALID_ANNOTATION_KINDS: &[&str] = &[
     "linear",
     "gdt",
-    "non_dimensional",
+    "requirement",
     "note",
     "point",
     "datum",
@@ -331,7 +331,7 @@ pub fn build_validated_annotset(
                     }
                 }
             },
-            "non_dimensional" | "note" => {
+            "requirement" | "note" => {
                 if dim.notes.trim().is_empty() {
                     errors.push(format!(
                         "{prefix}.notes: required non-empty text for kind '{kind}'"
@@ -560,7 +560,7 @@ pub fn build_validated_annotset(
             lower_tol: dim.lower_tol.trim().to_string(),
             unit,
             notes: dim.notes.trim().to_string(),
-            non_dim_input_mode: None,
+            requirement_input_mode: None,
             gdt,
             point,
             linked_point_ids,
@@ -1198,7 +1198,7 @@ mod tests {
                 },
                 CreateDimensionInput {
                     temp_id: None,
-                    kind: "non_dimensional".to_string(),
+                    kind: "requirement".to_string(),
                     name: "201".to_string(),
                     page: Some(2),
                     balloon_number: None,
@@ -1441,7 +1441,7 @@ mod tests {
             lower_tol: "-0.1".to_string(),
             unit: "mm".to_string(),
             notes: String::new(),
-            non_dim_input_mode: None,
+            requirement_input_mode: None,
             gdt: None,
             point: None,
             linked_point_ids: vec![],

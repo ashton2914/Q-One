@@ -6,7 +6,7 @@ import type {
   GdtSymbol,
   MeasurementAttributeColumn,
   MeasurementDataset,
-  MeasurementNonDimInputMode,
+  MeasurementRequirementInputMode,
   MeasurementSampleRow,
   MeasurementType,
   Part,
@@ -30,13 +30,13 @@ import type { CellEdit } from "./annotationTable";
 export type MeasurableAnnotationKind =
   | "linear"
   | "gdt"
-  | "non_dimensional"
+  | "requirement"
   | "point";
 
 export const MEASURABLE_ANNOTATION_KINDS: readonly MeasurableAnnotationKind[] = [
   "linear",
   "gdt",
-  "non_dimensional",
+  "requirement",
   "point",
 ] as const;
 
@@ -79,14 +79,14 @@ export interface MeasurementColumnSpec {
   instanceLabel: string;
   /** Dimension type badge / label (e.g. "CTQ", "SPC") */
   dimensionType: string;
-  /** Primary spec display (Nominal, GD&T FCF summary, Non-Dim requirement, or Point target) */
+  /** Primary spec display (Nominal, GD&T FCF summary, Requirement text, or Point target) */
   specPrimary: string;
   /** Secondary spec display (Tolerance range, GD&T datums, or Point datums) */
   specSecondary: string;
   unit: string;
   isNumeric: boolean;
-  /** Input mode for non_dimensional columns ("text" | "numeric" | "boolean") */
-  inputMode?: MeasurementNonDimInputMode;
+  /** Input mode for requirement columns ("text" | "numeric" | "boolean") */
+  inputMode?: MeasurementRequirementInputMode;
   dimension: Dimension;
 }
 
@@ -112,7 +112,7 @@ export function isMeasurableKind(
   return (
     kind === "linear" ||
     kind === "gdt" ||
-    kind === "non_dimensional" ||
+    kind === "requirement" ||
     kind === "point"
   );
 }
@@ -293,16 +293,16 @@ export function normalizeBooleanMeasurementValue(
   return null;
 }
 
-export function setMeasurementNonDimColumnMode(
+export function setMeasurementRequirementColumnMode(
   dataset: MeasurementDataset,
   dimensionId: string,
-  mode: MeasurementNonDimInputMode,
+  mode: MeasurementRequirementInputMode,
   timestamp?: string,
 ): MeasurementDataset {
-  const currentModes = dataset.nonDimColumnModes ?? {};
+  const currentModes = dataset.requirementColumnModes ?? {};
   const current = currentModes[dimensionId] ?? "numeric";
   if (current === mode) return dataset;
-  const nextModes: Record<string, MeasurementNonDimInputMode> = {
+  const nextModes: Record<string, MeasurementRequirementInputMode> = {
     ...currentModes,
   };
   if (mode === "numeric") {
@@ -313,7 +313,7 @@ export function setMeasurementNonDimColumnMode(
   return {
     ...dataset,
     updatedAt: timestamp ?? new Date().toISOString(),
-    nonDimColumnModes:
+    requirementColumnModes:
       Object.keys(nextModes).length > 0 ? nextModes : undefined,
   };
 }
@@ -520,8 +520,8 @@ function appendDimensionMeasurementColumns(
   dimensionsById: ReadonlyMap<string, Dimension>,
   pointGroups: readonly PointGroup[],
   pointGroupsById: ReadonlyMap<string, PointGroup>,
-  nonDimColumnModes:
-    | Readonly<Record<string, MeasurementNonDimInputMode>>
+  requirementColumnModes:
+    | Readonly<Record<string, MeasurementRequirementInputMode>>
     | undefined,
   cols: MeasurementColumnSpec[],
 ): void {
@@ -531,7 +531,7 @@ function appendDimensionMeasurementColumns(
   let specPrimary = "—";
   let specSecondary = "";
   let isNumeric = true;
-  let inputMode: MeasurementNonDimInputMode | undefined;
+  let inputMode: MeasurementRequirementInputMode | undefined;
 
   if (kind === "linear") {
     specPrimary = dim.nominal.trim() || "—";
@@ -543,10 +543,11 @@ function appendDimensionMeasurementColumns(
     specPrimary = gdtSummary.primary;
     specSecondary = gdtSummary.secondary;
     isNumeric = true;
-  } else if (kind === "non_dimensional") {
+  } else if (kind === "requirement") {
     specPrimary = dim.notes.trim() || dim.nominal.trim() || "—";
     specSecondary = "";
-    inputMode = dim.nonDimInputMode ?? nonDimColumnModes?.[dim.id] ?? "numeric";
+    inputMode =
+      dim.requirementInputMode ?? requirementColumnModes?.[dim.id] ?? "numeric";
     isNumeric = inputMode === "numeric";
   }
 
@@ -651,7 +652,7 @@ function appendDimensionMeasurementColumns(
 /**
  * Generates horizontal measurement columns for a specific annotation kind from
  * an anchored (locked) review's dimensions.
- * - `linear`, `gdt`, `non_dimensional`: expands `quantity > 1` into `N` instance columns.
+ * - `linear`, `gdt`, `requirement`: expands `quantity > 1` into `N` instance columns.
  * - `point` (Supplemental): includes only GD&T-linked points (1 offset column for non-position
  *   GD&T, fixed X/Y/Z columns for position GD&T) plus fixed X/Y/Z columns for position GD&T
  *   dimensions without linked points.
@@ -661,7 +662,9 @@ export function buildMeasurementTemplateColumns(
   dimensions: readonly Dimension[],
   pointGroups: readonly PointGroup[],
   kind: MeasurableAnnotationKind,
-  nonDimColumnModes?: Readonly<Record<string, MeasurementNonDimInputMode>>,
+  requirementColumnModes?: Readonly<
+    Record<string, MeasurementRequirementInputMode>
+  >,
 ): MeasurementColumnSpec[] {
   const dimensionsById = new Map(dimensions.map((d) => [d.id, d]));
   const pointGroupsById = new Map(pointGroups.map((g) => [g.id, g]));
@@ -693,7 +696,7 @@ export function buildMeasurementTemplateColumns(
       dimensionsById,
       pointGroups,
       pointGroupsById,
-      nonDimColumnModes,
+      requirementColumnModes,
       cols,
     );
   }
@@ -707,7 +710,9 @@ export function buildMeasurementTemplateColumns(
 export function buildMeasurementColumnsByKind(
   dimensions: readonly Dimension[],
   pointGroups: readonly PointGroup[],
-  nonDimColumnModes?: Readonly<Record<string, MeasurementNonDimInputMode>>,
+  requirementColumnModes?: Readonly<
+    Record<string, MeasurementRequirementInputMode>
+  >,
 ): Record<MeasurableAnnotationKind, MeasurementColumnSpec[]> {
   const dimensionsById = new Map(dimensions.map((d) => [d.id, d]));
   const pointGroupsById = new Map(pointGroups.map((g) => [g.id, g]));
@@ -716,7 +721,7 @@ export function buildMeasurementColumnsByKind(
   const result: Record<MeasurableAnnotationKind, MeasurementColumnSpec[]> = {
     linear: [],
     gdt: [],
-    non_dimensional: [],
+    requirement: [],
     point: [],
   };
 
@@ -730,7 +735,7 @@ export function buildMeasurementColumnsByKind(
         dimensionsById,
         pointGroups,
         pointGroupsById,
-        nonDimColumnModes,
+        requirementColumnModes,
         result[kind],
       );
     }
@@ -751,13 +756,15 @@ export function buildMeasurementColumnsByKind(
 /**
  * Generates horizontal measurement columns grouped into the two user-facing
  * Measurement tabs:
- * - `dimensions`: merges `linear`, `gdt`, and `non_dimensional`, sorted naturally by dimension ID.
+ * - `dimensions`: merges `linear`, `gdt`, and `requirement`, sorted naturally by dimension ID.
  * - `supplemental`: GD&T-linked points and fixed Position X/Y/Z columns.
  */
 export function buildMeasurementColumnsByTab(
   dimensions: readonly Dimension[],
   pointGroups: readonly PointGroup[],
-  nonDimColumnModes?: Readonly<Record<string, MeasurementNonDimInputMode>>,
+  requirementColumnModes?: Readonly<
+    Record<string, MeasurementRequirementInputMode>
+  >,
 ): Record<MeasurementColumnTab, MeasurementColumnSpec[]> {
   const dimensionsById = new Map(dimensions.map((d) => [d.id, d]));
   const pointGroupsById = new Map(pointGroups.map((g) => [g.id, g]));
@@ -811,7 +818,7 @@ export function buildMeasurementColumnsByTab(
       dimensionsById,
       pointGroups,
       pointGroupsById,
-      nonDimColumnModes,
+      requirementColumnModes,
       mergedDimensions,
     );
   }
@@ -869,7 +876,7 @@ export function countMeasurementColumnsByKind(
   const counts: Record<MeasurableAnnotationKind, number> = {
     linear: 0,
     gdt: 0,
-    non_dimensional: 0,
+    requirement: 0,
     point: 0,
   };
   for (const dim of dimensions) {
@@ -1147,9 +1154,9 @@ export function duplicateMeasurementDataset(
     updatedAt: now,
     attributeColumns,
     rows,
-    ...(source.nonDimColumnModes &&
-    Object.keys(source.nonDimColumnModes).length > 0
-      ? { nonDimColumnModes: { ...source.nonDimColumnModes } }
+    ...(source.requirementColumnModes &&
+    Object.keys(source.requirementColumnModes).length > 0
+      ? { requirementColumnModes: { ...source.requirementColumnModes } }
       : {}),
     ...(source.excludedDimensionIds && source.excludedDimensionIds.length > 0
       ? { excludedDimensionIds: [...source.excludedDimensionIds] }

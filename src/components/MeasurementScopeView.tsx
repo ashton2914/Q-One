@@ -128,7 +128,7 @@ export const MeasurementScopeView = memo(function MeasurementScopeView({
     > = {
       linear: { total: 0, inScope: 0 },
       gdt: { total: 0, inScope: 0 },
-      non_dimensional: { total: 0, inScope: 0 },
+      requirement: { total: 0, inScope: 0 },
     };
     for (const item of items) {
       counts[item.kind].total += 1;
@@ -224,8 +224,8 @@ export const MeasurementScopeView = memo(function MeasurementScopeView({
         return t("annotations.kindLinear");
       case "gdt":
         return "GD&T";
-      case "non_dimensional":
-        return t("annotations.kindNonDimensional");
+      case "requirement":
+        return t("annotations.kindRequirement");
     }
   };
 
@@ -246,7 +246,7 @@ export const MeasurementScopeView = memo(function MeasurementScopeView({
             {getKindLabel(kind)}
           </Badge>
         );
-      case "non_dimensional":
+      case "requirement":
         return (
           <Badge tone="neutral" className="text-[10px]">
             {getKindLabel(kind)}

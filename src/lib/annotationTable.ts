@@ -917,7 +917,7 @@ export function getColumnsForKind(
         NOTES_COL,
       ];
 
-    case "non_dimensional":
+    case "requirement":
       return [
         ID_COL,
         TYPE_COL,

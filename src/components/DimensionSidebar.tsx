@@ -243,8 +243,8 @@ function getKindLabel(kind: AnnotationKind, t: Translator): string {
       return t("dimensions.kindLinear");
     case "gdt":
       return "GD&T";
-    case "non_dimensional":
-      return t("dimensions.kindNonDimensional");
+    case "requirement":
+      return t("dimensions.kindRequirement");
     case "note":
       return t("dimensions.kindNote");
     case "point":
@@ -595,7 +595,7 @@ function InlineEditCard({
 
   const focusFirstTextInput = () => {
     const target =
-      kind === "linear" || kind === "gdt" || kind === "non_dimensional"
+      kind === "linear" || kind === "gdt" || kind === "requirement"
         ? typeInputRef.current
         : idInputRef.current;
     if (!target) return;
@@ -839,8 +839,8 @@ function InlineEditCard({
             className="inline-flex max-w-full items-center gap-1 whitespace-nowrap rounded border border-neutral-700 bg-neutral-950 px-2 py-1 text-xs font-semibold text-neutral-100 transition-colors hover:border-neutral-500 focus:border-neutral-400 focus:outline-none"
           >
             <span className="truncate">
-              {kind === "non_dimensional"
-                ? t("dimensions.kindNonDimShort")
+              {kind === "requirement"
+                ? t("dimensions.kindRequirementShort")
                 : getKindLabel(kind, t)}
             </span>
             <ChevronDown className="h-3 w-3 shrink-0 text-neutral-400" />
@@ -959,8 +959,8 @@ function InlineEditCard({
       </div>
 
       <div className="space-y-2 text-xs">
-        {/* LINEAR, GD&T & NON-DIMENSIONAL: Type + ID */}
-        {(kind === "linear" || kind === "gdt" || kind === "non_dimensional") && (
+        {/* LINEAR, GD&T & REQUIREMENT: Type + ID */}
+        {(kind === "linear" || kind === "gdt" || kind === "requirement") && (
           <div className="grid grid-cols-[92px_1fr] gap-1.5">
             <div>
               <label className="mb-1 block text-[11px] text-neutral-400">
@@ -1380,8 +1380,8 @@ function InlineEditCard({
         )}
 
         {/* LINKED POINTS & NOTES (shared by Linear and GD&T dimensions) */}
-        {/* NON-DIMENSIONAL fields (angles, weights, torques, etc.) */}
-        {kind === "non_dimensional" && (
+        {/* REQUIREMENT fields (angles, weights, torques, etc.) */}
+        {kind === "requirement" && (
           <>
             {idError && <p className="text-[11px] text-rose-400">{idError}</p>}
 
@@ -1425,12 +1425,12 @@ function InlineEditCard({
                 >
                   {(
                     [
-                      { mode: "numeric", label: t("measurement.nonDimModeNumeric") },
-                      { mode: "text", label: t("measurement.nonDimModeText") },
-                      { mode: "boolean", label: t("measurement.nonDimModeBoolean") },
+                      { mode: "numeric", label: t("measurement.requirementModeNumeric") },
+                      { mode: "text", label: t("measurement.requirementModeText") },
+                      { mode: "boolean", label: t("measurement.requirementModeBoolean") },
                     ] as const
                   ).map(({ mode, label }) => {
-                    const active = (dimension.nonDimInputMode ?? "numeric") === mode;
+                    const active = (dimension.requirementInputMode ?? "numeric") === mode;
                     return (
                       <button
                         key={mode}
@@ -1438,7 +1438,7 @@ function InlineEditCard({
                         aria-pressed={active}
                         onClick={() =>
                           onUpdate(dimension.id, {
-                            nonDimInputMode: mode === "numeric" ? undefined : mode,
+                            requirementInputMode: mode === "numeric" ? undefined : mode,
                           })
                         }
                         className={`truncate rounded px-1.5 py-0.5 text-center transition-colors ${
@@ -1472,8 +1472,8 @@ function InlineEditCard({
           </>
         )}
 
-        {/* Linked Points & Notes (for Linear, GD&T, and Non-Dimensional) */}
-        {(kind === "linear" || kind === "gdt" || kind === "non_dimensional") && (
+        {/* Linked Points & Notes (for Linear, GD&T, and Requirement) */}
+        {(kind === "linear" || kind === "gdt" || kind === "requirement") && (
           <div className="space-y-2 border-t border-neutral-800/90 pt-2">
             <div>
               {(() => {
@@ -3416,15 +3416,15 @@ export const DimensionSidebar = memo(function DimensionSidebar({
                                   {dim.name.trim() || "—"}
                                 </span>
                               </>
-                            ) : kind === "non_dimensional" ? (
+                            ) : kind === "requirement" ? (
                               <>
                                 <span
                                   title={t("dimensions.annotationKindTitle", {
-                                    kind: getKindLabel("non_dimensional", t),
+                                    kind: getKindLabel("requirement", t),
                                   })}
                                   className="shrink-0 rounded bg-neutral-500/15 px-1.5 py-[1px] text-[10px] font-medium text-neutral-300 ring-1 ring-neutral-500/40"
                                 >
-                                  {t("dimensions.badgeNonDim")}
+                                  {t("dimensions.badgeRequirement")}
                                 </span>
                                 {dim.dimensionType?.trim() && (
                                   <span
@@ -3499,7 +3499,7 @@ export const DimensionSidebar = memo(function DimensionSidebar({
                             </div>
                           )}
 
-                          {kind === "non_dimensional" && (
+                          {kind === "requirement" && (
                             <div className="mt-1 space-y-1 text-[11px]">
                               {dim.notes.trim() ? (
                                 <div
@@ -3518,13 +3518,13 @@ export const DimensionSidebar = memo(function DimensionSidebar({
                               )}
                               <div className="flex items-center gap-2">
                                 {(() => {
-                                  const mode = dim.nonDimInputMode ?? "numeric";
+                                  const mode = dim.requirementInputMode ?? "numeric";
                                   const badgeLabel =
                                     mode === "boolean"
-                                      ? t("measurement.nonDimModeShortBoolean")
+                                      ? t("measurement.requirementModeShortBoolean")
                                       : mode === "text"
-                                        ? t("measurement.nonDimModeShortText")
-                                        : t("measurement.nonDimModeShortNumeric");
+                                        ? t("measurement.requirementModeShortText")
+                                        : t("measurement.requirementModeShortNumeric");
                                   const badgeTone =
                                     mode === "boolean"
                                       ? "border-emerald-500/40 bg-emerald-500/15 text-emerald-300"
@@ -3594,7 +3594,7 @@ export const DimensionSidebar = memo(function DimensionSidebar({
 
                           {/* Description Row (for Linear, GD&T, Datum, Point) */}
                           {kind !== "note" &&
-                            kind !== "non_dimensional" &&
+                            kind !== "requirement" &&
                             dim.notes.trim() && (
                               <div
                                 className={`mt-1 text-[11px] ${
@@ -3607,10 +3607,10 @@ export const DimensionSidebar = memo(function DimensionSidebar({
                               </div>
                             )}
 
-                          {/* Linked Points & Notes badges (for Linear, GD&T, and Non-Dimensional) */}
+                          {/* Linked Points & Notes badges (for Linear, GD&T, and Requirement) */}
                           {(kind === "linear" ||
                             kind === "gdt" ||
-                            kind === "non_dimensional") &&
+                            kind === "requirement") &&
                             (() => {
                               const linkedPointTokens =
                                 resolveLinkedPointDisplayTokens(

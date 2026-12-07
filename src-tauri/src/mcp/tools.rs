@@ -175,7 +175,7 @@ fn dimension_item_schema() -> Value {
             "kind": {
                 "type": "string",
                 "enum": VALID_ANNOTATION_KINDS,
-                "description": "Annotation kind. Required fields per kind: linear -> nominal; gdt -> gdt{symbol, tolerance}; non_dimensional/note -> notes; point -> point{x|y|z}; datum -> name."
+                "description": "Annotation kind. Required fields per kind: linear -> nominal; gdt -> gdt{symbol, tolerance}; requirement/note -> notes; point -> point{x|y|z}; datum -> name."
             },
             "name": {
                 "type": "string",
@@ -193,7 +193,7 @@ fn dimension_item_schema() -> Value {
             "upperTol": { "type": "string" },
             "lowerTol": { "type": "string" },
             "unit": { "type": "string", "enum": VALID_UNITS },
-            "notes": { "type": "string", "description": "Required for kinds 'non_dimensional' and 'note'." },
+            "notes": { "type": "string", "description": "Required for kinds 'requirement' and 'note'." },
             "gdt": gdt_schema,
             "point": point_schema,
             "linkedPointRefs": {
@@ -902,7 +902,7 @@ pub fn execute_tool(
                     let mut counts: HashMap<&str, usize> = HashMap::from([
                         ("linear", 0),
                         ("gdt", 0),
-                        ("non_dimensional", 0),
+                        ("requirement", 0),
                         ("note", 0),
                         ("point", 0),
                         ("datum", 0),
@@ -1392,7 +1392,7 @@ mod tests {
                 lower_tol: "-0.05".to_string(),
                 unit: "mm".to_string(),
                 notes: "Mounting hole pitch".to_string(),
-                non_dim_input_mode: None,
+                requirement_input_mode: None,
                 gdt: None,
                 point: None,
                 linked_point_ids: vec![],
@@ -1626,7 +1626,7 @@ mod tests {
             lower_tol: String::new(),
             unit: String::new(),
             notes: String::new(),
-            non_dim_input_mode: None,
+            requirement_input_mode: None,
             gdt: None,
             point: None,
             linked_point_ids: vec![],
@@ -1650,7 +1650,7 @@ mod tests {
             lower_tol: String::new(),
             unit: String::new(),
             notes: String::new(),
-            non_dim_input_mode: None,
+            requirement_input_mode: None,
             gdt: None,
             point: None,
             linked_point_ids: vec![],
