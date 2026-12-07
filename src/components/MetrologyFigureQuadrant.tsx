@@ -34,6 +34,7 @@ export interface MetrologyFigureHighlightRequest {
 
 export interface MetrologyFigureQuadrantProps {
   mode: "lab" | "gage";
+  readOnly?: boolean;
   figures: MetrologyFigure[];
   dimension: Dimension | null;
   boundDrawingId: string;
@@ -49,6 +50,7 @@ export interface MetrologyFigureQuadrantProps {
 
 export function MetrologyFigureQuadrant({
   mode,
+  readOnly = false,
   figures,
   dimension,
   boundDrawingId,
@@ -154,6 +156,7 @@ export function MetrologyFigureQuadrant({
   };
 
   const handlePaste = (e: React.ClipboardEvent<HTMLElement>) => {
+    if (readOnly) return;
     const items = e.clipboardData?.items;
     if (!items) return;
     for (let i = 0; i < items.length; i += 1) {
@@ -199,11 +202,9 @@ export function MetrologyFigureQuadrant({
           {effectiveFigures.map((fig) => {
             const isSel = activeFigure?.id === fig.id;
             const isEditing = renamingId === fig.id;
-            const canRemove = canRemoveMetrologyFigure(
-              mode,
-              effectiveFigures,
-              fig.id,
-            );
+            const canRemove =
+              !readOnly &&
+              canRemoveMetrologyFigure(mode, effectiveFigures, fig.id);
             return (
               <div
                 key={fig.id}
@@ -240,6 +241,7 @@ export function MetrologyFigureQuadrant({
                     type="button"
                     onClick={() => setActiveFigureId(fig.id)}
                     onDoubleClick={() => {
+                      if (readOnly) return;
                       setRenamingId(fig.id);
                       setRenameValue(fig.title);
                     }}
@@ -265,45 +267,51 @@ export function MetrologyFigureQuadrant({
         </div>
 
         {/* Add Figure Actions */}
-        <div className="flex shrink-0 items-center gap-1">
-          <Button
-            variant="ghost"
-            size="xs"
-            onClick={handleAddLinkedDrawing}
-            title={t("metrology.addLinkedDrawing")}
-          >
-            <FileText className="h-3 w-3" />
-            <Plus className="h-2.5 w-2.5" />
-          </Button>
-          <Button
-            variant="ghost"
-            size="xs"
-            onClick={() => fileInputRef.current?.click()}
-            title={t("metrology.addImage")}
-          >
-            <ImagePlus className="h-3 w-3" />
-            <Plus className="h-2.5 w-2.5" />
-          </Button>
-        </div>
+        {!readOnly && (
+          <div className="flex shrink-0 items-center gap-1">
+            <Button
+              variant="ghost"
+              size="xs"
+              onClick={handleAddLinkedDrawing}
+              title={t("metrology.addLinkedDrawing")}
+            >
+              <FileText className="h-3 w-3" />
+              <Plus className="h-2.5 w-2.5" />
+            </Button>
+            <Button
+              variant="ghost"
+              size="xs"
+              onClick={() => fileInputRef.current?.click()}
+              title={t("metrology.addImage")}
+            >
+              <ImagePlus className="h-3 w-3" />
+              <Plus className="h-2.5 w-2.5" />
+            </Button>
+          </div>
+        )}
       </div>
 
       {/* Canvas or Empty State */}
       <div className="relative min-h-0 flex-1">
         {activeFigure ? (
           <MetrologyFigureCanvas
-            figure={activeFigure}
+            figure={readOnly ? { ...activeFigure, locked: true } : activeFigure}
             dimension={dimension}
             allDimensionPoints={allDimensionPoints}
             allDimensionLines={allDimensionLines}
             allDimensionCircles={allDimensionCircles}
             allDimensionEllipses={allDimensionEllipses}
             highlightRequest={highlightRequest}
-            onChangeFigure={(nextFig) =>
+            onChangeFigure={(nextFig) => {
+              if (readOnly) return;
               onChangeFigures(
                 effectiveFigures.map((f) => (f.id === nextFig.id ? nextFig : f)),
-              )
-            }
-            onPasteImageFile={(file) => void handleImportImage(file)}
+              );
+            }}
+            onPasteImageFile={(file) => {
+              if (readOnly) return;
+              void handleImportImage(file);
+            }}
             onNotify={onNotify}
           />
         ) : (

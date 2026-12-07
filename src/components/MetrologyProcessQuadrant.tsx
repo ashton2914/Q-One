@@ -13,6 +13,7 @@ import {
 import type {
   MetrologyGageSpec,
   MetrologyLabSpec,
+  MetrologyOutputType,
   MetrologyStep,
   MetrologyStepMention,
 } from "../types/project";
@@ -47,6 +48,7 @@ export type MetrologyProcessQuadrantProps = (
       onChange: (next: MetrologyGageSpec) => void;
     }
 ) & {
+  readOnly?: boolean;
   mentionCandidates?: readonly MetrologyMentionCandidate[];
   onClickMtdMention?: (
     candidate: Extract<MetrologyMentionCandidate, { group: "mtd" }>,
@@ -319,10 +321,22 @@ export function MetrologyProcessQuadrant(props: MetrologyProcessQuadrantProps) {
     setMentionPopup(null);
   };
 
+  const currentOutputType: MetrologyOutputType =
+    props.value.outputType === "attribute" ? "attribute" : "variable";
+
+  const handleSetOutputType = (nextType: MetrologyOutputType) => {
+    if (props.readOnly || currentOutputType === nextType) return;
+    if (props.mode === "lab") {
+      props.onChange({ ...props.value, outputType: nextType });
+    } else {
+      props.onChange({ ...props.value, outputType: nextType });
+    }
+  };
+
   return (
     <section className="flex min-h-0 flex-col bg-surface-chrome">
       {/* Quadrant Header */}
-      <div className="flex h-9 shrink-0 items-center justify-between border-b border-border-subtle px-3">
+      <div className="flex h-9 shrink-0 items-center justify-between gap-2 border-b border-border-subtle px-3">
         <div className="flex items-center gap-2">
           {props.mode === "lab" ? (
             <FlaskConical className="h-3.5 w-3.5 text-ink-muted" />
@@ -335,9 +349,41 @@ export function MetrologyProcessQuadrant(props: MetrologyProcessQuadrantProps) {
               : t("metrology.gageProcessTitle")}
           </span>
         </div>
-        <span className="rounded bg-surface-raised px-1.5 py-0.5 font-mono text-[10px] text-ink-muted">
-          {steps.length} {t("metrology.stepsCount")}
-        </span>
+        <div className="flex items-center gap-2">
+          {/* Output Type Toggle (Variable / Attribute) */}
+          <div
+            role="group"
+            aria-label={t("metrology.outputTypeLabel")}
+            className="flex items-center rounded border border-border-subtle bg-surface-canvas p-0.5"
+          >
+            {(["variable", "attribute"] as const).map((kind) => {
+              const active = currentOutputType === kind;
+              return (
+                <button
+                  key={kind}
+                  type="button"
+                  disabled={props.readOnly}
+                  aria-pressed={active}
+                  onClick={() => handleSetOutputType(kind)}
+                  className={`rounded px-1.5 py-0.5 font-mono text-[10px] transition-colors disabled:cursor-not-allowed disabled:opacity-60 ${
+                    active
+                      ? kind === "variable"
+                        ? "bg-emerald-950/70 text-emerald-300"
+                        : "bg-sky-950/70 text-sky-300"
+                      : "text-ink-subtle hover:text-ink-secondary"
+                  }`}
+                >
+                  {kind === "variable"
+                    ? t("metrology.outputVariable")
+                    : t("metrology.outputAttribute")}
+                </button>
+              );
+            })}
+          </div>
+          <span className="rounded bg-surface-raised px-1.5 py-0.5 font-mono text-[10px] text-ink-muted">
+            {steps.length} {t("metrology.stepsCount")}
+          </span>
+        </div>
       </div>
 
       {/* Metadata Fields */}
@@ -350,6 +396,7 @@ export function MetrologyProcessQuadrant(props: MetrologyProcessQuadrantProps) {
               </span>
               <Input
                 surface="on-chrome"
+                disabled={props.readOnly}
                 value={props.value.equipmentName}
                 placeholder={t("metrology.equipmentPlaceholder")}
                 onChange={(e) =>
@@ -366,6 +413,7 @@ export function MetrologyProcessQuadrant(props: MetrologyProcessQuadrantProps) {
               </span>
               <Input
                 surface="on-chrome"
+                disabled={props.readOnly}
                 value={props.value.fixtureName}
                 placeholder={t("metrology.fixturePlaceholder")}
                 onChange={(e) =>
@@ -385,6 +433,7 @@ export function MetrologyProcessQuadrant(props: MetrologyProcessQuadrantProps) {
               </span>
               <Input
                 surface="on-chrome"
+                disabled={props.readOnly}
                 value={props.value.gageName}
                 placeholder={t("metrology.gageNamePlaceholder")}
                 onChange={(e) =>
@@ -402,6 +451,7 @@ export function MetrologyProcessQuadrant(props: MetrologyProcessQuadrantProps) {
               <div className="flex items-center gap-1">
                 <Input
                   surface="on-chrome"
+                  disabled={props.readOnly}
                   value={props.value.gageType}
                   placeholder={t("metrology.gageTypePlaceholder")}
                   onChange={(e) =>
@@ -411,25 +461,27 @@ export function MetrologyProcessQuadrant(props: MetrologyProcessQuadrantProps) {
                     })
                   }
                 />
-                <IconButton
-                  variant="subtle"
-                  size="sm"
-                  aria-label={t("metrology.gageTypePresets")}
-                  title={t("metrology.gageTypePresets")}
-                  onClick={(e) => {
-                    e.stopPropagation();
-                    if (presetMenuPos) {
-                      setPresetMenuPos(null);
-                      return;
-                    }
-                    const rect = e.currentTarget.getBoundingClientRect();
-                    setPresetMenuPos({ x: rect.left, y: rect.bottom + 4 });
-                  }}
-                  className="shrink-0 border border-border-control"
-                >
-                  <ChevronDown className="h-3.5 w-3.5" />
+                {!props.readOnly && (
+                  <IconButton
+                    variant="subtle"
+                    size="sm"
+                    aria-label={t("metrology.gageTypePresets")}
+                    title={t("metrology.gageTypePresets")}
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      if (presetMenuPos) {
+                        setPresetMenuPos(null);
+                        return;
+                      }
+                      const rect = e.currentTarget.getBoundingClientRect();
+                      setPresetMenuPos({ x: rect.left, y: rect.bottom + 4 });
+                    }}
+                    className="shrink-0 border border-border-control"
+                  >
+                    <ChevronDown className="h-3.5 w-3.5" />
                 </IconButton>
-                {presetMenuPos && (
+                )}
+                {!props.readOnly && presetMenuPos && (
                   <FloatingMenu
                     x={presetMenuPos.x}
                     y={presetMenuPos.y}
@@ -520,11 +572,14 @@ export function MetrologyProcessQuadrant(props: MetrologyProcessQuadrantProps) {
                 ) : (
                   <div
                     onClick={() => {
+                      if (props.readOnly) return;
                       setEditingStepId(step.id);
                       setEditingStepValue(step.text);
                       setEditingStepMentions(step.mentions ?? []);
                     }}
-                    className="flex min-w-0 flex-1 cursor-text flex-wrap items-center gap-1 text-xs text-ink-primary"
+                    className={`flex min-w-0 flex-1 flex-wrap items-center gap-1 text-xs text-ink-primary ${
+                      props.readOnly ? "cursor-default" : "cursor-text"
+                    }`}
                   >
                     {segments.map((seg, sIdx) => {
                       if (seg.type === "text") {
@@ -573,88 +628,92 @@ export function MetrologyProcessQuadrant(props: MetrologyProcessQuadrantProps) {
                   </div>
                 )}
 
-                <div className="flex shrink-0 items-center gap-0.5 opacity-0 transition-opacity group-hover:opacity-100 focus-within:opacity-100">
-                  <IconButton
-                    variant="ghost"
-                    size="xs"
-                    aria-label={t("common.edit")}
-                    onClick={() => {
-                      setEditingStepId(step.id);
-                      setEditingStepValue(step.text);
-                      setEditingStepMentions(step.mentions ?? []);
-                    }}
-                  >
-                    <Pencil className="h-3 w-3" />
-                  </IconButton>
-                  <IconButton
-                    variant="ghost"
-                    size="xs"
-                    aria-label={t("metrology.moveStepUp")}
-                    disabled={index === 0}
-                    onClick={() =>
-                      updateSteps(moveMetrologyStep(steps, step.id, "up"))
-                    }
-                  >
-                    <ArrowUp className="h-3 w-3" />
-                  </IconButton>
-                  <IconButton
-                    variant="ghost"
-                    size="xs"
-                    aria-label={t("metrology.moveStepDown")}
-                    disabled={index === steps.length - 1}
-                    onClick={() =>
-                      updateSteps(moveMetrologyStep(steps, step.id, "down"))
-                    }
-                  >
-                    <ArrowDown className="h-3 w-3" />
-                  </IconButton>
-                  <IconButton
-                    variant="danger"
-                    size="xs"
-                    aria-label={t("metrology.deleteStep")}
-                    onClick={() =>
-                      updateSteps(removeMetrologyStep(steps, step.id))
-                    }
-                  >
-                    <Trash2 className="h-3 w-3" />
-                  </IconButton>
-                </div>
+                {!props.readOnly && (
+                  <div className="flex shrink-0 items-center gap-0.5 opacity-0 transition-opacity group-hover:opacity-100 focus-within:opacity-100">
+                    <IconButton
+                      variant="ghost"
+                      size="xs"
+                      aria-label={t("common.edit")}
+                      onClick={() => {
+                        setEditingStepId(step.id);
+                        setEditingStepValue(step.text);
+                        setEditingStepMentions(step.mentions ?? []);
+                      }}
+                    >
+                      <Pencil className="h-3 w-3" />
+                    </IconButton>
+                    <IconButton
+                      variant="ghost"
+                      size="xs"
+                      aria-label={t("metrology.moveStepUp")}
+                      disabled={index === 0}
+                      onClick={() =>
+                        updateSteps(moveMetrologyStep(steps, step.id, "up"))
+                      }
+                    >
+                      <ArrowUp className="h-3 w-3" />
+                    </IconButton>
+                    <IconButton
+                      variant="ghost"
+                      size="xs"
+                      aria-label={t("metrology.moveStepDown")}
+                      disabled={index === steps.length - 1}
+                      onClick={() =>
+                        updateSteps(moveMetrologyStep(steps, step.id, "down"))
+                      }
+                    >
+                      <ArrowDown className="h-3 w-3" />
+                    </IconButton>
+                    <IconButton
+                      variant="danger"
+                      size="xs"
+                      aria-label={t("metrology.deleteStep")}
+                      onClick={() =>
+                        updateSteps(removeMetrologyStep(steps, step.id))
+                      }
+                    >
+                      <Trash2 className="h-3 w-3" />
+                    </IconButton>
+                  </div>
+                )}
               </div>
             );
           })}
         </div>
 
         {/* Add Next Step Input */}
-        <div className="mt-2 flex items-center gap-1.5">
-          <Input
-            ref={draftInputRef}
-            surface="on-chrome"
-            value={draftStep}
-            placeholder={t("metrology.addStepPlaceholder")}
-            onChange={(e) => {
-              const val = e.target.value;
-              setDraftStep(val);
-              syncMentionState(e.currentTarget, val, { kind: "draft" });
-            }}
-            onKeyDown={(e) => {
-              if (e.nativeEvent.isComposing) return;
-              if (handleMentionKeyDown(e)) return;
-              if ((e.metaKey || e.ctrlKey) && e.key === "Enter") {
-                e.preventDefault();
-                handleAddStep();
-              }
-            }}
-          />
-          <Button
-            variant="secondary"
-            size="xs"
-            disabled={!draftStep.trim()}
-            onClick={handleAddStep}
-          >
-            <Plus className="h-3.5 w-3.5" />
-            {t("metrology.addStep")}
-          </Button>
-        </div>
+        {!props.readOnly && (
+          <div className="mt-2 flex items-center gap-1.5">
+            <Input
+              ref={draftInputRef}
+              surface="on-chrome"
+              value={draftStep}
+              placeholder={t("metrology.addStepPlaceholder")}
+              onChange={(e) => {
+                const val = e.target.value;
+                setDraftStep(val);
+                syncMentionState(e.currentTarget, val, { kind: "draft" });
+              }}
+              onKeyDown={(e) => {
+                if (e.nativeEvent.isComposing) return;
+                if (handleMentionKeyDown(e)) return;
+                if ((e.metaKey || e.ctrlKey) && e.key === "Enter") {
+                  e.preventDefault();
+                  handleAddStep();
+                }
+              }}
+            />
+            <Button
+              variant="secondary"
+              size="xs"
+              disabled={!draftStep.trim()}
+              onClick={handleAddStep}
+            >
+              <Plus className="h-3.5 w-3.5" />
+              {t("metrology.addStep")}
+            </Button>
+          </div>
+        )}
       </div>
 
       {/* Portal @Mention Autocomplete Menu */}

@@ -523,6 +523,8 @@ pub struct MetrologyLabSpec {
     pub equipment_name: String,
     #[serde(default)]
     pub fixture_name: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub output_type: Option<String>,
     #[serde(default)]
     pub steps: Vec<MetrologyStep>,
 }
@@ -534,8 +536,90 @@ pub struct MetrologyGageSpec {
     pub gage_name: String,
     #[serde(default)]
     pub gage_type: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub output_type: Option<String>,
     #[serde(default)]
     pub steps: Vec<MetrologyStep>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct MetrologyGrrStudySettings {
+    pub parts: u32,
+    pub operators: u32,
+    pub trials: u32,
+    pub study_var_multiplier: f64,
+    pub pass_threshold_pct: f64,
+    pub marginal_threshold_pct: f64,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct MetrologyArrStudySettings {
+    pub parts: u32,
+    pub operators: u32,
+    pub trials: u32,
+    pub pass_threshold_pct: f64,
+    pub kappa_threshold: f64,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct MetrologyVerifyRow {
+    pub id: String,
+    #[serde(default)]
+    pub part: String,
+    #[serde(default)]
+    pub operator: String,
+    #[serde(default)]
+    pub trial: String,
+    #[serde(default)]
+    pub values: HashMap<String, String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct MetrologyGrrStudy {
+    pub settings: MetrologyGrrStudySettings,
+    #[serde(default)]
+    pub rows: Vec<MetrologyVerifyRow>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct MetrologyArrStudy {
+    pub settings: MetrologyArrStudySettings,
+    #[serde(default)]
+    pub standards: HashMap<String, HashMap<String, String>>,
+    #[serde(default)]
+    pub rows: Vec<MetrologyVerifyRow>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Default)]
+#[serde(rename_all = "camelCase")]
+pub struct MetrologyVerifyChannelGrr {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub lab: Option<MetrologyGrrStudy>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub gage: Option<MetrologyGrrStudy>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Default)]
+#[serde(rename_all = "camelCase")]
+pub struct MetrologyVerifyChannelArr {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub lab: Option<MetrologyArrStudy>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub gage: Option<MetrologyArrStudy>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Default)]
+#[serde(rename_all = "camelCase")]
+pub struct MetrologyVerifyData {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub grr: Option<MetrologyVerifyChannelGrr>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub arr: Option<MetrologyVerifyChannelArr>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
@@ -566,9 +650,15 @@ pub struct MetrologyDesign {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub updated_at: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub locked: Option<bool>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub locked_at: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub included_dimension_ids: Option<Vec<String>>,
     #[serde(default)]
     pub entries: HashMap<String, MetrologyDimensionEntry>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub verify: Option<MetrologyVerifyData>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
@@ -1992,6 +2082,7 @@ mod tests {
                 lab: MetrologyLabSpec {
                     equipment_name: "Zeiss Contura CMM".to_string(),
                     fixture_name: "Datum A-B Nest".to_string(),
+                    output_type: Some("variable".to_string()),
                     steps: vec![MetrologyStep {
                         id: "step-1".to_string(),
                         text: "Probe @P1 on Datum A plane".to_string(),
@@ -2008,6 +2099,7 @@ mod tests {
                 gage: MetrologyGageSpec {
                     gage_name: "Pin Gage 25.00".to_string(),
                     gage_type: "Pin Gage".to_string(),
+                    output_type: Some("attribute".to_string()),
                     steps: vec![MetrologyStep {
                         id: "gstep-1".to_string(),
                         text: "Check Go/No-Go fit".to_string(),
@@ -2098,8 +2190,55 @@ mod tests {
             name: "MTD-Rev1".to_string(),
             created_at: "2026-12-07T06:00:00Z".to_string(),
             updated_at: Some("2026-12-07T06:00:00Z".to_string()),
+            locked: Some(true),
+            locked_at: Some("2026-12-07T06:05:00Z".to_string()),
             included_dimension_ids: Some(vec!["dim-1".to_string()]),
             entries,
+            verify: Some(MetrologyVerifyData {
+                grr: Some(MetrologyVerifyChannelGrr {
+                    lab: Some(MetrologyGrrStudy {
+                        settings: MetrologyGrrStudySettings {
+                            parts: 10,
+                            operators: 3,
+                            trials: 3,
+                            study_var_multiplier: 6.0,
+                            pass_threshold_pct: 10.0,
+                            marginal_threshold_pct: 30.0,
+                        },
+                        rows: vec![MetrologyVerifyRow {
+                            id: "vrow-1".to_string(),
+                            part: "P1".to_string(),
+                            operator: "Op1".to_string(),
+                            trial: "1".to_string(),
+                            values: HashMap::from([("dim-1".to_string(), "25.01".to_string())]),
+                        }],
+                    }),
+                    gage: None,
+                }),
+                arr: Some(MetrologyVerifyChannelArr {
+                    lab: None,
+                    gage: Some(MetrologyArrStudy {
+                        settings: MetrologyArrStudySettings {
+                            parts: 30,
+                            operators: 3,
+                            trials: 3,
+                            pass_threshold_pct: 90.0,
+                            kappa_threshold: 0.75,
+                        },
+                        standards: HashMap::from([(
+                            "P1".to_string(),
+                            HashMap::from([("dim-1".to_string(), "OK".to_string())]),
+                        )]),
+                        rows: vec![MetrologyVerifyRow {
+                            id: "arow-1".to_string(),
+                            part: "P1".to_string(),
+                            operator: "Op1".to_string(),
+                            trial: "1".to_string(),
+                            values: HashMap::from([("dim-1".to_string(), "OK".to_string())]),
+                        }],
+                    }),
+                }),
+            }),
         });
         project.metrology_designs.push(MetrologyDesign {
             id: "mtd-empty".to_string(),
@@ -2109,8 +2248,11 @@ mod tests {
             name: "MTD-Empty".to_string(),
             created_at: "2026-12-07T06:00:00Z".to_string(),
             updated_at: None,
+            locked: None,
+            locked_at: None,
             included_dimension_ids: Some(Vec::new()),
             entries: HashMap::new(),
+            verify: None,
         });
 
         let mut assets_map = HashMap::new();

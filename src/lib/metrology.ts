@@ -172,11 +172,13 @@ function cloneEntryWithFreshIds(
     lab: {
       equipmentName: entry.lab.equipmentName,
       fixtureName: entry.lab.fixtureName,
+      ...(entry.lab.outputType ? { outputType: entry.lab.outputType } : {}),
       steps: entry.lab.steps.map((s) => ({ ...s, id: idFactory("step") })),
     },
     gage: {
       gageName: entry.gage.gageName,
       gageType: entry.gage.gageType,
+      ...(entry.gage.outputType ? { outputType: entry.gage.outputType } : {}),
       steps: entry.gage.steps.map((s) => ({ ...s, id: idFactory("step") })),
     },
     labFigures: entry.labFigures.map((f) => cloneFigureWithFreshIds(f, idFactory)),
@@ -213,10 +215,25 @@ export function duplicateMetrologyDesign(params: {
     name: uniqueName,
     createdAt: now,
     updatedAt: now,
+    locked: false,
     ...(params.source.includedDimensionIds
       ? { includedDimensionIds: [...params.source.includedDimensionIds] }
       : {}),
     entries: clonedEntries,
+  };
+}
+
+export function lockMetrologyDesign(
+  design: MetrologyDesign,
+  timestamp?: string,
+): MetrologyDesign {
+  if (design.locked) return design;
+  const now = timestamp ?? new Date().toISOString();
+  return {
+    ...design,
+    locked: true,
+    lockedAt: now,
+    updatedAt: now,
   };
 }
 
@@ -958,11 +975,13 @@ export function rebindMetrologyDesignToAnnotset(params: {
       lab: {
         equipmentName: srcEntry.lab.equipmentName,
         fixtureName: srcEntry.lab.fixtureName,
+        ...(srcEntry.lab.outputType ? { outputType: srcEntry.lab.outputType } : {}),
         steps: srcEntry.lab.steps.map((s) => ({ ...s, id: idFactory("step") })),
       },
       gage: {
         gageName: srcEntry.gage.gageName,
         gageType: srcEntry.gage.gageType,
+        ...(srcEntry.gage.outputType ? { outputType: srcEntry.gage.outputType } : {}),
         steps: srcEntry.gage.steps.map((s) => ({ ...s, id: idFactory("step") })),
       },
       labFigures: srcEntry.labFigures.map((f) =>
@@ -1004,6 +1023,7 @@ export function rebindMetrologyDesignToAnnotset(params: {
     name: uniqueName,
     createdAt: now,
     updatedAt: now,
+    locked: false,
     ...(nextIncludedIds !== undefined ? { includedDimensionIds: nextIncludedIds } : {}),
     entries: nextEntries,
   };

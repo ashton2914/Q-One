@@ -7,7 +7,11 @@ export type ActiveModule =
   | "metrology"
   | "measurement";
 
-export type MetrologySubModule = "design" | "verification" | "msa";
+export type MetrologySubModule = "design" | "verify" | "analyze";
+
+export type MetrologyOutputType = "variable" | "attribute";
+
+export type MetrologyChannel = "lab" | "gage";
 
 export interface ProjectAssetEntry {
   id: string;
@@ -119,13 +123,69 @@ export interface MetrologyFigure {
 export interface MetrologyLabSpec {
   equipmentName: string;
   fixtureName: string;
+  outputType?: MetrologyOutputType;
   steps: MetrologyStep[];
 }
 
 export interface MetrologyGageSpec {
   gageName: string;
   gageType: string;
+  outputType?: MetrologyOutputType;
   steps: MetrologyStep[];
+}
+
+export interface MetrologyGrrStudySettings {
+  parts: number;
+  operators: number;
+  trials: number;
+  /** Default 6 (6σ study variation) */
+  studyVarMultiplier: number;
+  /** Default 10 (%GRR <= 10% Pass) */
+  passThresholdPct: number;
+  /** Default 30 (%GRR <= 30% Marginal, > 30% Fail) */
+  marginalThresholdPct: number;
+}
+
+export interface MetrologyArrStudySettings {
+  parts: number;
+  operators: number;
+  trials: number;
+  /** Default 90 (Agreement % >= 90% Pass) */
+  passThresholdPct: number;
+  /** Default 0.75 (Fleiss' Kappa >= 0.75 Pass) */
+  kappaThreshold: number;
+}
+
+export interface MetrologyVerifyRow {
+  id: string;
+  part: string;
+  operator: string;
+  trial: string;
+  /** Values keyed by MeasurementColumnSpec.key (e.g. `dim-1` or `dim-1#2`) */
+  values: Record<string, string>;
+}
+
+export interface MetrologyGrrStudy {
+  settings: MetrologyGrrStudySettings;
+  rows: MetrologyVerifyRow[];
+}
+
+export interface MetrologyArrStudy {
+  settings: MetrologyArrStudySettings;
+  /** Reference standard ("OK" | "NG") per Part -> columnKey */
+  standards: Record<string, Record<string, string>>;
+  rows: MetrologyVerifyRow[];
+}
+
+export interface MetrologyVerifyData {
+  grr?: {
+    lab?: MetrologyGrrStudy;
+    gage?: MetrologyGrrStudy;
+  };
+  arr?: {
+    lab?: MetrologyArrStudy;
+    gage?: MetrologyArrStudy;
+  };
 }
 
 export interface MetrologyDimensionEntry {
@@ -145,9 +205,13 @@ export interface MetrologyDesign {
   name: string;
   createdAt: string;
   updatedAt?: string;
+  /** Locking Design freezes specs/figures and unlocks Verify & Analyze */
+  locked?: boolean;
+  lockedAt?: string;
   /** Opt-in included dimension IDs; undefined = legacy design (shows all scoped dimensions) */
   includedDimensionIds?: string[];
   entries: Record<string, MetrologyDimensionEntry>;
+  verify?: MetrologyVerifyData;
 }
 
 export type MeasurementType = "fai" | "cpk" | "general";

@@ -1110,11 +1110,13 @@ export default function App() {
               (d) => d.partId === initialPartId,
             )?.id ?? null,
       );
+      const rawSub = ws?.activeMetrologySubModule as string | undefined;
       setActiveMetrologySubModule(
-        ws?.activeMetrologySubModule === "verification" ||
-          ws?.activeMetrologySubModule === "msa"
-          ? ws.activeMetrologySubModule
-          : "design",
+        rawSub === "verify" || rawSub === "verification"
+          ? "verify"
+          : rawSub === "analyze" || rawSub === "msa"
+            ? "analyze"
+            : "design",
       );
       setActiveMetrologyDimensionId(ws?.activeMetrologyDimensionId ?? null);
       setPdfBytes(restoredPdfBytes);
@@ -5952,6 +5954,7 @@ export default function App() {
                 activePart={activePart}
                 drawings={project.drawings}
                 dimensions={project.dimensions}
+                pointGroups={project.pointGroups ?? EMPTY_POINT_GROUPS}
                 designs={project.metrologyDesigns ?? EMPTY_METROLOGY_DESIGNS}
                 activeDesignId={activeMetrologyDesignId}
                 activeSubModule={activeMetrologySubModule}
