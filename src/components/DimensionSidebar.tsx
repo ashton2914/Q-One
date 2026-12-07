@@ -1561,9 +1561,12 @@ function InlineEditCard({
                               key={group.id}
                               type="button"
                               tabIndex={-1}
-                              title={t("dimensions.togglePointGroupTitle", {
-                                count: memberIds.length,
-                              })}
+                              title={`${group.name} — ${t(
+                                "dimensions.togglePointGroupTitle",
+                                {
+                                  count: memberIds.length,
+                                },
+                              )}`}
                               onPointerDown={(e) => {
                                 if (
                                   e.button !== 0 ||
@@ -1590,7 +1593,7 @@ function InlineEditCard({
                                 if (justDraggedPointRef.current) return;
                                 toggleLinkedPointGroup(memberIds);
                               }}
-                              className={`inline-flex select-none items-center gap-1 rounded px-1.5 py-0.5 font-mono text-[10px] font-medium transition-colors ${
+                              className={`inline-flex max-w-full min-w-0 select-none items-center gap-1 rounded px-1.5 py-0.5 font-mono text-[10px] font-medium transition-colors ${
                                 linkedPointSets.length > 0 ? "cursor-grab" : ""
                               } ${
                                 allSelected
@@ -1600,8 +1603,10 @@ function InlineEditCard({
                                     : "bg-neutral-950 text-purple-300/80 ring-1 ring-purple-500/30 hover:bg-purple-950/40 hover:text-purple-100"
                               }`}
                             >
-                              <span>{group.name}</span>
-                              <span className="text-[9px] opacity-75">
+                              <span className="min-w-0 truncate">
+                                {group.name}
+                              </span>
+                              <span className="shrink-0 text-[9px] opacity-75">
                                 ({memberIds.length})
                               </span>
                             </button>
@@ -1667,7 +1672,7 @@ function InlineEditCard({
                                 if (justDraggedPointRef.current) return;
                                 toggleLinkedPoint(pt.id);
                               }}
-                              className={`inline-flex select-none items-center gap-1 rounded px-1.5 py-0.5 font-mono text-[10px] font-medium transition-colors ${
+                              className={`inline-flex max-w-full min-w-0 select-none items-center gap-1 rounded px-1.5 py-0.5 font-mono text-[10px] font-medium transition-colors ${
                                 linkedPointSets.length > 0 ? "cursor-grab" : ""
                               } ${
                                 selected
@@ -1677,9 +1682,11 @@ function InlineEditCard({
                                   : "bg-neutral-950 text-neutral-400 ring-1 ring-neutral-800 hover:text-neutral-200 hover:ring-neutral-600"
                               }`}
                             >
-                              <span>{ptLabel}</span>
+                              <span className="min-w-0 truncate">
+                                {ptLabel}
+                              </span>
                               {selected && setNum !== undefined && (
-                                <span className="rounded bg-purple-500/30 px-1 text-[8px] text-purple-100">
+                                <span className="shrink-0 rounded bg-purple-500/30 px-1 text-[8px] text-purple-100">
                                   S{setNum}
                                 </span>
                               )}
@@ -1812,9 +1819,13 @@ function InlineEditCard({
                                           pt,
                                           allDimensions,
                                         );
+                                      const ptTip = pt.point
+                                        ? `${ptLabel} (${pt.point.x || "—"}, ${pt.point.y || "—"}, ${pt.point.z || "—"})${pt.notes ? ` — ${pt.notes}` : ""}`
+                                        : ptLabel;
                                       return (
                                         <span
                                           key={pt.id}
+                                          title={ptTip}
                                           onPointerDown={(e) => {
                                             if (
                                               e.button !== 0 ||
@@ -1840,13 +1851,15 @@ function InlineEditCard({
                                             pointSetDragRef.current = nextDrag;
                                             setPointSetDrag(nextDrag);
                                           }}
-                                          className={`inline-flex select-none items-center gap-0.5 rounded bg-purple-500/20 px-1.5 py-0.5 font-mono text-[10px] font-medium text-purple-200 ring-1 ring-purple-400/60 ${
+                                          className={`inline-flex max-w-full min-w-0 select-none items-center gap-0.5 rounded bg-purple-500/20 px-1.5 py-0.5 font-mono text-[10px] font-medium text-purple-200 ring-1 ring-purple-400/60 ${
                                             pointSetDrag?.active
                                               ? "cursor-grabbing"
                                               : "cursor-grab"
                                           }`}
                                         >
-                                          <span>{ptLabel}</span>
+                                          <span className="min-w-0 truncate">
+                                            {ptLabel}
+                                          </span>
                                           <button
                                             type="button"
                                             tabIndex={-1}
@@ -1865,7 +1878,7 @@ function InlineEditCard({
                                             title={t(
                                               "dimensions.returnToStandaloneTitle",
                                             )}
-                                            className="ml-0.5 rounded text-purple-300/70 hover:text-white"
+                                            className="ml-0.5 shrink-0 rounded text-purple-300/70 hover:text-white"
                                           >
                                             <X className="h-2.5 w-2.5" />
                                           </button>
@@ -1900,7 +1913,7 @@ function InlineEditCard({
                               ? "translateX(-100%)"
                               : undefined,
                           }}
-                          className="pointer-events-none fixed z-[100] whitespace-nowrap rounded border border-purple-400/80 bg-neutral-950/95 px-2 py-0.5 font-mono text-[10px] font-medium text-purple-100 shadow-lg"
+                          className="pointer-events-none fixed z-[100] max-w-[200px] truncate rounded border border-purple-400/80 bg-neutral-950/95 px-2 py-0.5 font-mono text-[10px] font-medium text-purple-100 shadow-lg"
                         >
                           {pointSetDrag.label}
                         </div>,
@@ -3390,7 +3403,10 @@ export const DimensionSidebar = memo(function DimensionSidebar({
                                 >
                                   {t("dimensions.badgePoint")}
                                 </span>
-                                <span className="truncate font-mono text-xs font-semibold text-neutral-100">
+                                <span
+                                  title={dim.name.trim() || undefined}
+                                  className="truncate font-mono text-xs font-semibold text-neutral-100"
+                                >
                                   {dim.name.trim() || "—"}
                                 </span>
                               </>
@@ -3650,7 +3666,7 @@ export const DimensionSidebar = memo(function DimensionSidebar({
                                               members: memberNames,
                                             },
                                           )}
-                                          className="rounded bg-purple-500/20 px-1.5 py-[1px] font-mono text-[10px] font-semibold text-purple-200 ring-1 ring-purple-400/50"
+                                          className="max-w-full truncate rounded bg-purple-500/20 px-1.5 py-[1px] font-mono text-[10px] font-semibold text-purple-200 ring-1 ring-purple-400/50"
                                         >
                                           {token.group.name}
                                         </span>
@@ -3679,7 +3695,7 @@ export const DimensionSidebar = memo(function DimensionSidebar({
                                                 label: ptLabel,
                                               })
                                         }
-                                        className="rounded bg-purple-500/15 px-1.5 py-[1px] font-mono text-[10px] font-medium text-purple-300 ring-1 ring-purple-500/35"
+                                        className="max-w-full truncate rounded bg-purple-500/15 px-1.5 py-[1px] font-mono text-[10px] font-medium text-purple-300 ring-1 ring-purple-500/35"
                                       >
                                         {ptLabel}
                                       </span>
@@ -3706,7 +3722,7 @@ export const DimensionSidebar = memo(function DimensionSidebar({
                                                   label: ntLabel,
                                                 })
                                           }
-                                          className="rounded bg-sky-500/15 px-1.5 py-[1px] font-mono text-[10px] font-medium text-sky-300 ring-1 ring-sky-500/35"
+                                          className="max-w-full truncate rounded bg-sky-500/15 px-1.5 py-[1px] font-mono text-[10px] font-medium text-sky-300 ring-1 ring-sky-500/35"
                                         >
                                           {ntLabel}
                                         </span>

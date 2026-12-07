@@ -564,9 +564,14 @@ export const MeasurementScopeView = memo(function MeasurementScopeView({
                     </td>
                     <td className="border-b border-border-subtle/60 px-2 py-1.5 font-mono text-xs font-medium text-ink-primary">
                       <div className="flex items-center gap-1.5">
-                        <span className="truncate">{item.headerId}</span>
+                        <span title={item.headerId} className="truncate">
+                          {item.headerId}
+                        </span>
                         {item.instanceLabel && (
-                          <span className="shrink-0 rounded border border-border-subtle bg-surface-chrome px-1 py-[1px] text-[10px] font-normal text-ink-subtle">
+                          <span
+                            title={item.instanceLabel}
+                            className="min-w-0 max-w-[160px] truncate rounded border border-border-subtle bg-surface-chrome px-1 py-[1px] text-[10px] font-normal text-ink-subtle"
+                          >
                             {item.instanceLabel}
                           </span>
                         )}
