@@ -533,3 +533,108 @@ export function computeContainedScrollTop(
 
   return clamp(elContentTop - marginTop);
 }
+
+/**
+ * Returns true when an external scroll-to-page/marker request should be applied:
+ * the request has a fresh key, the viewer is active and laid out with a non-zero
+ * viewport, and the target page element is ready.
+ */
+export function shouldApplyScrollToPageRequest(
+  requestKey: number | null | undefined,
+  appliedKey: number | null,
+  isActive: boolean,
+  hasPageTarget: boolean,
+  viewportWidth: number,
+  viewportHeight: number,
+): boolean {
+  if (requestKey === null || requestKey === undefined) return false;
+  if (requestKey === appliedKey) return false;
+  if (!isActive || !hasPageTarget) return false;
+  if (viewportWidth <= 0 || viewportHeight <= 0) return false;
+  return true;
+}
+
+export interface HighlightMarkerLike {
+  drawingId: string;
+  page: number;
+  x: number;
+  y: number;
+  width: number;
+  height: number;
+}
+
+export interface HighlightDimensionLike {
+  id: string;
+  marker?: HighlightMarkerLike | null;
+  linkedPointIds?: readonly string[];
+  linkedNoteIds?: readonly string[];
+}
+
+export interface DimensionHighlightScrollRequest {
+  page: number;
+  marker: HighlightMarkerLike;
+  key: number;
+}
+
+/**
+ * Builds a scroll-and-highlight request for a primary dimension (plus any
+ * same-page linked Points/Notes and extra selected dimensions) from the
+ * provided dimension list.
+ */
+export function buildDimensionHighlightScrollRequest(
+  dimensions: readonly HighlightDimensionLike[],
+  primaryId: string,
+  extraIds?: readonly string[],
+  key: number = Date.now(),
+): DimensionHighlightScrollRequest | null {
+  const byId = new Map(dimensions.map((d) => [d.id, d]));
+  const primaryDim = byId.get(primaryId);
+  if (!primaryDim?.marker) return null;
+
+  const targetPage = primaryDim.marker.page;
+  const relatedMarkers: NormalizedRegion[] = [];
+
+  const collectLinked = (dim: HighlightDimensionLike) => {
+    for (const pid of dim.linkedPointIds ?? []) {
+      const pt = byId.get(pid);
+      if (pt?.marker && pt.marker.page === targetPage) {
+        relatedMarkers.push(pt.marker);
+      }
+    }
+    for (const nid of dim.linkedNoteIds ?? []) {
+      const nt = byId.get(nid);
+      if (nt?.marker && nt.marker.page === targetPage) {
+        relatedMarkers.push(nt.marker);
+      }
+    }
+  };
+
+  collectLinked(primaryDim);
+  if (extraIds) {
+    for (const id of extraIds) {
+      if (id === primaryDim.id) continue;
+      const other = byId.get(id);
+      if (other?.marker && other.marker.page === targetPage) {
+        relatedMarkers.push(other.marker);
+        collectLinked(other);
+      }
+    }
+  }
+
+  const union = computeHighlightUnionRegion(
+    primaryDim.marker,
+    relatedMarkers,
+  );
+  return {
+    page: targetPage,
+    marker: {
+      drawingId: primaryDim.marker.drawingId,
+      page: targetPage,
+      x: union.x,
+      y: union.y,
+      width: union.width,
+      height: union.height,
+    },
+    key,
+  };
+}
