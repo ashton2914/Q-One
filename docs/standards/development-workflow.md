@@ -100,6 +100,7 @@ Before completing any UI or interaction change, verify all 10 gates:
 - [ ] **Persistence Boundaries**: User preferences save to `~/.config/qone/settings.json` (`loadAppSettings`/`saveAppSettings`); project data saves to `.qone` and calls `markDirty()`.
 - [ ] **States Complete**: Empty (`<EmptyState />`), disabled, loading/error, and hover/focus states are handled cleanly; tabular workspaces preserve scroll/tab state across module switches.
 - [ ] **Brand Mark & Backdrops**: Any Q-One logo renders `<QOneLogo />` (never plain text `Q1`); decorative backdrops remain monochrome, ultra-low-contrast, and `pointer-events-none`.
+- [ ] **Sticky Tables (WebKit/Tauri)**: Scrollable tables with sticky headers/columns use `border-separate border-spacing-0`, apply `sticky` + **100% opaque** backgrounds (`bg-surface-chrome`) directly on `<th>` (never `sticky` on `<thead>` or `border-collapse`), place row dividers on `<td>` instead of `tbody` `divide-y`, and wrap the `overflow-auto` container with a non-scrolling `h-[3px]` `bg-surface-chrome` top-seam mask (`pointer-events-none absolute -top-px right-0 left-0 z-20`).
 
 ---
 

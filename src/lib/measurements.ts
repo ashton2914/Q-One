@@ -42,19 +42,35 @@ export const MEASURABLE_ANNOTATION_KINDS: readonly MeasurableAnnotationKind[] = 
 
 export type MeasurementColumnTab = "dimensions" | "supplemental";
 
-export type MeasurementViewTab = "scope" | MeasurementColumnTab;
+export type MeasurementViewTab = "scope" | MeasurementColumnTab | "summary";
 
 export const MEASUREMENT_VIEW_TABS: readonly MeasurementViewTab[] = [
   "scope",
   "dimensions",
   "supplemental",
+  "summary",
 ] as const;
+
+const NON_CPK_VIEW_TABS: readonly MeasurementViewTab[] = [
+  "scope",
+  "dimensions",
+  "supplemental",
+] as const;
+
+export function getMeasurementViewTabs(
+  datasetType: MeasurementType,
+): readonly MeasurementViewTab[] {
+  return datasetType === "cpk" ? MEASUREMENT_VIEW_TABS : NON_CPK_VIEW_TABS;
+}
 
 export function normalizeMeasurementViewTab(
   raw: string | undefined,
 ): MeasurementViewTab {
   if (raw === "scope") {
     return "scope";
+  }
+  if (raw === "summary") {
+    return "summary";
   }
   if (raw === "supplemental" || raw === "point") {
     return "supplemental";
@@ -87,6 +103,8 @@ export interface MeasurementColumnSpec {
   isNumeric: boolean;
   /** Input mode for requirement columns ("text" | "numeric" | "boolean") */
   inputMode?: MeasurementRequirementInputMode;
+  /** Resolved linked point dimension IDs belonging to this specific column */
+  linkedPointIds?: string[];
   dimension: Dimension;
 }
 
@@ -151,21 +169,26 @@ function isFormOrProfileGdt(dim: Dimension): boolean {
   return symbol !== undefined && FORM_OR_PROFILE_GDT_SYMBOLS.has(symbol);
 }
 
-function collectLinkedSetLabels(
+interface ResolvedPointSlot {
+  label: string;
+  pointIds: string[];
+}
+
+function collectLinkedSetSlots(
   dim: Dimension,
   dimensionsById: ReadonlyMap<string, Dimension>,
   pointGroups: readonly PointGroup[],
-): { labels: string[]; groupedPointIds: Set<string> } {
+): { slots: ResolvedPointSlot[]; groupedPointIds: Set<string> } {
   const linkedSets = (dim.linkedPointSets ?? []).filter(
     (s) => s.pointIds.length > 0,
   );
   const groupedPointIds = new Set<string>();
-  const labels: string[] = [];
+  const slots: ResolvedPointSlot[] = [];
 
   for (const set of linkedSets) {
     for (const pid of set.pointIds) groupedPointIds.add(pid);
     if (set.name?.trim()) {
-      labels.push(set.name.trim());
+      slots.push({ label: set.name.trim(), pointIds: [...set.pointIds] });
     } else {
       const setTokens = resolveLinkedPointDisplayTokens(
         set.pointIds,
@@ -175,20 +198,52 @@ function collectLinkedSetLabels(
       const tokenText = setTokens
         .map((t) => (t.kind === "group" ? t.group.name : t.point.name))
         .join(",");
-      if (tokenText) labels.push(tokenText);
+      if (tokenText) {
+        slots.push({ label: tokenText, pointIds: [...set.pointIds] });
+      }
     }
   }
 
-  return { labels, groupedPointIds };
+  return { slots, groupedPointIds };
 }
 
-function resolveLinearLinkedSlotLabels(
+function expandAllLinkedPointIds(
+  dim: Dimension,
+  dimensionsById: ReadonlyMap<string, Dimension>,
+  pointGroupsById: ReadonlyMap<string, PointGroup>,
+): string[] {
+  const result: string[] = [];
+  const seen = new Set<string>();
+  const pushPoint = (id: string) => {
+    if (seen.has(id)) return;
+    if (!dimensionsById.has(id)) return;
+    seen.add(id);
+    result.push(id);
+  };
+
+  for (const set of dim.linkedPointSets ?? []) {
+    for (const pid of set.pointIds) pushPoint(pid);
+  }
+  for (const id of dim.linkedPointIds ?? []) {
+    if (dimensionsById.has(id)) {
+      pushPoint(id);
+      continue;
+    }
+    const grp = pointGroupsById.get(id);
+    if (grp) {
+      for (const memberId of grp.pointIds) pushPoint(memberId);
+    }
+  }
+  return result;
+}
+
+function resolveLinearLinkedSlots(
   dim: Dimension,
   dimensionsById: ReadonlyMap<string, Dimension>,
   pointGroups: readonly PointGroup[],
   pointGroupsById: ReadonlyMap<string, PointGroup>,
-): string[] {
-  const { labels, groupedPointIds } = collectLinkedSetLabels(
+): ResolvedPointSlot[] {
+  const { slots, groupedPointIds } = collectLinkedSetSlots(
     dim,
     dimensionsById,
     pointGroups,
@@ -204,7 +259,10 @@ function resolveLinearLinkedSlotLabels(
     const pt = dimensionsById.get(id);
     if (pt) {
       seenPointIds.add(id);
-      labels.push(pt.name.trim() || `#${pt.balloonNumber}`);
+      slots.push({
+        label: pt.name.trim() || `#${pt.balloonNumber}`,
+        pointIds: [id],
+      });
       continue;
     }
     const grp = pointGroupsById.get(id);
@@ -214,23 +272,26 @@ function resolveLinearLinkedSlotLabels(
         const member = dimensionsById.get(memberId);
         if (!member) continue;
         seenPointIds.add(memberId);
-        labels.push(member.name.trim() || `#${member.balloonNumber}`);
+        slots.push({
+          label: member.name.trim() || `#${member.balloonNumber}`,
+          pointIds: [memberId],
+        });
       }
     }
   }
 
-  return labels;
+  return slots;
 }
 
-function resolveInstanceLabels(
+function resolveInstanceSlots(
   dim: Dimension,
   dimensionsById: ReadonlyMap<string, Dimension>,
   pointGroups: readonly PointGroup[],
-): string[] {
+): ResolvedPointSlot[] {
   const qty = Math.max(1, Math.floor(dim.quantity || 1));
   if (qty <= 1) return [];
 
-  const { labels, groupedPointIds } = collectLinkedSetLabels(
+  const { slots, groupedPointIds } = collectLinkedSetSlots(
     dim,
     dimensionsById,
     pointGroups,
@@ -246,14 +307,21 @@ function resolveInstanceLabels(
       pointGroups,
     );
     for (const t of tokens) {
-      labels.push(t.kind === "group" ? t.group.name : t.point.name);
+      if (t.kind === "group") {
+        slots.push({
+          label: t.group.name,
+          pointIds: t.points.map((p) => p.id),
+        });
+      } else {
+        slots.push({
+          label: t.point.name,
+          pointIds: [t.point.id],
+        });
+      }
     }
   }
 
-  if (labels.length === qty) {
-    return labels;
-  }
-  return Array.from({ length: qty }, (_, idx) => `${idx + 1}/${qty}`);
+  return slots.length === qty ? slots : [];
 }
 
 const BOOLEAN_PASS_TOKENS = new Set([
@@ -552,45 +620,59 @@ function appendDimensionMeasurementColumns(
   }
 
   const qty = Math.max(1, Math.floor(dim.quantity || 1));
+  const fallbackPointIds = expandAllLinkedPointIds(
+    dim,
+    dimensionsById,
+    pointGroupsById,
+  );
 
   if (kind === "linear") {
-    const linkedLabels = resolveLinearLinkedSlotLabels(
+    const linkedSlots = resolveLinearLinkedSlots(
       dim,
       dimensionsById,
       pointGroups,
       pointGroupsById,
     );
     if (qty <= 1) {
+      const colLinkedPointIds =
+        linkedSlots.length === 1 ? linkedSlots[0].pointIds : fallbackPointIds;
       cols.push({
         key: dim.id,
         dimensionId: dim.id,
         kind,
-        headerId: linkedLabels.length > 0 ? `${baseId}-${linkedLabels[0]}` : baseId,
+        headerId:
+          linkedSlots.length > 0 ? `${baseId}-${linkedSlots[0].label}` : baseId,
         instanceLabel: "",
         dimensionType: dimType,
         specPrimary,
         specSecondary,
         unit: dim.unit,
         isNumeric,
+        ...(colLinkedPointIds.length > 0
+          ? { linkedPointIds: colLinkedPointIds }
+          : {}),
         dimension: dim,
       });
       return;
     }
 
-    const assignedLabels = linkedLabels.slice(0, qty);
+    const assignedSlots = linkedSlots.slice(0, qty);
     let fallbackIndex = 0;
     for (let i = 0; i < qty; i += 1) {
       const slotNum = i + 1;
-      const linked = assignedLabels[i];
+      const linked = assignedSlots[i];
       let headerId: string;
       let instanceLabel: string;
+      let colLinkedPointIds: string[];
       if (linked !== undefined) {
-        headerId = `${baseId}-${linked}`;
+        headerId = `${baseId}-${linked.label}`;
         instanceLabel = "";
+        colLinkedPointIds = linked.pointIds;
       } else {
         fallbackIndex += 1;
         headerId = `${baseId}-${fallbackIndex}`;
         instanceLabel = `${slotNum}/${qty}`;
+        colLinkedPointIds = fallbackPointIds;
       }
       cols.push({
         key: `${dim.id}#${slotNum}`,
@@ -603,6 +685,9 @@ function appendDimensionMeasurementColumns(
         specSecondary,
         unit: dim.unit,
         isNumeric,
+        ...(colLinkedPointIds.length > 0
+          ? { linkedPointIds: colLinkedPointIds }
+          : {}),
         dimension: dim,
       });
     }
@@ -622,28 +707,36 @@ function appendDimensionMeasurementColumns(
       unit: dim.unit,
       isNumeric,
       ...(inputMode !== undefined ? { inputMode } : {}),
+      ...(fallbackPointIds.length > 0
+        ? { linkedPointIds: fallbackPointIds }
+        : {}),
       dimension: dim,
     });
     return;
   }
 
   const skipPointLabels = kind === "gdt" && isFormOrProfileGdt(dim);
-  const instanceLabels = skipPointLabels
+  const instanceSlots = skipPointLabels
     ? []
-    : resolveInstanceLabels(dim, dimensionsById, pointGroups);
+    : resolveInstanceSlots(dim, dimensionsById, pointGroups);
   for (let i = 1; i <= qty; i += 1) {
+    const slot = instanceSlots[i - 1];
+    const colLinkedPointIds = slot ? slot.pointIds : fallbackPointIds;
     cols.push({
       key: `${dim.id}#${i}`,
       dimensionId: dim.id,
       kind,
       headerId: `${baseId}-${i}`,
-      instanceLabel: instanceLabels[i - 1] ?? `${i}/${qty}`,
+      instanceLabel: slot?.label ?? `${i}/${qty}`,
       dimensionType: dimType,
       specPrimary,
       specSecondary,
       unit: dim.unit,
       isNumeric,
       ...(inputMode !== undefined ? { inputMode } : {}),
+      ...(colLinkedPointIds.length > 0
+        ? { linkedPointIds: colLinkedPointIds }
+        : {}),
       dimension: dim,
     });
   }

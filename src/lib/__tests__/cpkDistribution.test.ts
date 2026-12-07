@@ -2,9 +2,15 @@ import { describe, expect, it } from "vitest";
 import type { Dimension, MarkerPosition, MeasurementSampleRow } from "../../types/project";
 import type { MeasurementColumnSpec } from "../measurements";
 import {
+  buildMultiPreviewFocusTargets,
+  buildPreviewFocusTargets,
   computeCpkDistribution,
+  computeFocusTargetRegion,
   computeMarkerFocusRegion,
+  computeMultiBoxPlots,
+  computeMultiCpkDistributions,
   extractNumericColumnSamples,
+  resolveToleranceNormalization,
 } from "../cpkDistribution";
 
 function makeDim(overrides: Partial<Dimension> = {}): Dimension {
@@ -208,5 +214,237 @@ describe("computeMarkerFocusRegion", () => {
     expect(region.x).toBeLessThan(0.3);
     expect(region.x + region.width).toBeGreaterThan(0.52);
     expect(region.y + region.height).toBeLessThan(0.9);
+  });
+});
+
+describe("buildPreviewFocusTargets & computeFocusTargetRegion", () => {
+  it("orders targets as primary dimension -> linked point(s) -> linked note(s)", () => {
+    const pt1 = makeDim({
+      id: "pt-1",
+      kind: "point",
+      name: "A1",
+      balloonNumber: 1,
+      marker: { drawingId: "drw-1", page: 1, x: 0.4, y: 0.4, width: 0, height: 0 },
+    });
+    const pt2 = makeDim({
+      id: "pt-2",
+      kind: "point",
+      name: "A2",
+      balloonNumber: 2,
+      marker: { drawingId: "drw-1", page: 1, x: 0.45, y: 0.42, width: 0, height: 0 },
+    });
+    const note = makeDim({
+      id: "note-1",
+      kind: "note",
+      name: "N1",
+      balloonNumber: 3,
+      marker: { drawingId: "drw-1", page: 2, x: 0.7, y: 0.2, width: 0.08, height: 0.05 },
+    });
+    const dim = makeDim({
+      id: "dim-515",
+      kind: "linear",
+      name: "515",
+      balloonNumber: 515,
+      linkedPointIds: ["pt-1", "pt-2"],
+      linkedNoteIds: ["note-1"],
+      marker: { drawingId: "drw-1", page: 1, x: 0.1, y: 0.2, width: 0.05, height: 0.03 },
+    });
+
+    const singleTargets = buildPreviewFocusTargets({
+      dimension: dim,
+      allDimensions: [dim, pt1, pt2, note],
+      linkedPointIds: ["pt-1"],
+    });
+    expect(singleTargets.map((t) => [t.kind, t.label, t.page])).toEqual([
+      ["dimension", "515", 1],
+      ["point", "A1", 1],
+      ["note", "N1", 2],
+    ]);
+
+    const groupTargets = buildPreviewFocusTargets({
+      dimension: dim,
+      allDimensions: [dim, pt1, pt2, note],
+      linkedPointIds: ["pt-1", "pt-2"],
+    });
+    expect(groupTargets.map((t) => [t.kind, t.label, t.page])).toEqual([
+      ["dimension", "515", 1],
+      ["pointGroup", "A1, A2", 1],
+      ["note", "N1", 2],
+    ]);
+
+    const ptRegion = computeFocusTargetRegion(singleTargets[1]);
+    expect(ptRegion.width).toBeCloseTo(0.08, 6);
+    expect(ptRegion.x).toBeLessThan(0.4);
+    expect(ptRegion.x + ptRegion.width).toBeGreaterThan(0.4);
+  });
+});
+
+describe("normalization, box plots, multi-distribution & multi-focus", () => {
+  it("normalizes bilateral and unilateral specs to % of tolerance", () => {
+    const dimBilat = makeDim({
+      id: "d1",
+      kind: "linear",
+      nominal: "10.0",
+      upperTol: "0.2",
+      lowerTol: "0.2",
+    });
+    const specBilat: MeasurementColumnSpec = {
+      key: "d1",
+      dimensionId: "d1",
+      kind: "linear",
+      headerId: "1",
+      instanceLabel: "",
+      dimensionType: "SPC",
+      specPrimary: "10.0",
+      specSecondary: "±0.2",
+      unit: "mm",
+      isNumeric: true,
+      dimension: dimBilat,
+    };
+    const norm = resolveToleranceNormalization(specBilat);
+    expect(norm).not.toBeNull();
+    expect(norm!.lslNorm).toBe(-100);
+    expect(norm!.nominalNorm).toBeCloseTo(0);
+    expect(norm!.uslNorm).toBe(100);
+    expect(norm!.toNormalized(10.1)).toBeCloseTo(50);
+
+    const dimNoTol = makeDim({
+      id: "d2",
+      kind: "linear",
+      nominal: "10.0",
+      upperTol: "",
+      lowerTol: "",
+    });
+    const specNoTol: MeasurementColumnSpec = {
+      ...specBilat,
+      key: "d2",
+      dimensionId: "d2",
+      dimension: dimNoTol,
+    };
+    expect(resolveToleranceNormalization(specNoTol)).toBeNull();
+  });
+
+  it("computes Tukey box plots and shared-axis multi-row distributions", () => {
+    const dim1 = makeDim({
+      id: "d1",
+      kind: "linear",
+      nominal: "10.0",
+      upperTol: "0.5",
+      lowerTol: "0.5",
+    });
+    const dim2 = makeDim({
+      id: "d2",
+      kind: "linear",
+      nominal: "20.0",
+      upperTol: "1.0",
+      lowerTol: "1.0",
+    });
+    const spec1: MeasurementColumnSpec = {
+      key: "d1",
+      dimensionId: "d1",
+      kind: "linear",
+      headerId: "101-A",
+      instanceLabel: "",
+      dimensionType: "SPC",
+      specPrimary: "10.0",
+      specSecondary: "±0.5",
+      unit: "mm",
+      isNumeric: true,
+      dimension: dim1,
+    };
+    const spec2: MeasurementColumnSpec = {
+      key: "d2",
+      dimensionId: "d2",
+      kind: "linear",
+      headerId: "102-B",
+      instanceLabel: "",
+      dimensionType: "SPC",
+      specPrimary: "20.0",
+      specSecondary: "±1.0",
+      unit: "mm",
+      isNumeric: true,
+      dimension: dim2,
+    };
+    const rows: MeasurementSampleRow[] = [
+      { id: "r1", attributes: {}, values: { d1: "9.8", d2: "19.5" } },
+      { id: "r2", attributes: {}, values: { d1: "9.9", d2: "19.9" } },
+      { id: "r3", attributes: {}, values: { d1: "10.0", d2: "20.0" } },
+      { id: "r4", attributes: {}, values: { d1: "10.1", d2: "20.1" } },
+      { id: "r5", attributes: {}, values: { d1: "10.2", d2: "20.2" } },
+      { id: "r6", attributes: {}, values: { d1: "10.8", d2: "20.3" } },
+    ];
+
+    const boxNorm = computeMultiBoxPlots([spec1, spec2], rows, {
+      normalized: true,
+    });
+    expect(boxNorm.normalized).toBe(true);
+    expect(boxNorm.sharedLsl).toBe(-100);
+    expect(boxNorm.sharedUsl).toBe(100);
+    expect(boxNorm.series[0].outliers.length).toBeGreaterThan(0);
+    expect(boxNorm.series[0].outliers[0].isOutOfSpec).toBe(true);
+
+    const multiDist = computeMultiCpkDistributions([spec1, spec2], rows, {
+      normalized: true,
+    });
+    expect(multiDist.rows).toHaveLength(2);
+    expect(multiDist.sharedMaxY).toBeGreaterThanOrEqual(1);
+    expect(multiDist.sharedLsl).toBe(-100);
+    expect(multiDist.sharedUsl).toBe(100);
+  });
+
+  it("deduplicates parent dimension and lists individual linked points in multi-focus", () => {
+    const pt1 = makeDim({
+      id: "pt-1",
+      kind: "point",
+      name: "F1",
+      balloonNumber: 1,
+      marker: { drawingId: "drw-1", page: 1, x: 0.2, y: 0.2, width: 0, height: 0 },
+    });
+    const pt2 = makeDim({
+      id: "pt-2",
+      kind: "point",
+      name: "F2",
+      balloonNumber: 2,
+      marker: { drawingId: "drw-1", page: 1, x: 0.4, y: 0.4, width: 0, height: 0 },
+    });
+    const parent = makeDim({
+      id: "dim-302",
+      kind: "linear",
+      name: "302",
+      balloonNumber: 302,
+      quantity: 2,
+      linkedPointIds: ["pt-1", "pt-2"],
+      marker: { drawingId: "drw-1", page: 1, x: 0.1, y: 0.1, width: 0.05, height: 0.03 },
+    });
+    const col1: MeasurementColumnSpec = {
+      key: "dim-302#1",
+      dimensionId: parent.id,
+      kind: "linear",
+      headerId: "302-F1",
+      instanceLabel: "",
+      dimensionType: "SPC",
+      specPrimary: "0.15",
+      specSecondary: "±0.14",
+      unit: "mm",
+      isNumeric: true,
+      linkedPointIds: ["pt-1"],
+      dimension: parent,
+    };
+    const col2: MeasurementColumnSpec = {
+      ...col1,
+      key: "dim-302#2",
+      headerId: "302-F2",
+      linkedPointIds: ["pt-2"],
+    };
+
+    const targets = buildMultiPreviewFocusTargets(
+      [col1, col2],
+      [parent, pt1, pt2],
+    );
+    expect(targets.map((t) => [t.kind, t.label])).toEqual([
+      ["dimension", "302"],
+      ["point", "F1"],
+      ["point", "F2"],
+    ]);
   });
 });

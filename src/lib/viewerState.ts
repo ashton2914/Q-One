@@ -81,6 +81,43 @@ export function resolveViewerKeyAction(
   return null;
 }
 
+export type PreviewKeyAction =
+  | { type: "focus" }
+  | { type: "zoom"; direction: "in" | "out" }
+  | { type: "fit" }
+  | { type: "pan"; key: ViewerPanKey };
+
+/**
+ * Resolves single-key shortcuts for the Measurement sidebar Drawing Preview:
+ * - F: Cycle Focus, Q: Zoom Out, E: Zoom In, R: Fit/Reset, W/A/S/D: Smooth Pan.
+ * Ignores events inside text inputs, during IME composition, or with modifier keys.
+ */
+export function resolvePreviewKeyAction(
+  event: ToolShortcutEventLike,
+): PreviewKeyAction | null {
+  if (event.metaKey || event.ctrlKey || event.altKey || event.isComposing) {
+    return null;
+  }
+  const tag = event.targetTagName?.toUpperCase();
+  if (
+    tag === "INPUT" ||
+    tag === "TEXTAREA" ||
+    tag === "SELECT" ||
+    event.targetIsContentEditable
+  ) {
+    return null;
+  }
+  const lower = event.key.toLowerCase();
+  if (lower === "f") return { type: "focus" };
+  if (lower === "q") return { type: "zoom", direction: "out" };
+  if (lower === "e") return { type: "zoom", direction: "in" };
+  if (lower === "r") return { type: "fit" };
+  if (lower === "w" || lower === "a" || lower === "s" || lower === "d") {
+    return { type: "pan", key: lower };
+  }
+  return null;
+}
+
 export interface PageDimensions {
   width: number;
   height: number;

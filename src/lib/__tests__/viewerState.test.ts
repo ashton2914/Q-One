@@ -13,6 +13,7 @@ import {
   computeWheelTargetZoom,
   detectWheelZoomInputMode,
   findMostVisiblePage,
+  resolvePreviewKeyAction,
   resolveViewerKeyAction,
   resolveViewerToolShortcut,
   shouldApplyFit,
@@ -606,5 +607,39 @@ describe("viewerState review fixes", () => {
     expect(req?.marker.y).toBeCloseTo(0.2875, 5);
     expect(req?.marker.width).toBeCloseTo(0.315, 5);
     expect(req?.marker.height).toBeCloseTo(0.2625, 5);
+  });
+
+  it("resolves sidebar Drawing Preview shortcuts (F, Q, E, R, W/A/S/D) with IME and input guards", () => {
+    const base = { metaKey: false, ctrlKey: false, altKey: false };
+    expect(resolvePreviewKeyAction({ key: "f", ...base })).toEqual({
+      type: "focus",
+    });
+    expect(resolvePreviewKeyAction({ key: "F", ...base })).toEqual({
+      type: "focus",
+    });
+    expect(resolvePreviewKeyAction({ key: "q", ...base })).toEqual({
+      type: "zoom",
+      direction: "out",
+    });
+    expect(resolvePreviewKeyAction({ key: "e", ...base })).toEqual({
+      type: "zoom",
+      direction: "in",
+    });
+    expect(resolvePreviewKeyAction({ key: "r", ...base })).toEqual({
+      type: "fit",
+    });
+    expect(resolvePreviewKeyAction({ key: "w", ...base })).toEqual({
+      type: "pan",
+      key: "w",
+    });
+    expect(
+      resolvePreviewKeyAction({ key: "f", ...base, isComposing: true }),
+    ).toBeNull();
+    expect(
+      resolvePreviewKeyAction({ key: "f", ...base, metaKey: true }),
+    ).toBeNull();
+    expect(
+      resolvePreviewKeyAction({ key: "f", ...base, targetTagName: "INPUT" }),
+    ).toBeNull();
   });
 });

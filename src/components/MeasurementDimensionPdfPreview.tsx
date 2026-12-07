@@ -1,9 +1,21 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { Crosshair, MapPin, Minus, Plus, RotateCcw } from "lucide-react";
+import {
+  Crosshair,
+  Focus,
+  MapPin,
+  Minus,
+  Plus,
+  RotateCcw,
+} from "lucide-react";
 import { GlobalWorkerOptions, getDocument, type PDFDocumentProxy } from "pdfjs-dist";
 import pdfWorkerUrl from "pdfjs-dist/build/pdf.worker.min.mjs?url";
 import type { Dimension, MarkerPosition } from "../types/project";
-import { computeMarkerFocusRegion } from "../lib/cpkDistribution";
+import type { MeasurementColumnSpec } from "../lib/measurements";
+import {
+  buildMultiPreviewFocusTargets,
+  computeFocusTargetRegion,
+  computeMarkerFocusRegion,
+} from "../lib/cpkDistribution";
 import { getAnnotationKind } from "../lib/annotations";
 import {
   DEFAULT_PDF_DISPLAY_SETTINGS,
@@ -11,6 +23,13 @@ import {
   configureLineWeightContext,
   type PdfDisplaySettings,
 } from "../lib/pdfDisplay";
+import {
+  computeWheelPanDelta,
+  computeWheelTargetZoom,
+  detectWheelZoomInputMode,
+  resolvePreviewKeyAction,
+  type ViewerPanKey,
+} from "../lib/viewerState";
 import { getDrawingBytes, loadAppSettings } from "../lib/tauriApi";
 import { useI18n } from "../contexts/I18nContext";
 import { Button, EmptyState, IconButton } from "./ui";
@@ -20,13 +39,14 @@ if (!GlobalWorkerOptions.workerSrc) {
 }
 
 export interface MeasurementDimensionPdfPreviewProps {
+  active?: boolean;
   drawingId: string;
-  dimension: Dimension;
+  columns: readonly MeasurementColumnSpec[];
   allDimensions: readonly Dimension[];
   onViewInDrawing?: (dimensionId: string) => void;
 }
 
-const MAX_CANVAS_EDGE = 4096;
+const MAX_CANVAS_EDGE = 2400;
 const MIN_ZOOM_FACTOR = 0.5;
 const MAX_ZOOM_FACTOR = 6.0;
 
@@ -37,8 +57,9 @@ interface ViewTransform {
 }
 
 export function MeasurementDimensionPdfPreview({
+  active = true,
   drawingId,
-  dimension,
+  columns,
   allDimensions,
   onViewInDrawing,
 }: MeasurementDimensionPdfPreviewProps) {
@@ -59,6 +80,7 @@ export function MeasurementDimensionPdfPreview({
   } | null>(null);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [focusIndex, setFocusIndex] = useState<number | null>(null);
   const [view, setView] = useState<ViewTransform>({
     zoomFactor: 1,
     panX: 0,
@@ -76,41 +98,133 @@ export function MeasurementDimensionPdfPreview({
     startPanX: number;
     startPanY: number;
   } | null>(null);
+  const isHoveredRef = useRef(false);
+  const lastPointerPosRef = useRef<{ x: number; y: number } | null>(null);
+  const pressedPanKeysRef = useRef<Set<ViewerPanKey>>(new Set());
+  const panRafRef = useRef<number | null>(null);
+  const lastPanFrameTimeRef = useRef<number | null>(null);
 
-  const marker = dimension.marker ?? null;
+  const selectionSignature = useMemo(
+    () => columns.map((c) => c.key).join("|"),
+    [columns],
+  );
 
-  const linkedPointMarkers = useMemo(() => {
-    if (!marker || !dimension.linkedPointIds?.length) return [];
-    const linkedSet = new Set(dimension.linkedPointIds);
-    const items: Array<{ id: string; label: string; marker: MarkerPosition }> =
+  useEffect(() => {
+    setFocusIndex(null);
+  }, [selectionSignature]);
+
+  const dimsById = useMemo(
+    () => new Map(allDimensions.map((d) => [d.id, d])),
+    [allDimensions],
+  );
+
+  const primaryDimension = columns[0]?.dimension ?? null;
+
+  const { primaryBoxMarkers, pointMarkers, noteMarkers } = useMemo(() => {
+    const boxes: Array<{ id: string; label: string; marker: MarkerPosition }> =
       [];
-    for (const d of allDimensions) {
-      if (!linkedSet.has(d.id)) continue;
-      if (getAnnotationKind(d) !== "point" || !d.marker) continue;
-      if (
-        d.marker.drawingId !== marker.drawingId ||
-        d.marker.page !== marker.page
-      ) {
-        continue;
+    const points: Array<{ id: string; label: string; marker: MarkerPosition }> =
+      [];
+    const notes: Array<{ id: string; label: string; marker: MarkerPosition }> =
+      [];
+    const seenDimIds = new Set<string>();
+    const seenPointIds = new Set<string>();
+    const seenNoteIds = new Set<string>();
+
+    for (const col of columns) {
+      const dim = col.dimension;
+      if (!seenDimIds.has(dim.id)) {
+        seenDimIds.add(dim.id);
+        if (dim.marker) {
+          const isPt = getAnnotationKind(dim) === "point";
+          const item = {
+            id: dim.id,
+            label: dim.name.trim() || `#${dim.balloonNumber}`,
+            marker: dim.marker,
+          };
+          if (isPt) {
+            seenPointIds.add(dim.id);
+            points.push(item);
+          } else {
+            boxes.push(item);
+          }
+        }
       }
-      items.push({
-        id: d.id,
-        label: `P${d.balloonNumber}`,
-        marker: d.marker,
-      });
+
+      const ptIds = col.linkedPointIds ?? dim.linkedPointIds ?? [];
+      for (const pid of ptIds) {
+        if (seenPointIds.has(pid)) continue;
+        const pt = dimsById.get(pid);
+        if (!pt || getAnnotationKind(pt) !== "point" || !pt.marker) continue;
+        if (pt.marker.drawingId !== drawingId) continue;
+        seenPointIds.add(pid);
+        points.push({
+          id: pt.id,
+          label: pt.name.trim() || `#${pt.balloonNumber}`,
+          marker: pt.marker,
+        });
+      }
+
+      for (const nid of dim.linkedNoteIds ?? []) {
+        if (seenNoteIds.has(nid)) continue;
+        const note = dimsById.get(nid);
+        if (!note || getAnnotationKind(note) !== "note" || !note.marker) {
+          continue;
+        }
+        if (note.marker.drawingId !== drawingId) continue;
+        seenNoteIds.add(nid);
+        notes.push({
+          id: note.id,
+          label: note.name.trim() || `#${note.balloonNumber}`,
+          marker: note.marker,
+        });
+      }
     }
-    return items;
-  }, [allDimensions, dimension.linkedPointIds, marker]);
+
+    return {
+      primaryBoxMarkers: boxes,
+      pointMarkers: points,
+      noteMarkers: notes,
+    };
+  }, [columns, dimsById, drawingId]);
+
+  const focusTargets = useMemo(
+    () => buildMultiPreviewFocusTargets(columns, allDimensions),
+    [allDimensions, columns],
+  );
+
+  const activeTarget =
+    focusIndex !== null && focusTargets.length > 0
+      ? focusTargets[focusIndex % focusTargets.length] ?? null
+      : null;
+
+  const firstMarker =
+    primaryBoxMarkers[0]?.marker ??
+    pointMarkers[0]?.marker ??
+    noteMarkers[0]?.marker ??
+    null;
+
+  const activePage = activeTarget?.page ?? firstMarker?.page ?? null;
 
   const focusRegion = useMemo(() => {
-    if (!marker) return null;
-    return computeMarkerFocusRegion(
-      marker,
-      linkedPointMarkers.map((p) => p.marker),
-    );
-  }, [linkedPointMarkers, marker]);
+    if (activeTarget) {
+      return computeFocusTargetRegion(activeTarget);
+    }
+    if (!firstMarker) return null;
+    const samePageExtras = [
+      ...primaryBoxMarkers
+        .filter((b) => b.marker.page === firstMarker.page)
+        .map((b) => b.marker),
+      ...pointMarkers
+        .filter((p) => p.marker.page === firstMarker.page)
+        .map((p) => p.marker),
+      ...noteMarkers
+        .filter((n) => n.marker.page === firstMarker.page)
+        .map((n) => n.marker),
+    ];
+    return computeMarkerFocusRegion(firstMarker, samePageExtras);
+  }, [activeTarget, firstMarker, noteMarkers, pointMarkers, primaryBoxMarkers]);
 
-  // Load user PDF display settings once
   useEffect(() => {
     let cancelled = false;
     void loadAppSettings().then((loaded) => {
@@ -123,7 +237,6 @@ export function MeasurementDimensionPdfPreview({
     };
   }, []);
 
-  // Measure viewport container
   useEffect(() => {
     const el = viewportRef.current;
     if (!el) return;
@@ -140,7 +253,6 @@ export function MeasurementDimensionPdfPreview({
     return () => ro.disconnect();
   }, []);
 
-  // Clean up cached PDFDocumentProxy on unmount
   useEffect(() => {
     return () => {
       const cached = pdfDocCacheRef.current;
@@ -166,12 +278,20 @@ export function MeasurementDimensionPdfPreview({
     return promise;
   }, []);
 
-  // Render target page onto backing canvas
+  const renderedPageKeyRef = useRef<string | null>(null);
+
   useEffect(() => {
-    if (!marker || !drawingId) {
+    if (!active) return;
+    if (activePage === null || !drawingId) {
+      renderedPageKeyRef.current = null;
       setPageSize(null);
       setLoading(false);
       setError(null);
+      return;
+    }
+
+    const renderKey = `${drawingId}::${activePage}::${JSON.stringify(displaySettings)}`;
+    if (renderedPageKeyRef.current === renderKey && pageSize !== null) {
       return;
     }
 
@@ -185,14 +305,14 @@ export function MeasurementDimensionPdfPreview({
     void getOrLoadPdfDoc(drawingId)
       .then(async (pdfDoc) => {
         if (cancelled) return;
-        const pageNum = Math.max(1, Math.min(pdfDoc.numPages, marker.page));
+        const pageNum = Math.max(1, Math.min(pdfDoc.numPages, activePage));
         const page = await pdfDoc.getPage(pageNum);
         if (cancelled) return;
 
         const baseViewport = page.getViewport({ scale: 1 });
         const maxEdge = Math.max(baseViewport.width, baseViewport.height);
         const renderScale = Math.min(
-          2.5,
+          2.0,
           MAX_CANVAS_EDGE / Math.max(1, maxEdge),
         );
         const viewport = page.getViewport({ scale: renderScale });
@@ -226,6 +346,7 @@ export function MeasurementDimensionPdfPreview({
         });
         await renderTask.promise;
         if (!cancelled) {
+          renderedPageKeyRef.current = renderKey;
           setPageSize({ width: w, height: h });
           setLoading(false);
         }
@@ -243,7 +364,7 @@ export function MeasurementDimensionPdfPreview({
       cancelled = true;
       renderTask?.cancel();
     };
-  }, [displaySettings, drawingId, getOrLoadPdfDoc, marker]);
+  }, [active, activePage, displaySettings, drawingId, getOrLoadPdfDoc, pageSize]);
 
   const baseScale = useMemo(() => {
     if (
@@ -281,10 +402,24 @@ export function MeasurementDimensionPdfPreview({
     });
   }, [baseScale, focusRegion, pageSize, viewportSize.height, viewportSize.width]);
 
-  // Auto-focus whenever the selected dimension, marker, or page/viewport dimensions change
   useEffect(() => {
     resetView();
-  }, [dimension.id, resetView]);
+  }, [selectionSignature, resetView]);
+
+  const handleResetOverview = useCallback(() => {
+    if (focusIndex !== null) {
+      setFocusIndex(null);
+    } else {
+      resetView();
+    }
+  }, [focusIndex, resetView]);
+
+  const handleCycleFocus = useCallback(() => {
+    if (focusTargets.length === 0) return;
+    setFocusIndex((prev) =>
+      prev === null ? 0 : (prev + 1) % focusTargets.length,
+    );
+  }, [focusTargets.length]);
 
   const applyZoomAtPoint = useCallback(
     (nextZoomRaw: number, anchorX: number, anchorY: number) => {
@@ -310,40 +445,194 @@ export function MeasurementDimensionPdfPreview({
     [baseScale],
   );
 
-  // Non-passive wheel listener so zooming inside preview does not scroll the sidebar
   useEffect(() => {
     const el = viewportRef.current;
-    if (!el || !marker) return;
+    if (!el || !firstMarker) return;
+    const isMacPlatform =
+      typeof navigator !== "undefined" &&
+      /mac/i.test(`${navigator.platform ?? ""} ${navigator.userAgent ?? ""}`);
     const onWheel = (e: WheelEvent) => {
       e.preventDefault();
       e.stopPropagation();
-      const rect = el.getBoundingClientRect();
-      const anchorX = e.clientX - rect.left;
-      const anchorY = e.clientY - rect.top;
-      const factor = e.deltaY < 0 ? 1.15 : 1 / 1.15;
-      setView((prev) => {
-        const nextZoom = Math.max(
-          MIN_ZOOM_FACTOR,
-          Math.min(MAX_ZOOM_FACTOR, prev.zoomFactor * factor),
-        );
-        const prevScale = baseScale * prev.zoomFactor;
-        const nextScale = baseScale * nextZoom;
-        if (prevScale <= 0 || nextScale <= 0) return prev;
-        const worldX = (anchorX - prev.panX) / prevScale;
-        const worldY = (anchorY - prev.panY) / prevScale;
-        return {
-          zoomFactor: nextZoom,
-          panX: anchorX - worldX * nextScale,
-          panY: anchorY - worldY * nextScale,
-        };
-      });
+
+      if (e.metaKey || e.ctrlKey) {
+        const rect = el.getBoundingClientRect();
+        const anchorX = e.clientX - rect.left;
+        const anchorY = e.clientY - rect.top;
+        const inputMode = detectWheelZoomInputMode(e, isMacPlatform);
+        setView((prev) => {
+          const nextZoom = computeWheelTargetZoom(
+            prev.zoomFactor,
+            e.deltaY,
+            MIN_ZOOM_FACTOR,
+            MAX_ZOOM_FACTOR,
+            inputMode,
+          );
+          const prevScale = baseScale * prev.zoomFactor;
+          const nextScale = baseScale * nextZoom;
+          if (prevScale <= 0 || nextScale <= 0) return prev;
+          const worldX = (anchorX - prev.panX) / prevScale;
+          const worldY = (anchorY - prev.panY) / prevScale;
+          return {
+            zoomFactor: nextZoom,
+            panX: anchorX - worldX * nextScale,
+            panY: anchorY - worldY * nextScale,
+          };
+        });
+        return;
+      }
+
+      const { dx, dy } = computeWheelPanDelta(e, viewportSize);
+      if (dx === 0 && dy === 0) return;
+      setView((prev) => ({
+        ...prev,
+        panX: prev.panX - dx,
+        panY: prev.panY - dy,
+      }));
     };
     el.addEventListener("wheel", onWheel, { passive: false });
     return () => el.removeEventListener("wheel", onWheel);
-  }, [baseScale, marker]);
+  }, [baseScale, firstMarker, viewportSize]);
+
+  useEffect(() => {
+    if (!active || !firstMarker) return;
+
+    const stopPanLoop = () => {
+      if (panRafRef.current !== null) {
+        cancelAnimationFrame(panRafRef.current);
+        panRafRef.current = null;
+      }
+      lastPanFrameTimeRef.current = null;
+    };
+
+    const stepPanLoop = (timestamp: number) => {
+      const keys = pressedPanKeysRef.current;
+      if (keys.size === 0) {
+        stopPanLoop();
+        return;
+      }
+      const prevTime = lastPanFrameTimeRef.current ?? timestamp;
+      lastPanFrameTimeRef.current = timestamp;
+      const dt = Math.min(0.05, Math.max(0.001, (timestamp - prevTime) / 1000));
+      const speedPxPerSec = 420;
+      let vx = 0;
+      let vy = 0;
+      if (keys.has("a")) vx -= 1;
+      if (keys.has("d")) vx += 1;
+      if (keys.has("w")) vy -= 1;
+      if (keys.has("s")) vy += 1;
+      if (vx !== 0 || vy !== 0) {
+        const len = Math.hypot(vx, vy);
+        const dx = (vx / len) * speedPxPerSec * dt;
+        const dy = (vy / len) * speedPxPerSec * dt;
+        setView((prev) => ({
+          ...prev,
+          panX: prev.panX - dx,
+          panY: prev.panY - dy,
+        }));
+      }
+      panRafRef.current = requestAnimationFrame(stepPanLoop);
+    };
+
+    const startPanLoop = () => {
+      if (panRafRef.current !== null) return;
+      lastPanFrameTimeRef.current = performance.now();
+      panRafRef.current = requestAnimationFrame(stepPanLoop);
+    };
+
+    const onKeyDown = (e: KeyboardEvent) => {
+      const activeEl = document.activeElement as HTMLElement | null;
+      if (
+        activeEl?.closest("[data-measurement-grid='true']") &&
+        !isHoveredRef.current
+      ) {
+        return;
+      }
+      const targetEl = e.target as HTMLElement | null;
+      const action = resolvePreviewKeyAction({
+        key: e.key,
+        metaKey: e.metaKey,
+        ctrlKey: e.ctrlKey,
+        altKey: e.altKey,
+        isComposing: e.isComposing,
+        targetTagName: targetEl?.tagName,
+        targetIsContentEditable: targetEl?.isContentEditable,
+      });
+      if (!action) return;
+
+      if (action.type === "focus") {
+        e.preventDefault();
+        handleCycleFocus();
+        return;
+      }
+      if (action.type === "fit") {
+        e.preventDefault();
+        handleResetOverview();
+        return;
+      }
+      if (action.type === "zoom") {
+        e.preventDefault();
+        const el = viewportRef.current;
+        const rect = el?.getBoundingClientRect();
+        const pt = lastPointerPosRef.current;
+        const anchorX =
+          rect && pt && pt.x >= rect.left && pt.x <= rect.right
+            ? pt.x - rect.left
+            : viewportSize.width / 2;
+        const anchorY =
+          rect && pt && pt.y >= rect.top && pt.y <= rect.bottom
+            ? pt.y - rect.top
+            : viewportSize.height / 2;
+        const factor = action.direction === "in" ? 1.18 : 1 / 1.18;
+        applyZoomAtPoint(view.zoomFactor * factor, anchorX, anchorY);
+        return;
+      }
+      if (action.type === "pan") {
+        e.preventDefault();
+        pressedPanKeysRef.current.add(action.key);
+        startPanLoop();
+      }
+    };
+
+    const onKeyUp = (e: KeyboardEvent) => {
+      const lower = e.key.toLowerCase();
+      if (lower === "w" || lower === "a" || lower === "s" || lower === "d") {
+        pressedPanKeysRef.current.delete(lower);
+        if (pressedPanKeysRef.current.size === 0) {
+          stopPanLoop();
+        }
+      }
+    };
+
+    const onWindowBlur = () => {
+      pressedPanKeysRef.current.clear();
+      stopPanLoop();
+    };
+
+    window.addEventListener("keydown", onKeyDown);
+    window.addEventListener("keyup", onKeyUp);
+    window.addEventListener("blur", onWindowBlur);
+    return () => {
+      window.removeEventListener("keydown", onKeyDown);
+      window.removeEventListener("keyup", onKeyUp);
+      window.removeEventListener("blur", onWindowBlur);
+      pressedPanKeysRef.current.clear();
+      stopPanLoop();
+    };
+  }, [
+    active,
+    applyZoomAtPoint,
+    firstMarker,
+    handleCycleFocus,
+    handleResetOverview,
+    view.zoomFactor,
+    viewportSize.height,
+    viewportSize.width,
+  ]);
 
   const handlePointerDown = (e: React.PointerEvent<HTMLDivElement>) => {
-    if (e.button !== 0 || !marker) return;
+    if (e.button !== 0 || !firstMarker) return;
+    e.currentTarget.focus({ preventScroll: true });
     e.currentTarget.setPointerCapture(e.pointerId);
     dragRef.current = {
       pointerId: e.pointerId,
@@ -355,6 +644,7 @@ export function MeasurementDimensionPdfPreview({
   };
 
   const handlePointerMove = (e: React.PointerEvent<HTMLDivElement>) => {
+    lastPointerPosRef.current = { x: e.clientX, y: e.clientY };
     const drag = dragRef.current;
     if (!drag || drag.pointerId !== e.pointerId) return;
     const dx = e.clientX - drag.startX;
@@ -383,24 +673,31 @@ export function MeasurementDimensionPdfPreview({
     <section className="rounded-lg border border-border-subtle bg-surface-canvas/50 p-2.5">
       <div className="mb-2 flex items-center justify-between gap-2">
         <div className="flex min-w-0 items-center gap-1.5">
-          <span className="text-[10px] font-semibold uppercase tracking-wider text-ink-muted">
+          <span className="shrink-0 text-[10px] font-semibold uppercase tracking-wider text-ink-muted">
             {t("measurement.detailSidebar.drawingPreview")}
           </span>
-          {marker && (
-            <span className="rounded border border-border-subtle bg-surface-chrome px-1.5 py-0.5 font-mono text-[10px] text-ink-subtle">
-              P.{marker.page}
+          {activePage !== null && (
+            <span className="shrink-0 rounded border border-border-subtle bg-surface-chrome px-1.5 py-0.5 font-mono text-[10px] text-ink-subtle">
+              P.{activePage}
+            </span>
+          )}
+          {activeTarget && (
+            <span className="truncate rounded border border-blue-500/40 bg-blue-500/10 px-1.5 py-0.5 font-mono text-[10px] text-blue-300">
+              {((focusIndex ?? 0) % focusTargets.length) + 1}/{focusTargets.length}
+              {" · "}
+              {activeTarget.label}
             </span>
           )}
         </div>
 
         <div className="flex shrink-0 items-center gap-0.5">
-          {marker && (
+          {firstMarker && (
             <>
               <IconButton
                 variant="ghost"
                 size="xs"
-                aria-label={t("measurement.detailSidebar.zoomOut")}
-                title={t("measurement.detailSidebar.zoomOut")}
+                aria-label={`${t("measurement.detailSidebar.zoomOut")} (Q)`}
+                title={`${t("measurement.detailSidebar.zoomOut")} (Q)`}
                 onClick={() =>
                   applyZoomAtPoint(
                     view.zoomFactor / 1.25,
@@ -417,8 +714,8 @@ export function MeasurementDimensionPdfPreview({
               <IconButton
                 variant="ghost"
                 size="xs"
-                aria-label={t("measurement.detailSidebar.zoomIn")}
-                title={t("measurement.detailSidebar.zoomIn")}
+                aria-label={`${t("measurement.detailSidebar.zoomIn")} (E)`}
+                title={`${t("measurement.detailSidebar.zoomIn")} (E)`}
                 onClick={() =>
                   applyZoomAtPoint(
                     view.zoomFactor * 1.25,
@@ -429,24 +726,39 @@ export function MeasurementDimensionPdfPreview({
               >
                 <Plus className="h-3 w-3" />
               </IconButton>
+              {focusTargets.length > 0 && (
+                <IconButton
+                  variant="ghost"
+                  size="xs"
+                  aria-label={`${t("measurement.detailSidebar.cycleFocus")} (F)`}
+                  title={`${t("measurement.detailSidebar.cycleFocus")} (F)`}
+                  onClick={handleCycleFocus}
+                >
+                  <Focus
+                    className={`h-3 w-3 ${
+                      focusIndex !== null ? "text-blue-400" : ""
+                    }`}
+                  />
+                </IconButton>
+              )}
               <IconButton
                 variant="ghost"
                 size="xs"
-                aria-label={t("measurement.detailSidebar.resetView")}
-                title={t("measurement.detailSidebar.resetView")}
-                onClick={resetView}
+                aria-label={`${t("measurement.detailSidebar.resetView")} (R)`}
+                title={`${t("measurement.detailSidebar.resetView")} (R)`}
+                onClick={handleResetOverview}
               >
                 <RotateCcw className="h-3 w-3" />
               </IconButton>
             </>
           )}
-          {onViewInDrawing && (
+          {primaryDimension && onViewInDrawing && (
             <IconButton
               variant="ghost"
               size="xs"
               aria-label={t("measurement.viewInDrawing")}
               title={t("measurement.viewInDrawing")}
-              onClick={() => onViewInDrawing(dimension.id)}
+              onClick={() => onViewInDrawing(primaryDimension.id)}
             >
               <Crosshair className="h-3 w-3" />
             </IconButton>
@@ -454,7 +766,7 @@ export function MeasurementDimensionPdfPreview({
         </div>
       </div>
 
-      {!marker ? (
+      {!firstMarker ? (
         <div className="flex h-[170px] items-center justify-center rounded border border-border-subtle bg-surface-chrome/70 p-3">
           <EmptyState
             size="sm"
@@ -462,11 +774,11 @@ export function MeasurementDimensionPdfPreview({
             title={t("measurement.detailSidebar.noMarkerTitle")}
             description={t("measurement.detailSidebar.noMarkerDesc")}
             actions={
-              onViewInDrawing ? (
+              primaryDimension && onViewInDrawing ? (
                 <Button
                   variant="secondary"
                   size="xs"
-                  onClick={() => onViewInDrawing(dimension.id)}
+                  onClick={() => onViewInDrawing(primaryDimension.id)}
                 >
                   <Crosshair className="h-3 w-3" />
                   {t("measurement.viewInDrawing")}
@@ -478,11 +790,18 @@ export function MeasurementDimensionPdfPreview({
       ) : (
         <div
           ref={viewportRef}
+          tabIndex={0}
+          onPointerEnter={() => {
+            isHoveredRef.current = true;
+          }}
+          onPointerLeave={() => {
+            isHoveredRef.current = false;
+          }}
           onPointerDown={handlePointerDown}
           onPointerMove={handlePointerMove}
           onPointerUp={handlePointerUp}
           onPointerCancel={handlePointerUp}
-          className="relative h-[210px] w-full cursor-grab overflow-hidden rounded border border-border-subtle bg-surface-chrome active:cursor-grabbing select-none"
+          className="relative h-[210px] w-full cursor-grab overflow-hidden rounded border border-border-subtle bg-surface-chrome outline-none focus-visible:ring-1 focus-visible:ring-blue-500/60 active:cursor-grabbing select-none"
         >
           <div
             style={{
@@ -500,41 +819,115 @@ export function MeasurementDimensionPdfPreview({
               }}
               className="block"
             />
-            {pageSize && (
-              <svg
-                viewBox="0 0 1 1"
-                preserveAspectRatio="none"
-                className="pointer-events-none absolute inset-0 h-full w-full overflow-visible"
-              >
-                <rect
-                  x={marker.x}
-                  y={marker.y}
-                  width={marker.width}
-                  height={marker.height}
-                  fill="rgba(59, 130, 246, 0.14)"
-                  stroke="#3b82f6"
-                  strokeWidth={2}
-                  vectorEffect="non-scaling-stroke"
-                />
-                {linkedPointMarkers.map((pt) => {
-                  const cx = pt.marker.x + pt.marker.width / 2;
-                  const cy = pt.marker.y + pt.marker.height / 2;
-                  return (
-                    <circle
-                      key={pt.id}
-                      cx={cx}
-                      cy={cy}
-                      r={0.004}
-                      fill="#c084fc"
-                      stroke="#ffffff"
-                      strokeWidth={1.5}
-                      vectorEffect="non-scaling-stroke"
-                    />
-                  );
-                })}
-              </svg>
-            )}
           </div>
+
+          {/* Screen-space Drawing-module-consistent marker overlay */}
+          {pageSize && activePage !== null && (
+            <div className="pointer-events-none absolute inset-0 overflow-hidden">
+              {primaryBoxMarkers
+                .filter((b) => b.marker.page === activePage)
+                .map((box) => (
+                  <div
+                    key={box.id}
+                    style={{
+                      left:
+                        box.marker.x * pageSize.width * effectiveScale +
+                        view.panX,
+                      top:
+                        box.marker.y * pageSize.height * effectiveScale +
+                        view.panY,
+                      width: Math.max(
+                        12,
+                        (box.marker.width || 0.04) *
+                          pageSize.width *
+                          effectiveScale,
+                      ),
+                      height: Math.max(
+                        10,
+                        (box.marker.height || 0.025) *
+                          pageSize.height *
+                          effectiveScale,
+                      ),
+                    }}
+                    className="absolute z-30 rounded-[2px] border-[1.5px] border-rose-500 bg-rose-500/[0.07] shadow-[0_0_0_2px_rgba(244,63,94,0.22)]"
+                  >
+                    <span
+                      style={{ left: "-1px", bottom: "100%" }}
+                      className="absolute whitespace-nowrap rounded-[2px] bg-rose-600 px-1 py-[1px] font-mono text-[10px] font-semibold leading-tight text-white shadow-sm"
+                    >
+                      {box.label}
+                    </span>
+                  </div>
+                ))}
+
+              {noteMarkers
+                .filter((n) => n.marker.page === activePage)
+                .map((note) => (
+                  <div
+                    key={note.id}
+                    style={{
+                      left:
+                        note.marker.x * pageSize.width * effectiveScale +
+                        view.panX,
+                      top:
+                        note.marker.y * pageSize.height * effectiveScale +
+                        view.panY,
+                      width: Math.max(
+                        12,
+                        (note.marker.width || 0.04) *
+                          pageSize.width *
+                          effectiveScale,
+                      ),
+                      height: Math.max(
+                        10,
+                        (note.marker.height || 0.025) *
+                          pageSize.height *
+                          effectiveScale,
+                      ),
+                    }}
+                    className="absolute z-30 rounded-[2px] border-[1.5px] border-rose-500 bg-rose-500/[0.07] shadow-[0_0_0_2px_rgba(244,63,94,0.22)]"
+                  >
+                    <span
+                      style={{ left: "-1px", bottom: "100%" }}
+                      className="absolute whitespace-nowrap rounded-[2px] bg-rose-600 px-1 py-[1px] font-mono text-[10px] font-semibold leading-tight text-white shadow-sm"
+                    >
+                      {note.label}
+                    </span>
+                  </div>
+                ))}
+
+              {pointMarkers
+                .filter((pt) => pt.marker.page === activePage)
+                .map((pt) => (
+                  <div
+                    key={pt.id}
+                    style={{
+                      left:
+                        (pt.marker.x + pt.marker.width / 2) *
+                          pageSize.width *
+                          effectiveScale +
+                        view.panX,
+                      top:
+                        (pt.marker.y + pt.marker.height / 2) *
+                          pageSize.height *
+                          effectiveScale +
+                        view.panY,
+                    }}
+                    className="absolute z-30 -translate-x-1/2 -translate-y-1/2"
+                  >
+                    <div className="flex h-4 w-4 items-center justify-center rounded-full border-[1.5px] border-purple-400 bg-purple-500/25 shadow-[0_0_0_2.5px_rgba(168,85,247,0.3)]">
+                      <span className="h-1.5 w-1.5 rounded-full bg-purple-400" />
+                    </div>
+                    <span
+                      style={{ left: "12px", top: "12px" }}
+                      className="absolute whitespace-nowrap rounded-[2px] bg-purple-600 px-1 py-[1px] font-mono text-[10px] font-semibold leading-tight text-white shadow-sm"
+                    >
+                      {pt.label}
+                    </span>
+                  </div>
+                ))}
+            </div>
+          )}
 
           {loading && (
             <div className="pointer-events-none absolute inset-0 flex items-center justify-center bg-surface-chrome/70 font-mono text-[11px] text-ink-muted">
