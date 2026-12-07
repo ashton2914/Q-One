@@ -1,5 +1,10 @@
-import type { MarkerPosition, MeasurementSampleRow } from "../types/project";
+import type {
+  Dimension,
+  MarkerPosition,
+  MeasurementSampleRow,
+} from "../types/project";
 import type { MeasurementColumnSpec } from "./measurements";
+import { getAnnotationKind } from "./annotations";
 import { resolveColumnSpecLimits } from "./cpkStats";
 
 export interface CpkHistogramBin {
@@ -28,6 +33,8 @@ export interface CpkDistributionData {
   maxBinCount: number;
   curvePoints: CpkCurvePoint[];
   maxY: number;
+  normalized?: boolean;
+  normalizable?: boolean;
 }
 
 const BOUNDARY_EPS = 1e-12;
@@ -105,13 +112,23 @@ function isBinOutOfSpec(
 export function computeCpkDistribution(
   spec: MeasurementColumnSpec,
   rows: readonly MeasurementSampleRow[],
+  options: { normalized?: boolean } = {},
 ): CpkDistributionData {
-  const samples = extractNumericColumnSamples(spec, rows);
-  const nominal =
+  const normalized = Boolean(options.normalized);
+  const norm = resolveToleranceNormalization(spec);
+  const normalizable = norm !== null;
+  const rawSamples = extractNumericColumnSamples(spec, rows);
+  const rawNominal =
     spec.kind === "linear"
       ? parseFiniteNumber(spec.dimension.nominal)
       : null;
-  const { usl, lsl } = resolveColumnSpecLimits(spec);
+  const { usl: rawUsl, lsl: rawLsl } = resolveColumnSpecLimits(spec);
+
+  const useNorm = normalized && norm !== null;
+  const samples = useNorm ? rawSamples.map(norm.toNormalized) : rawSamples;
+  const nominal = useNorm ? norm.nominalNorm : rawNominal;
+  const usl = useNorm ? norm.uslNorm : rawUsl;
+  const lsl = useNorm ? norm.lslNorm : rawLsl;
 
   const specAnchors: number[] = [];
   if (lsl !== null) specAnchors.push(lsl);
@@ -134,6 +151,8 @@ export function computeCpkDistribution(
       maxBinCount: 0,
       curvePoints: [],
       maxY: 1,
+      normalized: useNorm,
+      normalizable,
     };
   }
 
@@ -243,6 +262,8 @@ export function computeCpkDistribution(
     maxBinCount,
     curvePoints,
     maxY,
+    normalized: useNorm,
+    normalizable,
   };
 }
 
@@ -297,4 +318,714 @@ export function computeMarkerFocusRegion(
     width: Math.max(0.01, right - x),
     height: Math.max(0.01, bottom - y),
   };
+}
+
+export interface PreviewFocusTarget {
+  id: string;
+  kind: "dimension" | "point" | "pointGroup" | "note";
+  label: string;
+  page: number;
+  markers: MarkerPosition[];
+}
+
+/**
+ * Builds the ordered list of focusable targets for the Drawing Preview focus
+ * cycle button: primary dimension -> linked point(s) (grouped by page) -> linked note(s).
+ */
+export function buildPreviewFocusTargets(params: {
+  dimension: Dimension;
+  allDimensions: readonly Dimension[];
+  linkedPointIds?: readonly string[];
+}): PreviewFocusTarget[] {
+  const { dimension, allDimensions, linkedPointIds } = params;
+  const targets: PreviewFocusTarget[] = [];
+  const dimsById = new Map(allDimensions.map((d) => [d.id, d]));
+
+  if (dimension.marker) {
+    const dimKind = getAnnotationKind(dimension);
+    targets.push({
+      id: dimension.id,
+      kind: dimKind === "point" ? "point" : "dimension",
+      label: dimension.name.trim() || `#${dimension.balloonNumber}`,
+      page: dimension.marker.page,
+      markers: [dimension.marker],
+    });
+  }
+
+  const drawingId = dimension.marker?.drawingId ?? dimension.drawingId;
+  const pointIds = linkedPointIds ?? dimension.linkedPointIds ?? [];
+  const pointsByPage = new Map<
+    number,
+    Array<{ id: string; label: string; marker: MarkerPosition }>
+  >();
+
+  for (const pid of pointIds) {
+    if (pid === dimension.id) continue;
+    const pt = dimsById.get(pid);
+    if (!pt || getAnnotationKind(pt) !== "point" || !pt.marker) continue;
+    if (drawingId && pt.marker.drawingId !== drawingId) continue;
+    const list = pointsByPage.get(pt.marker.page) ?? [];
+    list.push({
+      id: pt.id,
+      label: pt.name.trim() || `#${pt.balloonNumber}`,
+      marker: pt.marker,
+    });
+    pointsByPage.set(pt.marker.page, list);
+  }
+
+  for (const [page, pts] of pointsByPage.entries()) {
+    if (pts.length === 1) {
+      targets.push({
+        id: `pt:${pts[0].id}`,
+        kind: "point",
+        label: pts[0].label,
+        page,
+        markers: [pts[0].marker],
+      });
+    } else if (pts.length > 1) {
+      const label =
+        pts.length <= 2
+          ? pts.map((p) => p.label).join(", ")
+          : `${pts[0].label}…+${pts.length - 1}`;
+      targets.push({
+        id: `pg:${page}:${pts.map((p) => p.id).join(",")}`,
+        kind: "pointGroup",
+        label,
+        page,
+        markers: pts.map((p) => p.marker),
+      });
+    }
+  }
+
+  for (const nid of dimension.linkedNoteIds ?? []) {
+    const note = dimsById.get(nid);
+    if (!note || getAnnotationKind(note) !== "note" || !note.marker) continue;
+    if (drawingId && note.marker.drawingId !== drawingId) continue;
+    targets.push({
+      id: `note:${note.id}`,
+      kind: "note",
+      label: note.name.trim() || `#${note.balloonNumber}`,
+      page: note.marker.page,
+      markers: [note.marker],
+    });
+  }
+
+  return targets;
+}
+
+/**
+ * Computes a tight normalized [0, 1] viewport focus box around a single
+ * PreviewFocusTarget so small markers, points, or notes are clearly legible.
+ */
+export function computeFocusTargetRegion(
+  target: PreviewFocusTarget,
+): { x: number; y: number; width: number; height: number } {
+  const markers = target.markers;
+  if (markers.length === 0) {
+    return { x: 0, y: 0, width: 1, height: 1 };
+  }
+
+  let minX = markers[0].x;
+  let minY = markers[0].y;
+  let maxX = markers[0].x + markers[0].width;
+  let maxY = markers[0].y + markers[0].height;
+
+  for (let i = 1; i < markers.length; i += 1) {
+    const m = markers[i];
+    minX = Math.min(minX, m.x);
+    minY = Math.min(minY, m.y);
+    maxX = Math.max(maxX, m.x + m.width);
+    maxY = Math.max(maxY, m.y + m.height);
+  }
+
+  const rawW = maxX - minX;
+  const rawH = maxY - minY;
+  const isSinglePoint = target.kind === "point" && rawW < 0.01 && rawH < 0.01;
+  const padW = isSinglePoint ? 0.04 : Math.max(0.025, rawW * 0.45);
+  const padH = isSinglePoint ? 0.035 : Math.max(0.02, rawH * 0.45);
+
+  let x = Math.max(0, minX - padW);
+  let y = Math.max(0, minY - padH);
+  let right = Math.min(1, maxX + padW);
+  let bottom = Math.min(1, maxY + padH);
+
+  const minWidth = isSinglePoint ? 0.08 : 0.09;
+  const minHeight = isSinglePoint ? 0.07 : 0.075;
+  if (right - x < minWidth) {
+    const deficit = minWidth - (right - x);
+    x = Math.max(0, x - deficit / 2);
+    right = Math.min(1, right + deficit / 2);
+  }
+  if (bottom - y < minHeight) {
+    const deficit = minHeight - (bottom - y);
+    y = Math.max(0, y - deficit / 2);
+    bottom = Math.min(1, bottom + deficit / 2);
+  }
+
+  return {
+    x,
+    y,
+    width: Math.max(0.01, right - x),
+    height: Math.max(0.01, bottom - y),
+  };
+}
+
+export interface ToleranceNormTransform {
+  toNormalized: (value: number) => number;
+  lslNorm: number | null;
+  nominalNorm: number | null;
+  uslNorm: number | null;
+}
+
+/**
+ * Resolves a linear tolerance-normalization transform mapping raw values into
+ * `% of Tolerance` (`-100%` LSL / `0%` mid-or-nom / `+100%` USL, or `0%–100%`
+ * for unilateral GD&T). Returns `null` when spec limits cannot be normalized.
+ */
+export function resolveToleranceNormalization(
+  spec: MeasurementColumnSpec,
+): ToleranceNormTransform | null {
+  if (!spec.isNumeric) return null;
+  const { usl, lsl } = resolveColumnSpecLimits(spec);
+  const nominal =
+    spec.kind === "linear"
+      ? parseFiniteNumber(spec.dimension.nominal)
+      : null;
+
+  if (usl !== null && lsl !== null && usl > lsl) {
+    const mid = (usl + lsl) / 2;
+    const half = (usl - lsl) / 2;
+    const toNormalized = (v: number) => ((v - mid) / half) * 100;
+    return {
+      toNormalized,
+      lslNorm: -100,
+      nominalNorm: nominal !== null ? toNormalized(nominal) : 0,
+      uslNorm: 100,
+    };
+  }
+
+  if (spec.kind === "gdt" && usl !== null && usl > 0) {
+    return {
+      toNormalized: (v: number) => (v / usl) * 100,
+      lslNorm: 0,
+      nominalNorm: null,
+      uslNorm: 100,
+    };
+  }
+
+  if (usl !== null && nominal !== null && usl > nominal) {
+    const span = usl - nominal;
+    return {
+      toNormalized: (v: number) => ((v - nominal) / span) * 100,
+      lslNorm: null,
+      nominalNorm: 0,
+      uslNorm: 100,
+    };
+  }
+
+  if (lsl !== null && nominal !== null && nominal > lsl) {
+    const span = nominal - lsl;
+    return {
+      toNormalized: (v: number) => ((v - nominal) / span) * 100,
+      lslNorm: -100,
+      nominalNorm: 0,
+      uslNorm: null,
+    };
+  }
+
+  return null;
+}
+
+export interface CpkBoxPlotSeries {
+  spec: MeasurementColumnSpec;
+  sampleCount: number;
+  normalizable: boolean;
+  min: number | null;
+  max: number | null;
+  q1: number | null;
+  median: number | null;
+  q3: number | null;
+  mean: number | null;
+  whiskerLow: number | null;
+  whiskerHigh: number | null;
+  outliers: Array<{ value: number; isOutOfSpec: boolean }>;
+  lsl: number | null;
+  nominal: number | null;
+  usl: number | null;
+}
+
+export interface MultiBoxPlotData {
+  series: CpkBoxPlotSeries[];
+  normalized: boolean;
+  domainMin: number;
+  domainMax: number;
+  sharedLsl: number | null;
+  sharedNominal: number | null;
+  sharedUsl: number | null;
+}
+
+function resolveCommonLimit(values: Array<number | null>): number | null {
+  let first: number | null = null;
+  for (const v of values) {
+    if (v === null) return null;
+    if (first === null) {
+      first = v;
+    } else if (Math.abs(v - first) > 1e-6) {
+      return null;
+    }
+  }
+  return first;
+}
+
+/**
+ * Computes horizontal Tukey box plots (1.5×IQR whiskers + out-of-spec outliers)
+ * for one or more measurement columns on a shared X-axis domain.
+ */
+export function computeMultiBoxPlots(
+  specs: readonly MeasurementColumnSpec[],
+  rows: readonly MeasurementSampleRow[],
+  options: { normalized?: boolean } = {},
+): MultiBoxPlotData {
+  const normalized = Boolean(options.normalized);
+  const series: CpkBoxPlotSeries[] = [];
+  const anchors: number[] = [];
+
+  for (const spec of specs) {
+    const norm = resolveToleranceNormalization(spec);
+    const normalizable = norm !== null;
+    const rawSamples = spec.isNumeric
+      ? extractNumericColumnSamples(spec, rows)
+      : [];
+    const { usl: rawUsl, lsl: rawLsl } = resolveColumnSpecLimits(spec);
+    const rawNominal =
+      spec.kind === "linear"
+        ? parseFiniteNumber(spec.dimension.nominal)
+        : null;
+
+    if (normalized && !norm) {
+      series.push({
+        spec,
+        sampleCount: rawSamples.length,
+        normalizable: false,
+        min: null,
+        max: null,
+        q1: null,
+        median: null,
+        q3: null,
+        mean: null,
+        whiskerLow: null,
+        whiskerHigh: null,
+        outliers: [],
+        lsl: null,
+        nominal: null,
+        usl: null,
+      });
+      continue;
+    }
+
+    const transform = normalized && norm ? norm.toNormalized : (v: number) => v;
+    const samples = rawSamples.map(transform);
+    const lsl = normalized && norm ? norm.lslNorm : rawLsl;
+    const nominal = normalized && norm ? norm.nominalNorm : rawNominal;
+    const usl = normalized && norm ? norm.uslNorm : rawUsl;
+
+    if (lsl !== null) anchors.push(lsl);
+    if (nominal !== null) anchors.push(nominal);
+    if (usl !== null) anchors.push(usl);
+
+    if (samples.length === 0) {
+      series.push({
+        spec,
+        sampleCount: 0,
+        normalizable,
+        min: null,
+        max: null,
+        q1: null,
+        median: null,
+        q3: null,
+        mean: null,
+        whiskerLow: null,
+        whiskerHigh: null,
+        outliers: [],
+        lsl,
+        nominal,
+        usl,
+      });
+      continue;
+    }
+
+    const sorted = [...samples].sort((a, b) => a - b);
+    const min = sorted[0];
+    const max = sorted[sorted.length - 1];
+    const q1 = quantile(sorted, 0.25);
+    const median = quantile(sorted, 0.5);
+    const q3 = quantile(sorted, 0.75);
+    const mean = sorted.reduce((acc, v) => acc + v, 0) / sorted.length;
+
+    const iqr = q3 - q1;
+    const lowerFence = q1 - 1.5 * iqr;
+    const upperFence = q3 + 1.5 * iqr;
+
+    let whiskerLow = min;
+    let whiskerHigh = max;
+    const outliers: Array<{ value: number; isOutOfSpec: boolean }> = [];
+
+    if (sorted.length >= 4 && iqr > 0) {
+      const inliers = sorted.filter(
+        (v) => v >= lowerFence - BOUNDARY_EPS && v <= upperFence + BOUNDARY_EPS,
+      );
+      if (inliers.length > 0) {
+        whiskerLow = inliers[0];
+        whiskerHigh = inliers[inliers.length - 1];
+      }
+      for (const v of sorted) {
+        if (v < lowerFence - BOUNDARY_EPS || v > upperFence + BOUNDARY_EPS) {
+          const isOutOfSpec =
+            (usl !== null && v > usl + BOUNDARY_EPS) ||
+            (lsl !== null && v < lsl - BOUNDARY_EPS);
+          outliers.push({ value: v, isOutOfSpec });
+        }
+      }
+    }
+
+    anchors.push(min, max);
+    series.push({
+      spec,
+      sampleCount: sorted.length,
+      normalizable,
+      min,
+      max,
+      q1,
+      median,
+      q3,
+      mean,
+      whiskerLow,
+      whiskerHigh,
+      outliers,
+      lsl,
+      nominal,
+      usl,
+    });
+  }
+
+  const { domainMin, domainMax } = computeFallbackDomain(anchors);
+  const activeSeries = normalized
+    ? series.filter((s) => s.normalizable)
+    : series;
+  const sharedLsl =
+    activeSeries.length > 0
+      ? resolveCommonLimit(activeSeries.map((s) => s.lsl))
+      : null;
+  const sharedNominal =
+    activeSeries.length > 0
+      ? resolveCommonLimit(activeSeries.map((s) => s.nominal))
+      : null;
+  const sharedUsl =
+    activeSeries.length > 0
+      ? resolveCommonLimit(activeSeries.map((s) => s.usl))
+      : null;
+
+  return {
+    series,
+    normalized,
+    domainMin,
+    domainMax,
+    sharedLsl,
+    sharedNominal,
+    sharedUsl,
+  };
+}
+
+export interface MultiCpkDistributionRow {
+  spec: MeasurementColumnSpec;
+  normalizable: boolean;
+  sampleCount: number;
+  mean: number | null;
+  stdDev: number | null;
+  lsl: number | null;
+  nominal: number | null;
+  usl: number | null;
+  bins: CpkHistogramBin[];
+  curvePoints: CpkCurvePoint[];
+}
+
+export interface MultiCpkDistributionData {
+  rows: MultiCpkDistributionRow[];
+  normalized: boolean;
+  domainMin: number;
+  domainMax: number;
+  sharedMaxY: number;
+  sharedLsl: number | null;
+  sharedNominal: number | null;
+  sharedUsl: number | null;
+}
+
+/**
+ * Computes aligned multi-row histograms + normal bell curves sharing a single
+ * X-axis domain and a single Y-axis height scale (`sharedMaxY`) for direct
+ * side-by-side comparison.
+ */
+export function computeMultiCpkDistributions(
+  specs: readonly MeasurementColumnSpec[],
+  rows: readonly MeasurementSampleRow[],
+  options: { normalized?: boolean } = {},
+): MultiCpkDistributionData {
+  const normalized = Boolean(options.normalized);
+  const prepared: Array<{
+    spec: MeasurementColumnSpec;
+    normalizable: boolean;
+    samples: number[];
+    mean: number | null;
+    stdDev: number | null;
+    lsl: number | null;
+    nominal: number | null;
+    usl: number | null;
+  }> = [];
+  const anchors: number[] = [];
+
+  for (const spec of specs) {
+    const norm = resolveToleranceNormalization(spec);
+    const normalizable = norm !== null;
+    const rawSamples = spec.isNumeric
+      ? extractNumericColumnSamples(spec, rows)
+      : [];
+    const { usl: rawUsl, lsl: rawLsl } = resolveColumnSpecLimits(spec);
+    const rawNominal =
+      spec.kind === "linear"
+        ? parseFiniteNumber(spec.dimension.nominal)
+        : null;
+
+    if (normalized && !norm) {
+      prepared.push({
+        spec,
+        normalizable: false,
+        samples: [],
+        mean: null,
+        stdDev: null,
+        lsl: null,
+        nominal: null,
+        usl: null,
+      });
+      continue;
+    }
+
+    const transform = normalized && norm ? norm.toNormalized : (v: number) => v;
+    const samples = rawSamples.map(transform);
+    const lsl = normalized && norm ? norm.lslNorm : rawLsl;
+    const nominal = normalized && norm ? norm.nominalNorm : rawNominal;
+    const usl = normalized && norm ? norm.uslNorm : rawUsl;
+
+    if (lsl !== null) anchors.push(lsl);
+    if (nominal !== null) anchors.push(nominal);
+    if (usl !== null) anchors.push(usl);
+
+    let mean: number | null = null;
+    let stdDev: number | null = null;
+    if (samples.length > 0) {
+      let sum = 0;
+      let min = samples[0];
+      let max = samples[0];
+      for (const v of samples) {
+        sum += v;
+        if (v < min) min = v;
+        if (v > max) max = v;
+      }
+      mean = sum / samples.length;
+      anchors.push(min, max);
+      if (samples.length >= 2) {
+        let sq = 0;
+        for (const v of samples) {
+          const d = v - mean;
+          sq += d * d;
+        }
+        stdDev = Math.sqrt(sq / (samples.length - 1));
+        if (stdDev > 0) {
+          anchors.push(mean - 3.5 * stdDev, mean + 3.5 * stdDev);
+        }
+      }
+    }
+
+    prepared.push({
+      spec,
+      normalizable,
+      samples,
+      mean,
+      stdDev,
+      lsl,
+      nominal,
+      usl,
+    });
+  }
+
+  const { domainMin, domainMax } = computeFallbackDomain(anchors);
+  const binCount = 16;
+  const span = Math.max(1e-12, domainMax - domainMin);
+  const binWidth = span / binCount;
+
+  let sharedMaxY = 1;
+  const distRows: MultiCpkDistributionRow[] = [];
+
+  for (const item of prepared) {
+    if (item.samples.length === 0) {
+      distRows.push({
+        spec: item.spec,
+        normalizable: item.normalizable,
+        sampleCount: 0,
+        mean: item.mean,
+        stdDev: item.stdDev,
+        lsl: item.lsl,
+        nominal: item.nominal,
+        usl: item.usl,
+        bins: [],
+        curvePoints: [],
+      });
+      continue;
+    }
+
+    const counts = new Array<number>(binCount).fill(0);
+    for (const v of item.samples) {
+      const idx = Math.min(
+        binCount - 1,
+        Math.max(0, Math.floor((v - domainMin) / binWidth)),
+      );
+      counts[idx] += 1;
+    }
+
+    const bins: CpkHistogramBin[] = [];
+    for (let i = 0; i < binCount; i += 1) {
+      const x0 = domainMin + i * binWidth;
+      const x1 = i === binCount - 1 ? domainMax : domainMin + (i + 1) * binWidth;
+      if (counts[i] > sharedMaxY) sharedMaxY = counts[i];
+      bins.push({
+        x0,
+        x1,
+        count: counts[i],
+        isOutOfSpec: isBinOutOfSpec(x0, x1, item.usl, item.lsl),
+      });
+    }
+
+    const curvePoints: CpkCurvePoint[] = [];
+    if (item.mean !== null && item.stdDev !== null && item.stdDev > 0) {
+      const scale = item.samples.length * binWidth;
+      const invSqrt2Pi = 1 / (item.stdDev * Math.sqrt(2 * Math.PI));
+      for (let i = 0; i < CURVE_SAMPLE_COUNT; i += 1) {
+        const x = domainMin + (span * i) / (CURVE_SAMPLE_COUNT - 1);
+        const z = (x - item.mean) / item.stdDev;
+        const y = invSqrt2Pi * Math.exp(-0.5 * z * z) * scale;
+        if (y > sharedMaxY) sharedMaxY = y;
+        curvePoints.push({ x, y });
+      }
+    }
+
+    distRows.push({
+      spec: item.spec,
+      normalizable: item.normalizable,
+      sampleCount: item.samples.length,
+      mean: item.mean,
+      stdDev: item.stdDev,
+      lsl: item.lsl,
+      nominal: item.nominal,
+      usl: item.usl,
+      bins,
+      curvePoints,
+    });
+  }
+
+  const activeItems = normalized
+    ? prepared.filter((p) => p.normalizable)
+    : prepared;
+  const sharedLsl =
+    activeItems.length > 0
+      ? resolveCommonLimit(activeItems.map((p) => p.lsl))
+      : null;
+  const sharedNominal =
+    activeItems.length > 0
+      ? resolveCommonLimit(activeItems.map((p) => p.nominal))
+      : null;
+  const sharedUsl =
+    activeItems.length > 0
+      ? resolveCommonLimit(activeItems.map((p) => p.usl))
+      : null;
+
+  return {
+    rows: distRows,
+    normalized,
+    domainMin,
+    domainMax,
+    sharedMaxY,
+    sharedLsl,
+    sharedNominal,
+    sharedUsl,
+  };
+}
+
+/**
+ * Builds deduplicated focus targets across multiple selected measurement columns
+ * in order: parent dimension spec markers -> individual linked points -> linked notes.
+ */
+export function buildMultiPreviewFocusTargets(
+  columns: readonly MeasurementColumnSpec[],
+  allDimensions: readonly Dimension[],
+): PreviewFocusTarget[] {
+  const dimsById = new Map(allDimensions.map((d) => [d.id, d]));
+  const targets: PreviewFocusTarget[] = [];
+  const seenDimIds = new Set<string>();
+  const seenPointIds = new Set<string>();
+  const seenNoteIds = new Set<string>();
+
+  for (const col of columns) {
+    const dim = col.dimension;
+    if (seenDimIds.has(dim.id)) continue;
+    seenDimIds.add(dim.id);
+    if (!dim.marker) continue;
+    const dimKind = getAnnotationKind(dim);
+    targets.push({
+      id: dim.id,
+      kind: dimKind === "point" ? "point" : "dimension",
+      label: dim.name.trim() || `#${dim.balloonNumber}`,
+      page: dim.marker.page,
+      markers: [dim.marker],
+    });
+  }
+
+  for (const col of columns) {
+    const dim = col.dimension;
+    const drawingId = dim.marker?.drawingId ?? dim.drawingId;
+    const pointIds = col.linkedPointIds ?? dim.linkedPointIds ?? [];
+    for (const pid of pointIds) {
+      if (pid === dim.id || seenPointIds.has(pid)) continue;
+      const pt = dimsById.get(pid);
+      if (!pt || getAnnotationKind(pt) !== "point" || !pt.marker) continue;
+      if (drawingId && pt.marker.drawingId !== drawingId) continue;
+      seenPointIds.add(pid);
+      targets.push({
+        id: `pt:${pt.id}`,
+        kind: "point",
+        label: pt.name.trim() || `#${pt.balloonNumber}`,
+        page: pt.marker.page,
+        markers: [pt.marker],
+      });
+    }
+  }
+
+  for (const col of columns) {
+    const dim = col.dimension;
+    const drawingId = dim.marker?.drawingId ?? dim.drawingId;
+    for (const nid of dim.linkedNoteIds ?? []) {
+      if (nid === dim.id || seenNoteIds.has(nid)) continue;
+      const note = dimsById.get(nid);
+      if (!note || getAnnotationKind(note) !== "note" || !note.marker) continue;
+      if (drawingId && note.marker.drawingId !== drawingId) continue;
+      seenNoteIds.add(nid);
+      targets.push({
+        id: `note:${note.id}`,
+        kind: "note",
+        label: note.name.trim() || `#${note.balloonNumber}`,
+        page: note.marker.page,
+        markers: [note.marker],
+      });
+    }
+  }
+
+  return targets;
 }

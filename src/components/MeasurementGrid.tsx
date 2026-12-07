@@ -121,6 +121,7 @@ export interface MeasurementGridProps {
   getSupplementalCount?: (dimensionId: string) => number;
   focusColumnKeysRequest?: { keys: string[]; key: number } | null;
   onSelectedColumnChange?: (column: MeasurementColumnSpec | null) => void;
+  onSelectedColumnsChange?: (columns: MeasurementColumnSpec[]) => void;
   onNotify?: (kind: "info" | "error", text: string) => void;
 }
 
@@ -583,6 +584,7 @@ export const MeasurementGrid = memo(function MeasurementGrid({
   getSupplementalCount,
   focusColumnKeysRequest,
   onSelectedColumnChange,
+  onSelectedColumnsChange,
   onNotify,
 }: MeasurementGridProps) {
   const { t } = useI18n();
@@ -1027,19 +1029,45 @@ export const MeasurementGrid = memo(function MeasurementGrid({
 
   const lastSelectedMeasKeyRef = useRef<string | null>(null);
   useEffect(() => {
-    if (!onSelectedColumnChange) return;
+    if (!onSelectedColumnChange && !onSelectedColumnsChange) return;
     if (measurementColumns.length === 0) {
       lastSelectedMeasKeyRef.current = null;
-      onSelectedColumnChange(null);
+      onSelectedColumnChange?.(null);
+      onSelectedColumnsChange?.([]);
       return;
     }
+
+    if (onSelectedColumnsChange && selection) {
+      let colIndices: number[] = [];
+      if (selection.kind === "cols") {
+        colIndices = [...selection.cols];
+      } else if (selection.kind === "cells") {
+        const minC = Math.min(selection.range.startCol, selection.range.endCol);
+        const maxC = Math.max(selection.range.startCol, selection.range.endCol);
+        for (let c = minC; c <= maxC; c += 1) {
+          colIndices.push(c);
+        }
+      }
+      const multiMeasCols = colIndices
+        .filter((c) => c >= attrCount)
+        .map((c) => measurementColumns[c - attrCount])
+        .filter((c): c is MeasurementColumnSpec => Boolean(c));
+      if (multiMeasCols.length > 1) {
+        lastSelectedMeasKeyRef.current = multiMeasCols[0].key;
+        onSelectedColumnChange?.(multiMeasCols[0]);
+        onSelectedColumnsChange(multiMeasCols);
+        return;
+      }
+    }
+
     const activeMeasCol =
       activeCell && activeCell.col >= attrCount
         ? measurementColumns[activeCell.col - attrCount] ?? null
         : null;
     if (activeMeasCol) {
       lastSelectedMeasKeyRef.current = activeMeasCol.key;
-      onSelectedColumnChange(activeMeasCol);
+      onSelectedColumnChange?.(activeMeasCol);
+      onSelectedColumnsChange?.([activeMeasCol]);
       return;
     }
     const retained = lastSelectedMeasKeyRef.current
@@ -1047,8 +1075,16 @@ export const MeasurementGrid = memo(function MeasurementGrid({
       : null;
     const nextCol = retained ?? measurementColumns[0] ?? null;
     lastSelectedMeasKeyRef.current = nextCol?.key ?? null;
-    onSelectedColumnChange(nextCol);
-  }, [activeCell, attrCount, measurementColumns, onSelectedColumnChange]);
+    onSelectedColumnChange?.(nextCol);
+    onSelectedColumnsChange?.(nextCol ? [nextCol] : []);
+  }, [
+    activeCell,
+    attrCount,
+    measurementColumns,
+    onSelectedColumnChange,
+    onSelectedColumnsChange,
+    selection,
+  ]);
 
   // Clamp selection when grid dimensions shrink
   useEffect(() => {
@@ -2369,6 +2405,7 @@ export const MeasurementGrid = memo(function MeasurementGrid({
       />
       <div
         ref={containerRef}
+        data-measurement-grid="true"
         tabIndex={0}
         onScroll={handleContainerScroll}
         onKeyDown={handleKeyDown}

@@ -105,8 +105,14 @@ Do **not** repurpose semantic colors for unrelated meanings.
 - **Modal Dialogs (`<Modal />`)**: Centered over `bg-black/65 backdrop-blur-[2px]`, `rounded-xl border border-border-control/90 bg-surface-chrome shadow-2xl`. Header has 16px icon + `text-sm font-semibold` title + `Esc` close button. Sizes: `sm` (`480px`, single-pane like `AboutModal`), `md` (`560px`), `lg` (`660×440px`, two-column with `w-48` left category rail like `PreferencesModal`).
 - **Settings Cards & Controls**: Grouped in `rounded-lg border border-border-subtle bg-surface-canvas/50 p-3.5`. Use `<Switch />` (`h-5 w-9` pill, `h-3.5 w-3.5` thumb) for boolean toggles and bordered monospace segmented groups (`bg-surface-chrome p-0.5 font-mono text-[11px]`) for discrete options.
 - **Data Tables & Spreadsheets**:
-  - Read-only `View` tables: subtle row dividers (`divide-y divide-border-subtle/70`), `hover:bg-surface-raised/40`, right-aligned numeric columns (`Qty`, `X/Y/Z`), em-dash (`—` in `text-ink-disabled`) for empty cells.
+  - Read-only `View` tables: subtle row dividers (`border-b border-border-subtle/70`), `hover:bg-surface-raised/40`, right-aligned numeric columns (`Qty`, `X/Y/Z`), em-dash (`—` in `text-ink-disabled`) for empty cells.
   - Editable `SpreadsheetGrid`: compact monospace cells, crisp selection border, drag fill preview, portal `FloatingMenu` context menu.
+  - **Sticky Table Contract (Tauri / macOS WKWebView)**:
+    - Always use `border-separate border-spacing-0` on any `<table>` with sticky headers or sticky columns — **never** `border-collapse`.
+    - Apply `sticky top-0 z-10 border-b border-border-subtle bg-surface-chrome` directly on each **`<th>`** cell — **never** rely on `sticky` on `<thead>` alone.
+    - Wrap the `overflow-auto` scroll container in `relative flex min-h-0 flex-1 flex-col` and place a non-scrolling top-seam mask sibling above it (`<div aria-hidden="true" className="pointer-events-none absolute -top-px right-0 left-0 z-20 h-[3px] border-t border-border-subtle bg-surface-chrome" />`) to seal WKWebView's composited sticky-layer gap.
+    - Under `border-separate`, apply row dividers (`border-b border-border-subtle/70`) on `<td>` cells rather than `divide-y` on `<tbody>`.
+    - Every sticky cell (`<th>` or pinned `<td>`) MUST use a **100% opaque** background (never `/90`, `/70`, `/50` alpha fills) and sit at a higher `z-index` than scrolling cells.
 - **Compare / Diff Cards**: Tinted border + 10% surface fill (`emerald` added, `amber` modified, `rose` removed), `border-dashed` monospace partner placeholders (`— Not in base —` / `— Removed —`), flush top banners for review flags (`Suspicious` / `Flagged`).
 
 ---
@@ -144,3 +150,4 @@ Import shared primitives from `src/components/ui` instead of hand-writing repeat
 - Hand-rolling modal backdrops/Esc handlers, toggle switches, or non-portal context menus that clip inside `overflow-hidden` sidebars.
 - Raw `window.alert` / unguarded `window.confirm` calls (always use `confirmAction()` in `src/lib/confirm.ts`).
 - Adding third-party UI component libraries without an approved design spec.
+- Using `border-collapse`, `sticky` on `<thead>` instead of `<th>`, or translucent backgrounds on sticky table headers/columns in scrollable tables (causes WKWebView bleed-through).

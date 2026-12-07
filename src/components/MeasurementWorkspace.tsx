@@ -27,7 +27,6 @@ import type {
 } from "../types/project";
 import {
   MEASUREMENT_TYPES,
-  MEASUREMENT_VIEW_TABS,
   addMeasurementAttributeColumn,
   applyMeasurementCellEdits,
   deleteMeasurementAttributeColumn,
@@ -35,6 +34,7 @@ import {
   duplicateMeasurementSampleRows,
   findLockedAnnotsetsForPart,
   findSupplementalColumnKeysForDimension,
+  getMeasurementViewTabs,
   insertMeasurementSampleRows,
   nextMeasurementDatasetName,
   previewMeasurementDatasetRebind,
@@ -56,6 +56,7 @@ import { useI18n } from "../contexts/I18nContext";
 import { MeasurementGrid } from "./MeasurementGrid";
 import { MeasurementDetailSidebar } from "./MeasurementDetailSidebar";
 import { MeasurementScopeView } from "./MeasurementScopeView";
+import { MeasurementCpkSummaryView } from "./MeasurementCpkSummaryView";
 import {
   Badge,
   Button,
@@ -209,9 +210,7 @@ export const MeasurementWorkspace = memo(function MeasurementWorkspace({
   const [detailSidebarWidth, setDetailSidebarWidth] = useState<number>(
     loadDetailSidebarWidth,
   );
-  const [selectedColumnKey, setSelectedColumnKey] = useState<string | null>(
-    null,
-  );
+  const [selectedColumnKeys, setSelectedColumnKeys] = useState<string[]>([]);
 
   useEffect(() => {
     try {
@@ -364,8 +363,25 @@ export const MeasurementWorkspace = memo(function MeasurementWorkspace({
   const inScopePrimaryCount = columnCounts.dimensions;
   const totalPrimaryCount = totalColumnCounts.dimensions;
 
+  const visibleTabs = useMemo(
+    () => getMeasurementViewTabs(activeDataset?.type ?? "general"),
+    [activeDataset?.type],
+  );
+
+  useEffect(() => {
+    if (
+      activeDataset &&
+      activeDataset.type !== "cpk" &&
+      activeKindTab === "summary"
+    ) {
+      onSelectKindTab("dimensions");
+    }
+  }, [activeDataset, activeKindTab, onSelectKindTab]);
+
   const visibleMeasurementColumns =
-    activeKindTab === "scope" ? [] : columnsByTab[activeKindTab];
+    activeKindTab === "scope" || activeKindTab === "summary"
+      ? []
+      : columnsByTab[activeKindTab];
 
   const supplementalKeysByDimId = useMemo(() => {
     const map = new Map<string, string[]>();
@@ -387,25 +403,72 @@ export const MeasurementWorkspace = memo(function MeasurementWorkspace({
     [supplementalKeysByDimId],
   );
 
-  const handleSelectedColumnChange = useCallback(
-    (column: MeasurementColumnSpec | null) => {
-      setSelectedColumnKey(column?.key ?? null);
+  const handleSelectedColumnsChange = useCallback(
+    (columns: MeasurementColumnSpec[]) => {
+      setSelectedColumnKeys(columns.map((c) => c.key));
     },
     [],
   );
 
-  const selectedDetailColumn = useMemo(() => {
-    if (activeKindTab === "scope" || visibleMeasurementColumns.length === 0) {
-      return null;
+  const selectedDetailColumns = useMemo(() => {
+    const candidateColumns =
+      activeKindTab === "summary"
+        ? columnsByTab.dimensions
+        : visibleMeasurementColumns;
+    if (activeKindTab === "scope" || candidateColumns.length === 0) {
+      return [];
     }
-    if (selectedColumnKey) {
-      const matched = visibleMeasurementColumns.find(
-        (c) => c.key === selectedColumnKey,
-      );
-      if (matched) return matched;
+    if (selectedColumnKeys.length > 0) {
+      const keySet = new Set(selectedColumnKeys);
+      const matched = candidateColumns.filter((c) => keySet.has(c.key));
+      if (matched.length > 0) return matched;
     }
-    return visibleMeasurementColumns[0] ?? null;
-  }, [activeKindTab, selectedColumnKey, visibleMeasurementColumns]);
+    return candidateColumns[0] ? [candidateColumns[0]] : [];
+  }, [
+    activeKindTab,
+    columnsByTab.dimensions,
+    selectedColumnKeys,
+    visibleMeasurementColumns,
+  ]);
+
+  const selectedDetailColumnKeys = useMemo(
+    () => selectedDetailColumns.map((c) => c.key),
+    [selectedDetailColumns],
+  );
+
+  const siblingDetailColumns = useMemo(() => {
+    if (selectedDetailColumns.length !== 1) return [];
+    const targetDimId = selectedDetailColumns[0].dimensionId;
+    const candidateColumns =
+      activeKindTab === "summary"
+        ? columnsByTab.dimensions
+        : visibleMeasurementColumns;
+    return candidateColumns.filter((c) => c.dimensionId === targetDimId);
+  }, [
+    activeKindTab,
+    columnsByTab.dimensions,
+    selectedDetailColumns,
+    visibleMeasurementColumns,
+  ]);
+
+  const handleSelectDetailColumnKeys = useCallback(
+    (keys: string[]) => {
+      setSelectedColumnKeys(keys);
+      if (activeKindTab !== "summary" && activeKindTab !== "scope") {
+        setFocusColumnKeysRequest({ keys, key: Date.now() });
+      }
+    },
+    [activeKindTab],
+  );
+
+  const handleJumpToDimensionColumn = useCallback(
+    (columnKey: string) => {
+      setSelectedColumnKeys([columnKey]);
+      onSelectKindTab("dimensions");
+      setFocusColumnKeysRequest({ keys: [columnKey], key: Date.now() });
+    },
+    [onSelectKindTab],
+  );
 
   const handleViewInDrawing = useCallback(
     (dimensionId: string) => {
@@ -547,6 +610,8 @@ export const MeasurementWorkspace = memo(function MeasurementWorkspace({
           return t("measurement.kindDimensions");
         case "supplemental":
           return t("measurement.kindSupplemental");
+        case "summary":
+          return t("measurement.kindSummary");
       }
     },
     [t],
@@ -1132,18 +1197,20 @@ export const MeasurementWorkspace = memo(function MeasurementWorkspace({
             {/* Annotation Kind Tabs */}
             <div className="flex shrink-0 items-center justify-between gap-2 border-b border-border-subtle bg-surface-chrome px-3 py-1.5">
               <div className="flex items-center gap-1 overflow-x-auto">
-                {MEASUREMENT_VIEW_TABS.map((kind) => {
+                {visibleTabs.map((kind) => {
                   const isTabActive = activeKindTab === kind;
+                  const colTabKey =
+                    kind === "summary" ? "dimensions" : kind;
                   const isPartialScope =
-                    kind === "scope"
+                    colTabKey === "scope"
                       ? inScopePrimaryCount < totalPrimaryCount
-                      : columnCounts[kind] < totalColumnCounts[kind];
+                      : columnCounts[colTabKey] < totalColumnCounts[colTabKey];
                   const countText =
-                    kind === "scope"
+                    colTabKey === "scope"
                       ? `${inScopePrimaryCount}/${totalPrimaryCount}`
-                      : columnCounts[kind] < totalColumnCounts[kind]
-                        ? `${columnCounts[kind]}/${totalColumnCounts[kind]}`
-                        : String(columnCounts[kind]);
+                      : columnCounts[colTabKey] < totalColumnCounts[colTabKey]
+                        ? `${columnCounts[colTabKey]}/${totalColumnCounts[colTabKey]}`
+                        : String(columnCounts[colTabKey]);
                   return (
                     <button
                       key={kind}
@@ -1176,12 +1243,15 @@ export const MeasurementWorkspace = memo(function MeasurementWorkspace({
                     })
                   : t("measurement.gridSummary", {
                       rows: activeDataset.rows.length,
-                      cols: visibleMeasurementColumns.length,
+                      cols:
+                        activeKindTab === "summary"
+                          ? columnCounts.dimensions
+                          : visibleMeasurementColumns.length,
                     })}
               </span>
             </div>
 
-            {/* Scope, Grid, or Empty Kind Notice + Right Detail Sidebar */}
+            {/* Scope, Summary, Grid, or Empty Kind Notice + Right Detail Sidebar */}
             <div className="flex min-h-0 min-w-0 flex-1">
               <div className="flex min-h-0 min-w-0 flex-1 flex-col">
                 {activeKindTab === "scope" ? (
@@ -1192,6 +1262,19 @@ export const MeasurementWorkspace = memo(function MeasurementWorkspace({
                     scopedDimensionColCount={columnCounts.dimensions}
                     scopedSupplementalColCount={columnCounts.supplemental}
                     onChangeExcludedIds={handleChangeExcludedDimensionIds}
+                  />
+                ) : activeKindTab === "summary" ? (
+                  <MeasurementCpkSummaryView
+                    columns={columnsByTab.dimensions}
+                    rows={activeDataset.rows}
+                    selectedColumnKeys={selectedDetailColumnKeys}
+                    onSelectColumns={handleSelectedColumnsChange}
+                    onJumpToColumn={handleJumpToDimensionColumn}
+                    onConfigureScope={
+                      totalPrimaryCount > 0
+                        ? () => onSelectKindTab("scope")
+                        : undefined
+                    }
                   />
                 ) : visibleMeasurementColumns.length === 0 ? (
                   <div className="flex min-h-0 flex-1 items-center justify-center p-6">
@@ -1241,7 +1324,7 @@ export const MeasurementWorkspace = memo(function MeasurementWorkspace({
                     onViewSupplementalPoints={handleViewSupplementalPoints}
                     getSupplementalCount={getSupplementalCount}
                     focusColumnKeysRequest={focusColumnKeysRequest}
-                    onSelectedColumnChange={handleSelectedColumnChange}
+                    onSelectedColumnsChange={handleSelectedColumnsChange}
                     onNotify={onNotify}
                   />
                 )}
@@ -1254,7 +1337,9 @@ export const MeasurementWorkspace = memo(function MeasurementWorkspace({
                 onClose={() => setDetailSidebarOpen(false)}
                 datasetType={activeDataset.type}
                 drawingId={activeDataset.drawingId}
-                selectedColumn={selectedDetailColumn}
+                selectedColumns={selectedDetailColumns}
+                siblingColumns={siblingDetailColumns}
+                onSelectColumnKeys={handleSelectDetailColumnKeys}
                 rows={activeDataset.rows}
                 dimensions={anchoredDimensions}
                 onViewInDrawing={handleViewInDrawing}

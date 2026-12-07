@@ -26,6 +26,7 @@ import {
   findMeasurementDatasetsForAnnotset,
   findSupplementalColumnKeysForDimension,
   getMeasurementGridCellValue,
+  getMeasurementViewTabs,
   insertMeasurementSampleRows,
   normalizeBooleanMeasurementValue,
   normalizeMeasurementViewTab,
@@ -1325,6 +1326,7 @@ describe("MeasurementDataset lifecycle and grid edits", () => {
 
   it("normalizes legacy and current measurement view tabs", () => {
     expect(normalizeMeasurementViewTab("scope")).toBe("scope");
+    expect(normalizeMeasurementViewTab("summary")).toBe("summary");
     expect(normalizeMeasurementViewTab("supplemental")).toBe("supplemental");
     expect(normalizeMeasurementViewTab("point")).toBe("supplemental");
     expect(normalizeMeasurementViewTab("dimensions")).toBe("dimensions");
@@ -1333,6 +1335,25 @@ describe("MeasurementDataset lifecycle and grid edits", () => {
     expect(normalizeMeasurementViewTab("requirement")).toBe("dimensions");
     expect(normalizeMeasurementViewTab(undefined)).toBe("dimensions");
     expect(normalizeMeasurementViewTab("unknown")).toBe("dimensions");
+  });
+
+  it("exposes summary tab only for cpk datasets", () => {
+    expect(getMeasurementViewTabs("cpk")).toEqual([
+      "scope",
+      "dimensions",
+      "supplemental",
+      "summary",
+    ]);
+    expect(getMeasurementViewTabs("fai")).toEqual([
+      "scope",
+      "dimensions",
+      "supplemental",
+    ]);
+    expect(getMeasurementViewTabs("general")).toEqual([
+      "scope",
+      "dimensions",
+      "supplemental",
+    ]);
   });
 
   it("merges linear, gdt, and non_dimensional sorted naturally by dimension ID and preserves supplemental", () => {
@@ -1545,5 +1566,84 @@ describe("MeasurementDataset lifecycle and grid edits", () => {
     expect(
       findSupplementalColumnKeysForDimension(linearDim, supplementalCols, [pg]),
     ).toEqual([]);
+  });
+
+  it("resolves per-column linkedPointIds for split linear points, GD&T point groups, and qty=1 groups", () => {
+    const a1 = makeDim({ id: "pt-a1", kind: "point", name: "A1", balloonNumber: 1 });
+    const a2 = makeDim({ id: "pt-a2", kind: "point", name: "A2", balloonNumber: 2 });
+    const b1 = makeDim({ id: "pt-b1", kind: "point", name: "B1", balloonNumber: 3 });
+    const b2 = makeDim({ id: "pt-b2", kind: "point", name: "B2", balloonNumber: 4 });
+    const pg1: PointGroup = {
+      id: "pg-1",
+      drawingId: "drw-1",
+      page: 1,
+      name: "G1",
+      pointIds: ["pt-a1", "pt-a2"],
+    };
+    const pg2: PointGroup = {
+      id: "pg-2",
+      drawingId: "drw-1",
+      page: 1,
+      name: "G2",
+      pointIds: ["pt-b1", "pt-b2"],
+    };
+
+    const linearSplit = makeDim({
+      id: "dim-515",
+      kind: "linear",
+      name: "515",
+      balloonNumber: 515,
+      quantity: 2,
+      nominal: "10",
+      linkedPointIds: ["pt-a1", "pt-a2"],
+    });
+    const gdtGroupSplit = makeDim({
+      id: "dim-520",
+      kind: "gdt",
+      name: "520",
+      balloonNumber: 520,
+      quantity: 2,
+      linkedPointIds: ["pt-a1", "pt-a2", "pt-b1", "pt-b2"],
+      gdt: {
+        symbol: "position",
+        diameterZone: true,
+        tolerance: "0.1",
+        materialCondition: "",
+        datums: [],
+      },
+    });
+    const gdtSingleGroup = makeDim({
+      id: "dim-530",
+      kind: "gdt",
+      name: "530",
+      balloonNumber: 530,
+      quantity: 1,
+      linkedPointIds: ["pg-1"],
+      gdt: {
+        symbol: "position",
+        diameterZone: true,
+        tolerance: "0.1",
+        materialCondition: "",
+        datums: [],
+      },
+    });
+
+    const cols = buildMeasurementColumnsByTab(
+      [a1, a2, b1, b2, linearSplit, gdtGroupSplit, gdtSingleGroup],
+      [pg1, pg2],
+    ).dimensions;
+
+    const c515_1 = cols.find((c) => c.headerId === "515-A1");
+    const c515_2 = cols.find((c) => c.headerId === "515-A2");
+    expect(c515_1?.linkedPointIds).toEqual(["pt-a1"]);
+    expect(c515_2?.linkedPointIds).toEqual(["pt-a2"]);
+
+    const c520_1 = cols.find((c) => c.key === "dim-520#1");
+    const c520_2 = cols.find((c) => c.key === "dim-520#2");
+    expect(c520_1?.linkedPointIds).toEqual(["pt-a1", "pt-a2"]);
+    expect(c520_2?.linkedPointIds).toEqual(["pt-b1", "pt-b2"]);
+
+    const c530 = cols.find((c) => c.key === "dim-530");
+    expect(c530?.linkedPointIds).toEqual(["pt-a1", "pt-a2"]);
   });
 });
