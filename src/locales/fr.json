@@ -1043,7 +1043,7 @@
   "metrology.gageTypePlaceholder": "Sélectionner ou saisir un type…",
   "metrology.gageTypePresets": "Types de jauge prédéfinis",
   "metrology.measurementSteps": "Étapes de mesure",
-  "metrology.addStepPlaceholder": "Décrire l’étape et appuyer sur Entrée…",
+  "metrology.addStepPlaceholder": "Décrire l’étape et appuyer sur ⌘/Ctrl+Entrée…",
   "metrology.addStep": "Ajouter",
   "metrology.moveStepUp": "Monter l’étape",
   "metrology.moveStepDown": "Descendre l’étape",

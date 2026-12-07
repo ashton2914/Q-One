@@ -9,6 +9,7 @@ import type {
   MetrologyFigureView,
   MetrologyPoint,
   MetrologyStep,
+  MetrologyStepMention,
 } from "../types/project";
 import { getAnnotationKind } from "./annotations";
 
@@ -314,18 +315,34 @@ export function addMetrologyStep(
   steps: readonly MetrologyStep[],
   text: string,
   idFactory: (prefix: string) => string = makeFreshId,
+  mentions?: readonly MetrologyStepMention[],
 ): MetrologyStep[] {
   const trimmed = text.trim();
   if (!trimmed) return [...steps];
-  return [...steps, { id: idFactory("step"), text: trimmed }];
+  const nextStep: MetrologyStep =
+    mentions && mentions.length > 0
+      ? { id: idFactory("step"), text: trimmed, mentions: [...mentions] }
+      : { id: idFactory("step"), text: trimmed };
+  return [...steps, nextStep];
 }
 
 export function updateMetrologyStep(
   steps: readonly MetrologyStep[],
   stepId: string,
   text: string,
+  mentions?: readonly MetrologyStepMention[],
 ): MetrologyStep[] {
-  return steps.map((s) => (s.id === stepId ? { ...s, text } : s));
+  return steps.map((s) => {
+    if (s.id !== stepId) return s;
+    if (mentions === undefined) {
+      return { ...s, text };
+    }
+    if (mentions.length === 0) {
+      const { mentions: _removed, ...rest } = s;
+      return { ...rest, text };
+    }
+    return { ...s, text, mentions: [...mentions] };
+  });
 }
 
 export function removeMetrologyStep(

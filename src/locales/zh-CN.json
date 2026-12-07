@@ -1043,7 +1043,7 @@
   "metrology.gageTypePlaceholder": "输入或选择检具类型…",
   "metrology.gageTypePresets": "常用检具类型",
   "metrology.measurementSteps": "测量步骤",
-  "metrology.addStepPlaceholder": "输入步骤内容后按回车添加…",
+  "metrology.addStepPlaceholder": "输入步骤内容后按 ⌘/Ctrl+Enter 添加…",
   "metrology.addStep": "添加",
   "metrology.moveStepUp": "上移步骤",
   "metrology.moveStepDown": "下移步骤",

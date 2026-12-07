@@ -3,9 +3,11 @@ import type { Dimension, MetrologyDimensionEntry } from "../../types/project";
 import {
   applyMentionInsertion,
   buildMetrologyMentionCandidates,
+  candidateToStepMention,
   detectActiveMentionQuery,
   filterMetrologyMentionCandidates,
   parseMetrologyStepSegments,
+  pruneMetrologyStepMentions,
 } from "../metrologyMentions";
 
 function makeEntry(): MetrologyDimensionEntry {
@@ -133,5 +135,46 @@ describe("metrologyMentions", () => {
     if (mentions[2].candidate.group === "annot") {
       expect(mentions[2].candidate.dimensionId).toBe("dim-1");
     }
+  });
+
+  it("disambiguates colliding @mention names using recorded step mentions", () => {
+    const entry = makeEntry();
+    const dims: Dimension[] = [
+      makeDim({ id: "dim-p1", balloonNumber: 2, name: "P1" }),
+    ];
+    const candidates = buildMetrologyMentionCandidates({
+      entry,
+      scopedDimensions: dims,
+    });
+
+    const mtdP1 = candidates.find((c) => c.group === "mtd" && c.token === "@P1")!;
+    const annotP1 = candidates.find((c) => c.group === "annot" && c.token === "@P1")!;
+
+    const recorded = [
+      candidateToStepMention(annotP1),
+      candidateToStepMention(mtdP1),
+    ];
+
+    const segments = parseMetrologyStepSegments(
+      "Compare @P1 against @P1",
+      candidates,
+      recorded,
+    );
+    const mentions = segments.filter((s) => s.type === "mention");
+    expect(mentions).toHaveLength(2);
+    expect(mentions[0].candidate.group).toBe("annot");
+    if (mentions[0].candidate.group === "annot") {
+      expect(mentions[0].candidate.dimensionId).toBe("dim-p1");
+    }
+    expect(mentions[1].candidate.group).toBe("mtd");
+    if (mentions[1].candidate.group === "mtd") {
+      expect(mentions[1].candidate.elementId).toBe("pt-1");
+    }
+
+    // Pruning drops removed tokens while preserving remaining order
+    const pruned = pruneMetrologyStepMentions("Compare @P1 only", recorded);
+    expect(pruned).toHaveLength(1);
+    expect(pruned[0].group).toBe("annot");
+    expect(pruned[0].dimensionId).toBe("dim-p1");
   });
 });

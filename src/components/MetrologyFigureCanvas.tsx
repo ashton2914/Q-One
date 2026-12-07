@@ -2687,7 +2687,7 @@ export function MetrologyFigureCanvas({
           x={contextMenu.x}
           y={contextMenu.y}
           onPointerDown={(e) => e.stopPropagation()}
-          className="w-48 py-1"
+          className="w-48 rounded-md border border-border-control bg-surface-chrome py-1 shadow-2xl"
         >
           {selectedPointIds.length >= 2 && (
             <button

@@ -16,9 +16,19 @@ export interface ProjectAssetEntry {
   archivePath: string;
 }
 
+export interface MetrologyStepMention {
+  group: "mtd" | "annot";
+  token: string;
+  elementKind?: "point" | "line" | "circle" | "ellipse";
+  elementId?: string;
+  figureId?: string;
+  dimensionId?: string;
+}
+
 export interface MetrologyStep {
   id: string;
   text: string;
+  mentions?: MetrologyStepMention[];
 }
 
 export interface MetrologyFigureView {

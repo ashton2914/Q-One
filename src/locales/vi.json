@@ -1043,7 +1043,7 @@
   "metrology.gageTypePlaceholder": "Select or type gage type…",
   "metrology.gageTypePresets": "Gage type presets",
   "metrology.measurementSteps": "Measurement Steps",
-  "metrology.addStepPlaceholder": "Describe step and press Enter…",
+  "metrology.addStepPlaceholder": "Mô tả bước và nhấn ⌘/Ctrl+Enter…",
   "metrology.addStep": "Add",
   "metrology.moveStepUp": "Move step up",
   "metrology.moveStepDown": "Move step down",

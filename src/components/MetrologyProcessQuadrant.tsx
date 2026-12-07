@@ -14,6 +14,7 @@ import type {
   MetrologyGageSpec,
   MetrologyLabSpec,
   MetrologyStep,
+  MetrologyStepMention,
 } from "../types/project";
 import {
   GAGE_TYPE_PRESETS,
@@ -24,9 +25,11 @@ import {
 } from "../lib/metrology";
 import {
   applyMentionInsertion,
+  candidateToStepMention,
   detectActiveMentionQuery,
   filterMetrologyMentionCandidates,
   parseMetrologyStepSegments,
+  pruneMetrologyStepMentions,
   type MetrologyMentionCandidate,
 } from "../lib/metrologyMentions";
 import { useI18n } from "../contexts/I18nContext";
@@ -73,11 +76,15 @@ function mtdChipStyle(
 export function MetrologyProcessQuadrant(props: MetrologyProcessQuadrantProps) {
   const { t } = useI18n();
   const [draftStep, setDraftStep] = useState("");
+  const [draftMentions, setDraftMentions] = useState<MetrologyStepMention[]>([]);
   const draftInputRef = useRef<HTMLInputElement>(null);
   const stepEditInputRef = useRef<HTMLInputElement>(null);
 
   const [editingStepId, setEditingStepId] = useState<string | null>(null);
   const [editingStepValue, setEditingStepValue] = useState("");
+  const [editingStepMentions, setEditingStepMentions] = useState<
+    MetrologyStepMention[]
+  >([]);
 
   const [presetMenuPos, setPresetMenuPos] = useState<{
     x: number;
@@ -149,9 +156,12 @@ export function MetrologyProcessQuadrant(props: MetrologyProcessQuadrantProps) {
   };
 
   const handleAddStep = () => {
-    if (!draftStep.trim()) return;
-    updateSteps(addMetrologyStep(steps, draftStep));
+    const trimmed = draftStep.trim();
+    if (!trimmed) return;
+    const prunedMentions = pruneMetrologyStepMentions(trimmed, draftMentions);
+    updateSteps(addMetrologyStep(steps, trimmed, undefined, prunedMentions));
     setDraftStep("");
+    setDraftMentions([]);
     setMentionPopup(null);
     draftInputRef.current?.focus();
   };
@@ -184,11 +194,44 @@ export function MetrologyProcessQuadrant(props: MetrologyProcessQuadrantProps) {
 
   const commitMentionChoice = (candidate: MetrologyMentionCandidate) => {
     if (!mentionPopup) return;
+    const mentionRecord = candidateToStepMention(candidate);
+    const insertMentionInOrder = (
+      prev: readonly MetrologyStepMention[],
+      sourceText: string,
+      rangeStart: number,
+    ): MetrologyStepMention[] => {
+      const beforeText = sourceText.slice(0, rangeStart);
+      const tokenKey = candidate.token.toLowerCase();
+      const regex = /(^|\s)(@[^\s.,;:!?()[\]{}"']+)/g;
+      let priorSameTokens = 0;
+      let match: RegExpExecArray | null;
+      while ((match = regex.exec(beforeText)) !== null) {
+        if (match[2].toLowerCase() === tokenKey) priorSameTokens += 1;
+      }
+      let seen = 0;
+      let insertAt = prev.length;
+      for (let i = 0; i < prev.length; i += 1) {
+        if (prev[i].token.toLowerCase() === tokenKey) {
+          if (seen === priorSameTokens) {
+            insertAt = i;
+            break;
+          }
+          seen += 1;
+        }
+      }
+      const next = [...prev];
+      next.splice(insertAt, 0, mentionRecord);
+      return next;
+    };
+
     if (mentionPopup.target.kind === "draft") {
       const { nextText, nextCursor } = applyMentionInsertion(
         draftStep,
         mentionPopup.range,
         candidate.token,
+      );
+      setDraftMentions((prev) =>
+        insertMentionInOrder(prev, draftStep, mentionPopup.range.start),
       );
       setDraftStep(nextText);
       setMentionPopup(null);
@@ -201,6 +244,9 @@ export function MetrologyProcessQuadrant(props: MetrologyProcessQuadrantProps) {
         editingStepValue,
         mentionPopup.range,
         candidate.token,
+      );
+      setEditingStepMentions((prev) =>
+        insertMentionInOrder(prev, editingStepValue, mentionPopup.range.start),
       );
       setEditingStepValue(nextText);
       setMentionPopup(null);
@@ -260,9 +306,16 @@ export function MetrologyProcessQuadrant(props: MetrologyProcessQuadrantProps) {
     if (!editingStepId) return;
     const trimmed = editingStepValue.trim();
     if (trimmed) {
-      updateSteps(updateMetrologyStep(steps, editingStepId, trimmed));
+      const prunedMentions = pruneMetrologyStepMentions(
+        trimmed,
+        editingStepMentions,
+      );
+      updateSteps(
+        updateMetrologyStep(steps, editingStepId, trimmed, prunedMentions),
+      );
     }
     setEditingStepId(null);
+    setEditingStepMentions([]);
     setMentionPopup(null);
   };
 
@@ -381,7 +434,7 @@ export function MetrologyProcessQuadrant(props: MetrologyProcessQuadrantProps) {
                     x={presetMenuPos.x}
                     y={presetMenuPos.y}
                     onPointerDown={(e) => e.stopPropagation()}
-                    className="w-44 py-1"
+                    className="w-44 rounded-md border border-border-control bg-surface-chrome py-1 shadow-2xl"
                   >
                     {GAGE_TYPE_PRESETS.map((preset) => (
                       <button
@@ -419,6 +472,7 @@ export function MetrologyProcessQuadrant(props: MetrologyProcessQuadrantProps) {
             const segments = parseMetrologyStepSegments(
               step.text,
               mentionCandidates,
+              step.mentions,
             );
             return (
               <div
@@ -451,12 +505,13 @@ export function MetrologyProcessQuadrant(props: MetrologyProcessQuadrantProps) {
                     onKeyDown={(e) => {
                       if (e.nativeEvent.isComposing) return;
                       if (handleMentionKeyDown(e)) return;
-                      if (e.key === "Enter") {
+                      if ((e.metaKey || e.ctrlKey) && e.key === "Enter") {
                         e.preventDefault();
                         commitInlineStepEdit();
                       } else if (e.key === "Escape") {
                         e.preventDefault();
                         setEditingStepId(null);
+                        setEditingStepMentions([]);
                         setMentionPopup(null);
                       }
                     }}
@@ -467,6 +522,7 @@ export function MetrologyProcessQuadrant(props: MetrologyProcessQuadrantProps) {
                     onClick={() => {
                       setEditingStepId(step.id);
                       setEditingStepValue(step.text);
+                      setEditingStepMentions(step.mentions ?? []);
                     }}
                     className="flex min-w-0 flex-1 cursor-text flex-wrap items-center gap-1 text-xs text-ink-primary"
                   >
@@ -525,6 +581,7 @@ export function MetrologyProcessQuadrant(props: MetrologyProcessQuadrantProps) {
                     onClick={() => {
                       setEditingStepId(step.id);
                       setEditingStepValue(step.text);
+                      setEditingStepMentions(step.mentions ?? []);
                     }}
                   >
                     <Pencil className="h-3 w-3" />
@@ -582,7 +639,7 @@ export function MetrologyProcessQuadrant(props: MetrologyProcessQuadrantProps) {
             onKeyDown={(e) => {
               if (e.nativeEvent.isComposing) return;
               if (handleMentionKeyDown(e)) return;
-              if (e.key === "Enter") {
+              if ((e.metaKey || e.ctrlKey) && e.key === "Enter") {
                 e.preventDefault();
                 handleAddStep();
               }
@@ -607,7 +664,7 @@ export function MetrologyProcessQuadrant(props: MetrologyProcessQuadrantProps) {
           y={mentionPopup.y}
           maxHeight={260}
           onPointerDown={(e) => e.stopPropagation()}
-          className="w-72 py-1"
+          className="w-72 rounded-md border border-border-control bg-surface-chrome py-1 shadow-2xl"
         >
           {mtdMatches.length > 0 && (
             <>

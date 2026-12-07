@@ -797,7 +797,7 @@ export const MetrologyWorkspace = memo(function MetrologyWorkspace({
           x={menuState.x}
           y={menuState.y}
           onPointerDown={(e) => e.stopPropagation()}
-          className="w-44 py-1"
+          className="w-44 rounded-md border border-border-control bg-surface-chrome py-1 shadow-2xl"
         >
           <button
             type="button"

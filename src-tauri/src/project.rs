@@ -400,10 +400,27 @@ pub struct ProjectAssetEntry {
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 #[serde(rename_all = "camelCase")]
+pub struct MetrologyStepMention {
+    pub group: String,
+    pub token: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub element_kind: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub element_id: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub figure_id: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub dimension_id: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
 pub struct MetrologyStep {
     pub id: String,
     #[serde(default)]
     pub text: String,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub mentions: Vec<MetrologyStepMention>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
@@ -1975,7 +1992,15 @@ mod tests {
                     fixture_name: "Datum A-B Nest".to_string(),
                     steps: vec![MetrologyStep {
                         id: "step-1".to_string(),
-                        text: "Probe Datum A plane".to_string(),
+                        text: "Probe @P1 on Datum A plane".to_string(),
+                        mentions: vec![MetrologyStepMention {
+                            group: "mtd".to_string(),
+                            token: "P1".to_string(),
+                            element_kind: Some("point".to_string()),
+                            element_id: Some("pt-1".to_string()),
+                            figure_id: Some("fig-1".to_string()),
+                            dimension_id: None,
+                        }],
                     }],
                 },
                 gage: MetrologyGageSpec {
@@ -1984,6 +2009,7 @@ mod tests {
                     steps: vec![MetrologyStep {
                         id: "gstep-1".to_string(),
                         text: "Check Go/No-Go fit".to_string(),
+                        mentions: Vec::new(),
                     }],
                 },
                 lab_figures: vec![MetrologyFigure {
