@@ -312,4 +312,45 @@ describe("annotationRecognize", () => {
     expect(parsed?.notes).toContain("TOP SURFACE OF BKT TO A-COVER SURFACE");
     expect(parsed?.notes).not.toContain("2.4+0.15-0.20");
   });
+
+  it("reconstructs vertical (90° CCW and 90° CW) dimension and tolerance lines including mixed horizontal balloon IDs", () => {
+    // 90° CCW bottom-to-top with vector ± gap
+    const ccwLines = reconstructTextLines([
+      { str: "25.00", x: 0.09, y: 0.268, width: 0.012, height: 0.032, angle: -90 },
+      { str: "0.10", x: 0.09, y: 0.222, width: 0.012, height: 0.026, angle: -90 },
+    ]);
+    expect(ccwLines).toEqual(["25.00 ± 0.10"]);
+
+    // 90° CCW stacked asymmetric tolerances
+    const ccwStacked = reconstructTextLines([
+      { str: "25.00", x: 0.089, y: 0.264, width: 0.012, height: 0.036, angle: -90 },
+      { str: "+0.10", x: 0.085, y: 0.231, width: 0.008, height: 0.024, angle: -90 },
+      { str: "-0.05", x: 0.097, y: 0.231, width: 0.008, height: 0.024, angle: -90 },
+    ]);
+    expect(parseAnnotationFromRegionText("linear", ccwStacked)).toMatchObject({
+      nominal: "25.00",
+      upperTol: "0.10",
+      lowerTol: "0.05",
+    });
+
+    // 90° CW top-to-bottom
+    const cwLines = reconstructTextLines([
+      { str: "15.00", x: 0.199, y: 0.2, width: 0.012, height: 0.032, angle: 90 },
+      { str: "±0.05", x: 0.199, y: 0.236, width: 0.012, height: 0.03, angle: 90 },
+    ]);
+    expect(cwLines).toEqual(["15.00 ±0.05"]);
+
+    // Mixed vertical dimension + horizontal balloon ID
+    const mixedLines = reconstructTextLines([
+      { str: "25.00", x: 0.09, y: 0.268, width: 0.012, height: 0.032, angle: -90 },
+      { str: "0.10", x: 0.09, y: 0.222, width: 0.012, height: 0.026, angle: -90 },
+      { str: "502", x: 0.088, y: 0.317, width: 0.018, height: 0.009, angle: 0 },
+    ]);
+    expect(parseAnnotationFromRegionText("linear", mixedLines)).toMatchObject({
+      nominal: "25.00",
+      upperTol: "0.10",
+      lowerTol: "0.10",
+      name: "502",
+    });
+  });
 });

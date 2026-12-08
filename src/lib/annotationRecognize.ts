@@ -23,38 +23,104 @@ export interface PositionedTextItem {
   width: number;
   /** Normalized [0..1] height */
   height: number;
+  /** Baseline direction angle in viewport degrees (-180..180]; 0 = horizontal LTR, -90 = vertical bottom-to-top, 90 = vertical top-to-bottom */
+  angle?: number;
 }
 
-/**
- * Groups positioned PDF text items inside a marker box into reading-order lines.
- */
-export function reconstructTextLines(
+type TextOrientationBucket = "horizontal" | "vertical_ccw" | "vertical_cw";
+
+function classifyOrientation(angle?: number): TextOrientationBucket {
+  if (angle === undefined || !Number.isFinite(angle)) return "horizontal";
+  let a = ((angle + 180) % 360 + 360) % 360 - 180;
+  if (a === -180) a = 180;
+  if (a >= -135 && a < -45) return "vertical_ccw";
+  if (a > 45 && a <= 135) return "vertical_cw";
+  return "horizontal";
+}
+
+function projectToHorizontalFrame(
+  item: PositionedTextItem,
+  orientation: TextOrientationBucket,
+): PositionedTextItem {
+  if (orientation === "horizontal") return item;
+  if (orientation === "vertical_ccw") {
+    // Bottom-to-top (-90°): reading axis is bottom->top (1 - (y + height)), line stack axis is left->right (x)
+    return {
+      ...item,
+      x: 1 - (item.y + item.height),
+      y: item.x,
+      width: item.height,
+      height: item.width,
+    };
+  }
+  // Top-to-bottom (+90°): reading axis is top->bottom (y), line stack axis is right->left (1 - (x + width))
+  return {
+    ...item,
+    x: item.y,
+    y: 1 - (item.x + item.width),
+    width: item.height,
+    height: item.width,
+  };
+}
+
+function horizontalOverlapRatio(
+  a: PositionedTextItem,
+  b: PositionedTextItem,
+): number {
+  const overlap = Math.min(a.x + a.width, b.x + b.width) - Math.max(a.x, b.x);
+  if (overlap <= 0) return 0;
+  const minW = Math.min(a.width, b.width);
+  if (minW <= 1e-9) return 0;
+  return overlap / minW;
+}
+
+function reconstructHorizontalTextLines(
   items: readonly PositionedTextItem[],
 ): string[] {
-  const nonEmpty = items.filter((item) => item.str.trim().length > 0);
-  if (nonEmpty.length === 0) return [];
+  if (items.length === 0) return [];
 
-  const sorted = [...nonEmpty].sort((a, b) => {
-    const lineTol = Math.max(a.height, b.height, 0.006) * 0.55;
-    if (Math.abs(a.y - b.y) > lineTol) {
-      return a.y - b.y;
+  const sorted = [...items].sort((a, b) => {
+    const aCy = a.y + a.height / 2;
+    const bCy = b.y + b.height / 2;
+    if (aCy !== bCy) {
+      return aCy - bCy;
     }
     return a.x - b.x;
   });
 
-  const lines: Array<{ y: number; h: number; parts: PositionedTextItem[] }> = [];
+  const lines: Array<{ cy: number; minH: number; parts: PositionedTextItem[] }> = [];
   for (const item of sorted) {
-    const prev = lines[lines.length - 1];
-    const lineTol = prev
-      ? Math.max(prev.h, item.height, 0.006) * 0.55
-      : 0;
-    if (prev && Math.abs(item.y - prev.y) <= lineTol) {
-      prev.parts.push(item);
-      prev.h = Math.max(prev.h, item.height);
+    const itemCy = item.y + item.height / 2;
+    let bestLine: (typeof lines)[number] | null = null;
+    let bestDist = Infinity;
+
+    for (const line of lines) {
+      const refH = Math.max(Math.min(line.minH, item.height), 0.004);
+      const dist = Math.abs(itemCy - line.cy);
+      if (
+        dist <= refH * 0.55 &&
+        dist < bestDist &&
+        line.parts.every((p) => horizontalOverlapRatio(p, item) < 0.35)
+      ) {
+        bestLine = line;
+        bestDist = dist;
+      }
+    }
+
+    if (bestLine) {
+      bestLine.parts.push(item);
+      bestLine.minH = Math.min(bestLine.minH, item.height);
+      const sumCy = bestLine.parts.reduce(
+        (acc, p) => acc + p.y + p.height / 2,
+        0,
+      );
+      bestLine.cy = sumCy / bestLine.parts.length;
     } else {
-      lines.push({ y: item.y, h: item.height, parts: [item] });
+      lines.push({ cy: itemCy, minH: item.height, parts: [item] });
     }
   }
+
+  lines.sort((a, b) => a.cy - b.cy);
 
   return lines
     .map((line) => {
@@ -107,6 +173,42 @@ export function reconstructTextLines(
       return out.replace(/\s+/g, " ").trim();
     })
     .filter(Boolean);
+}
+
+/**
+ * Groups positioned PDF text items inside a marker box into reading-order lines,
+ * supporting horizontal as well as 90° CCW / 90° CW vertical CAD annotations.
+ */
+export function reconstructTextLines(
+  items: readonly PositionedTextItem[],
+): string[] {
+  const nonEmpty = items.filter((item) => item.str.trim().length > 0);
+  if (nonEmpty.length === 0) return [];
+
+  const buckets: Record<TextOrientationBucket, PositionedTextItem[]> = {
+    vertical_ccw: [],
+    vertical_cw: [],
+    horizontal: [],
+  };
+  for (const item of nonEmpty) {
+    buckets[classifyOrientation(item.angle)].push(item);
+  }
+
+  const orderedBuckets: TextOrientationBucket[] = [
+    "vertical_ccw",
+    "vertical_cw",
+    "horizontal",
+  ];
+  const result: string[] = [];
+  for (const bucket of orderedBuckets) {
+    const bucketItems = buckets[bucket];
+    if (bucketItems.length === 0) continue;
+    const projected = bucketItems.map((item) =>
+      projectToHorizontalFrame(item, bucket),
+    );
+    result.push(...reconstructHorizontalTextLines(projected));
+  }
+  return result;
 }
 
 const KNOWN_DIM_TYPES = new Set([
