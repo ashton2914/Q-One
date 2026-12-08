@@ -23,8 +23,45 @@ export interface PositionedTextItem {
   width: number;
   /** Normalized [0..1] height */
   height: number;
+  /** Baseline direction angle in viewport degrees (-180..180]; 0 = horizontal LTR, -90 = vertical bottom-to-top, 90 = vertical top-to-bottom */
+  angle?: number;
 }
 
+type TextOrientationBucket = "horizontal" | "vertical_ccw" | "vertical_cw";
+
+function classifyOrientation(angle?: number): TextOrientationBucket {
+  if (angle === undefined || !Number.isFinite(angle)) return "horizontal";
+  let a = ((angle + 180) % 360 + 360) % 360 - 180;
+  if (a === -180) a = 180;
+  if (a >= -135 && a < -45) return "vertical_ccw";
+  if (a > 45 && a <= 135) return "vertical_cw";
+  return "horizontal";
+}
+
+function projectToHorizontalFrame(
+  item: PositionedTextItem,
+  orientation: TextOrientationBucket,
+): PositionedTextItem {
+  if (orientation === "horizontal") return item;
+  if (orientation === "vertical_ccw") {
+    // Bottom-to-top (-90°): reading axis is bottom->top (1 - (y + height)), line stack axis is left->right (x)
+    return {
+      ...item,
+      x: 1 - (item.y + item.height),
+      y: item.x,
+      width: item.height,
+      height: item.width,
+    };
+  }
+  // Top-to-bottom (+90°): reading axis is top->bottom (y), line stack axis is right->left (1 - (x + width))
+  return {
+    ...item,
+    x: item.y,
+    y: 1 - (item.x + item.width),
+    width: item.height,
+    height: item.width,
+  };
+}
 function horizontalOverlapRatio(
   a: PositionedTextItem,
   b: PositionedTextItem,
@@ -36,16 +73,33 @@ function horizontalOverlapRatio(
   return overlap / minW;
 }
 
-/**
- * Groups positioned PDF text items inside a marker box into reading-order lines.
- */
-export function reconstructTextLines(
+function collectContiguousToken(
+  parts: readonly PositionedTextItem[],
+  startIdx: number,
+): { token: string; endIdx: number } {
+  let token = parts[startIdx].str;
+  let idx = startIdx;
+  while (idx + 1 < parts.length) {
+    const a = parts[idx];
+    const b = parts[idx + 1];
+    if (a.str.endsWith(" ") || b.str.startsWith(" ")) break;
+    const nextGap = b.x - (a.x + a.width);
+    const aCw = a.str.length > 0 ? a.width / a.str.length : 0.004;
+    const bCw = b.str.length > 0 ? b.width / b.str.length : aCw;
+    const nextCharWidth = (aCw + bCw) / 2;
+    if (nextGap > Math.max(nextCharWidth * 0.28, 0.0004)) break;
+    token += b.str;
+    idx += 1;
+  }
+  return { token, endIdx: idx };
+}
+
+function reconstructHorizontalTextLines(
   items: readonly PositionedTextItem[],
 ): string[] {
-  const nonEmpty = items.filter((item) => item.str.trim().length > 0);
-  if (nonEmpty.length === 0) return [];
+  if (items.length === 0) return [];
 
-  const sorted = [...nonEmpty].sort((a, b) => {
+  const sorted = [...items].sort((a, b) => {
     const aCy = a.y + a.height / 2;
     const bCy = b.y + b.height / 2;
     if (aCy !== bCy) {
@@ -98,10 +152,20 @@ export function reconstructTextLines(
         if (prev) {
           const prevRight = prev.x + prev.width;
           const gap = cur.x - prevRight;
-          const charWidth =
+          const prevCharW =
             prev.str.length > 0 ? prev.width / prev.str.length : 0.004;
+          const curCharW =
+            cur.str.length > 0 ? cur.width / cur.str.length : prevCharW;
+          const charWidth = (prevCharW + curCharW) / 2;
           const prevTrimmed = prev.str.trim();
           const curTrimmed = cur.str.trim();
+          const { token: rightToken, endIdx: rightEndIdx } =
+            collectContiguousToken(line.parts, i);
+          const hasFollowingNumericToken =
+            rightEndIdx + 1 < line.parts.length &&
+            /^\d+(?:\.\d+)?\b/.test(
+              collectContiguousToken(line.parts, rightEndIdx + 1).token.trim(),
+            );
           const outTrimmed = out.trimEnd();
           const isSplitSign =
             (prevTrimmed === "+" || prevTrimmed === "-" || prevTrimmed === "±") &&
@@ -112,24 +176,33 @@ export function reconstructTextLines(
             continue;
           }
           // CAD exporters (e.g. Creo/ProE) often draw the ± symbol as vector strokes rather than text,
-          // leaving a ~1.5x–6x character-width gap between a numeric value and its tolerance number.
-          // Guard against bare integer pairs like balloon ID + revision delta ("527   5") by requiring
-          // either a decimal on at least one side, a "%" unit, or a preceding "=" (e.g. "C3 = 165 ± 40").
+          // leaving a ~0.85x–6.5x character-width gap between a numeric value and its tolerance number.
+          // Guard against bare integer pairs like balloon ID + revision delta ("527   5") or
+          // balloon ID + basic dimension ("403  187.12" / "403  1.60  0.10") by requiring either a
+          // decimal on the left, a "%" unit, a preceding "=", or an integer nominal followed by a
+          // small (< 10) terminal decimal tolerance with no trailing numeric token.
           // Also guard against unsigned zero tolerances (0 / 0.00) in unilateral tolerances.
           const leftNumMatch = outTrimmed.match(
             /(?:^|[\s=(])(\d+(?:\.\d+)?%?)$/,
           );
-          const rightNumMatch = curTrimmed.match(/^(\d+(?:\.\d+)?)\b/);
-          const hasDecimalOrUnitOrEq =
-            Boolean(leftNumMatch?.[1].includes(".")) ||
-            Boolean(rightNumMatch?.[1].includes(".")) ||
+          const rightNumMatch = rightToken.trim().match(/^(\d+(?:\.\d+)?)\b/);
+          const leftHasDecimal = Boolean(leftNumMatch?.[1].includes("."));
+          const rightHasDecimal = Boolean(rightNumMatch?.[1].includes("."));
+          const hasUnitOrEq =
             Boolean(leftNumMatch?.[1].endsWith("%")) ||
             /=\s*\d+(?:\.\d+)?%?$/.test(outTrimmed);
+          const hasDecimalOrUnitOrEq =
+            hasUnitOrEq ||
+            leftHasDecimal ||
+            (rightHasDecimal &&
+              Boolean(rightNumMatch) &&
+              Number.parseFloat(rightNumMatch![1]) < 10 &&
+              !hasFollowingNumericToken);
           const isVectorPlusMinusGap =
-            gap > Math.max(charWidth * 1.45, 0.003) &&
+            gap > Math.max(charWidth * 0.85, 0.0005) &&
             gap < Math.max(charWidth * 6.5, 0.06) &&
             !/±/.test(outTrimmed) &&
-            !/^0(?:\.0+)?(?:\s|$)/.test(curTrimmed) &&
+            !/^0(?:\.0+)?(?:\s|$)/.test(rightToken.trim()) &&
             Boolean(leftNumMatch) &&
             Boolean(rightNumMatch) &&
             hasDecimalOrUnitOrEq;
@@ -137,7 +210,7 @@ export function reconstructTextLines(
             out = `${outTrimmed} ± `;
           } else {
             const needsSpace =
-              gap > Math.max(charWidth * 0.28, 0.0015) &&
+              gap > Math.max(charWidth * 0.28, 0.0004) &&
               !out.endsWith(" ") &&
               !cur.str.startsWith(" ");
             if (needsSpace) {
@@ -150,6 +223,42 @@ export function reconstructTextLines(
       return out.replace(/\s+/g, " ").trim();
     })
     .filter(Boolean);
+}
+
+/**
+ * Groups positioned PDF text items inside a marker box into reading-order lines,
+ * supporting horizontal as well as 90° CCW / 90° CW vertical CAD annotations.
+ */
+export function reconstructTextLines(
+  items: readonly PositionedTextItem[],
+): string[] {
+  const nonEmpty = items.filter((item) => item.str.trim().length > 0);
+  if (nonEmpty.length === 0) return [];
+
+  const buckets: Record<TextOrientationBucket, PositionedTextItem[]> = {
+    vertical_ccw: [],
+    vertical_cw: [],
+    horizontal: [],
+  };
+  for (const item of nonEmpty) {
+    buckets[classifyOrientation(item.angle)].push(item);
+  }
+
+  const orderedBuckets: TextOrientationBucket[] = [
+    "vertical_ccw",
+    "vertical_cw",
+    "horizontal",
+  ];
+  const result: string[] = [];
+  for (const bucket of orderedBuckets) {
+    const bucketItems = buckets[bucket];
+    if (bucketItems.length === 0) continue;
+    const projected = bucketItems.map((item) =>
+      projectToHorizontalFrame(item, bucket),
+    );
+    result.push(...reconstructHorizontalTextLines(projected));
+  }
+  return result;
 }
 
 const KNOWN_DIM_TYPES = new Set([
@@ -316,7 +425,7 @@ function parseLinearFromLines(lines: readonly string[]): Partial<Dimension> {
     .join(" ")
     .replace(/[−－]/g, "-")
     .replace(/＋/g, "+")
-    .replace(/\uF0B1|\+\/-|\+-/g, "±")
+    .replace(/\uF0B1|\+\/-|\+-|%%[pP]/g, "±")
     .replace(/(?:±\s*)+/g, "± ")
     .replace(/\s+/g, " ")
     .trim();
@@ -521,16 +630,52 @@ function parseLinearFromLines(lines: readonly string[]): Partial<Dimension> {
               .replace(/\s+/g, " ")
               .trim();
           } else {
-            // 5) Fallback: strongly prefer a decimal value over a bare integer (which is often the balloon ID)
-            const decimalNomMatch = working.match(/(?:[⌀ØøR]\s*)?(\d+\.\d+)°?/);
-            const nomMatch =
-              decimalNomMatch ?? working.match(/(?:[⌀ØøR]\s*)?(\d+)°?/);
-            if (nomMatch) {
-              patch.nominal = nomMatch[1];
-              working = working
-                .replace(nomMatch[0], " ")
-                .replace(/\s+/g, " ")
-                .trim();
+            // 4b) CAD vector-drawn "±" on integer nominal + decimal tolerance: "<int> <decimal>"
+            //     Require 0 < tolerance < 10 and an accompanying diameter/radius prefix, quantity, or separate balloon ID
+            //     so "<balloonId> <basicDim>" (e.g. "403 1.60") is not misread as nominal ± tolerance.
+            const intDecSymMatch = working.match(
+              /(?:([⌀ØøR])\s*)?(\d+)°?\s+(\d*\.\d+)°?(?=\s|$)/,
+            );
+            const intDecTolVal = intDecSymMatch
+              ? Number.parseFloat(intDecSymMatch[3])
+              : NaN;
+            const intDecRemaining = intDecSymMatch
+              ? working.replace(intDecSymMatch[0], " ").replace(/\s+/g, " ").trim()
+              : "";
+            const hasCompanionId = /(?:^|\s)\(?\d{2,4}[A-Z]?\)?(?=\s|$)/.test(
+              intDecRemaining,
+            );
+            if (
+              intDecSymMatch &&
+              Number.isFinite(intDecTolVal) &&
+              intDecTolVal > 0 &&
+              intDecTolVal < 10 &&
+              (Boolean(intDecSymMatch[1]) ||
+                patch.quantity !== undefined ||
+                hasCompanionId)
+            ) {
+              patch.nominal = intDecSymMatch[2];
+              patch.upperTol = normalizeParsedTolerance(
+                intDecSymMatch[3],
+                "upper",
+              );
+              patch.lowerTol = normalizeParsedTolerance(
+                intDecSymMatch[3],
+                "lower",
+              );
+              working = intDecRemaining;
+            } else {
+              // 5) Fallback: strongly prefer a decimal value over a bare integer (which is often the balloon ID)
+              const decimalNomMatch = working.match(/(?:[⌀ØøR]\s*)?(\d+\.\d+)°?/);
+              const nomMatch =
+                decimalNomMatch ?? working.match(/(?:[⌀ØøR]\s*)?(\d+)°?/);
+              if (nomMatch) {
+                patch.nominal = nomMatch[1];
+                working = working
+                  .replace(nomMatch[0], " ")
+                  .replace(/\s+/g, " ")
+                  .trim();
+              }
             }
           }
         }

@@ -313,6 +313,141 @@ describe("annotationRecognize", () => {
     expect(parsed?.notes).not.toContain("2.4+0.15-0.20");
   });
 
+  it("reconstructs vertical (90° CCW and 90° CW) dimension and tolerance lines including mixed horizontal balloon IDs", () => {
+    // 90° CCW bottom-to-top with vector ± gap
+    const ccwLines = reconstructTextLines([
+      { str: "25.00", x: 0.09, y: 0.268, width: 0.012, height: 0.032, angle: -90 },
+      { str: "0.10", x: 0.09, y: 0.222, width: 0.012, height: 0.026, angle: -90 },
+    ]);
+    expect(ccwLines).toEqual(["25.00 ± 0.10"]);
+
+    // 90° CCW stacked asymmetric tolerances
+    const ccwStacked = reconstructTextLines([
+      { str: "25.00", x: 0.089, y: 0.264, width: 0.012, height: 0.036, angle: -90 },
+      { str: "+0.10", x: 0.085, y: 0.231, width: 0.008, height: 0.024, angle: -90 },
+      { str: "-0.05", x: 0.097, y: 0.231, width: 0.008, height: 0.024, angle: -90 },
+    ]);
+    expect(parseAnnotationFromRegionText("linear", ccwStacked)).toMatchObject({
+      nominal: "25.00",
+      upperTol: "0.10",
+      lowerTol: "0.05",
+    });
+
+    // 90° CW top-to-bottom
+    const cwLines = reconstructTextLines([
+      { str: "15.00", x: 0.199, y: 0.2, width: 0.012, height: 0.032, angle: 90 },
+      { str: "±0.05", x: 0.199, y: 0.236, width: 0.012, height: 0.03, angle: 90 },
+    ]);
+    expect(cwLines).toEqual(["15.00 ±0.05"]);
+
+    // Mixed vertical dimension + horizontal balloon ID
+    const mixedLines = reconstructTextLines([
+      { str: "25.00", x: 0.09, y: 0.268, width: 0.012, height: 0.032, angle: -90 },
+      { str: "0.10", x: 0.09, y: 0.222, width: 0.012, height: 0.026, angle: -90 },
+      { str: "502", x: 0.088, y: 0.317, width: 0.018, height: 0.009, angle: 0 },
+    ]);
+    expect(parseAnnotationFromRegionText("linear", mixedLines)).toMatchObject({
+      nominal: "25.00",
+      upperTol: "0.10",
+      lowerTol: "0.10",
+      name: "502",
+    });
+  });
+
+  it("recognizes integer-nominal + decimal-tolerance dimensions with compact or large-sheet CAD vector ±", () => {
+    // Large-sheet scale where gap < 0.003 and ~1.0x charWidth (e.g. "(415) 115±0.2")
+    const compactIntLines = reconstructTextLines([
+      { str: "415", x: 0.2, y: 0.3, width: 0.0075, height: 0.005 },
+      { str: "115", x: 0.215, y: 0.3, width: 0.0075, height: 0.005 },
+      { str: "0.2", x: 0.225, y: 0.3, width: 0.0075, height: 0.005 }, // gap = 0.0025 (1.0x charWidth)
+    ]);
+    expect(compactIntLines).toEqual(["415 115 ± 0.2"]);
+    expect(parseAnnotationFromRegionText("linear", compactIntLines)).toMatchObject({
+      name: "415",
+      nominal: "115",
+      upperTol: "0.2",
+      lowerTol: "0.2",
+    });
+
+    // Split per-character items ("4","1","5", "1","1","5", "0",".","2")
+    const splitGlyphLines = reconstructTextLines([
+      { str: "4", x: 0.2, y: 0.3, width: 0.002, height: 0.005 },
+      { str: "1", x: 0.2021, y: 0.3, width: 0.002, height: 0.005 },
+      { str: "5", x: 0.2042, y: 0.3, width: 0.002, height: 0.005 },
+      { str: "1", x: 0.212, y: 0.3, width: 0.002, height: 0.005 },
+      { str: "1", x: 0.2141, y: 0.3, width: 0.002, height: 0.005 },
+      { str: "5", x: 0.2162, y: 0.3, width: 0.002, height: 0.005 },
+      { str: "0", x: 0.2205, y: 0.3, width: 0.002, height: 0.005 },
+      { str: ".", x: 0.2226, y: 0.3, width: 0.001, height: 0.005 },
+      { str: "2", x: 0.2237, y: 0.3, width: 0.002, height: 0.005 },
+    ]);
+    expect(splitGlyphLines).toEqual(["415 115 ± 0.2"]);
+
+    // Same-line balloon ID + decimal nominal + decimal tol (416 110.95±0.2 and 403 1.60±0.10)
+    const decWithIdLines = reconstructTextLines([
+      { str: "416", x: 0.2, y: 0.35, width: 0.0075, height: 0.005 },
+      { str: "110.95", x: 0.215, y: 0.35, width: 0.015, height: 0.005 },
+      { str: "0.2", x: 0.2325, y: 0.35, width: 0.0075, height: 0.005 },
+    ]);
+    expect(decWithIdLines).toEqual(["416 110.95 ± 0.2"]);
+
+    const smallDecWithIdLines = reconstructTextLines([
+      { str: "403", x: 0.2, y: 0.4, width: 0.0075, height: 0.005 },
+      { str: "1.60", x: 0.215, y: 0.4, width: 0.01, height: 0.005 },
+      { str: "0.10", x: 0.2275, y: 0.4, width: 0.01, height: 0.005 },
+    ]);
+    expect(smallDecWithIdLines).toEqual(["403 1.60 ± 0.10"]);
+
+    // Same-line balloon ID + large basic dimension must NOT insert ±
+    const basicWithIdLines = reconstructTextLines([
+      { str: "403", x: 0.2, y: 0.45, width: 0.0075, height: 0.005 },
+      { str: "187.12", x: 0.215, y: 0.45, width: 0.015, height: 0.005 },
+    ]);
+    expect(basicWithIdLines).toEqual(["403 187.12"]);
+
+    // Vertical 90° CCW integer nominal + compact vector ± + decimal tol
+    const verticalIntLines = reconstructTextLines([
+      { str: "115", x: 0.09, y: 0.25, width: 0.005, height: 0.0075, angle: -90 },
+      { str: "0.2", x: 0.09, y: 0.24, width: 0.005, height: 0.0075, angle: -90 },
+    ]);
+    expect(verticalIntLines).toEqual(["115 ± 0.2"]);
+  });
+
+  it("parses integer-nominal + decimal-tolerance fallback in parseAnnotationFromRegionText without regressing basic dims", () => {
+    expect(parseAnnotationFromRegionText("linear", ["415 115 0.2"])).toMatchObject({
+      name: "415",
+      nominal: "115",
+      upperTol: "0.2",
+      lowerTol: "0.2",
+    });
+    expect(parseAnnotationFromRegionText("linear", ["115 0.2 415"])).toMatchObject({
+      name: "415",
+      nominal: "115",
+      upperTol: "0.2",
+      lowerTol: "0.2",
+    });
+    expect(parseAnnotationFromRegionText("linear", ["2X 115 0.2"])).toMatchObject({
+      quantity: 2,
+      nominal: "115",
+      upperTol: "0.2",
+      lowerTol: "0.2",
+    });
+    expect(parseAnnotationFromRegionText("linear", ["115%%p0.2"])).toMatchObject({
+      nominal: "115",
+      upperTol: "0.2",
+      lowerTol: "0.2",
+    });
+
+    // Non-regression: balloon ID + basic dim must keep nominal = basic dim
+    const basicSmall = parseAnnotationFromRegionText("linear", ["403 1.60"]);
+    expect(basicSmall).toMatchObject({ name: "403", nominal: "1.60" });
+    expect(basicSmall?.upperTol).toBeUndefined();
+
+    const basicLarge = parseAnnotationFromRegionText("linear", ["403 187.12"]);
+    expect(basicLarge).toMatchObject({ name: "403", nominal: "187.12" });
+    expect(basicLarge?.upperTol).toBeUndefined();
+  });
+
   it("preserves vertical order of tightly stacked tolerances beside a taller nominal without merging or swapping", () => {
     const lines = reconstructTextLines([
       { str: "12.50", x: 0.1, y: 0.2, width: 0.06, height: 0.02 },
