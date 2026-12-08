@@ -74,6 +74,27 @@ function horizontalOverlapRatio(
   return overlap / minW;
 }
 
+function collectContiguousToken(
+  parts: readonly PositionedTextItem[],
+  startIdx: number,
+): { token: string; endIdx: number } {
+  let token = parts[startIdx].str;
+  let idx = startIdx;
+  while (idx + 1 < parts.length) {
+    const a = parts[idx];
+    const b = parts[idx + 1];
+    if (a.str.endsWith(" ") || b.str.startsWith(" ")) break;
+    const nextGap = b.x - (a.x + a.width);
+    const aCw = a.str.length > 0 ? a.width / a.str.length : 0.004;
+    const bCw = b.str.length > 0 ? b.width / b.str.length : aCw;
+    const nextCharWidth = (aCw + bCw) / 2;
+    if (nextGap > Math.max(nextCharWidth * 0.28, 0.0004)) break;
+    token += b.str;
+    idx += 1;
+  }
+  return { token, endIdx: idx };
+}
+
 function reconstructHorizontalTextLines(
   items: readonly PositionedTextItem[],
 ): string[] {
@@ -132,25 +153,43 @@ function reconstructHorizontalTextLines(
         if (prev) {
           const prevRight = prev.x + prev.width;
           const gap = cur.x - prevRight;
-          const charWidth =
+          const prevCharW =
             prev.str.length > 0 ? prev.width / prev.str.length : 0.004;
-          const curTrimmed = cur.str.trim();
+          const curCharW =
+            cur.str.length > 0 ? cur.width / cur.str.length : prevCharW;
+          const charWidth = (prevCharW + curCharW) / 2;
+          const { token: rightToken, endIdx: rightEndIdx } =
+            collectContiguousToken(line.parts, i);
+          const hasFollowingNumericToken =
+            rightEndIdx + 1 < line.parts.length &&
+            /^\d+(?:\.\d+)?\b/.test(
+              collectContiguousToken(line.parts, rightEndIdx + 1).token.trim(),
+            );
           const outTrimmed = out.trimEnd();
           // CAD exporters (e.g. Creo/ProE) often draw the ± symbol as vector strokes rather than text,
-          // leaving a ~1.5x–6x character-width gap between a numeric value and its tolerance number.
-          // Guard against bare integer pairs like balloon ID + revision delta ("527   5") by requiring
-          // either a decimal on at least one side, a "%" unit, or a preceding "=" (e.g. "C3 = 165 ± 40").
+          // leaving a ~0.85x–6.5x character-width gap between a numeric value and its tolerance number.
+          // Guard against bare integer pairs like balloon ID + revision delta ("527   5") or
+          // balloon ID + basic dimension ("403  187.12" / "403  1.60  0.10") by requiring either a
+          // decimal on the left, a "%" unit, a preceding "=", or an integer nominal followed by a
+          // small (< 10) terminal decimal tolerance with no trailing numeric token.
           const leftNumMatch = outTrimmed.match(
             /(?:^|[\s=(])(\d+(?:\.\d+)?%?)$/,
           );
-          const rightNumMatch = curTrimmed.match(/^(\d+(?:\.\d+)?)\b/);
-          const hasDecimalOrUnitOrEq =
-            Boolean(leftNumMatch?.[1].includes(".")) ||
-            Boolean(rightNumMatch?.[1].includes(".")) ||
+          const rightNumMatch = rightToken.trim().match(/^(\d+(?:\.\d+)?)\b/);
+          const leftHasDecimal = Boolean(leftNumMatch?.[1].includes("."));
+          const rightHasDecimal = Boolean(rightNumMatch?.[1].includes("."));
+          const hasUnitOrEq =
             Boolean(leftNumMatch?.[1].endsWith("%")) ||
             /=\s*\d+(?:\.\d+)?%?$/.test(outTrimmed);
+          const hasDecimalOrUnitOrEq =
+            hasUnitOrEq ||
+            leftHasDecimal ||
+            (rightHasDecimal &&
+              Boolean(rightNumMatch) &&
+              Number.parseFloat(rightNumMatch![1]) < 10 &&
+              !hasFollowingNumericToken);
           const isVectorPlusMinusGap =
-            gap > Math.max(charWidth * 1.45, 0.003) &&
+            gap > Math.max(charWidth * 0.85, 0.0005) &&
             gap < Math.max(charWidth * 6.5, 0.06) &&
             !/±/.test(outTrimmed) &&
             Boolean(leftNumMatch) &&
@@ -160,7 +199,7 @@ function reconstructHorizontalTextLines(
             out = `${outTrimmed} ± `;
           } else {
             const needsSpace =
-              gap > Math.max(charWidth * 0.28, 0.0015) &&
+              gap > Math.max(charWidth * 0.28, 0.0004) &&
               !out.endsWith(" ") &&
               !cur.str.startsWith(" ");
             if (needsSpace) {
@@ -374,7 +413,7 @@ function parseLinearFromLines(lines: readonly string[]): Partial<Dimension> {
   const fullText = lines
     .join(" ")
     .replace(/−/g, "-")
-    .replace(/\uF0B1|\+\/-|\+-/g, "±")
+    .replace(/\uF0B1|\+\/-|\+-|%%[pP]/g, "±")
     .replace(/(?:±\s*)+/g, "± ")
     .replace(/\s+/g, " ")
     .trim();
@@ -503,16 +542,47 @@ function parseLinearFromLines(lines: readonly string[]): Partial<Dimension> {
               .replace(/\s+/g, " ")
               .trim();
           } else {
-            // 5) Fallback: strongly prefer a decimal value over a bare integer (which is often the balloon ID)
-            const decimalNomMatch = working.match(/(?:[⌀ØøR]\s*)?(\d+\.\d+)/);
-            const nomMatch =
-              decimalNomMatch ?? working.match(/(?:[⌀ØøR]\s*)?(\d+)/);
-            if (nomMatch) {
-              patch.nominal = nomMatch[1];
-              working = working
-                .replace(nomMatch[0], " ")
-                .replace(/\s+/g, " ")
-                .trim();
+            // 4b) CAD vector-drawn "±" on integer nominal + decimal tolerance: "<int> <decimal>"
+            //     Require tolerance < 10 and an accompanying diameter/radius prefix, quantity, or separate balloon ID
+            //     so "<balloonId> <basicDim>" (e.g. "403 1.60") is not misread as nominal ± tolerance.
+            const intDecSymMatch = working.match(
+              /(?:([⌀ØøR])\s*)?(\d+)\s+(\d*\.\d+)(?=\s|$)/,
+            );
+            const intDecRemaining = intDecSymMatch
+              ? working.replace(intDecSymMatch[0], " ").replace(/\s+/g, " ").trim()
+              : "";
+            const hasCompanionId = /(?:^|\s)\(?\d{2,4}[A-Z]?\)?(?=\s|$)/.test(
+              intDecRemaining,
+            );
+            if (
+              intDecSymMatch &&
+              Number.parseFloat(intDecSymMatch[3]) < 10 &&
+              (Boolean(intDecSymMatch[1]) ||
+                patch.quantity !== undefined ||
+                hasCompanionId)
+            ) {
+              patch.nominal = intDecSymMatch[2];
+              patch.upperTol = normalizeParsedTolerance(
+                intDecSymMatch[3],
+                "upper",
+              );
+              patch.lowerTol = normalizeParsedTolerance(
+                intDecSymMatch[3],
+                "lower",
+              );
+              working = intDecRemaining;
+            } else {
+              // 5) Fallback: strongly prefer a decimal value over a bare integer (which is often the balloon ID)
+              const decimalNomMatch = working.match(/(?:[⌀ØøR]\s*)?(\d+\.\d+)/);
+              const nomMatch =
+                decimalNomMatch ?? working.match(/(?:[⌀ØøR]\s*)?(\d+)/);
+              if (nomMatch) {
+                patch.nominal = nomMatch[1];
+                working = working
+                  .replace(nomMatch[0], " ")
+                  .replace(/\s+/g, " ")
+                  .trim();
+              }
             }
           }
         }
