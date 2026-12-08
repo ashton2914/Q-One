@@ -561,6 +561,17 @@ pub struct MetrologyArrStudySettings {
     pub trials: u32,
     pub pass_threshold_pct: f64,
     pub kappa_threshold: f64,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub max_miss_rate_pct: Option<f64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub max_false_alarm_rate_pct: Option<f64>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[serde(untagged)]
+pub enum MetrologyCellValue {
+    Bool(bool),
+    Text(String),
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
@@ -574,7 +585,7 @@ pub struct MetrologyVerifyRow {
     #[serde(default)]
     pub trial: String,
     #[serde(default)]
-    pub values: HashMap<String, String>,
+    pub values: HashMap<String, MetrologyCellValue>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
@@ -590,7 +601,7 @@ pub struct MetrologyGrrStudy {
 pub struct MetrologyArrStudy {
     pub settings: MetrologyArrStudySettings,
     #[serde(default)]
-    pub standards: HashMap<String, HashMap<String, String>>,
+    pub standards: HashMap<String, HashMap<String, MetrologyCellValue>>,
     #[serde(default)]
     pub rows: Vec<MetrologyVerifyRow>,
 }
@@ -2210,7 +2221,10 @@ mod tests {
                             part: "P1".to_string(),
                             operator: "Op1".to_string(),
                             trial: "1".to_string(),
-                            values: HashMap::from([("dim-1".to_string(), "25.01".to_string())]),
+                            values: HashMap::from([(
+                                "dim-1".to_string(),
+                                MetrologyCellValue::Text("25.01".to_string()),
+                            )]),
                         }],
                     }),
                     gage: None,
@@ -2224,17 +2238,22 @@ mod tests {
                             trials: 3,
                             pass_threshold_pct: 90.0,
                             kappa_threshold: 0.75,
+                            max_miss_rate_pct: Some(2.0),
+                            max_false_alarm_rate_pct: Some(5.0),
                         },
                         standards: HashMap::from([(
                             "P1".to_string(),
-                            HashMap::from([("dim-1".to_string(), "OK".to_string())]),
+                            HashMap::from([("dim-1".to_string(), MetrologyCellValue::Bool(true))]),
                         )]),
                         rows: vec![MetrologyVerifyRow {
                             id: "arow-1".to_string(),
                             part: "P1".to_string(),
                             operator: "Op1".to_string(),
                             trial: "1".to_string(),
-                            values: HashMap::from([("dim-1".to_string(), "OK".to_string())]),
+                            values: HashMap::from([(
+                                "dim-1".to_string(),
+                                MetrologyCellValue::Bool(false),
+                            )]),
                         }],
                     }),
                 }),
@@ -2265,5 +2284,54 @@ mod tests {
         assert!(!needs_migration);
         assert_eq!(loaded, project);
         assert_eq!(loaded_assets.get("asset-1"), Some(&png_bytes));
+    }
+
+    #[test]
+    fn metrology_cell_value_supports_booleans_and_legacy_strings() {
+        let json = r#"{
+            "settings": {
+                "parts": 2,
+                "operators": 2,
+                "trials": 2,
+                "passThresholdPct": 90.0,
+                "kappaThreshold": 0.75
+            },
+            "standards": {
+                "P1": { "dim-1": true, "dim-2": "NG" }
+            },
+            "rows": [
+                {
+                    "id": "r1",
+                    "part": "P1",
+                    "operator": "Op1",
+                    "trial": "1",
+                    "values": { "dim-1": false, "dim-2": "OK" }
+                }
+            ]
+        }"#;
+
+        let parsed: MetrologyArrStudy = serde_json::from_str(json).unwrap();
+        assert_eq!(
+            parsed.standards["P1"]["dim-1"],
+            MetrologyCellValue::Bool(true)
+        );
+        assert_eq!(
+            parsed.standards["P1"]["dim-2"],
+            MetrologyCellValue::Text("NG".to_string())
+        );
+        assert_eq!(
+            parsed.rows[0].values["dim-1"],
+            MetrologyCellValue::Bool(false)
+        );
+        assert_eq!(
+            parsed.rows[0].values["dim-2"],
+            MetrologyCellValue::Text("OK".to_string())
+        );
+        assert_eq!(parsed.settings.max_miss_rate_pct, None);
+        assert_eq!(parsed.settings.max_false_alarm_rate_pct, None);
+
+        let serialized = serde_json::to_string(&parsed).unwrap();
+        assert!(serialized.contains("\"dim-1\":true"));
+        assert!(serialized.contains("\"dim-1\":false"));
     }
 }

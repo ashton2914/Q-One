@@ -1,13 +1,14 @@
-import React, { useEffect, useMemo, useState } from "react";
+import React, { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import {
+  Check,
   ChevronDown,
-  ChevronRight,
-  Download,
   FlaskConical,
+  Pin,
   Plus,
   Settings2,
   Trash2,
   Wrench,
+  X,
 } from "lucide-react";
 import type {
   Dimension,
@@ -15,6 +16,7 @@ import type {
   MetrologyChannel,
   MetrologyDesign,
   MetrologyGrrStudy,
+  MetrologyVerifyCellValue,
   MetrologyVerifyRow,
   PointGroup,
 } from "../types/project";
@@ -22,7 +24,7 @@ import { parseClipboardTsv } from "../lib/annotationTable";
 import {
   DEFAULT_ARR_SETTINGS,
   DEFAULT_GRR_SETTINGS,
-  applyVerifyImport,
+  attributeValueToBoolean,
   buildMetrologyVerifyColumns,
   computeAnovaGrr,
   computeAttributeArr,
@@ -30,15 +32,23 @@ import {
   generateVerifyStudyRows,
   getOrCreateArrStudy,
   getOrCreateGrrStudy,
-  hasAnyVerifyData,
   normalizeAttributeValue,
-  previewVerifyImport,
   updateDesignArrStudy,
   updateDesignGrrStudy,
+  type AnovaGrrResult,
+  type AttributeArrResult,
   type MsaVerdict,
 } from "../lib/metrologyMsa";
 import { useI18n } from "../contexts/I18nContext";
-import { Badge, Button, EmptyState, IconButton, Input, Modal } from "./ui";
+import {
+  Badge,
+  Button,
+  EmptyState,
+  FloatingMenu,
+  IconButton,
+  Input,
+  Modal,
+} from "./ui";
 
 export interface MetrologyVerifyViewProps {
   design: MetrologyDesign;
@@ -48,10 +58,45 @@ export interface MetrologyVerifyViewProps {
   pointGroups: readonly PointGroup[];
   verifyKind: "grr" | "arr";
   channel: MetrologyChannel;
+  openSettingsTrigger?: number;
   onChangeChannel: (channel: MetrologyChannel) => void;
   onUpdateDesign: (next: MetrologyDesign) => void;
   onNotify?: (kind: "info" | "error", text: string) => void;
 }
+
+type GrrStatKey =
+  | "pctGrrTol"
+  | "pctGrrTv"
+  | "ndc"
+  | "pctTolObserved"
+  | "pctRepeatValues";
+
+type ArrStatKey =
+  | "withinAvgPct"
+  | "betweenOperatorsPct"
+  | "allVsStandardPct"
+  | "fleissKappa"
+  | "missRatePct"
+  | "falseAlarmRatePct";
+
+const GRR_STAT_KEYS: GrrStatKey[] = [
+  "pctGrrTol",
+  "pctGrrTv",
+  "ndc",
+  "pctTolObserved",
+  "pctRepeatValues",
+];
+
+const ARR_STAT_KEYS: ArrStatKey[] = [
+  "withinAvgPct",
+  "betweenOperatorsPct",
+  "allVsStandardPct",
+  "fleissKappa",
+  "missRatePct",
+  "falseAlarmRatePct",
+];
+
+const STAT_ROW_HEIGHT = 28;
 
 function verdictPillClass(verdict: MsaVerdict): string {
   switch (verdict) {
@@ -68,15 +113,14 @@ function verdictPillClass(verdict: MsaVerdict): string {
 
 export function MetrologyVerifyView({
   design,
-  allDesigns,
   allScopedDimensions,
   allDimensions,
   pointGroups,
   verifyKind,
   channel,
+  openSettingsTrigger,
   onChangeChannel,
   onUpdateDesign,
-  onNotify,
 }: MetrologyVerifyViewProps) {
   const { t } = useI18n();
   const outputType = verifyKind === "grr" ? "variable" : "attribute";
@@ -152,44 +196,57 @@ export function MetrologyVerifyView({
     }
   };
 
-  // Live per-column KPI results
+  // Full per-column MSA results for summary statistics rows & header badges
+  const grrResultsMap = useMemo(() => {
+    const map = new Map<string, AnovaGrrResult>();
+    if (verifyKind !== "grr") return map;
+    for (const col of columns) {
+      const tol = extractToleranceWidth(col);
+      map.set(col.key, computeAnovaGrr(rows, col.key, tol, grrStudy.settings));
+    }
+    return map;
+  }, [columns, grrStudy.settings, rows, verifyKind]);
+
+  const arrResultsMap = useMemo(() => {
+    const map = new Map<string, AttributeArrResult>();
+    if (verifyKind !== "arr") return map;
+    for (const col of columns) {
+      map.set(
+        col.key,
+        computeAttributeArr(rows, arrStudy.standards, col.key, arrStudy.settings),
+      );
+    }
+    return map;
+  }, [arrStudy.settings, arrStudy.standards, columns, rows, verifyKind]);
+
   const colStats = useMemo(() => {
-    const map = new Map<
-      string,
-      { verdict: MsaVerdict; label: string }
-    >();
+    const map = new Map<string, { verdict: MsaVerdict; label: string }>();
     if (verifyKind === "grr") {
       for (const col of columns) {
-        const tol = extractToleranceWidth(col);
-        const res = computeAnovaGrr(rows, col.key, tol, grrStudy.settings);
+        const res = grrResultsMap.get(col.key);
+        if (!res) continue;
         const primary = res.pctGrrTol ?? res.pctGrrTv;
         map.set(col.key, {
           verdict: res.verdict,
           label:
-            res.verdict === "insufficient"
-              ? "—"
-              : `${primary.toFixed(1)}%`,
+            res.verdict === "insufficient" ? "—" : `${primary.toFixed(1)}%`,
         });
       }
     } else {
       for (const col of columns) {
-        const res = computeAttributeArr(
-          rows,
-          arrStudy.standards,
-          col.key,
-          arrStudy.settings,
-        );
+        const res = arrResultsMap.get(col.key);
+        if (!res) continue;
         map.set(col.key, {
           verdict: res.verdict,
           label:
             res.verdict === "insufficient"
               ? "—"
-              : `${(res.allVsStandardPct || res.betweenOperatorsPct).toFixed(0)}%`,
+              : `${(res.hasStandards ? res.allVsStandardPct : res.betweenOperatorsPct).toFixed(0)}%`,
         });
       }
     }
     return map;
-  }, [arrStudy.settings, arrStudy.standards, columns, grrStudy.settings, rows, verifyKind]);
+  }, [arrResultsMap, columns, grrResultsMap, verifyKind]);
 
   const summaryCounts = useMemo(() => {
     let pass = 0;
@@ -203,7 +260,7 @@ export function MetrologyVerifyView({
     return { pass, marginal, fail };
   }, [colStats]);
 
-  // Distinct parts for ARR Reference Standards band
+  // Distinct parts for ARR Reference Standard rows inside the grid
   const arrParts = useMemo(() => {
     const seen = new Set<string>();
     const list: string[] = [];
@@ -217,7 +274,67 @@ export function MetrologyVerifyView({
     return list;
   }, [rows]);
 
-  const [standardsOpen, setStandardsOpen] = useState(true);
+  // Measure thead height so pinned summary stat rows stick cleanly right below thead
+  const theadRef = useRef<HTMLTableSectionElement | null>(null);
+  const [headerHeight, setHeaderHeight] = useState(56);
+  useLayoutEffect(() => {
+    const el = theadRef.current;
+    if (!el) return;
+    const update = () => {
+      const h = el.getBoundingClientRect().height;
+      if (h > 0) setHeaderHeight(h);
+    };
+    update();
+    if (typeof ResizeObserver === "undefined") return;
+    const ro = new ResizeObserver(update);
+    ro.observe(el);
+    return () => ro.disconnect();
+  }, [columns.length, verifyKind]);
+
+  const [pinnedStatKeys, setPinnedStatKeys] = useState<string[]>([]);
+  const togglePinStat = (key: string) => {
+    setPinnedStatKeys((prev) =>
+      prev.includes(key) ? prev.filter((k) => k !== key) : [...prev, key],
+    );
+  };
+
+  const activeStatKeys: readonly string[] =
+    verifyKind === "grr" ? GRR_STAT_KEYS : ARR_STAT_KEYS;
+  const pinnedStatTopOffsetMap = useMemo(() => {
+    const map = new Map<string, number>();
+    let top = headerHeight;
+    for (const key of activeStatKeys) {
+      if (pinnedStatKeys.includes(key)) {
+        map.set(key, top);
+        top += STAT_ROW_HEIGHT;
+      }
+    }
+    return map;
+  }, [activeStatKeys, headerHeight, pinnedStatKeys]);
+
+  // ARR Boolean Dropdown Menu State
+  const [arrMenu, setArrMenu] = useState<{
+    x: number;
+    y: number;
+    kind: "standard" | "trial";
+    part?: string;
+    rowIndex?: number;
+    colKey: string;
+  } | null>(null);
+
+  useEffect(() => {
+    if (!arrMenu) return;
+    const onPointerDown = () => setArrMenu(null);
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === "Escape") setArrMenu(null);
+    };
+    window.addEventListener("pointerdown", onPointerDown);
+    window.addEventListener("keydown", onKeyDown);
+    return () => {
+      window.removeEventListener("pointerdown", onPointerDown);
+      window.removeEventListener("keydown", onKeyDown);
+    };
+  }, [arrMenu]);
 
   // Study Settings Modal
   const [settingsOpen, setSettingsOpen] = useState(false);
@@ -227,6 +344,8 @@ export function MetrologyVerifyView({
   const [draftPassPct, setDraftPassPct] = useState(10);
   const [draftMarginalPct, setDraftMarginalPct] = useState(30);
   const [draftKappa, setDraftKappa] = useState(0.75);
+  const [draftMaxMissPct, setDraftMaxMissPct] = useState(2);
+  const [draftMaxFalseAlarmPct, setDraftMaxFalseAlarmPct] = useState(5);
 
   const openSettingsModal = () => {
     if (verifyKind === "grr") {
@@ -241,55 +360,66 @@ export function MetrologyVerifyView({
       setDraftTrials(arrStudy.settings.trials);
       setDraftPassPct(arrStudy.settings.passThresholdPct);
       setDraftKappa(arrStudy.settings.kappaThreshold);
+      setDraftMaxMissPct(
+        arrStudy.settings.maxMissRatePct ?? DEFAULT_ARR_SETTINGS.maxMissRatePct ?? 2,
+      );
+      setDraftMaxFalseAlarmPct(
+        arrStudy.settings.maxFalseAlarmRatePct ??
+          DEFAULT_ARR_SETTINGS.maxFalseAlarmRatePct ??
+          5,
+      );
     }
     setSettingsOpen(true);
   };
 
-  // Import from Design Modal
-  const [importOpen, setImportOpen] = useState(false);
-  const [importSourceId, setImportSourceId] = useState("");
-  const importCandidates = useMemo(
-    () =>
-      allDesigns.filter(
-        (d) => d.id !== design.id && hasAnyVerifyData(d),
-      ),
-    [allDesigns, design.id],
-  );
-  const importSourceDesign = useMemo(
-    () => importCandidates.find((d) => d.id === importSourceId) ?? null,
-    [importCandidates, importSourceId],
-  );
-  const importPreview = useMemo(() => {
-    if (!importSourceDesign) return null;
-    return previewVerifyImport({
-      source: importSourceDesign,
-      target: design,
-      allScopedDimensions,
-      pointGroups,
-    });
-  }, [allScopedDimensions, design, importSourceDesign, pointGroups]);
+  useEffect(() => {
+    if (openSettingsTrigger && openSettingsTrigger > 0) {
+      openSettingsModal();
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [openSettingsTrigger]);
 
-  const handleCellChange = (rowIndex: number, fieldKey: string, val: string) => {
+  const handleCellChange = (
+    rowIndex: number,
+    fieldKey: string,
+    val: MetrologyVerifyCellValue | null,
+  ) => {
     const nextRows = rows.map((r, idx) => {
       if (idx !== rowIndex) return r;
-      if (fieldKey === "__part") return { ...r, part: val };
-      if (fieldKey === "__operator") return { ...r, operator: val };
-      if (fieldKey === "__trial") return { ...r, trial: val };
-      return { ...r, values: { ...r.values, [fieldKey]: val } };
+      if (fieldKey === "__part") return { ...r, part: String(val ?? "") };
+      if (fieldKey === "__operator") {
+        return { ...r, operator: String(val ?? "") };
+      }
+      if (fieldKey === "__trial") return { ...r, trial: String(val ?? "") };
+      const nextValues = { ...r.values };
+      if (val === null || val === "") {
+        delete nextValues[fieldKey];
+      } else {
+        nextValues[fieldKey] = val;
+      }
+      return { ...r, values: nextValues };
     });
     commitRows(nextRows);
   };
 
-  const handleStandardChange = (part: string, colKey: string, raw: string) => {
-    const norm = normalizeAttributeValue(raw);
-    const val = norm ?? raw.trim().toUpperCase();
-    const nextStandards = {
-      ...arrStudy.standards,
-      [part]: {
-        ...(arrStudy.standards[part] ?? {}),
-        [colKey]: val,
-      },
-    };
+  const handleStandardChange = (
+    part: string,
+    colKey: string,
+    val: boolean | null,
+  ) => {
+    const prevPart = arrStudy.standards[part] ?? {};
+    const nextPart = { ...prevPart };
+    if (val === null) {
+      delete nextPart[colKey];
+    } else {
+      nextPart[colKey] = val;
+    }
+    const nextStandards = { ...arrStudy.standards };
+    if (Object.keys(nextPart).length === 0) {
+      delete nextStandards[part];
+    } else {
+      nextStandards[part] = nextPart;
+    }
     onUpdateDesign(
       updateDesignArrStudy(design, channel, {
         ...arrStudy,
@@ -298,19 +428,38 @@ export function MetrologyVerifyView({
     );
   };
 
+  const handleAppendRow = () => {
+    commitRows([
+      ...rows,
+      {
+        id: `vrow-${Date.now().toString(36)}`,
+        part: `P${rows.length + 1}`,
+        operator: "Op1",
+        trial: "1",
+        values: {},
+      },
+    ]);
+  };
+
   // Multi-cell Excel TSV paste handler starting at (startRow, startColIdx)
+  // Note: in ARR mode, visual rowIdx 0..arrParts.length-1 are Reference Standard rows,
+  // and trial rows start at visualRowOffset = arrParts.length.
+  const visualRefCount = verifyKind === "arr" ? arrParts.length : 0;
+
   const orderedFieldKeys = useMemo(
     () => ["__part", "__operator", "__trial", ...columns.map((c) => c.key)],
     [columns],
   );
 
-  const handleGridPaste = (
-    e: React.ClipboardEvent<HTMLInputElement>,
+  const handleTrialGridPaste = (
+    e: React.ClipboardEvent<HTMLElement>,
     startRowIdx: number,
     startFieldIdx: number,
   ) => {
     const text = e.clipboardData?.getData("text/plain") ?? "";
-    if (!text.includes("\t") && !text.includes("\n")) return;
+    if (!text.includes("\t") && !text.includes("\n") && verifyKind !== "arr") {
+      return;
+    }
     e.preventDefault();
     const matrix = parseClipboardTsv(text);
     if (matrix.length === 0) return;
@@ -336,38 +485,408 @@ export function MetrologyVerifyView({
         if (fieldKey === "__part") targetRow.part = val;
         else if (fieldKey === "__operator") targetRow.operator = val;
         else if (fieldKey === "__trial") targetRow.trial = val;
-        else targetRow.values[fieldKey] = val;
+        else if (verifyKind === "arr") {
+          const boolVal = attributeValueToBoolean(val);
+          if (boolVal === null) delete targetRow.values[fieldKey];
+          else targetRow.values[fieldKey] = boolVal;
+        } else {
+          targetRow.values[fieldKey] = val;
+        }
       }
     }
     commitRows(nextRows);
   };
 
+  const handleStandardPaste = (
+    e: React.ClipboardEvent<HTMLElement>,
+    startPartIdx: number,
+    startFieldIdx: number,
+  ) => {
+    const text = e.clipboardData?.getData("text/plain") ?? "";
+    if (!text) return;
+    e.preventDefault();
+    const matrix = parseClipboardTsv(text);
+    if (matrix.length === 0) return;
+
+    const nextStandards: Record<string, Record<string, MetrologyVerifyCellValue>> =
+      { ...arrStudy.standards };
+    for (let rOff = 0; rOff < matrix.length; rOff += 1) {
+      const part = arrParts[startPartIdx + rOff];
+      if (!part) continue;
+      const nextPart = { ...(nextStandards[part] ?? {}) };
+      const cells = matrix[rOff];
+      for (let cOff = 0; cOff < cells.length; cOff += 1) {
+        const fieldKey = orderedFieldKeys[startFieldIdx + cOff];
+        if (!fieldKey || fieldKey.startsWith("__")) continue;
+        const boolVal = attributeValueToBoolean(cells[cOff]);
+        if (boolVal === null) delete nextPart[fieldKey];
+        else nextPart[fieldKey] = boolVal;
+      }
+      if (Object.keys(nextPart).length === 0) delete nextStandards[part];
+      else nextStandards[part] = nextPart;
+    }
+    onUpdateDesign(
+      updateDesignArrStudy(design, channel, {
+        ...arrStudy,
+        standards: nextStandards,
+      }),
+    );
+  };
+
+  const totalVisualRows = visualRefCount + rows.length;
+
+  const focusVisualCell = (visualR: number, colIdx: number) => {
+    const clampedR = Math.max(0, Math.min(totalVisualRows - 1, visualR));
+    const clampedC = Math.max(0, Math.min(orderedFieldKeys.length - 1, colIdx));
+    const targetEl = document.querySelector<HTMLElement>(
+      `[data-verify-cell="${clampedR}-${clampedC}"]`,
+    );
+    targetEl?.focus();
+    if (targetEl instanceof HTMLInputElement) {
+      targetEl.select();
+    }
+  };
+
   const handleCellKeyDown = (
     e: React.KeyboardEvent<HTMLInputElement>,
-    rowIdx: number,
+    visualRowIdx: number,
     colIdx: number,
   ) => {
     if (e.nativeEvent.isComposing) return;
-    let nextR = rowIdx;
-    let nextC = colIdx;
     if (e.key === "ArrowDown" || e.key === "Enter") {
       e.preventDefault();
-      nextR = Math.min(rows.length - 1, rowIdx + 1);
+      focusVisualCell(visualRowIdx + 1, colIdx);
     } else if (e.key === "ArrowUp") {
       e.preventDefault();
-      nextR = Math.max(0, rowIdx - 1);
-    } else if (e.key === "ArrowRight" && e.currentTarget.selectionStart === e.currentTarget.value.length) {
-      nextC = Math.min(orderedFieldKeys.length - 1, colIdx + 1);
+      focusVisualCell(visualRowIdx - 1, colIdx);
+    } else if (
+      e.key === "ArrowRight" &&
+      e.currentTarget.selectionStart === e.currentTarget.value.length
+    ) {
+      focusVisualCell(visualRowIdx, colIdx + 1);
     } else if (e.key === "ArrowLeft" && e.currentTarget.selectionStart === 0) {
-      nextC = Math.max(0, colIdx - 1);
-    } else {
+      focusVisualCell(visualRowIdx, colIdx - 1);
+    }
+  };
+
+  const handleBooleanCellKeyDown = (
+    e: React.KeyboardEvent<HTMLDivElement>,
+    opts: {
+      visualRowIdx: number;
+      fieldIdx: number;
+      kind: "standard" | "trial";
+      part?: string;
+      rowIndex?: number;
+      colKey: string;
+    },
+  ) => {
+    if (e.nativeEvent.isComposing) return;
+    if (e.metaKey || e.ctrlKey || e.altKey) return;
+
+    const commitBool = (val: boolean | null) => {
+      if (opts.kind === "standard" && opts.part) {
+        handleStandardChange(opts.part, opts.colKey, val);
+      } else if (opts.kind === "trial" && opts.rowIndex !== undefined) {
+        handleCellChange(opts.rowIndex, opts.colKey, val);
+      }
+    };
+
+    const k = e.key.toLowerCase();
+    if (k === "1" || k === "o" || k === "y") {
+      e.preventDefault();
+      commitBool(true);
+      focusVisualCell(opts.visualRowIdx + 1, opts.fieldIdx);
       return;
     }
-    const targetEl = document.querySelector<HTMLInputElement>(
-      `[data-verify-cell="${nextR}-${nextC}"]`,
+    if (k === "0" || k === "n") {
+      e.preventDefault();
+      commitBool(false);
+      focusVisualCell(opts.visualRowIdx + 1, opts.fieldIdx);
+      return;
+    }
+    if (e.key === "Backspace" || e.key === "Delete") {
+      e.preventDefault();
+      commitBool(null);
+      return;
+    }
+    if (e.key === " ") {
+      e.preventDefault();
+      const rect = e.currentTarget.getBoundingClientRect();
+      setArrMenu({
+        x: rect.left,
+        y: rect.bottom + 2,
+        kind: opts.kind,
+        part: opts.part,
+        rowIndex: opts.rowIndex,
+        colKey: opts.colKey,
+      });
+      return;
+    }
+    if (e.key === "ArrowDown" || e.key === "Enter") {
+      e.preventDefault();
+      focusVisualCell(opts.visualRowIdx + 1, opts.fieldIdx);
+    } else if (e.key === "ArrowUp") {
+      e.preventDefault();
+      focusVisualCell(opts.visualRowIdx - 1, opts.fieldIdx);
+    } else if (e.key === "ArrowRight") {
+      e.preventDefault();
+      focusVisualCell(opts.visualRowIdx, opts.fieldIdx + 1);
+    } else if (e.key === "ArrowLeft") {
+      e.preventDefault();
+      focusVisualCell(opts.visualRowIdx, opts.fieldIdx - 1);
+    }
+  };
+
+  const getGrrStatDisplay = (
+    statKey: GrrStatKey,
+    res: AnovaGrrResult | undefined,
+  ): { text: string; toneClass: string } => {
+    if (!res) return { text: "—", toneClass: "text-ink-disabled" };
+    const passThr = grrStudy.settings.passThresholdPct;
+    const margThr = grrStudy.settings.marginalThresholdPct;
+    const ready = res.verdict !== "insufficient";
+
+    switch (statKey) {
+      case "pctGrrTol": {
+        if (!ready || res.pctGrrTol === null) {
+          return { text: "—", toneClass: "text-ink-disabled" };
+        }
+        const v = res.pctGrrTol;
+        return {
+          text: `${v.toFixed(1)}%`,
+          toneClass:
+            v <= passThr
+              ? "text-emerald-400"
+              : v <= margThr
+                ? "text-amber-400"
+                : "text-rose-400",
+        };
+      }
+      case "pctGrrTv": {
+        if (!ready) return { text: "—", toneClass: "text-ink-disabled" };
+        const v = res.pctGrrTv;
+        return {
+          text: `${v.toFixed(1)}%`,
+          toneClass:
+            v <= passThr
+              ? "text-emerald-400"
+              : v <= margThr
+                ? "text-amber-400"
+                : "text-rose-400",
+        };
+      }
+      case "ndc": {
+        if (!ready) return { text: "—", toneClass: "text-ink-disabled" };
+        const v = res.ndc;
+        return {
+          text: String(v),
+          toneClass:
+            v >= 5
+              ? "text-emerald-400"
+              : v >= 2
+                ? "text-amber-400"
+                : "text-rose-400",
+        };
+      }
+      case "pctTolObserved": {
+        if (res.pctTolObserved === null) {
+          return { text: "—", toneClass: "text-ink-disabled" };
+        }
+        const v = res.pctTolObserved;
+        return {
+          text: `${v.toFixed(1)}%`,
+          toneClass: v <= 100 ? "text-emerald-400" : "text-rose-400",
+        };
+      }
+      case "pctRepeatValues": {
+        if (res.pctRepeatValues === null) {
+          return { text: "—", toneClass: "text-ink-disabled" };
+        }
+        return {
+          text: `${res.pctRepeatValues.toFixed(1)}%`,
+          toneClass: "text-ink-primary",
+        };
+      }
+    }
+  };
+
+  const getArrStatDisplay = (
+    statKey: ArrStatKey,
+    res: AttributeArrResult | undefined,
+  ): { text: string; toneClass: string } => {
+    if (!res || res.verdict === "insufficient") {
+      return { text: "—", toneClass: "text-ink-disabled" };
+    }
+    const passThr = arrStudy.settings.passThresholdPct;
+    const kappaThr = arrStudy.settings.kappaThreshold;
+    const maxMiss =
+      arrStudy.settings.maxMissRatePct ?? DEFAULT_ARR_SETTINGS.maxMissRatePct ?? 2;
+    const maxFalseAlarm =
+      arrStudy.settings.maxFalseAlarmRatePct ??
+      DEFAULT_ARR_SETTINGS.maxFalseAlarmRatePct ??
+      5;
+
+    const pctTone = (v: number) =>
+      v >= passThr
+        ? "text-emerald-400"
+        : v >= passThr * 0.8
+          ? "text-amber-400"
+          : "text-rose-400";
+
+    switch (statKey) {
+      case "withinAvgPct":
+        return {
+          text: `${res.withinAvgPct.toFixed(1)}%`,
+          toneClass: pctTone(res.withinAvgPct),
+        };
+      case "betweenOperatorsPct":
+        return {
+          text: `${res.betweenOperatorsPct.toFixed(1)}%`,
+          toneClass: pctTone(res.betweenOperatorsPct),
+        };
+      case "allVsStandardPct":
+        if (!res.hasStandards) {
+          return { text: "—", toneClass: "text-ink-disabled" };
+        }
+        return {
+          text: `${res.allVsStandardPct.toFixed(1)}%`,
+          toneClass: pctTone(res.allVsStandardPct),
+        };
+      case "fleissKappa": {
+        const k = res.fleissKappa;
+        return {
+          text: k.toFixed(3),
+          toneClass:
+            k >= kappaThr
+              ? "text-emerald-400"
+              : k >= 0.4
+                ? "text-amber-400"
+                : "text-rose-400",
+        };
+      }
+      case "missRatePct": {
+        if (res.missRatePct === null) {
+          return { text: "—", toneClass: "text-ink-disabled" };
+        }
+        const v = res.missRatePct;
+        return {
+          text: `${v.toFixed(1)}%`,
+          toneClass: v <= maxMiss ? "text-emerald-400" : "text-rose-400",
+        };
+      }
+      case "falseAlarmRatePct": {
+        if (res.falseAlarmRatePct === null) {
+          return { text: "—", toneClass: "text-ink-disabled" };
+        }
+        const v = res.falseAlarmRatePct;
+        return {
+          text: `${v.toFixed(1)}%`,
+          toneClass: v <= maxFalseAlarm ? "text-emerald-400" : "text-rose-400",
+        };
+      }
+    }
+  };
+
+  const getStatLabel = (key: string): string => {
+    switch (key) {
+      case "pctGrrTol":
+        return t("metrology.statGrrPctTol");
+      case "pctGrrTv":
+        return t("metrology.statGrrPctSv");
+      case "ndc":
+        return t("metrology.statNdc");
+      case "pctTolObserved":
+        return t("metrology.statPctTolObserved");
+      case "pctRepeatValues":
+        return t("metrology.statPctRepeatValues");
+      case "withinAvgPct":
+        return t("metrology.statArrWithin");
+      case "betweenOperatorsPct":
+        return t("metrology.statArrBetween");
+      case "allVsStandardPct":
+        return t("metrology.statArrAllVsStd");
+      case "fleissKappa":
+        return t("metrology.statArrKappa");
+      case "missRatePct":
+        return t("metrology.statArrMissRate");
+      case "falseAlarmRatePct":
+        return t("metrology.statArrFalseAlarm");
+      default:
+        return key;
+    }
+  };
+
+  const renderBooleanCell = (opts: {
+    visualRowIdx: number;
+    fieldIdx: number;
+    kind: "standard" | "trial";
+    part?: string;
+    rowIndex?: number;
+    colKey: string;
+    rawVal: MetrologyVerifyCellValue | undefined;
+  }) => {
+    const norm = normalizeAttributeValue(opts.rawVal);
+    return (
+      <div
+        role="button"
+        tabIndex={0}
+        data-verify-cell={`${opts.visualRowIdx}-${opts.fieldIdx}`}
+        onKeyDown={(e) => handleBooleanCellKeyDown(e, opts)}
+        onPaste={(e) => {
+          if (opts.kind === "standard") {
+            handleStandardPaste(e, opts.visualRowIdx, opts.fieldIdx);
+          } else if (opts.rowIndex !== undefined) {
+            handleTrialGridPaste(e, opts.rowIndex, opts.fieldIdx);
+          }
+        }}
+        onDoubleClick={(e) => {
+          const rect = e.currentTarget.getBoundingClientRect();
+          setArrMenu({
+            x: rect.left,
+            y: rect.bottom + 2,
+            kind: opts.kind,
+            part: opts.part,
+            rowIndex: opts.rowIndex,
+            colKey: opts.colKey,
+          });
+        }}
+        className="group/bool flex h-7 w-full items-center justify-between gap-1 px-2 font-mono text-xs outline-none focus:bg-surface-raised focus:ring-1 focus:ring-blue-500/60"
+      >
+        <span
+          className={
+            norm === "OK"
+              ? "font-semibold text-emerald-300"
+              : norm === "NG"
+                ? "font-semibold text-rose-300"
+                : "text-ink-disabled"
+          }
+        >
+          {norm ?? "—"}
+        </span>
+        <button
+          type="button"
+          tabIndex={-1}
+          aria-label="OK / NG"
+          onClick={(e) => {
+            e.stopPropagation();
+            const cellRect =
+              e.currentTarget.parentElement?.getBoundingClientRect();
+            const r = cellRect ?? e.currentTarget.getBoundingClientRect();
+            setArrMenu({
+              x: r.left,
+              y: r.bottom + 2,
+              kind: opts.kind,
+              part: opts.part,
+              rowIndex: opts.rowIndex,
+              colKey: opts.colKey,
+            });
+          }}
+          className="flex h-4 w-4 shrink-0 items-center justify-center rounded text-ink-subtle opacity-0 transition-opacity group-hover/bool:opacity-100 group-focus/bool:opacity-100 hover:bg-surface-canvas hover:text-ink-primary"
+        >
+          <ChevronDown className="h-3 w-3" />
+        </button>
+      </div>
     );
-    targetEl?.focus();
-    targetEl?.select();
   };
 
   return (
@@ -427,39 +946,6 @@ export function MetrologyVerifyView({
             <Settings2 className="h-3.5 w-3.5" />
             {t("metrology.studySettings")}
           </Button>
-          <Button
-            variant="secondary"
-            size="xs"
-            disabled={importCandidates.length === 0}
-            onClick={() => {
-              setImportSourceId(importCandidates[0]?.id ?? "");
-              setImportOpen(true);
-            }}
-          >
-            <Download className="h-3.5 w-3.5" />
-            {t("metrology.importVerifyData")}
-          </Button>
-          {columns.length > 0 && (
-            <Button
-              variant="secondary"
-              size="xs"
-              onClick={() =>
-                commitRows([
-                  ...rows,
-                  {
-                    id: `vrow-${Date.now().toString(36)}`,
-                    part: `P${rows.length + 1}`,
-                    operator: "Op1",
-                    trial: "1",
-                    values: {},
-                  },
-                ])
-              }
-            >
-              <Plus className="h-3.5 w-3.5" />
-              {t("metrology.addVerifyRow")}
-            </Button>
-          )}
         </div>
       </div>
 
@@ -485,127 +971,240 @@ export function MetrologyVerifyView({
           />
         </div>
       ) : (
-        <div className="flex min-h-0 flex-1 flex-col">
-          {/* ARR Reference Standards Band */}
-          {verifyKind === "arr" && arrParts.length > 0 && (
-            <div className="shrink-0 border-b border-border-subtle bg-surface-chrome/40">
-              <button
-                type="button"
-                onClick={() => setStandardsOpen((p) => !p)}
-                className="flex w-full items-center gap-1.5 px-3 py-1.5 text-left text-[11px] font-semibold tracking-wider text-ink-secondary uppercase hover:bg-surface-raised/40"
-              >
-                {standardsOpen ? (
-                  <ChevronDown className="h-3.5 w-3.5" />
-                ) : (
-                  <ChevronRight className="h-3.5 w-3.5" />
-                )}
-                <span>{t("metrology.referenceStandardsTitle")}</span>
-                <span className="font-mono text-[10px] text-ink-subtle">
-                  ({arrParts.length})
-                </span>
-              </button>
-              {standardsOpen && (
-                <div className="max-h-36 overflow-auto border-t border-border-subtle px-3 py-2">
-                  <div className="flex flex-wrap gap-1.5">
-                    {arrParts.map((part) => (
-                      <div
-                        key={part}
-                        className="flex items-center gap-1.5 rounded border border-border-subtle bg-surface-chrome px-2 py-1"
+        <div className="relative min-h-0 flex-1">
+          <div className="pointer-events-none absolute -top-px right-0 left-0 z-40 h-[3px] bg-surface-chrome" />
+          <div className="h-full w-full overflow-auto">
+            <table className="w-max min-w-full border-separate border-spacing-0 text-xs">
+              <thead ref={theadRef}>
+                <tr>
+                  <th className="sticky top-0 left-0 z-30 w-10 min-w-10 border-r border-b border-border-subtle bg-surface-chrome px-2 py-2 text-center font-mono text-[10px] text-ink-subtle">
+                    #
+                  </th>
+                  <th className="sticky top-0 left-10 z-30 w-20 min-w-20 border-r border-b border-border-subtle bg-surface-chrome px-2 py-2 text-left font-mono text-[10px] font-semibold text-ink-secondary">
+                    {t("metrology.colPart")}
+                  </th>
+                  <th className="sticky top-0 left-[120px] z-30 w-24 min-w-24 border-r border-b border-border-subtle bg-surface-chrome px-2 py-2 text-left font-mono text-[10px] font-semibold text-ink-secondary">
+                    {t("metrology.colOperator")}
+                  </th>
+                  <th className="sticky top-0 left-[216px] z-30 w-16 min-w-16 border-r border-b border-border-subtle bg-surface-chrome px-2 py-2 text-center font-mono text-[10px] font-semibold text-ink-secondary">
+                    {t("metrology.colTrial")}
+                  </th>
+                  {columns.map((col) => {
+                    const stat = colStats.get(col.key);
+                    return (
+                      <th
+                        key={col.key}
+                        className="sticky top-0 z-20 min-w-[132px] border-r border-b border-border-subtle bg-surface-chrome px-2.5 py-2 text-left align-top"
                       >
-                        <span className="font-mono text-[10px] font-semibold text-ink-secondary">
-                          {part}
-                        </span>
-                        {columns.map((col) => {
-                          const rawVal = arrStudy.standards[part]?.[col.key] ?? "";
-                          const norm = normalizeAttributeValue(rawVal);
-                          return (
+                        <div className="flex items-center justify-between gap-1.5">
+                          <span className="font-mono text-[11px] font-semibold text-ink-primary">
+                            {col.headerId}
+                          </span>
+                          {stat && (
+                            <span
+                              className={`rounded border px-1 py-0.2 font-mono text-[9px] ${verdictPillClass(
+                                stat.verdict,
+                              )}`}
+                            >
+                              {stat.label}
+                            </span>
+                          )}
+                        </div>
+                        <div className="mt-0.5 truncate text-[10px] font-normal text-ink-muted">
+                          {col.dimension.name || col.specPrimary}
+                        </div>
+                        {(col.specPrimary || col.specSecondary) && (
+                          <div className="truncate font-mono text-[10px] font-normal text-ink-subtle">
+                            {[col.specPrimary, col.specSecondary]
+                              .filter(Boolean)
+                              .join(" ")}
+                          </div>
+                        )}
+                      </th>
+                    );
+                  })}
+                  <th className="sticky top-0 z-20 w-9 border-b border-border-subtle bg-surface-chrome px-1 py-2" />
+                </tr>
+              </thead>
+
+              {/* Measurement-style Summary Statistics Rows */}
+              <tbody>
+                {activeStatKeys.map((statKey, statIdx) => {
+                  const pinnedTop = pinnedStatTopOffsetMap.get(statKey);
+                  const isPinned = pinnedTop !== undefined;
+                  const isLastStat = statIdx === activeStatKeys.length - 1;
+                  const rowBgClass = isPinned
+                    ? "bg-[#1a2232]"
+                    : "bg-[#19191b] group-hover/stat:bg-[#222226]";
+                  const bottomBorderClass = isLastStat
+                    ? "border-b-2 border-b-border-control"
+                    : "border-b border-b-border-subtle/70";
+                  const sectionTag = verifyKind === "grr" ? "GRR" : "ARR";
+                  return (
+                    <tr key={statKey} className="group/stat">
+                      <td
+                        style={{
+                          height: STAT_ROW_HEIGHT,
+                          left: 0,
+                          ...(isPinned ? { top: pinnedTop } : {}),
+                        }}
+                        className={`sticky ${
+                          isPinned ? "z-[29]" : "z-10"
+                        } box-border ${bottomBorderClass} border-r border-r-border-subtle ${rowBgClass} px-1.5 py-0.5 text-center font-mono text-[10px] text-ink-subtle/75`}
+                      >
+                        {isPinned ? (
+                          <span
+                            className="inline-block h-1.5 w-1.5 rounded-full bg-blue-400"
+                            aria-hidden="true"
+                          />
+                        ) : statIdx === 0 ? (
+                          "Σ"
+                        ) : null}
+                      </td>
+                      <td
+                        colSpan={3}
+                        style={{
+                          height: STAT_ROW_HEIGHT,
+                          left: 40,
+                          ...(isPinned ? { top: pinnedTop } : {}),
+                        }}
+                        className={`sticky ${
+                          isPinned ? "z-[29]" : "z-10"
+                        } box-border ${bottomBorderClass} border-r border-r-border-control ${rowBgClass} px-2.5 py-1 text-[11px] font-medium text-ink-secondary`}
+                      >
+                        <div className="flex items-center justify-between gap-2">
+                          {statIdx === 0 ? (
+                            <span className="shrink-0 font-mono text-[9px] font-semibold tracking-wider text-ink-subtle/75 uppercase">
+                              {sectionTag}
+                            </span>
+                          ) : (
+                            <span />
+                          )}
+                          <div className="ml-auto flex min-w-0 items-center gap-1.5">
                             <button
-                              key={col.key}
                               type="button"
-                              title={`${col.headerId} (${part})`}
-                              onClick={() => {
-                                const next =
-                                  norm === "OK" ? "NG" : norm === "NG" ? "" : "OK";
-                                handleStandardChange(part, col.key, next);
-                              }}
-                              className={`rounded border px-1.5 py-0.5 font-mono text-[10px] transition-colors ${
-                                norm === "OK"
-                                  ? "border-emerald-500/40 bg-emerald-950/60 text-emerald-300"
-                                  : norm === "NG"
-                                    ? "border-rose-500/40 bg-rose-950/60 text-rose-300"
-                                    : "border-border-control bg-surface-canvas text-ink-subtle hover:text-ink-primary"
+                              aria-pressed={isPinned}
+                              title={
+                                isPinned
+                                  ? t("measurement.unpinStatRow")
+                                  : t("measurement.pinStatRow")
+                              }
+                              onClick={() => togglePinStat(statKey)}
+                              className={`inline-flex h-4 w-4 shrink-0 items-center justify-center rounded transition-all ${
+                                isPinned
+                                  ? "text-blue-400 opacity-100 hover:bg-surface-raised"
+                                  : "text-ink-subtle opacity-0 group-hover/stat:opacity-75 hover:bg-surface-raised hover:text-ink-primary hover:!opacity-100"
                               }`}
                             >
-                              {col.headerId}: {norm ?? "—"}
+                              <Pin className="h-3 w-3" />
                             </button>
+                            <span className="truncate">
+                              {getStatLabel(statKey)}
+                            </span>
+                          </div>
+                        </div>
+                      </td>
+                      {columns.map((col) => {
+                        const disp =
+                          verifyKind === "grr"
+                            ? getGrrStatDisplay(
+                                statKey as GrrStatKey,
+                                grrResultsMap.get(col.key),
+                              )
+                            : getArrStatDisplay(
+                                statKey as ArrStatKey,
+                                arrResultsMap.get(col.key),
+                              );
+                        return (
+                          <td
+                            key={`${col.key}-${statKey}`}
+                            style={{
+                              height: STAT_ROW_HEIGHT,
+                              ...(isPinned ? { top: pinnedTop } : {}),
+                            }}
+                            className={`${
+                              isPinned ? "sticky z-[27]" : ""
+                            } box-border ${bottomBorderClass} border-r border-border-subtle ${rowBgClass} px-2.5 py-0.5 text-right font-mono text-[11px] tabular-nums ${disp.toneClass}`}
+                          >
+                            {disp.text}
+                          </td>
+                        );
+                      })}
+                      <td
+                        style={{
+                          height: STAT_ROW_HEIGHT,
+                          ...(isPinned ? { top: pinnedTop } : {}),
+                        }}
+                        className={`${
+                          isPinned ? "sticky z-[27]" : ""
+                        } box-border ${bottomBorderClass} ${rowBgClass}`}
+                      />
+                    </tr>
+                  );
+                })}
+              </tbody>
+
+              {/* Data Rows (ARR Reference Standard rows first, then Op × Trial rows) */}
+              <tbody>
+                {verifyKind === "arr" &&
+                  arrParts.map((part, pIdx) => {
+                    const isLastRef = pIdx === arrParts.length - 1;
+                    const borderBottom = isLastRef
+                      ? "border-b-2 border-b-border-control"
+                      : "border-b border-b-border-subtle";
+                    return (
+                      <tr
+                        key={`ref-${part}`}
+                        className="group bg-surface-chrome/40 hover:bg-surface-raised/30"
+                      >
+                        <td
+                          className={`sticky left-0 z-10 border-r ${borderBottom} border-border-subtle bg-surface-chrome px-2 py-1 text-center font-mono text-[10px] text-amber-400/90`}
+                        >
+                          R{pIdx + 1}
+                        </td>
+                        <td
+                          className={`sticky left-10 z-10 border-r ${borderBottom} border-border-subtle bg-surface-chrome px-2 py-1 font-mono text-xs font-medium text-ink-primary`}
+                        >
+                          {part}
+                        </td>
+                        <td
+                          className={`sticky left-[120px] z-10 border-r ${borderBottom} border-border-subtle bg-surface-chrome px-2 py-1`}
+                        >
+                          <Badge tone="warning" className="font-mono text-[9px]">
+                            {t("metrology.refStandardBadge")}
+                          </Badge>
+                        </td>
+                        <td
+                          className={`sticky left-[216px] z-10 border-r ${borderBottom} border-border-subtle bg-surface-chrome px-2 py-1 text-center font-mono text-xs text-ink-disabled`}
+                        >
+                          —
+                        </td>
+                        {columns.map((col, cIdx) => {
+                          const fieldIdx = cIdx + 3;
+                          return (
+                            <td
+                              key={col.key}
+                              className={`border-r ${borderBottom} border-border-subtle p-0`}
+                            >
+                              {renderBooleanCell({
+                                visualRowIdx: pIdx,
+                                fieldIdx,
+                                kind: "standard",
+                                part,
+                                colKey: col.key,
+                                rawVal: arrStudy.standards[part]?.[col.key],
+                              })}
+                            </td>
                           );
                         })}
-                      </div>
-                    ))}
-                  </div>
-                </div>
-              )}
-            </div>
-          )}
+                        <td className={`${borderBottom} border-border-subtle`} />
+                      </tr>
+                    );
+                  })}
 
-          {/* Sticky Spreadsheet Grid (AGENTS.md #14 contract) */}
-          <div className="relative min-h-0 flex-1">
-            <div className="pointer-events-none absolute -top-px right-0 left-0 z-20 h-[3px] bg-surface-chrome" />
-            <div className="h-full w-full overflow-auto">
-              <table className="w-max min-w-full border-separate border-spacing-0 text-xs">
-                <thead>
-                  <tr>
-                    <th className="sticky top-0 left-0 z-30 w-10 border-r border-b border-border-subtle bg-surface-chrome px-2 py-2 text-center font-mono text-[10px] text-ink-subtle">
-                      #
-                    </th>
-                    <th className="sticky top-0 left-10 z-30 w-20 border-r border-b border-border-subtle bg-surface-chrome px-2 py-2 text-left font-mono text-[10px] font-semibold text-ink-secondary">
-                      {t("metrology.colPart")}
-                    </th>
-                    <th className="sticky top-0 left-[120px] z-30 w-24 border-r border-b border-border-subtle bg-surface-chrome px-2 py-2 text-left font-mono text-[10px] font-semibold text-ink-secondary">
-                      {t("metrology.colOperator")}
-                    </th>
-                    <th className="sticky top-0 left-[216px] z-30 w-16 border-r border-b border-border-subtle bg-surface-chrome px-2 py-2 text-center font-mono text-[10px] font-semibold text-ink-secondary">
-                      {t("metrology.colTrial")}
-                    </th>
-                    {columns.map((col) => {
-                      const stat = colStats.get(col.key);
-                      return (
-                        <th
-                          key={col.key}
-                          className="sticky top-0 z-20 min-w-[132px] border-r border-b border-border-subtle bg-surface-chrome px-2.5 py-2 text-left align-top"
-                        >
-                          <div className="flex items-center justify-between gap-1.5">
-                            <span className="font-mono text-[11px] font-semibold text-ink-primary">
-                              {col.headerId}
-                            </span>
-                            {stat && (
-                              <span
-                                className={`rounded border px-1 py-0.2 font-mono text-[9px] ${verdictPillClass(
-                                  stat.verdict,
-                                )}`}
-                              >
-                                {stat.label}
-                              </span>
-                            )}
-                          </div>
-                          <div className="mt-0.5 truncate text-[10px] font-normal text-ink-muted">
-                            {col.dimension.name || col.specPrimary}
-                          </div>
-                          {(col.specPrimary || col.specSecondary) && (
-                            <div className="truncate font-mono text-[10px] font-normal text-ink-subtle">
-                              {[col.specPrimary, col.specSecondary]
-                                .filter(Boolean)
-                                .join(" ")}
-                            </div>
-                          )}
-                        </th>
-                      );
-                    })}
-                    <th className="sticky top-0 z-20 w-9 border-b border-border-subtle bg-surface-chrome px-1 py-2" />
-                  </tr>
-                </thead>
-                <tbody>
-                  {rows.map((row, rowIdx) => (
+                {rows.map((row, rowIdx) => {
+                  const visualRowIdx = visualRefCount + rowIdx;
+                  return (
                     <tr
                       key={row.id}
                       className="group hover:bg-surface-raised/30"
@@ -615,19 +1214,21 @@ export function MetrologyVerifyView({
                       </td>
                       <td className="sticky left-10 z-10 border-r border-b border-border-subtle bg-surface-chrome p-0">
                         <input
-                          data-verify-cell={`${rowIdx}-0`}
+                          data-verify-cell={`${visualRowIdx}-0`}
                           value={row.part}
                           onChange={(e) =>
                             handleCellChange(rowIdx, "__part", e.target.value)
                           }
-                          onPaste={(e) => handleGridPaste(e, rowIdx, 0)}
-                          onKeyDown={(e) => handleCellKeyDown(e, rowIdx, 0)}
+                          onPaste={(e) => handleTrialGridPaste(e, rowIdx, 0)}
+                          onKeyDown={(e) =>
+                            handleCellKeyDown(e, visualRowIdx, 0)
+                          }
                           className="h-7 w-full bg-transparent px-2 font-mono text-xs text-ink-primary outline-none focus:bg-surface-raised focus:ring-1 focus:ring-blue-500/60"
                         />
                       </td>
                       <td className="sticky left-[120px] z-10 border-r border-b border-border-subtle bg-surface-chrome p-0">
                         <input
-                          data-verify-cell={`${rowIdx}-1`}
+                          data-verify-cell={`${visualRowIdx}-1`}
                           value={row.operator}
                           onChange={(e) =>
                             handleCellChange(
@@ -636,55 +1237,75 @@ export function MetrologyVerifyView({
                               e.target.value,
                             )
                           }
-                          onPaste={(e) => handleGridPaste(e, rowIdx, 1)}
-                          onKeyDown={(e) => handleCellKeyDown(e, rowIdx, 1)}
+                          onPaste={(e) => handleTrialGridPaste(e, rowIdx, 1)}
+                          onKeyDown={(e) =>
+                            handleCellKeyDown(e, visualRowIdx, 1)
+                          }
                           className="h-7 w-full bg-transparent px-2 font-mono text-xs text-ink-primary outline-none focus:bg-surface-raised focus:ring-1 focus:ring-blue-500/60"
                         />
                       </td>
                       <td className="sticky left-[216px] z-10 border-r border-b border-border-subtle bg-surface-chrome p-0">
                         <input
-                          data-verify-cell={`${rowIdx}-2`}
+                          data-verify-cell={`${visualRowIdx}-2`}
                           value={row.trial}
                           onChange={(e) =>
                             handleCellChange(rowIdx, "__trial", e.target.value)
                           }
-                          onPaste={(e) => handleGridPaste(e, rowIdx, 2)}
-                          onKeyDown={(e) => handleCellKeyDown(e, rowIdx, 2)}
+                          onPaste={(e) => handleTrialGridPaste(e, rowIdx, 2)}
+                          onKeyDown={(e) =>
+                            handleCellKeyDown(e, visualRowIdx, 2)
+                          }
                           className="h-7 w-full bg-transparent px-2 text-center font-mono text-xs text-ink-primary outline-none focus:bg-surface-raised focus:ring-1 focus:ring-blue-500/60"
                         />
                       </td>
                       {columns.map((col, cIdx) => {
                         const fieldIdx = cIdx + 3;
-                        const val = row.values[col.key] ?? "";
-                        const normAttr =
-                          verifyKind === "arr"
-                            ? normalizeAttributeValue(val)
-                            : null;
+                        const rawVal = row.values[col.key];
+                        if (verifyKind === "arr") {
+                          return (
+                            <td
+                              key={col.key}
+                              className="border-r border-b border-border-subtle p-0"
+                            >
+                              {renderBooleanCell({
+                                visualRowIdx,
+                                fieldIdx,
+                                kind: "trial",
+                                rowIndex: rowIdx,
+                                colKey: col.key,
+                                rawVal,
+                              })}
+                            </td>
+                          );
+                        }
+                        const strVal =
+                          typeof rawVal === "string"
+                            ? rawVal
+                            : typeof rawVal === "boolean"
+                              ? String(rawVal)
+                              : "";
                         return (
                           <td
                             key={col.key}
                             className="border-r border-b border-border-subtle p-0"
                           >
                             <input
-                              data-verify-cell={`${rowIdx}-${fieldIdx}`}
-                              value={val}
-                              placeholder={verifyKind === "arr" ? "OK/NG" : ""}
+                              data-verify-cell={`${visualRowIdx}-${fieldIdx}`}
+                              value={strVal}
                               onChange={(e) =>
-                                handleCellChange(rowIdx, col.key, e.target.value)
+                                handleCellChange(
+                                  rowIdx,
+                                  col.key,
+                                  e.target.value,
+                                )
                               }
                               onPaste={(e) =>
-                                handleGridPaste(e, rowIdx, fieldIdx)
+                                handleTrialGridPaste(e, rowIdx, fieldIdx)
                               }
                               onKeyDown={(e) =>
-                                handleCellKeyDown(e, rowIdx, fieldIdx)
+                                handleCellKeyDown(e, visualRowIdx, fieldIdx)
                               }
-                              className={`h-7 w-full bg-transparent px-2 font-mono text-xs outline-none focus:bg-surface-raised focus:ring-1 focus:ring-blue-500/60 ${
-                                verifyKind === "arr" && normAttr === "OK"
-                                  ? "text-emerald-300"
-                                  : verifyKind === "arr" && normAttr === "NG"
-                                    ? "text-rose-300"
-                                    : "text-ink-primary"
-                              }`}
+                              className="h-7 w-full bg-transparent px-2 text-right font-mono text-xs text-ink-primary tabular-nums outline-none focus:bg-surface-raised focus:ring-1 focus:ring-blue-500/60"
                             />
                           </td>
                         );
@@ -703,19 +1324,128 @@ export function MetrologyVerifyView({
                         </IconButton>
                       </td>
                     </tr>
-                  ))}
-                </tbody>
-              </table>
-            </div>
+                  );
+                })}
+              </tbody>
+
+              {/* Measurement-style Bottom Add-Row Footer */}
+              <tfoot>
+                <tr className="group/addrow bg-surface-canvas">
+                  <td
+                    style={{ left: 0 }}
+                    className="sticky z-10 h-7 border-r border-b border-border-subtle bg-surface-chrome p-0 text-center transition-colors group-hover/addrow:bg-surface-raised"
+                  >
+                    <button
+                      type="button"
+                      onClick={handleAppendRow}
+                      title={t("metrology.addVerifyRow")}
+                      aria-label={t("metrology.addVerifyRow")}
+                      className="inline-flex h-5 w-5 items-center justify-center rounded border border-border-control bg-surface-canvas text-ink-muted transition-colors hover:bg-surface-hover hover:text-ink-primary group-hover/addrow:text-ink-primary"
+                    >
+                      <Plus className="h-3 w-3" />
+                    </button>
+                  </td>
+                  <td
+                    colSpan={3}
+                    style={{ left: 40 }}
+                    className="sticky z-10 h-7 border-r border-b border-border-subtle bg-surface-chrome p-0 transition-colors group-hover/addrow:bg-surface-raised"
+                  >
+                    <button
+                      type="button"
+                      onClick={handleAppendRow}
+                      className="flex h-full w-full items-center px-2 text-left text-[11px] text-ink-subtle transition-colors group-hover/addrow:text-ink-secondary"
+                    >
+                      <span className="truncate">
+                        {t("metrology.addVerifyRow")}
+                      </span>
+                    </button>
+                  </td>
+                  <td
+                    colSpan={columns.length + 1}
+                    onClick={handleAppendRow}
+                    className="h-7 cursor-pointer border-b border-border-subtle bg-surface-canvas p-0 transition-colors group-hover/addrow:bg-surface-raised/30"
+                  />
+                </tr>
+              </tfoot>
+            </table>
           </div>
         </div>
       )}
 
-      {/* Study Settings Modal */}
+      {/* ARR OK / NG Dropdown Portal */}
+      {arrMenu && (
+        <FloatingMenu
+          x={arrMenu.x}
+          y={arrMenu.y}
+          onPointerDown={(e) => e.stopPropagation()}
+          className="w-28 rounded-md border border-border-control bg-surface-chrome py-1 shadow-2xl"
+        >
+          <button
+            type="button"
+            onClick={() => {
+              if (arrMenu.kind === "standard" && arrMenu.part) {
+                handleStandardChange(arrMenu.part, arrMenu.colKey, true);
+              } else if (
+                arrMenu.kind === "trial" &&
+                arrMenu.rowIndex !== undefined
+              ) {
+                handleCellChange(arrMenu.rowIndex, arrMenu.colKey, true);
+              }
+              setArrMenu(null);
+            }}
+            className="flex w-full items-center justify-between px-2.5 py-1 text-left font-mono text-xs text-emerald-300 hover:bg-surface-raised"
+          >
+            <span>OK</span>
+            <Check className="h-3 w-3" />
+          </button>
+          <button
+            type="button"
+            onClick={() => {
+              if (arrMenu.kind === "standard" && arrMenu.part) {
+                handleStandardChange(arrMenu.part, arrMenu.colKey, false);
+              } else if (
+                arrMenu.kind === "trial" &&
+                arrMenu.rowIndex !== undefined
+              ) {
+                handleCellChange(arrMenu.rowIndex, arrMenu.colKey, false);
+              }
+              setArrMenu(null);
+            }}
+            className="flex w-full items-center justify-between px-2.5 py-1 text-left font-mono text-xs text-rose-300 hover:bg-surface-raised"
+          >
+            <span>NG</span>
+            <X className="h-3 w-3" />
+          </button>
+          <div className="my-1 border-t border-border-subtle" />
+          <button
+            type="button"
+            onClick={() => {
+              if (arrMenu.kind === "standard" && arrMenu.part) {
+                handleStandardChange(arrMenu.part, arrMenu.colKey, null);
+              } else if (
+                arrMenu.kind === "trial" &&
+                arrMenu.rowIndex !== undefined
+              ) {
+                handleCellChange(arrMenu.rowIndex, arrMenu.colKey, null);
+              }
+              setArrMenu(null);
+            }}
+            className="flex w-full items-center px-2.5 py-1 text-left text-xs text-ink-muted hover:bg-surface-raised hover:text-ink-primary"
+          >
+            {t("metrology.clearValue")}
+          </button>
+        </FloatingMenu>
+      )}
+
+      {/* Study Settings Modal (Distinct for GRR vs ARR) */}
       <Modal
         open={settingsOpen}
         onClose={() => setSettingsOpen(false)}
-        title={t("metrology.studySettingsTitle")}
+        title={
+          verifyKind === "grr"
+            ? t("metrology.studySettingsGrrTitle")
+            : t("metrology.studySettingsArrTitle")
+        }
         icon={<Settings2 className="h-4 w-4 text-ink-muted" />}
         size="sm"
       >
@@ -737,7 +1467,9 @@ export function MetrologyVerifyView({
             </label>
             <label className="flex flex-col gap-1">
               <span className="text-[11px] text-ink-muted">
-                {t("metrology.settingOperators")}
+                {verifyKind === "grr"
+                  ? t("metrology.settingOperators")
+                  : t("metrology.settingAppraisers")}
               </span>
               <Input
                 type="number"
@@ -824,6 +1556,42 @@ export function MetrologyVerifyView({
                   className="font-mono"
                 />
               </label>
+              <label className="flex flex-col gap-1">
+                <span className="text-[11px] text-ink-muted">
+                  {t("metrology.settingMaxMissRatePct")}
+                </span>
+                <Input
+                  type="number"
+                  step="0.5"
+                  min={0}
+                  max={100}
+                  surface="on-chrome"
+                  value={draftMaxMissPct}
+                  onChange={(e) =>
+                    setDraftMaxMissPct(Math.max(0, Number(e.target.value) || 0))
+                  }
+                  className="font-mono"
+                />
+              </label>
+              <label className="flex flex-col gap-1">
+                <span className="text-[11px] text-ink-muted">
+                  {t("metrology.settingMaxFalseAlarmRatePct")}
+                </span>
+                <Input
+                  type="number"
+                  step="0.5"
+                  min={0}
+                  max={100}
+                  surface="on-chrome"
+                  value={draftMaxFalseAlarmPct}
+                  onChange={(e) =>
+                    setDraftMaxFalseAlarmPct(
+                      Math.max(0, Number(e.target.value) || 0),
+                    )
+                  }
+                  className="font-mono"
+                />
+              </label>
             </div>
           )}
 
@@ -868,6 +1636,8 @@ export function MetrologyVerifyView({
                     trials: draftTrials,
                     passThresholdPct: draftPassPct,
                     kappaThreshold: draftKappa,
+                    maxMissRatePct: draftMaxMissPct,
+                    maxFalseAlarmRatePct: draftMaxFalseAlarmPct,
                   };
                   const nextRows = generateVerifyStudyRows(
                     nextSettings,
@@ -885,80 +1655,6 @@ export function MetrologyVerifyView({
               }}
             >
               {t("metrology.applyAndGenerateRows")}
-            </Button>
-          </div>
-        </div>
-      </Modal>
-
-      {/* Import Verify Data Modal */}
-      <Modal
-        open={importOpen}
-        onClose={() => setImportOpen(false)}
-        title={t("metrology.importVerifyTitle")}
-        icon={<Download className="h-4 w-4 text-ink-muted" />}
-        size="md"
-      >
-        <div className="flex flex-col gap-3 p-4">
-          <label className="flex flex-col gap-1">
-            <span className="text-[11px] text-ink-muted">
-              {t("metrology.importSourceDesign")}
-            </span>
-            <select
-              value={importSourceId}
-              onChange={(e) => setImportSourceId(e.target.value)}
-              className="h-8 rounded border border-border-control bg-surface-canvas px-2 text-xs text-ink-primary outline-none focus:border-border-focus"
-            >
-              {importCandidates.map((cand) => (
-                <option key={cand.id} value={cand.id}>
-                  {cand.name}
-                </option>
-              ))}
-            </select>
-          </label>
-
-          {importPreview && (
-            <div className="rounded-lg border border-border-subtle bg-surface-canvas/60 p-3 font-mono text-xs text-ink-secondary">
-              {t("metrology.importMatchedColumns", {
-                count: importPreview.totalMatchedKeys,
-              })}
-            </div>
-          )}
-
-          <div className="mt-2 flex justify-end gap-2">
-            <Button
-              variant="secondary"
-              size="sm"
-              onClick={() => setImportOpen(false)}
-            >
-              {t("common.cancel")}
-            </Button>
-            <Button
-              variant="primary"
-              size="sm"
-              disabled={
-                !importSourceDesign ||
-                !importPreview ||
-                importPreview.totalMatchedKeys === 0
-              }
-              onClick={() => {
-                if (!importSourceDesign) return;
-                const next = applyVerifyImport({
-                  source: importSourceDesign,
-                  target: design,
-                  allScopedDimensions,
-                  pointGroups,
-                });
-                onUpdateDesign(next);
-                setImportOpen(false);
-                onNotify?.(
-                  "info",
-                  t("metrology.importVerifySuccess", {
-                    name: importSourceDesign.name,
-                  }),
-                );
-              }}
-            >
-              {t("metrology.importConfirm")}
             </Button>
           </div>
         </div>

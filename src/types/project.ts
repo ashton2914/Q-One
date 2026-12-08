@@ -154,15 +154,21 @@ export interface MetrologyArrStudySettings {
   passThresholdPct: number;
   /** Default 0.75 (Fleiss' Kappa >= 0.75 Pass) */
   kappaThreshold: number;
+  /** Default 2 (Miss Rate β <= 2% Pass) */
+  maxMissRatePct?: number;
+  /** Default 5 (False Alarm Rate α <= 5% Pass) */
+  maxFalseAlarmRatePct?: number;
 }
+
+export type MetrologyVerifyCellValue = string | boolean;
 
 export interface MetrologyVerifyRow {
   id: string;
   part: string;
   operator: string;
   trial: string;
-  /** Values keyed by MeasurementColumnSpec.key (e.g. `dim-1` or `dim-1#2`) */
-  values: Record<string, string>;
+  /** Values keyed by MeasurementColumnSpec.key (e.g. `dim-1` or `dim-1#2`); booleans for ARR, numeric strings for GRR */
+  values: Record<string, MetrologyVerifyCellValue>;
 }
 
 export interface MetrologyGrrStudy {
@@ -172,8 +178,8 @@ export interface MetrologyGrrStudy {
 
 export interface MetrologyArrStudy {
   settings: MetrologyArrStudySettings;
-  /** Reference standard ("OK" | "NG") per Part -> columnKey */
-  standards: Record<string, Record<string, string>>;
+  /** Reference standard (true = OK, false = NG; legacy "OK"/"NG" strings accepted) per Part -> columnKey */
+  standards: Record<string, Record<string, MetrologyVerifyCellValue>>;
   rows: MetrologyVerifyRow[];
 }
 

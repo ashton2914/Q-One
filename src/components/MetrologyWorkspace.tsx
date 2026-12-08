@@ -1,18 +1,19 @@
 import { memo, useEffect, useMemo, useState } from "react";
 import {
-  ArrowLeft,
+  BarChart3,
+  ChevronLeft,
   ClipboardCheck,
   CopyPlus,
   DraftingCompass,
   FileText,
   Lock,
-  MoreHorizontal,
   Network,
   Pencil,
   Plus,
   RefreshCw,
   RotateCcw,
   Search,
+  Settings2,
   Trash2,
   X,
 } from "lucide-react";
@@ -49,7 +50,12 @@ import {
 } from "../lib/metrology";
 import {
   buildMetrologyVerifyColumns,
+  generateVerifyStudyRows,
   getMetrologyChannelOutputType,
+  getOrCreateArrStudy,
+  getOrCreateGrrStudy,
+  updateDesignArrStudy,
+  updateDesignGrrStudy,
 } from "../lib/metrologyMsa";
 import { compareAnnotationId, getAnnotationPage } from "../lib/dimensions";
 import {
@@ -80,7 +86,6 @@ import {
   IconButton,
   Input,
   Modal,
-  PanelHeader,
 } from "./ui";
 
 export interface MetrologyWorkspaceProps {
@@ -453,12 +458,33 @@ export const MetrologyWorkspace = memo(function MetrologyWorkspace({
     y: number;
     targetIds: string[];
   } | null>(null);
+  const [verifyCardMenu, setVerifyCardMenu] = useState<{
+    x: number;
+    y: number;
+    kind: "grr" | "arr";
+  } | null>(null);
+  const [openVerifySettingsToken, setOpenVerifySettingsToken] = useState(0);
 
   useEffect(() => {
     setSelectedSidebarDimIds(new Set());
     setLastClickedDimId(null);
     setDimContextMenu(null);
+    setVerifyCardMenu(null);
   }, [activeDesign?.id]);
+
+  useEffect(() => {
+    if (!verifyCardMenu) return;
+    const onPointerDown = () => setVerifyCardMenu(null);
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === "Escape") setVerifyCardMenu(null);
+    };
+    window.addEventListener("pointerdown", onPointerDown);
+    window.addEventListener("keydown", onKeyDown);
+    return () => {
+      window.removeEventListener("pointerdown", onPointerDown);
+      window.removeEventListener("keydown", onKeyDown);
+    };
+  }, [verifyCardMenu]);
 
   useEffect(() => {
     if (!dimContextMenu) return;
@@ -536,6 +562,33 @@ export const MetrologyWorkspace = memo(function MetrologyWorkspace({
       y: e.clientY,
       targetIds,
     });
+  };
+
+  const handleClearVerifyStudyData = async (kind: "grr" | "arr") => {
+    if (!activeDesign) return;
+    const ok = await confirmAction(
+      t("metrology.confirmClearStudyData", { kind: kind.toUpperCase() }),
+      { title: t("metrology.clearStudyDataTitle"), kind: "warning" },
+    );
+    if (!ok) return;
+    if (kind === "grr") {
+      const study = getOrCreateGrrStudy(activeDesign, activeChannel);
+      onUpdateDesign(
+        updateDesignGrrStudy(activeDesign, activeChannel, {
+          ...study,
+          rows: generateVerifyStudyRows(study.settings),
+        }),
+      );
+    } else {
+      const study = getOrCreateArrStudy(activeDesign, activeChannel);
+      onUpdateDesign(
+        updateDesignArrStudy(activeDesign, activeChannel, {
+          ...study,
+          standards: {},
+          rows: generateVerifyStudyRows(study.settings),
+        }),
+      );
+    }
   };
 
   const handleConfirmRemoveDimensions = async (
@@ -690,17 +743,17 @@ export const MetrologyWorkspace = memo(function MetrologyWorkspace({
     );
   }, [activeDesign, allScopedDimensions, dimensions, pointGroups]);
 
-  const handleLockDesign = async () => {
-    if (!activeDesign || activeDesign.locked) return;
+  const handleLockDesign = async (target: MetrologyDesign | null = activeDesign) => {
+    if (!target || target.locked) return;
     const ok = await confirmAction(
-      t("metrology.confirmLockDesign", { name: activeDesign.name }),
+      t("metrology.confirmLockDesign", { name: target.name }),
       { title: t("metrology.lockDesignTitle"), kind: "warning" },
     );
     if (!ok) return;
-    onUpdateDesign(lockMetrologyDesign(activeDesign));
+    onUpdateDesign(lockMetrologyDesign(target));
     onNotify?.(
       "info",
-      t("metrology.statusLocked", { name: activeDesign.name }),
+      t("metrology.statusLocked", { name: target.name }),
     );
   };
 
@@ -744,47 +797,16 @@ export const MetrologyWorkspace = memo(function MetrologyWorkspace({
           )}
         </div>
 
-        {activeDesign && (
+        {activeDesign && !activeDesign.locked && (
           <div className="flex items-center gap-1.5">
-            {!activeDesign.locked ? (
-              <>
-                <Button
-                  variant="secondary"
-                  size="xs"
-                  onClick={() => void handleLockDesign()}
-                >
-                  <Lock className="h-3.5 w-3.5 text-emerald-400" />
-                  {t("metrology.lockDesign")}
-                </Button>
-                <Button
-                  variant="secondary"
-                  size="xs"
-                  disabled={rebindTargetOptions.length === 0}
-                  onClick={openRebindModal}
-                  title={t("metrology.rebindTooltip")}
-                >
-                  <RefreshCw className="h-3.5 w-3.5" />
-                  {t("metrology.rebind")}
-                </Button>
-                <Button
-                  variant="secondary"
-                  size="xs"
-                  onClick={() => onDuplicateDesign(activeDesign.id)}
-                >
-                  <CopyPlus className="h-3.5 w-3.5" />
-                  {t("metrology.duplicate")}
-                </Button>
-              </>
-            ) : (
-              <Button
-                variant="secondary"
-                size="xs"
-                onClick={() => onDuplicateDesign(activeDesign.id)}
-              >
-                <CopyPlus className="h-3.5 w-3.5" />
-                {t("metrology.duplicateToEdit")}
-              </Button>
-            )}
+            <Button
+              variant="secondary"
+              size="xs"
+              onClick={() => void handleLockDesign()}
+            >
+              <Lock className="h-3.5 w-3.5 text-emerald-400" />
+              {t("metrology.lockDesign")}
+            </Button>
           </div>
         )}
       </div>
@@ -842,41 +864,66 @@ export const MetrologyWorkspace = memo(function MetrologyWorkspace({
                       isLevel2 ? "" : "pointer-events-none"
                     }`}
                   >
-                    {/* Level 2 Header */}
-                    <div className="flex h-10 shrink-0 items-center justify-between gap-2 border-b border-border-subtle px-2.5">
-                      <div className="flex min-w-0 items-center gap-1.5">
-                        <IconButton
-                          variant="ghost"
-                          size="xs"
-                          aria-label={t("metrology.backToDesigns")}
-                          title={t("metrology.backToDesigns")}
-                          onClick={() => setSidebarLevel("designs")}
-                        >
-                          <ArrowLeft className="h-3.5 w-3.5" />
-                        </IconButton>
-                        <span className="truncate text-xs font-medium text-ink-primary">
-                          {activeDesign?.name}
-                        </span>
-                        {activeDesign?.locked && (
-                          <Lock className="h-3 w-3 shrink-0 text-emerald-400" />
-                        )}
-                      </div>
+                    {/* Level 2 Header (aligned with Drawing sidebar) */}
+                    <div className="flex items-center justify-between gap-2 border-b border-border-subtle bg-surface-canvas/70 px-2.5 py-1.5">
+                      <button
+                        type="button"
+                        onClick={() => setSidebarLevel("designs")}
+                        className="inline-flex shrink-0 items-center gap-1 rounded px-1.5 py-0.5 text-[11px] font-medium text-ink-secondary transition-colors hover:bg-surface-raised hover:text-ink-primary"
+                      >
+                        <ChevronLeft className="h-3.5 w-3.5" />
+                        {t("metrology.backToDesigns")}
+                      </button>
                       {activeDesign && (
-                        <MetrologyModeMenu
-                          activeMode={activeSubModule}
-                          onSelectMode={onSelectSubModule}
-                          isLocked={Boolean(activeDesign.locked)}
-                          includedDimensionCount={includedDimensions.length}
-                          verifyColumnCount={
-                            grrVerifyColCount + arrVerifyColCount
-                          }
-                        />
+                        <span
+                          title={activeDesign.name}
+                          className="flex min-w-0 items-center gap-1 truncate font-mono text-[10px] text-ink-muted"
+                        >
+                          {activeDesign.locked && (
+                            <Lock className="h-3 w-3 shrink-0 text-emerald-400" />
+                          )}
+                          <span className="truncate">{activeDesign.name}</span>
+                        </span>
                       )}
+                    </div>
+
+                    <div className="flex items-center justify-between border-b border-border-subtle px-3 py-2.5">
+                      <div className="flex items-center gap-2">
+                        {activeDesign && (
+                          <MetrologyModeMenu
+                            activeMode={activeSubModule}
+                            onSelectMode={onSelectSubModule}
+                            isLocked={Boolean(activeDesign.locked)}
+                            includedDimensionCount={includedDimensions.length}
+                            verifyColumnCount={
+                              grrVerifyColCount + arrVerifyColCount
+                            }
+                          />
+                        )}
+                        <span className="rounded-full bg-surface-raised px-2 py-0.5 font-mono text-[11px] text-ink-muted">
+                          {activeSubModule === "verify"
+                            ? 2
+                            : includedDimensions.length}
+                        </span>
+                      </div>
+                      {activeDesign &&
+                        activeSubModule === "design" &&
+                        !activeDesign.locked && (
+                          <IconButton
+                            variant="ghost"
+                            size="xs"
+                            aria-label={t("metrology.addDimensions")}
+                            title={t("metrology.addDimensions")}
+                            onClick={openAddDimsModal}
+                          >
+                            <Plus className="h-3.5 w-3.5" />
+                          </IconButton>
+                        )}
                     </div>
 
                     {/* Level 2 Body by Sub-Module */}
                     {activeSubModule === "verify" ? (
-                      <div className="flex min-h-0 flex-1 flex-col gap-1 p-2">
+                      <div className="flex min-h-0 flex-1 flex-col gap-1.5 p-2">
                         <div className="px-1.5 py-1 text-[10px] font-semibold tracking-wider text-ink-subtle uppercase">
                           {t("metrology.verifyMethodsTitle")}
                         </div>
@@ -902,10 +949,20 @@ export const MetrologyWorkspace = memo(function MetrologyWorkspace({
                               key={item.id}
                               type="button"
                               onClick={() => setVerifyKind(item.id)}
+                              onContextMenu={(e) => {
+                                e.preventDefault();
+                                e.stopPropagation();
+                                setVerifyKind(item.id);
+                                setVerifyCardMenu({
+                                  x: e.clientX,
+                                  y: e.clientY,
+                                  kind: item.id,
+                                });
+                              }}
                               className={`flex items-center justify-between rounded-md border px-3 py-2.5 text-left transition-colors ${
                                 isSel
                                   ? "border-blue-500/60 bg-surface-raised text-ink-primary"
-                                  : "border-transparent text-ink-secondary hover:bg-surface-canvas"
+                                  : "border-border-subtle bg-surface-canvas/60 text-ink-secondary hover:border-border-control hover:bg-surface-raised/60"
                               }`}
                             >
                               <div className="min-w-0">
@@ -917,7 +974,7 @@ export const MetrologyWorkspace = memo(function MetrologyWorkspace({
                                   {item.subtitle}
                                 </div>
                               </div>
-                              <span className="rounded bg-surface-chrome px-1.5 py-0.5 font-mono text-[10px] text-ink-muted">
+                              <span className="rounded-full bg-surface-chrome px-2 py-0.5 font-mono text-[10px] text-ink-muted">
                                 {item.count}
                               </span>
                             </button>
@@ -926,31 +983,6 @@ export const MetrologyWorkspace = memo(function MetrologyWorkspace({
                       </div>
                     ) : (
                       <div className="flex min-h-0 flex-1 flex-col">
-                        <div className="flex items-center justify-between border-b border-border-subtle px-3 py-2">
-                          <span className="text-[11px] font-semibold tracking-wider text-ink-muted uppercase">
-                            {t("metrology.dimensionsTitle")}
-                          </span>
-                          <div className="flex items-center gap-1.5">
-                            <span className="rounded bg-surface-raised px-1.5 py-0.5 font-mono text-[10px] text-ink-muted">
-                              {includedDimensions.length}/
-                              {allScopedDimensions.length}
-                            </span>
-                            {activeDesign &&
-                              activeSubModule === "design" &&
-                              !activeDesign.locked && (
-                                <IconButton
-                                  variant="ghost"
-                                  size="xs"
-                                  aria-label={t("metrology.addDimensions")}
-                                  title={t("metrology.addDimensions")}
-                                  onClick={openAddDimsModal}
-                                >
-                                  <Plus className="h-3.5 w-3.5" />
-                                </IconButton>
-                              )}
-                          </div>
-                        </div>
-
                         {activeDesign && (
                           <div className="border-b border-border-subtle px-2.5 py-2">
                             <div className="relative">
@@ -966,7 +998,7 @@ export const MetrologyWorkspace = memo(function MetrologyWorkspace({
                           </div>
                         )}
 
-                        <div className="flex min-h-0 flex-1 flex-col gap-0.5 overflow-y-auto p-2">
+                        <div className="flex min-h-0 flex-1 flex-col gap-1.5 overflow-y-auto p-2">
                           {activeDesign && includedDimensions.length === 0 ? (
                             <div className="flex flex-col items-center gap-2 px-2 py-6 text-center">
                               <p className="text-xs text-ink-subtle">
@@ -1005,7 +1037,6 @@ export const MetrologyWorkspace = memo(function MetrologyWorkspace({
                                 <div
                                   key={dim.id}
                                   onContextMenu={(e) => {
-                                    if (!canRemoveDim) return;
                                     handleSidebarDimContextMenu(e, dim.id);
                                   }}
                                   className={`group flex items-center justify-between gap-1.5 rounded-md border px-2 py-2 transition-colors ${
@@ -1013,7 +1044,7 @@ export const MetrologyWorkspace = memo(function MetrologyWorkspace({
                                       ? "border-blue-500/60 bg-surface-raised text-ink-primary"
                                       : isMultiSelected
                                         ? "border-blue-500/40 bg-blue-950/30 text-ink-primary"
-                                        : "border-transparent text-ink-secondary hover:bg-surface-canvas"
+                                        : "border-border-subtle bg-surface-canvas/60 text-ink-secondary hover:border-border-control hover:bg-surface-raised/60"
                                   }`}
                                 >
                                   <button
@@ -1111,143 +1142,164 @@ export const MetrologyWorkspace = memo(function MetrologyWorkspace({
                     )}
                   </div>
 
-                  {/* Level 1 (right slot): Metrology Designs List */}
+                  {/* Level 1 (right slot): Metrology Designs List (aligned with DrawingListSidebar) */}
                   <div
                     aria-hidden={isLevel2}
                     className={`flex h-full min-h-0 w-1/2 shrink-0 flex-col ${
                       isLevel2 ? "pointer-events-none" : ""
                     }`}
                   >
-                    <PanelHeader
-                      title={t("metrology.designsListTitle")}
-                      count={partDesigns.length}
-                      actions={
-                        <Button
-                          variant="primary"
-                          size="xs"
+                    <div className="border-b border-border-subtle px-3 py-2.5">
+                      <div className="flex items-center justify-between gap-2">
+                        <div className="flex items-center gap-2">
+                          <h2 className="text-xs font-semibold tracking-wider text-ink-secondary uppercase">
+                            {t("metrology.designsListTitle")}
+                          </h2>
+                          <span className="rounded-full bg-surface-raised px-2 py-0.5 font-mono text-[11px] text-ink-muted">
+                            {partDesigns.length}
+                          </span>
+                        </div>
+                      </div>
+                      {activePart && (
+                        <div className="mt-1 flex items-center gap-1.5 text-[11px] text-ink-muted">
+                          <span className="h-1.5 w-1.5 shrink-0 rounded-full bg-emerald-400" />
+                          <span className="truncate font-medium text-ink-secondary">
+                            {activePart.name.trim() ||
+                              t("drawings.untitledPart")}
+                          </span>
+                        </div>
+                      )}
+                    </div>
+
+                    <div className="flex-1 overflow-y-auto p-2">
+                      <div className="space-y-1.5">
+                        <button
+                          type="button"
                           onClick={openCreateModal}
+                          className="flex w-full items-center justify-center gap-1.5 rounded-md border border-dashed border-border-control bg-surface-canvas/70 px-3 py-2 text-xs font-medium text-ink-primary transition-colors hover:border-ink-subtle hover:bg-surface-raised hover:text-white"
                         >
                           <Plus className="h-3.5 w-3.5" />
                           {t("metrology.newDesign")}
-                        </Button>
-                      }
-                    />
-                    <div className="flex min-h-0 flex-1 flex-col gap-1 overflow-y-auto px-2 py-2">
-                      {partDesigns.map((design) => {
-                        const isSel = activeDesign?.id === design.id;
-                        const meta = resolveAnnotsetById(
-                          drawings,
-                          design.drawingId,
-                          design.annotsetId,
-                        );
-                        const isRenaming = renamingDesignId === design.id;
-                        const dimCount =
-                          design.includedDimensionIds !== undefined
-                            ? design.includedDimensionIds.length
-                            : getMetrologyDimensionsForAnnotset(
-                                dimensions,
+                        </button>
+
+                        {partDesigns.length === 0 ? (
+                          <div className="px-3 py-6 text-center text-xs text-ink-subtle">
+                            {t("metrology.noDesignsYet")}
+                          </div>
+                        ) : (
+                          <ul className="space-y-1.5">
+                            {partDesigns.map((design) => {
+                              const isSel = activeDesign?.id === design.id;
+                              const meta = resolveAnnotsetById(
+                                drawings,
                                 design.drawingId,
                                 design.annotsetId,
-                              ).length;
-                        return (
-                          <div
-                            key={design.id}
-                            className={`group flex items-center justify-between gap-2 rounded-md border px-2.5 py-2 text-xs transition-colors ${
-                              isSel
-                                ? "border-blue-500/50 bg-surface-raised text-ink-primary"
-                                : "border-transparent text-ink-secondary hover:bg-surface-canvas"
-                            }`}
-                          >
-                            <button
-                              type="button"
-                              onClick={() => {
-                                onSelectDesign(design.id);
-                                setSidebarLevel("detail");
-                              }}
-                              className="flex min-w-0 flex-1 flex-col items-start text-left"
-                            >
-                              {isRenaming ? (
-                                <input
-                                  autoFocus
-                                  value={renameValue}
-                                  onClick={(e) => e.stopPropagation()}
-                                  onChange={(e) =>
-                                    setRenameValue(e.target.value)
-                                  }
-                                  onBlur={() => {
-                                    if (renameValue.trim()) {
-                                      onRenameDesign(
-                                        design.id,
-                                        renameValue.trim(),
-                                      );
-                                    }
-                                    setRenamingDesignId(null);
-                                  }}
-                                  onKeyDown={(e) => {
-                                    if (e.nativeEvent.isComposing) return;
-                                    if (e.key === "Enter") {
-                                      if (renameValue.trim()) {
-                                        onRenameDesign(
-                                          design.id,
-                                          renameValue.trim(),
-                                        );
-                                      }
-                                      setRenamingDesignId(null);
-                                    }
-                                    if (e.key === "Escape") {
-                                      setRenamingDesignId(null);
-                                    }
-                                  }}
-                                  className="w-full rounded border border-border-focus bg-surface-canvas px-1 py-0.5 text-xs text-ink-primary outline-none"
-                                />
-                              ) : (
-                                <span className="flex w-full items-center gap-1.5 truncate font-medium">
-                                  {design.locked && (
-                                    <Lock className="h-3 w-3 shrink-0 text-emerald-400" />
-                                  )}
-                                  <span className="truncate">{design.name}</span>
-                                </span>
-                              )}
-                              <div className="mt-0.5 flex w-full items-center justify-between gap-2 font-mono text-[10px] text-ink-subtle">
-                                <span className="truncate">
-                                  {meta
-                                    ? `${meta.drawing.version?.trim() || meta.drawing.filename} / ${meta.annotset.name}`
-                                    : design.annotsetId}
-                                </span>
-                                <span className="shrink-0">{dimCount}</span>
-                              </div>
-                            </button>
-
-                            <IconButton
-                              variant="ghost"
-                              size="xs"
-                              aria-label={t("metrology.designActions")}
-                              onClick={(e) => {
-                                e.stopPropagation();
-                                if (menuState?.designId === design.id) {
-                                  setMenuState(null);
-                                  return;
-                                }
-                                const rect =
-                                  e.currentTarget.getBoundingClientRect();
-                                setMenuState({
-                                  designId: design.id,
-                                  x: rect.right,
-                                  y: rect.bottom + 4,
-                                });
-                              }}
-                              className="opacity-0 group-hover:opacity-100 focus:opacity-100"
-                            >
-                              <MoreHorizontal className="h-3.5 w-3.5" />
-                            </IconButton>
-                          </div>
-                        );
-                      })}
-                      {partDesigns.length === 0 && (
-                        <div className="px-2 py-6 text-center text-xs text-ink-subtle">
-                          {t("metrology.noDesignsYet")}
-                        </div>
-                      )}
+                              );
+                              const isRenaming = renamingDesignId === design.id;
+                              const dimCount =
+                                design.includedDimensionIds !== undefined
+                                  ? design.includedDimensionIds.length
+                                  : getMetrologyDimensionsForAnnotset(
+                                      dimensions,
+                                      design.drawingId,
+                                      design.annotsetId,
+                                    ).length;
+                              return (
+                                <li key={design.id}>
+                                  <div
+                                    onContextMenu={(e) => {
+                                      e.preventDefault();
+                                      e.stopPropagation();
+                                      setMenuState({
+                                        designId: design.id,
+                                        x: e.clientX,
+                                        y: e.clientY,
+                                      });
+                                    }}
+                                    className={`group flex items-center justify-between gap-2 rounded-md border px-2.5 py-2 text-xs transition-colors ${
+                                      isSel
+                                        ? "border-emerald-500/60 bg-surface-raised text-ink-primary"
+                                        : "border-border-subtle bg-surface-canvas/60 text-ink-secondary hover:border-border-control hover:bg-surface-raised/60"
+                                    }`}
+                                  >
+                                    <button
+                                      type="button"
+                                      onClick={() => {
+                                        onSelectDesign(design.id);
+                                        setSidebarLevel("detail");
+                                      }}
+                                      className="flex min-w-0 flex-1 flex-col items-start text-left"
+                                    >
+                                      {isRenaming ? (
+                                        <input
+                                          autoFocus
+                                          value={renameValue}
+                                          onClick={(e) => e.stopPropagation()}
+                                          onChange={(e) =>
+                                            setRenameValue(e.target.value)
+                                          }
+                                          onBlur={() => {
+                                            if (renameValue.trim()) {
+                                              onRenameDesign(
+                                                design.id,
+                                                renameValue.trim(),
+                                              );
+                                            }
+                                            setRenamingDesignId(null);
+                                          }}
+                                          onKeyDown={(e) => {
+                                            if (e.nativeEvent.isComposing)
+                                              return;
+                                            if (e.key === "Enter") {
+                                              if (renameValue.trim()) {
+                                                onRenameDesign(
+                                                  design.id,
+                                                  renameValue.trim(),
+                                                );
+                                              }
+                                              setRenamingDesignId(null);
+                                            }
+                                            if (e.key === "Escape") {
+                                              setRenamingDesignId(null);
+                                            }
+                                          }}
+                                          className="w-full rounded border border-border-focus bg-surface-canvas px-1 py-0.5 text-xs text-ink-primary outline-none"
+                                        />
+                                      ) : (
+                                        <span className="flex w-full items-center gap-1.5 truncate font-medium">
+                                          <DraftingCompass
+                                            className={`h-3.5 w-3.5 shrink-0 ${
+                                              isSel
+                                                ? "text-emerald-400"
+                                                : "text-ink-muted"
+                                            }`}
+                                          />
+                                          {design.locked && (
+                                            <Lock className="h-3 w-3 shrink-0 text-emerald-400" />
+                                          )}
+                                          <span className="truncate">
+                                            {design.name}
+                                          </span>
+                                        </span>
+                                      )}
+                                      <div className="mt-1 flex w-full items-center justify-between gap-2 font-mono text-[10px] text-ink-subtle">
+                                        <span className="truncate">
+                                          {meta
+                                            ? `${meta.drawing.version?.trim() || meta.drawing.filename} / ${meta.annotset.name}`
+                                            : design.annotsetId}
+                                        </span>
+                                        <span className="shrink-0">
+                                          {dimCount}
+                                        </span>
+                                      </div>
+                                    </button>
+                                  </div>
+                                </li>
+                              );
+                            })}
+                          </ul>
+                        )}
+                      </div>
                     </div>
                   </div>
                 </div>
@@ -1304,6 +1356,7 @@ export const MetrologyWorkspace = memo(function MetrologyWorkspace({
                 pointGroups={pointGroups}
                 verifyKind={verifyKind}
                 channel={activeChannel}
+                openSettingsTrigger={openVerifySettingsToken}
                 onChangeChannel={setActiveChannel}
                 onUpdateDesign={onUpdateDesign}
                 onNotify={onNotify}
@@ -1441,6 +1494,20 @@ export const MetrologyWorkspace = memo(function MetrologyWorkspace({
             <Pencil className="h-3.5 w-3.5" />
             {t("metrology.rename")}
           </button>
+          {!menuDesign.locked && (
+            <button
+              type="button"
+              onClick={() => {
+                const target = menuDesign;
+                setMenuState(null);
+                void handleLockDesign(target);
+              }}
+              className="flex w-full items-center gap-2 px-3 py-1.5 text-left text-xs text-ink-secondary hover:bg-surface-raised hover:text-ink-primary"
+            >
+              <Lock className="h-3.5 w-3.5 text-emerald-400" />
+              {t("metrology.lockDesign")}
+            </button>
+          )}
           <button
             type="button"
             onClick={() => {
@@ -1452,19 +1519,21 @@ export const MetrologyWorkspace = memo(function MetrologyWorkspace({
             <CopyPlus className="h-3.5 w-3.5" />
             {t("metrology.duplicate")}
           </button>
-          <button
-            type="button"
-            disabled={rebindTargetOptions.length === 0}
-            onClick={() => {
-              onSelectDesign(menuDesign.id);
-              setMenuState(null);
-              openRebindModal();
-            }}
-            className="flex w-full items-center gap-2 px-3 py-1.5 text-left text-xs text-ink-secondary hover:bg-surface-raised hover:text-ink-primary disabled:opacity-40"
-          >
-            <RefreshCw className="h-3.5 w-3.5" />
-            {t("metrology.rebind")}
-          </button>
+          {!menuDesign.locked && (
+            <button
+              type="button"
+              disabled={rebindTargetOptions.length === 0}
+              onClick={() => {
+                onSelectDesign(menuDesign.id);
+                setMenuState(null);
+                openRebindModal();
+              }}
+              className="flex w-full items-center gap-2 px-3 py-1.5 text-left text-xs text-ink-secondary hover:bg-surface-raised hover:text-ink-primary disabled:opacity-40"
+            >
+              <RefreshCw className="h-3.5 w-3.5" />
+              {t("metrology.rebind")}
+            </button>
+          )}
           <div className="my-1 border-t border-border-subtle" />
           <button
             type="button"
@@ -1481,8 +1550,43 @@ export const MetrologyWorkspace = memo(function MetrologyWorkspace({
         </FloatingMenu>
       )}
 
+      {/* Portal Floating Menu for Verify Study Cards (GRR / ARR) */}
+      {verifyCardMenu && activeDesign && (
+        <FloatingMenu
+          x={verifyCardMenu.x}
+          y={verifyCardMenu.y}
+          onPointerDown={(e) => e.stopPropagation()}
+          className="w-48 rounded-md border border-border-control bg-surface-chrome py-1 shadow-2xl"
+        >
+          <button
+            type="button"
+            onClick={() => {
+              setVerifyCardMenu(null);
+              setOpenVerifySettingsToken((n) => n + 1);
+            }}
+            className="flex w-full items-center gap-2 px-3 py-1.5 text-left text-xs text-ink-secondary hover:bg-surface-raised hover:text-ink-primary"
+          >
+            <Settings2 className="h-3.5 w-3.5" />
+            {t("metrology.studySettings")}
+          </button>
+          <div className="my-1 border-t border-border-subtle" />
+          <button
+            type="button"
+            onClick={() => {
+              const kind = verifyCardMenu.kind;
+              setVerifyCardMenu(null);
+              void handleClearVerifyStudyData(kind);
+            }}
+            className="flex w-full items-center gap-2 px-3 py-1.5 text-left text-xs text-rose-400 hover:bg-rose-950/50"
+          >
+            <Trash2 className="h-3.5 w-3.5" />
+            {t("metrology.clearStudyData")}
+          </button>
+        </FloatingMenu>
+      )}
+
       {/* Portal Floating Menu for Sidebar Dimension Actions */}
-      {dimContextMenu && dimContextMenu.targetIds.length > 0 && (
+      {dimContextMenu && dimContextMenu.targetIds.length > 0 && activeDesign && (
         <FloatingMenu
           x={dimContextMenu.x}
           y={dimContextMenu.y}
@@ -1492,19 +1596,65 @@ export const MetrologyWorkspace = memo(function MetrologyWorkspace({
           <button
             type="button"
             onClick={() => {
-              const targets = [...dimContextMenu.targetIds];
               setDimContextMenu(null);
-              void handleConfirmRemoveDimensions(targets);
+              onGoToDrawing(activeDesign.drawingId, activeDesign.annotsetId);
             }}
-            className="flex w-full items-center gap-2 px-3 py-1.5 text-left text-xs text-rose-400 hover:bg-rose-950/50"
+            className="flex w-full items-center gap-2 px-3 py-1.5 text-left text-xs text-ink-secondary hover:bg-surface-raised hover:text-ink-primary"
           >
-            <Trash2 className="h-3.5 w-3.5" />
-            {dimContextMenu.targetIds.length === 1
-              ? t("metrology.removeDimensionFromReport")
-              : t("metrology.removeSelectedDimensions", {
-                  count: dimContextMenu.targetIds.length,
-                })}
+            <FileText className="h-3.5 w-3.5" />
+            {t("metrology.viewInDrawing")}
           </button>
+          {activeSubModule === "design" && activeDesign.locked && (
+            <button
+              type="button"
+              onClick={() => {
+                const firstId = dimContextMenu.targetIds[0];
+                setDimContextMenu(null);
+                if (firstId) onSelectDimension(firstId);
+                onSelectSubModule("analyze");
+              }}
+              className="flex w-full items-center gap-2 px-3 py-1.5 text-left text-xs text-ink-secondary hover:bg-surface-raised hover:text-ink-primary"
+            >
+              <BarChart3 className="h-3.5 w-3.5" />
+              {t("metrology.viewInAnalyze")}
+            </button>
+          )}
+          {activeSubModule === "analyze" && (
+            <button
+              type="button"
+              onClick={() => {
+                const firstId = dimContextMenu.targetIds[0];
+                setDimContextMenu(null);
+                if (firstId) onSelectDimension(firstId);
+                onSelectSubModule("design");
+              }}
+              className="flex w-full items-center gap-2 px-3 py-1.5 text-left text-xs text-ink-secondary hover:bg-surface-raised hover:text-ink-primary"
+            >
+              <DraftingCompass className="h-3.5 w-3.5" />
+              {t("metrology.viewInDesign")}
+            </button>
+          )}
+          {activeSubModule === "design" && !activeDesign.locked && (
+            <>
+              <div className="my-1 border-t border-border-subtle" />
+              <button
+                type="button"
+                onClick={() => {
+                  const targets = [...dimContextMenu.targetIds];
+                  setDimContextMenu(null);
+                  void handleConfirmRemoveDimensions(targets);
+                }}
+                className="flex w-full items-center gap-2 px-3 py-1.5 text-left text-xs text-rose-400 hover:bg-rose-950/50"
+              >
+                <Trash2 className="h-3.5 w-3.5" />
+                {dimContextMenu.targetIds.length === 1
+                  ? t("metrology.removeDimensionFromReport")
+                  : t("metrology.removeSelectedDimensions", {
+                      count: dimContextMenu.targetIds.length,
+                    })}
+              </button>
+            </>
+          )}
         </FloatingMenu>
       )}
 
