@@ -90,6 +90,7 @@ import {
   createEvenPageGrid,
   detectPageGridFromTextItems,
   findGridCellRect,
+  formatPageGridSummary,
   moveGridLine,
   removeGridLine,
   renameGridLabel,
@@ -223,6 +224,7 @@ import type {
   MeasurementType,
   MetrologyDesign,
   MetrologySubModule,
+  PageGridConfig,
   Part,
   PointGroup,
   PointGroupCalibration,
@@ -288,6 +290,10 @@ export default function App() {
   const [copiedAnnotset, setCopiedAnnotset] = useState<{
     drawingId: string;
     revisionId: string;
+  } | null>(null);
+  const [copiedPageGrid, setCopiedPageGrid] = useState<{
+    grid: PageGridConfig;
+    sourceLabel: string;
   } | null>(null);
   const [reviewRunning, setReviewRunning] = useState<boolean>(false);
   const [preferencesOpen, setPreferencesOpen] = useState<boolean>(false);
@@ -1984,22 +1990,46 @@ export default function App() {
     [mutateActiveRevisionGrids],
   );
 
-  const handleCopyGridToPage = useCallback(
-    (sourcePage: number, targetPage: number) => {
-      mutateActiveRevisionGrids((prev) => {
-        const source = prev.find((g) => g.page === sourcePage);
-        if (!source) return prev;
-        return upsertPageGrid(
+  const handleCopyPageGrid = useCallback(
+    (page: number) => {
+      const source = activePageGrids.find((g) => g.page === page);
+      if (!source) return;
+      const snapshot = copyPageGridToPage(source, page);
+      const sourceLabel = formatPageGridSummary(snapshot);
+      setCopiedPageGrid({ grid: snapshot, sourceLabel });
+      showStatus(
+        "info",
+        t("gridMode.copiedGridToast", {
+          page,
+          rows: snapshot.yLines.length + 1,
+          cols: snapshot.xLines.length + 1,
+        }),
+      );
+    },
+    [activePageGrids, showStatus, t],
+  );
+
+  const handlePastePageGrid = useCallback(
+    (targetPage: number) => {
+      if (!copiedPageGrid || isActiveRevisionLocked) return;
+      mutateActiveRevisionGrids((prev) =>
+        upsertPageGrid(
           prev,
-          copyPageGridToPage(source, targetPage),
+          copyPageGridToPage(copiedPageGrid.grid, targetPage),
           targetPage,
-        );
-      });
+        ),
+      );
       setCurrentPage(targetPage);
       setScrollToPageRequest({ page: targetPage, key: Date.now() });
-      showStatus("info", t("gridMode.copiedToPage", { source: sourcePage, target: targetPage }));
+      showStatus(
+        "info",
+        t("gridMode.pastedToPage", {
+          source: copiedPageGrid.sourceLabel,
+          target: targetPage,
+        }),
+      );
     },
-    [mutateActiveRevisionGrids, showStatus, t],
+    [copiedPageGrid, isActiveRevisionLocked, mutateActiveRevisionGrids, showStatus, t],
   );
 
   const handleTogglePageDirection = useCallback(
@@ -6199,7 +6229,11 @@ export default function App() {
                                 openDiscussionCount={openDiscussionCount}
                                 onSelectMode={handleSelectAnnotsetMode}
                                 onJumpToPage={handleJumpToPage}
-                                onCopyGridToPage={handleCopyGridToPage}
+                                copiedGridSummary={
+                                  copiedPageGrid?.sourceLabel ?? null
+                                }
+                                onCopyPageGrid={handleCopyPageGrid}
+                                onPastePageGrid={handlePastePageGrid}
                                 onClearPageGrid={handleClearPageGrid}
                                 onRemoveGridLine={handleRemoveGridLine}
                                 onTogglePageDirection={
