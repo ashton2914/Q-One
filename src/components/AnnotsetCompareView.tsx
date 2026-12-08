@@ -995,7 +995,8 @@ export function AnnotsetCompareView({
           className="flex min-w-0 flex-1 flex-col overflow-hidden"
         >
           <PdfViewer
-            isActive={false}
+            isActive={true}
+            enableKeyboardShortcuts={false}
             readOnly={true}
             pdfBytes={basePdfBytes}
             drawingId={baseDrawingId}

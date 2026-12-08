@@ -140,6 +140,7 @@ export interface CompareAnnotsetOption {
 
 export interface PdfViewerProps {
   isActive?: boolean;
+  enableKeyboardShortcuts?: boolean;
   readOnly?: boolean;
   pdfBytes: Uint8Array | null;
   drawingId: string | null;
@@ -916,6 +917,7 @@ interface PanState {
 
 export const PdfViewer = memo(function PdfViewer({
   isActive = true,
+  enableKeyboardShortcuts = true,
   readOnly = false,
   pdfBytes,
   drawingId,
@@ -1197,9 +1199,11 @@ export const PdfViewer = memo(function PdfViewer({
     [reviewSession],
   );
 
+  const keyboardShortcutsEnabled = isActive && enableKeyboardShortcuts;
+
   // Review tool keyboard shortcut: Esc clears selection or exits review bar
   useEffect(() => {
-    if (!isActive || !reviewSession) return;
+    if (!keyboardShortcutsEnabled || !reviewSession) return;
     const onKeyDown = (e: KeyboardEvent) => {
       if (e.isComposing || e.metaKey || e.ctrlKey || e.altKey) return;
       const target = e.target as HTMLElement | null;
@@ -1223,11 +1227,11 @@ export const PdfViewer = memo(function PdfViewer({
     };
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);
-  }, [isActive, reviewSession]);
+  }, [keyboardShortcutsEnabled, reviewSession]);
 
   // Batch Move keyboard shortcuts: Space confirms selection -> move phase; Esc clears selection or exits; Enter finishes
   useEffect(() => {
-    if (!isActive || !batchMoveSession) return;
+    if (!keyboardShortcutsEnabled || !batchMoveSession) return;
     const onKeyDown = (e: KeyboardEvent) => {
       if (e.isComposing || e.metaKey || e.ctrlKey || e.altKey) return;
       const target = e.target as HTMLElement | null;
@@ -1281,7 +1285,7 @@ export const PdfViewer = memo(function PdfViewer({
     };
     window.addEventListener("keydown", onKeyDown, true);
     return () => window.removeEventListener("keydown", onKeyDown, true);
-  }, [isActive, batchMoveSession]);
+  }, [keyboardShortcutsEnabled, batchMoveSession]);
 
   // Smooth drag-pan state & empty-space click detection
   const [isPanning, setIsPanning] = useState<boolean>(false);
@@ -1437,7 +1441,7 @@ export const PdfViewer = memo(function PdfViewer({
   const lastPointerPosRef = useRef<{ x: number; y: number } | null>(null);
 
   useEffect(() => {
-    if (!isActive) {
+    if (!keyboardShortcutsEnabled) {
       activePanKeysRef.current.clear();
       if (keyPanRafRef.current !== null) {
         window.cancelAnimationFrame(keyPanRafRef.current);
@@ -1598,7 +1602,7 @@ export const PdfViewer = memo(function PdfViewer({
       stopKeyPanLoop();
     };
   }, [
-    isActive,
+    keyboardShortcutsEnabled,
     readOnly,
     annotsetMode,
     onSetGridAddAxis,
