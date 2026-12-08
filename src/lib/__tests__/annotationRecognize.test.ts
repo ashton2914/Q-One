@@ -447,4 +447,135 @@ describe("annotationRecognize", () => {
     expect(basicLarge).toMatchObject({ name: "403", nominal: "187.12" });
     expect(basicLarge?.upperTol).toBeUndefined();
   });
+
+  it("preserves vertical order of tightly stacked tolerances beside a taller nominal without merging or swapping", () => {
+    const lines = reconstructTextLines([
+      { str: "12.50", x: 0.1, y: 0.2, width: 0.06, height: 0.02 },
+      { str: "+0.10", x: 0.171, y: 0.198, width: 0.04, height: 0.01 },
+      { str: "-0.05", x: 0.17, y: 0.21, width: 0.04, height: 0.01 },
+    ]);
+    const joined = lines.join(" ");
+    expect(joined.indexOf("+0.10")).toBeGreaterThanOrEqual(0);
+    expect(joined.indexOf("-0.05")).toBeGreaterThan(joined.indexOf("+0.10"));
+    expect(parseAnnotationFromRegionText("linear", lines)).toMatchObject({
+      nominal: "12.50",
+      upperTol: "0.10",
+      lowerTol: "0.05",
+    });
+  });
+
+  it("joins split sign and magnitude PDF items without interleaving stacked tolerances", () => {
+    const lines = reconstructTextLines([
+      { str: "12.50", x: 0.1, y: 0.2, width: 0.06, height: 0.02 },
+      { str: "+", x: 0.17, y: 0.198, width: 0.008, height: 0.01 },
+      { str: "0.10", x: 0.18, y: 0.198, width: 0.032, height: 0.01 },
+      { str: "-", x: 0.17, y: 0.21, width: 0.008, height: 0.01 },
+      { str: "0.05", x: 0.18, y: 0.21, width: 0.032, height: 0.01 },
+    ]);
+    expect(lines.join(" ")).not.toContain("+-");
+    expect(parseAnnotationFromRegionText("linear", lines)).toMatchObject({
+      nominal: "12.50",
+      upperTol: "0.10",
+      lowerTol: "0.05",
+    });
+  });
+
+  it("parses unilateral stacked tolerances with unsigned zero (0 / 0.00) without synthesizing ±", () => {
+    expect(
+      parseAnnotationFromRegionText("linear", ["+0.10", "12.50", "0.00"]),
+    ).toMatchObject({
+      nominal: "12.50",
+      upperTol: "0.10",
+      lowerTol: "0.00",
+    });
+
+    expect(
+      parseAnnotationFromRegionText("linear", ["0.00", "12.50", "-0.10"]),
+    ).toMatchObject({
+      nominal: "12.50",
+      upperTol: "0.00",
+      lowerTol: "0.10",
+    });
+
+    expect(
+      parseAnnotationFromRegionText("linear", ["12.50 +0.10", "0"]),
+    ).toMatchObject({
+      nominal: "12.50",
+      upperTol: "0.10",
+      lowerTol: "0",
+    });
+
+    const positionedLines = reconstructTextLines([
+      { str: "12.50", x: 0.1, y: 0.2, width: 0.06, height: 0.018 },
+      { str: "0.00", x: 0.18, y: 0.198, width: 0.035, height: 0.01 },
+      { str: "-0.05", x: 0.18, y: 0.21, width: 0.04, height: 0.01 },
+    ]);
+    expect(positionedLines.join(" ")).not.toContain("±");
+    expect(
+      parseAnnotationFromRegionText("linear", positionedLines),
+    ).toMatchObject({
+      nominal: "12.50",
+      upperTol: "0.00",
+      lowerTol: "0.05",
+    });
+  });
+
+  it("parses same-sign, integer, leading-dot, balloon-interleaved, and angular stacked tolerances", () => {
+    expect(
+      parseAnnotationFromRegionText("linear", ["+0.20", "10.00", "+0.05"]),
+    ).toMatchObject({
+      nominal: "10.00",
+      upperTol: "0.20",
+      lowerTol: "-0.05",
+    });
+
+    expect(
+      parseAnnotationFromRegionText("linear", ["-0.05", "10.00", "-0.20"]),
+    ).toMatchObject({
+      nominal: "10.00",
+      upperTol: "-0.05",
+      lowerTol: "0.20",
+    });
+
+    expect(
+      parseAnnotationFromRegionText("linear", ["+1", "10", "-0"]),
+    ).toMatchObject({
+      nominal: "10",
+      upperTol: "1",
+      lowerTol: "0",
+    });
+
+    expect(
+      parseAnnotationFromRegionText("linear", ["+.10", "10.00", "-.05"]),
+    ).toMatchObject({
+      nominal: "10.00",
+      upperTol: ".10",
+      lowerTol: ".05",
+    });
+
+    expect(
+      parseAnnotationFromRegionText("linear", ["2.4 527 +0.15 -0.20"]),
+    ).toMatchObject({
+      nominal: "2.4",
+      upperTol: "0.15",
+      lowerTol: "0.20",
+      name: "527",
+    });
+
+    expect(
+      parseAnnotationFromRegionText("linear", ["45° +0.5°", "-0.5°"]),
+    ).toMatchObject({
+      nominal: "45",
+      upperTol: "0.5",
+      lowerTol: "0.5",
+    });
+
+    expect(
+      parseAnnotationFromRegionText("linear", ["+0.5°", "45°", "-0.2°"]),
+    ).toMatchObject({
+      nominal: "45",
+      upperTol: "0.5",
+      lowerTol: "0.2",
+    });
+  });
 });

@@ -62,7 +62,6 @@ function projectToHorizontalFrame(
     height: item.width,
   };
 }
-
 function horizontalOverlapRatio(
   a: PositionedTextItem,
   b: PositionedTextItem,
@@ -158,6 +157,8 @@ function reconstructHorizontalTextLines(
           const curCharW =
             cur.str.length > 0 ? cur.width / cur.str.length : prevCharW;
           const charWidth = (prevCharW + curCharW) / 2;
+          const prevTrimmed = prev.str.trim();
+          const curTrimmed = cur.str.trim();
           const { token: rightToken, endIdx: rightEndIdx } =
             collectContiguousToken(line.parts, i);
           const hasFollowingNumericToken =
@@ -166,12 +167,21 @@ function reconstructHorizontalTextLines(
               collectContiguousToken(line.parts, rightEndIdx + 1).token.trim(),
             );
           const outTrimmed = out.trimEnd();
+          const isSplitSign =
+            (prevTrimmed === "+" || prevTrimmed === "-" || prevTrimmed === "±") &&
+            /^[0-9.]/.test(curTrimmed) &&
+            gap <= Math.max(charWidth * 1.2, 0.006);
+          if (isSplitSign) {
+            out += curTrimmed;
+            continue;
+          }
           // CAD exporters (e.g. Creo/ProE) often draw the ± symbol as vector strokes rather than text,
           // leaving a ~0.85x–6.5x character-width gap between a numeric value and its tolerance number.
           // Guard against bare integer pairs like balloon ID + revision delta ("527   5") or
           // balloon ID + basic dimension ("403  187.12" / "403  1.60  0.10") by requiring either a
           // decimal on the left, a "%" unit, a preceding "=", or an integer nominal followed by a
           // small (< 10) terminal decimal tolerance with no trailing numeric token.
+          // Also guard against unsigned zero tolerances (0 / 0.00) in unilateral tolerances.
           const leftNumMatch = outTrimmed.match(
             /(?:^|[\s=(])(\d+(?:\.\d+)?%?)$/,
           );
@@ -192,6 +202,7 @@ function reconstructHorizontalTextLines(
             gap > Math.max(charWidth * 0.85, 0.0005) &&
             gap < Math.max(charWidth * 6.5, 0.06) &&
             !/±/.test(outTrimmed) &&
+            !/^0(?:\.0+)?(?:\s|$)/.test(rightToken.trim()) &&
             Boolean(leftNumMatch) &&
             Boolean(rightNumMatch) &&
             hasDecimalOrUnitOrEq;
@@ -412,7 +423,8 @@ function parseRequirementFromLines(
 function parseLinearFromLines(lines: readonly string[]): Partial<Dimension> {
   const fullText = lines
     .join(" ")
-    .replace(/−/g, "-")
+    .replace(/[−－]/g, "-")
+    .replace(/＋/g, "+")
     .replace(/\uF0B1|\+\/-|\+-|%%[pP]/g, "±")
     .replace(/(?:±\s*)+/g, "± ")
     .replace(/\s+/g, " ")
@@ -451,10 +463,10 @@ function parseLinearFromLines(lines: readonly string[]): Partial<Dimension> {
   // while another decimal nominal exists elsewhere (e.g. "2.25 518 ± 0.15" where 518 is the balloon ID),
   // defer to detachedSymMatch so 2.25 becomes nominal and 518 becomes ID.
   const decimalSymMatch = working.match(
-    /(?:[⌀ØøR]\s*)?(\d+\.\d+)\s*±\s*(\d*\.\d+|\d+)/,
+    /(?:[⌀ØøR]\s*)?(\d+\.\d+)°?\s*±\s*(\d*\.\d+|\d+)°?/,
   );
   const intSymMatch = !decimalSymMatch
-    ? working.match(/(?:[⌀ØøR]\s*)?(\d+)\s*±\s*(\d*\.\d+|\d+)/)
+    ? working.match(/(?:[⌀ØøR]\s*)?(\d+)°?\s*±\s*(\d*\.\d+|\d+)°?/)
     : null;
   const intSymShadowedByDecimal =
     intSymMatch !== null &&
@@ -469,9 +481,19 @@ function parseLinearFromLines(lines: readonly string[]): Partial<Dimension> {
   } else {
     // 2) Try contiguous asymmetric / bilateral tolerance:
     //    "<nominal> +0.10 -0.05", "<nominal> +0.10/-0.05", or "<nominal>+0.15-0.20" (no space between signs)
-    const asymMatch = working.match(
-      /(?:[⌀ØøR]\s*)?(\d+(?:\.\d+)?)\s*([+-]\s*\d*\.\d+|[+-]\s*\d+)\s*[/\s]?\s*([+-]\s*\d*\.\d+|[+-]\s*\d+)/,
+    const decimalAsymMatch = working.match(
+      /(?:[⌀ØøR]\s*)?(\d+\.\d+)°?\s*([+-]\s*(?:\d*\.\d+|\d+))°?\s*[/\s]?\s*([+-]\s*(?:\d*\.\d+|\d+))°?/,
     );
+    const intAsymMatch = !decimalAsymMatch
+      ? working.match(
+          /(?:[⌀ØøR]\s*)?(\d+)°?\s*([+-]\s*(?:\d*\.\d+|\d+))°?\s*[/\s]?\s*([+-]\s*(?:\d*\.\d+|\d+))°?/,
+        )
+      : null;
+    const intAsymShadowedByDecimal =
+      intAsymMatch !== null &&
+      /\b\d+\.\d+\b/.test(working.replace(intAsymMatch[0], " "));
+    const asymMatch =
+      decimalAsymMatch ?? (intAsymShadowedByDecimal ? null : intAsymMatch);
     if (asymMatch) {
       patch.nominal = asymMatch[1];
       patch.upperTol = normalizeParsedTolerance(asymMatch[2], "upper");
@@ -481,7 +503,7 @@ function parseLinearFromLines(lines: readonly string[]): Partial<Dimension> {
       // 3) Stacked asymmetric tolerances split across lines by vertical y-order
       //    e.g. "+0.35" (above), "502 0.00" (middle), "-0.20" (below)
       const signedMatches = Array.from(
-        working.matchAll(/(?:^|[\s/])([+-]\s*\d*\.\d+)(?=\s|$|\/)/g),
+        working.matchAll(/(?:^|[\s/])([+-]\s*(?:\d*\.\d+|\d+))°?(?=\s|$|\/)/g),
       );
       if (signedMatches.length >= 2) {
         const firstTok = signedMatches[0][1];
@@ -489,21 +511,87 @@ function parseLinearFromLines(lines: readonly string[]): Partial<Dimension> {
         patch.upperTol = normalizeParsedTolerance(firstTok, "upper");
         patch.lowerTol = normalizeParsedTolerance(secondTok, "lower");
         working = working
-          .replace(firstTok, " ")
-          .replace(secondTok, " ")
+          .replace(signedMatches[0][0], " ")
+          .replace(signedMatches[1][0], " ")
           .replace(/\s+/g, " ")
           .trim();
 
-        const decimalNomMatch = working.match(/(?:[⌀ØøR]\s*)?(\d+\.\d+)/);
+        const decimalNomMatch = working.match(/(?:[⌀ØøR]\s*)?(\d+\.\d+)°?/);
         const nomMatch =
-          decimalNomMatch ?? working.match(/(?:[⌀ØøR]\s*)?(\d+)/);
+          decimalNomMatch ?? working.match(/(?:[⌀ØøR]\s*)?(\d+)°?/);
         if (nomMatch) {
           patch.nominal = nomMatch[1];
           working = working.replace(nomMatch[0], " ").replace(/\s+/g, " ").trim();
         }
+      } else if (signedMatches.length === 1) {
+        // 3a) Unilateral stacked tolerance: 1 signed tolerance + 1 unsigned zero (0 / 0.0 / 0.00)
+        const signedMatch = signedMatches[0];
+        const signedStart = signedMatch.index ?? 0;
+        const signedEnd = signedStart + signedMatch[0].length;
+        const zeroMatches = Array.from(
+          working.matchAll(/(?:^|[\s/])(0(?:\.0+)?)°?(?=\s|$|\/)/g),
+        );
+        const matchedZero = zeroMatches.find((zm) => {
+          const zStart = zm.index ?? 0;
+          const zEnd = zStart + zm[0].length;
+          if (zStart < signedEnd && zEnd > signedStart) return false;
+          const withoutBoth = (
+            working.slice(0, Math.min(signedStart, zStart)) +
+            " " +
+            working.slice(Math.min(signedEnd, zEnd), Math.max(signedStart, zStart)) +
+            " " +
+            working.slice(Math.max(signedEnd, zEnd))
+          )
+            .replace(/\s+/g, " ")
+            .trim();
+          return /(?:[⌀ØøR]\s*)?(\d+(?:\.\d+)?)°?/.test(withoutBoth);
+        });
+
+        if (matchedZero) {
+          const zStart = matchedZero.index ?? 0;
+          if (signedStart < zStart) {
+            patch.upperTol = normalizeParsedTolerance(signedMatch[1], "upper");
+            patch.lowerTol = normalizeParsedTolerance(matchedZero[1], "lower");
+          } else {
+            patch.upperTol = normalizeParsedTolerance(matchedZero[1], "upper");
+            patch.lowerTol = normalizeParsedTolerance(signedMatch[1], "lower");
+          }
+          const firstStart = Math.min(signedStart, zStart);
+          const firstEnd =
+            firstStart === signedStart ? signedEnd : zStart + matchedZero[0].length;
+          const secondStart = Math.max(signedStart, zStart);
+          const secondEnd =
+            secondStart === signedStart ? signedEnd : zStart + matchedZero[0].length;
+          working = (
+            working.slice(0, firstStart) +
+            " " +
+            working.slice(firstEnd, secondStart) +
+            " " +
+            working.slice(secondEnd)
+          )
+            .replace(/\s+/g, " ")
+            .trim();
+
+          const decimalNomMatch = working.match(/(?:[⌀ØøR]\s*)?(\d+\.\d+)°?/);
+          const nomMatch =
+            decimalNomMatch ?? working.match(/(?:[⌀ØøR]\s*)?(\d+)°?/);
+          if (nomMatch) {
+            patch.nominal = nomMatch[1];
+            working = working.replace(nomMatch[0], " ").replace(/\s+/g, " ").trim();
+          }
+        } else {
+          // Single signed match without a zero pair — fall through to detached/fallback nominal extraction
+          const decimalNomMatch = working.match(/(?:[⌀ØøR]\s*)?(\d+\.\d+)°?/);
+          const nomMatch =
+            decimalNomMatch ?? working.match(/(?:[⌀ØøR]\s*)?(\d+)°?/);
+          if (nomMatch) {
+            patch.nominal = nomMatch[1];
+            working = working.replace(nomMatch[0], " ").replace(/\s+/g, " ").trim();
+          }
+        }
       } else {
         // 3b) Non-contiguous symmetric tolerance (e.g. PDF y-order split "2.25 518" and "±0.15" across lines)
-        const detachedSymMatch = working.match(/±\s*(\d*\.\d+|\d+)/);
+        const detachedSymMatch = working.match(/±\s*(\d*\.\d+|\d+)°?/);
         if (detachedSymMatch) {
           patch.upperTol = normalizeParsedTolerance(detachedSymMatch[1], "upper");
           patch.lowerTol = normalizeParsedTolerance(detachedSymMatch[1], "lower");
@@ -512,9 +600,9 @@ function parseLinearFromLines(lines: readonly string[]): Partial<Dimension> {
             .replace(/\s+/g, " ")
             .trim();
 
-          const decimalNomMatch = working.match(/(?:[⌀ØøR]\s*)?(\d+\.\d+)/);
+          const decimalNomMatch = working.match(/(?:[⌀ØøR]\s*)?(\d+\.\d+)°?/);
           const nomMatch =
-            decimalNomMatch ?? working.match(/(?:[⌀ØøR]\s*)?(\d+)/);
+            decimalNomMatch ?? working.match(/(?:[⌀ØøR]\s*)?(\d+)°?/);
           if (nomMatch) {
             patch.nominal = nomMatch[1];
             working = working
@@ -525,7 +613,7 @@ function parseLinearFromLines(lines: readonly string[]): Partial<Dimension> {
         } else {
           // 4) CAD vector-drawn "±" (not present in PDF text layer): "<decimal> <decimal>"
           const implicitSymMatch = working.match(
-            /(?:[⌀ØøR]\s*)?(\d+\.\d+)\s+(\d*\.\d+)/,
+            /(?:[⌀ØøR]\s*)?(\d+\.\d+)°?\s+(\d*\.\d+)°?/,
           );
           if (implicitSymMatch) {
             patch.nominal = implicitSymMatch[1];
@@ -543,11 +631,14 @@ function parseLinearFromLines(lines: readonly string[]): Partial<Dimension> {
               .trim();
           } else {
             // 4b) CAD vector-drawn "±" on integer nominal + decimal tolerance: "<int> <decimal>"
-            //     Require tolerance < 10 and an accompanying diameter/radius prefix, quantity, or separate balloon ID
+            //     Require 0 < tolerance < 10 and an accompanying diameter/radius prefix, quantity, or separate balloon ID
             //     so "<balloonId> <basicDim>" (e.g. "403 1.60") is not misread as nominal ± tolerance.
             const intDecSymMatch = working.match(
-              /(?:([⌀ØøR])\s*)?(\d+)\s+(\d*\.\d+)(?=\s|$)/,
+              /(?:([⌀ØøR])\s*)?(\d+)°?\s+(\d*\.\d+)°?(?=\s|$)/,
             );
+            const intDecTolVal = intDecSymMatch
+              ? Number.parseFloat(intDecSymMatch[3])
+              : NaN;
             const intDecRemaining = intDecSymMatch
               ? working.replace(intDecSymMatch[0], " ").replace(/\s+/g, " ").trim()
               : "";
@@ -556,7 +647,9 @@ function parseLinearFromLines(lines: readonly string[]): Partial<Dimension> {
             );
             if (
               intDecSymMatch &&
-              Number.parseFloat(intDecSymMatch[3]) < 10 &&
+              Number.isFinite(intDecTolVal) &&
+              intDecTolVal > 0 &&
+              intDecTolVal < 10 &&
               (Boolean(intDecSymMatch[1]) ||
                 patch.quantity !== undefined ||
                 hasCompanionId)
@@ -573,9 +666,9 @@ function parseLinearFromLines(lines: readonly string[]): Partial<Dimension> {
               working = intDecRemaining;
             } else {
               // 5) Fallback: strongly prefer a decimal value over a bare integer (which is often the balloon ID)
-              const decimalNomMatch = working.match(/(?:[⌀ØøR]\s*)?(\d+\.\d+)/);
+              const decimalNomMatch = working.match(/(?:[⌀ØøR]\s*)?(\d+\.\d+)°?/);
               const nomMatch =
-                decimalNomMatch ?? working.match(/(?:[⌀ØøR]\s*)?(\d+)/);
+                decimalNomMatch ?? working.match(/(?:[⌀ØøR]\s*)?(\d+)°?/);
               if (nomMatch) {
                 patch.nominal = nomMatch[1];
                 working = working
@@ -606,7 +699,7 @@ function parseLinearFromLines(lines: readonly string[]): Partial<Dimension> {
   }
 
   // Clean stray punctuation from remaining description
-  const desc = working.replace(/^[()[\],.;:\s]+|[()[\],.;:\s]+$/g, "").trim();
+  const desc = working.replace(/^[()[\],.;:/°\s]+|[()[\],.;:/°\s]+$/g, "").trim();
   if (desc) {
     patch.notes = desc;
   }
