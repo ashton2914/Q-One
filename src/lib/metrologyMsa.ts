@@ -8,6 +8,7 @@ import type {
   MetrologyGrrStudy,
   MetrologyGrrStudySettings,
   MetrologyOutputType,
+  MetrologyVerifyCellValue,
   MetrologyVerifyData,
   MetrologyVerifyRow,
   PointGroup,
@@ -34,6 +35,8 @@ export const DEFAULT_ARR_SETTINGS: MetrologyArrStudySettings = {
   trials: 3,
   passThresholdPct: 90,
   kappaThreshold: 0.75,
+  maxMissRatePct: 2,
+  maxFalseAlarmRatePct: 5,
 };
 
 function makeFreshRowId(prefix: string): string {
@@ -267,6 +270,8 @@ export interface AnovaGrrResult {
   pctGrrTv: number;
   pctGrrTol: number | null;
   ndc: number;
+  pctTolObserved: number | null;
+  pctRepeatValues: number | null;
   interactionF: number;
   interactionP: number;
   pooled: boolean;
@@ -334,6 +339,8 @@ export function computeAnovaGrr(
     pctGrrTv: 0,
     pctGrrTol: null,
     ndc: 0,
+    pctTolObserved: null,
+    pctRepeatValues: null,
     interactionF: 0,
     interactionP: 1,
     pooled: true,
@@ -355,7 +362,13 @@ export function computeAnovaGrr(
   for (const row of rows) {
     const part = row.part.trim();
     const op = row.operator.trim();
-    const raw = (row.values[colKey] ?? "").trim();
+    const rawVal = row.values[colKey];
+    const raw =
+      typeof rawVal === "string"
+        ? rawVal.trim()
+        : typeof rawVal === "boolean"
+          ? ""
+          : "";
     if (!part || !op || !raw) continue;
     const val = Number(raw);
     if (!Number.isFinite(val)) continue;
@@ -370,6 +383,23 @@ export function computeAnovaGrr(
     }
   }
 
+  let pctTolObserved: number | null = null;
+  let pctRepeatValues: number | null = null;
+  if (obs.length > 0) {
+    const uniqueVals = new Set<number>();
+    let minVal = Infinity;
+    let maxVal = -Infinity;
+    for (const item of obs) {
+      uniqueVals.add(item.value);
+      if (item.value < minVal) minVal = item.value;
+      if (item.value > maxVal) maxVal = item.value;
+    }
+    pctRepeatValues = ((obs.length - uniqueVals.size) / obs.length) * 100;
+    if (obs.length >= 2 && toleranceWidth !== null && toleranceWidth > 0) {
+      pctTolObserved = ((maxVal - minVal) / toleranceWidth) * 100;
+    }
+  }
+
   const p = partOrder.length;
   const o = opOrder.length;
   if (p < 2 || o < 2) {
@@ -378,6 +408,8 @@ export function computeAnovaGrr(
       partsCount: p,
       operatorsCount: o,
       totalObservations: obs.length,
+      pctTolObserved,
+      pctRepeatValues,
     };
   }
 
@@ -416,6 +448,8 @@ export function computeAnovaGrr(
       partsCount: p,
       operatorsCount: o,
       totalObservations: obs.length,
+      pctTolObserved,
+      pctRepeatValues,
     };
   }
 
@@ -622,6 +656,8 @@ export function computeAnovaGrr(
     pctGrrTv,
     pctGrrTol,
     ndc,
+    pctTolObserved,
+    pctRepeatValues,
     interactionF,
     interactionP,
     pooled,
@@ -637,7 +673,12 @@ export function computeAnovaGrr(
 
 // --- Attribute Agreement Analysis (ARR) ---
 
-export function normalizeAttributeValue(raw: string): "OK" | "NG" | null {
+export function normalizeAttributeValue(
+  raw: MetrologyVerifyCellValue | null | undefined,
+): "OK" | "NG" | null {
+  if (raw === true) return "OK";
+  if (raw === false) return "NG";
+  if (typeof raw !== "string") return null;
   const upper = raw.trim().toUpperCase();
   if (!upper) return null;
   if (
@@ -668,11 +709,21 @@ export function normalizeAttributeValue(raw: string): "OK" | "NG" | null {
   return null;
 }
 
+export function attributeValueToBoolean(
+  raw: MetrologyVerifyCellValue | null | undefined,
+): boolean | null {
+  const norm = normalizeAttributeValue(raw);
+  if (norm === "OK") return true;
+  if (norm === "NG") return false;
+  return null;
+}
+
 export interface AttributeArrResult {
   verdict: MsaVerdict;
   partsCount: number;
   operatorsCount: number;
   trialsCount: number;
+  hasStandards: boolean;
   withinByOperator: { operator: string; matched: number; total: number; pct: number }[];
   vsStandardByOperator: {
     operator: string;
@@ -685,6 +736,10 @@ export interface AttributeArrResult {
   betweenOperatorsPct: number;
   allVsStandardPct: number;
   fleissKappa: number;
+  /** Miss Rate (β): % of individual ratings on NG-standard parts mistakenly rated OK */
+  missRatePct: number | null;
+  /** False Alarm Rate (α): % of individual ratings on OK-standard parts mistakenly rated NG */
+  falseAlarmRatePct: number | null;
   partMatrix: {
     part: string;
     standard: "OK" | "NG" | null;
@@ -701,7 +756,7 @@ export interface AttributeArrResult {
 
 export function computeAttributeArr(
   rows: readonly MetrologyVerifyRow[],
-  standards: Readonly<Record<string, Readonly<Record<string, string>>>>,
+  standards: Readonly<Record<string, Readonly<Record<string, MetrologyVerifyCellValue>>>>,
   colKey: string,
   settings: MetrologyArrStudySettings = DEFAULT_ARR_SETTINGS,
 ): AttributeArrResult {
@@ -710,6 +765,7 @@ export function computeAttributeArr(
     partsCount: 0,
     operatorsCount: 0,
     trialsCount: 0,
+    hasStandards: false,
     withinByOperator: [],
     vsStandardByOperator: [],
     withinAvgPct: 0,
@@ -717,6 +773,8 @@ export function computeAttributeArr(
     betweenOperatorsPct: 0,
     allVsStandardPct: 0,
     fleissKappa: 0,
+    missRatePct: null,
+    falseAlarmRatePct: null,
     partMatrix: [],
   };
 
@@ -802,6 +860,10 @@ export function computeAttributeArr(
   let betweenTotal = 0;
   let allVsStdMatched = 0;
   let allVsStdTotal = 0;
+  let missDenominator = 0;
+  let missCount = 0;
+  let falseAlarmDenominator = 0;
+  let falseAlarmCount = 0;
 
   // Fleiss' Kappa across all ratings per part
   let totalOk = 0;
@@ -842,6 +904,13 @@ export function computeAttributeArr(
     if (std !== null && allPartValues.length > 0) {
       allVsStdTotal += 1;
       if (allMatchStandard) allVsStdMatched += 1;
+      if (std === "NG") {
+        missDenominator += allPartValues.length;
+        missCount += allPartValues.filter((v) => v === "OK").length;
+      } else if (std === "OK") {
+        falseAlarmDenominator += allPartValues.length;
+        falseAlarmCount += allPartValues.filter((v) => v === "NG").length;
+      }
     }
 
     const n = allPartValues.length;
@@ -895,14 +964,31 @@ export function computeAttributeArr(
     }
   }
 
+  const missRatePct =
+    missDenominator > 0 ? (missCount / missDenominator) * 100 : null;
+  const falseAlarmRatePct =
+    falseAlarmDenominator > 0
+      ? (falseAlarmCount / falseAlarmDenominator) * 100
+      : null;
+  const hasStandards = allVsStdTotal > 0;
+
+  const maxMiss = settings.maxMissRatePct ?? DEFAULT_ARR_SETTINGS.maxMissRatePct ?? 2;
+  const maxFalseAlarm =
+    settings.maxFalseAlarmRatePct ?? DEFAULT_ARR_SETTINGS.maxFalseAlarmRatePct ?? 5;
+
   let verdict: MsaVerdict;
   if (betweenTotal === 0) {
     verdict = "insufficient";
   } else {
-    const refPct = allVsStdTotal > 0 ? allVsStandardPct : betweenOperatorsPct;
+    const refPct = hasStandards ? allVsStandardPct : betweenOperatorsPct;
+    const missOk = missRatePct === null || missRatePct <= maxMiss;
+    const falseAlarmOk =
+      falseAlarmRatePct === null || falseAlarmRatePct <= maxFalseAlarm;
     if (
       refPct >= settings.passThresholdPct &&
-      fleissKappa >= settings.kappaThreshold
+      fleissKappa >= settings.kappaThreshold &&
+      missOk &&
+      falseAlarmOk
     ) {
       verdict = "pass";
     } else if (refPct >= settings.passThresholdPct * 0.8 || fleissKappa >= 0.4) {
@@ -917,6 +1003,7 @@ export function computeAttributeArr(
     partsCount: partOrder.length,
     operatorsCount: opOrder.length,
     trialsCount: maxTrials,
+    hasStandards,
     withinByOperator,
     vsStandardByOperator,
     withinAvgPct,
@@ -924,6 +1011,8 @@ export function computeAttributeArr(
     betweenOperatorsPct,
     allVsStandardPct,
     fleissKappa,
+    missRatePct,
+    falseAlarmRatePct,
     partMatrix,
   };
 }
@@ -1003,7 +1092,9 @@ export function hasAnyVerifyData(design: MetrologyDesign): boolean {
   const hasNonEmptyValues = (rows?: readonly MetrologyVerifyRow[]) =>
     Boolean(
       rows?.some((r) =>
-        Object.values(r.values).some((val) => val.trim().length > 0),
+        Object.values(r.values).some((val) =>
+          typeof val === "boolean" ? true : val.trim().length > 0,
+        ),
       ),
     );
   return (
@@ -1090,7 +1181,7 @@ export function applyVerifyImport(params: {
   ): MetrologyVerifyRow[] => {
     const keySet = new Set(keys);
     return srcRows.map((row) => {
-      const nextValues: Record<string, string> = {};
+      const nextValues: Record<string, MetrologyVerifyCellValue> = {};
       for (const [k, v] of Object.entries(row.values)) {
         if (keySet.has(k)) nextValues[k] = v;
       }
@@ -1130,9 +1221,9 @@ export function applyVerifyImport(params: {
   if (preview.arrLabKeys.length > 0 && params.source.verify?.arr?.lab) {
     const src = params.source.verify.arr.lab;
     const keySet = new Set(preview.arrLabKeys);
-    const nextStandards: Record<string, Record<string, string>> = {};
+    const nextStandards: Record<string, Record<string, MetrologyVerifyCellValue>> = {};
     for (const [part, cols] of Object.entries(src.standards)) {
-      const filtered: Record<string, string> = {};
+      const filtered: Record<string, MetrologyVerifyCellValue> = {};
       for (const [k, v] of Object.entries(cols)) {
         if (keySet.has(k)) filtered[k] = v;
       }
@@ -1152,9 +1243,9 @@ export function applyVerifyImport(params: {
   if (preview.arrGageKeys.length > 0 && params.source.verify?.arr?.gage) {
     const src = params.source.verify.arr.gage;
     const keySet = new Set(preview.arrGageKeys);
-    const nextStandards: Record<string, Record<string, string>> = {};
+    const nextStandards: Record<string, Record<string, MetrologyVerifyCellValue>> = {};
     for (const [part, cols] of Object.entries(src.standards)) {
-      const filtered: Record<string, string> = {};
+      const filtered: Record<string, MetrologyVerifyCellValue> = {};
       for (const [k, v] of Object.entries(cols)) {
         if (keySet.has(k)) filtered[k] = v;
       }

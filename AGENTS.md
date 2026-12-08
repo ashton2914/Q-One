@@ -34,6 +34,7 @@ Q-One is a desktop Quality Management workstation built with **Tauri v2**, **Rea
 12. **Brand Mark**: Render `<QOneLogo />` for any Q-One brand surface (never a text `Q1` placeholder).
 13. **Pure Logic + TDD & Progressive Migration**: Keep pure logic in `src/lib/*.ts` with Vitest tests in `src/lib/__tests__/`. Keep UI copy, code comments, and docs in English. New UI follows all standards; migrate legacy components opportunistically when touched.
 14. **Sticky Tables in Tauri WebView**: Always use `border-separate border-spacing-0` (never `border-collapse`), apply `sticky` + **100% opaque** backgrounds directly on `<th>` (never `sticky` on `<thead>`), put row dividers (`border-b`) on `<td>` instead of `tbody` `divide-y`, and wrap the `overflow-auto` scroll container with a non-scrolling `h-[3px]` `bg-surface-chrome` top-seam mask (`pointer-events-none absolute -top-px right-0 left-0 z-20`).
+15. **Single Entry Point Restraint**: During initial feature development, keep a single canonical entry point per action instead of scattering duplicate buttons across top toolbars, headers, and context menus; only add secondary entry points when explicitly requested.
 
 ## Mandatory Verification Commands
 

@@ -103,15 +103,19 @@ export function MetrologyModeMenu({
           }
           const rect = triggerRef.current?.getBoundingClientRect();
           if (rect) {
-            setAnchorPos({ x: rect.left, y: rect.bottom + 6 });
+            setAnchorPos({ x: rect.left, y: rect.bottom + 4 });
           }
           setOpen(true);
         }}
-        className="flex h-7 items-center gap-1.5 rounded-md border border-neutral-800 bg-neutral-900 px-2 text-xs font-medium text-neutral-100 transition-colors hover:border-neutral-700 hover:bg-neutral-800"
+        className="inline-flex items-center gap-1.5 rounded border border-transparent px-1.5 py-0.5 text-xs font-semibold uppercase tracking-wider text-ink-primary transition-colors hover:border-border-control hover:bg-surface-raised"
       >
-        <ActiveIcon className="h-3.5 w-3.5 shrink-0 text-blue-400" />
-        <span className="truncate">{activeMeta.label}</span>
-        <ChevronDown className="h-3 w-3 shrink-0 text-neutral-400" />
+        <ActiveIcon className="h-3.5 w-3.5 text-ink-muted" />
+        <span>{activeMeta.label}</span>
+        <ChevronDown
+          className={`h-3.5 w-3.5 text-ink-muted transition-transform ${
+            open ? "rotate-180" : ""
+          }`}
+        />
       </button>
 
       {open && anchorPos && (
@@ -119,9 +123,9 @@ export function MetrologyModeMenu({
           x={anchorPos.x}
           y={anchorPos.y}
           role="menu"
-          className="min-w-[188px] rounded-md border border-border-control bg-surface-chrome py-1 shadow-2xl"
+          className="min-w-[196px] rounded-lg border border-border-control bg-surface-chrome shadow-2xl"
         >
-          <div ref={menuContainerRef}>
+          <div ref={menuContainerRef} className="py-1">
             {MODE_ORDER.map((mode) => {
               const meta = getModeMeta(mode);
               const Icon = meta.icon;
@@ -136,26 +140,30 @@ export function MetrologyModeMenu({
                     onSelectMode(mode);
                     setOpen(false);
                   }}
-                  className={`flex w-full items-center justify-between gap-2.5 px-3 py-1.5 text-left text-xs transition-colors ${
+                  className={`flex w-full items-center justify-between gap-2 px-2.5 py-1.5 text-left text-xs transition-colors ${
                     isSelected
-                      ? "bg-surface-raised text-ink-primary"
-                      : "text-ink-secondary hover:bg-surface-canvas hover:text-ink-primary"
+                      ? "bg-blue-500/15 text-blue-300"
+                      : "text-ink-secondary hover:bg-surface-raised hover:text-ink-primary"
                   }`}
                 >
                   <span className="flex items-center gap-2">
                     <Icon
-                      className={`h-3.5 w-3.5 shrink-0 ${
+                      className={`h-3.5 w-3.5 ${
                         isSelected ? "text-blue-400" : "text-ink-muted"
                       }`}
                     />
-                    <span>{meta.label}</span>
+                    <span className="font-medium">{meta.label}</span>
                   </span>
                   <span className="flex items-center gap-1.5 font-mono text-[10px] text-ink-subtle">
                     {meta.lockedGate && (
                       <Lock className="h-3 w-3 text-amber-400/80" />
                     )}
-                    {meta.badge !== null && <span>{meta.badge}</span>}
-                    {isSelected && <Check className="h-3 w-3 text-blue-400" />}
+                    {meta.badge !== null && (
+                      <span className="rounded-full bg-surface-raised px-1.5 py-0.5 font-mono text-[10px] text-ink-muted">
+                        {meta.badge}
+                      </span>
+                    )}
+                    {isSelected && <Check className="h-3.5 w-3.5 text-blue-400" />}
                   </span>
                 </button>
               );

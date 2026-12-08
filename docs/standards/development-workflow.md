@@ -74,7 +74,9 @@ To ensure every Issue's development lifecycle is auditable at any point in time,
 2. **Reuse-First Audit**:
    - Check `src/components/ui/` (`Button`, `IconButton`, `Input`, `Badge`, `Switch`, `Modal`, `FloatingMenu`, `ToolbarGroup`, `PanelHeader`, `EmptyState`, `cn`) and `src/index.css` `@theme` tokens before writing new UI markup.
    - Extract a new primitive into `src/components/ui/` **only** when a generic UI pattern is reused across 2+ distinct modules. Keep domain-specific widgets (e.g., GD&T Feature Control Frame, BOM Node Card, Diff Card) in their owning feature folder.
-3. **Pure Logic Separation**:
+3. **Single Entry Point Restraint**:
+   - During initial feature development, keep a **single canonical entry point** per action (e.g., either the sidebar context menu OR a dedicated toolbar button, not both) instead of scattering duplicate buttons across top toolbars, headers, and context menus. Only add secondary entry points when explicitly requested or justified by a clear workflow need.
+4. **Pure Logic Separation**:
    - Place pure state transitions, sorting, diffing, coordinate transforms, validation, formula evaluation, and shortcut resolution in `src/lib/*.ts`.
    - Cover all new pure logic with Vitest unit tests in `src/lib/__tests__/*.test.ts` (TDD: failing test first, then minimal implementation).
 4. **Verification Gate (Mandatory Before Opening PR)**:
@@ -101,6 +103,7 @@ Before completing any UI or interaction change, verify all 10 gates:
 - [ ] **States Complete**: Empty (`<EmptyState />`), disabled, loading/error, and hover/focus states are handled cleanly; tabular workspaces preserve scroll/tab state across module switches.
 - [ ] **Brand Mark & Backdrops**: Any Q-One logo renders `<QOneLogo />` (never plain text `Q1`); decorative backdrops remain monochrome, ultra-low-contrast, and `pointer-events-none`.
 - [ ] **Sticky Tables (WebKit/Tauri)**: Scrollable tables with sticky headers/columns use `border-separate border-spacing-0`, apply `sticky` + **100% opaque** backgrounds (`bg-surface-chrome`) directly on `<th>` (never `sticky` on `<thead>` or `border-collapse`), place row dividers on `<td>` instead of `tbody` `divide-y`, and wrap the `overflow-auto` container with a non-scrolling `h-[3px]` `bg-surface-chrome` top-seam mask (`pointer-events-none absolute -top-px right-0 left-0 z-20`).
+- [ ] **Single Entry Point Restraint**: Each action in a new feature has one clear canonical entry point; no redundant duplicate buttons across toolbars, headers, and menus unless explicitly justified.
 
 ---
 

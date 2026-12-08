@@ -9,6 +9,7 @@ import {
   DEFAULT_ARR_SETTINGS,
   DEFAULT_GRR_SETTINGS,
   applyVerifyImport,
+  attributeValueToBoolean,
   buildMetrologyVerifyColumns,
   computeAnovaGrr,
   computeAttributeArr,
@@ -250,5 +251,63 @@ describe("metrologyMsa", () => {
       pointGroups: [],
     });
     expect(imported.verify?.grr?.lab?.rows[0].values).toEqual({ d1: "10.01" });
+  });
+
+  it("computes GRR % Tol Observed and % Repeat Values even before full ANOVA is ready", () => {
+    // 1 operator, 2 parts -> insufficient for ANOVA, but enough for observed range & repeat values
+    const partialRows: MetrologyVerifyRow[] = [
+      { id: "r1", part: "P1", operator: "Op1", trial: "1", values: { "dim-1": "10.0" } },
+      { id: "r2", part: "P1", operator: "Op1", trial: "2", values: { "dim-1": "10.0" } },
+      { id: "r3", part: "P2", operator: "Op1", trial: "1", values: { "dim-1": "10.5" } },
+      { id: "r4", part: "P2", operator: "Op1", trial: "2", values: { "dim-1": "10.2" } },
+    ];
+    const partial = computeAnovaGrr(partialRows, "dim-1", 1.0, DEFAULT_GRR_SETTINGS);
+    expect(partial.verdict).toBe("insufficient");
+    // Range = 10.5 - 10.0 = 0.5; tol = 1.0 => 50%
+    expect(partial.pctTolObserved).toBeCloseTo(50, 5);
+    // 4 values, 3 unique (10.0, 10.5, 10.2) => (4 - 3) / 4 = 25%
+    expect(partial.pctRepeatValues).toBeCloseTo(25, 5);
+
+    const noTol = computeAnovaGrr(partialRows, "dim-1", null, DEFAULT_GRR_SETTINGS);
+    expect(noTol.pctTolObserved).toBeNull();
+    expect(noTol.pctRepeatValues).toBeCloseTo(25, 5);
+  });
+
+  it("normalizes booleans for ARR and computes Miss Rate (β) and False Alarm Rate (α)", () => {
+    expect(normalizeAttributeValue(true)).toBe("OK");
+    expect(normalizeAttributeValue(false)).toBe("NG");
+    expect(attributeValueToBoolean("1")).toBe(true);
+    expect(attributeValueToBoolean("0")).toBe(false);
+    expect(attributeValueToBoolean("OK")).toBe(true);
+    expect(attributeValueToBoolean("NG")).toBe(false);
+    expect(attributeValueToBoolean("")).toBeNull();
+
+    const standards: Record<string, Record<string, boolean>> = {
+      P1: { "dim-2": true },  // OK
+      P2: { "dim-2": false }, // NG
+    };
+    const rows: MetrologyVerifyRow[] = [
+      // P1 (std=OK): 3 OK, 1 NG => False Alarm = 1/4 = 25%
+      { id: "1", part: "P1", operator: "Op1", trial: "1", values: { "dim-2": true } },
+      { id: "2", part: "P1", operator: "Op1", trial: "2", values: { "dim-2": true } },
+      { id: "3", part: "P1", operator: "Op2", trial: "1", values: { "dim-2": true } },
+      { id: "4", part: "P1", operator: "Op2", trial: "2", values: { "dim-2": false } },
+      // P2 (std=NG): 3 NG, 1 OK => Miss Rate = 1/4 = 25%
+      { id: "5", part: "P2", operator: "Op1", trial: "1", values: { "dim-2": false } },
+      { id: "6", part: "P2", operator: "Op1", trial: "2", values: { "dim-2": false } },
+      { id: "7", part: "P2", operator: "Op2", trial: "1", values: { "dim-2": false } },
+      { id: "8", part: "P2", operator: "Op2", trial: "2", values: { "dim-2": true } },
+    ];
+
+    const res = computeAttributeArr(rows, standards, "dim-2", DEFAULT_ARR_SETTINGS);
+    expect(res.hasStandards).toBe(true);
+    expect(res.missRatePct).toBeCloseTo(25, 5);
+    expect(res.falseAlarmRatePct).toBeCloseTo(25, 5);
+    expect(res.verdict).toBe("fail");
+
+    const noStd = computeAttributeArr(rows, {}, "dim-2", DEFAULT_ARR_SETTINGS);
+    expect(noStd.hasStandards).toBe(false);
+    expect(noStd.missRatePct).toBeNull();
+    expect(noStd.falseAlarmRatePct).toBeNull();
   });
 });
