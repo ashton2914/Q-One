@@ -1,11 +1,12 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import {
   ArrowDown,
   ArrowLeft,
   ArrowRight,
   ArrowUp,
   ChevronLeft,
-  CopyPlus,
+  ClipboardPaste,
+  Copy,
   Grid3X3,
   Lock,
   Trash2,
@@ -24,6 +25,7 @@ import {
 import { useI18n } from "../contexts/I18nContext";
 import { AnnotsetModeMenu } from "./AnnotsetModeMenu";
 import { EmptyState } from "./ui/EmptyState";
+import { FloatingMenu } from "./ui/FloatingMenu";
 
 interface InlineLabelChipProps {
   value: string;
@@ -108,7 +110,9 @@ export interface GridSidebarProps {
   openDiscussionCount?: number;
   onSelectMode: (mode: DrawingAnnotsetMode) => void;
   onJumpToPage: (page: number) => void;
-  onCopyGridToPage: (sourcePage: number, targetPage: number) => void;
+  copiedGridSummary: string | null;
+  onCopyPageGrid: (page: number) => void;
+  onPastePageGrid: (targetPage: number) => void;
   onClearPageGrid: (page: number) => void;
   onRemoveGridLine: (page: number, axis: "x" | "y", index: number) => void;
   onTogglePageDirection: (page: number, axis: "row" | "col") => void;
@@ -131,7 +135,9 @@ export function GridSidebar({
   openDiscussionCount,
   onSelectMode,
   onJumpToPage,
-  onCopyGridToPage,
+  copiedGridSummary,
+  onCopyPageGrid,
+  onPastePageGrid,
   onClearPageGrid,
   onRemoveGridLine,
   onTogglePageDirection,
@@ -139,6 +145,28 @@ export function GridSidebar({
   onBackToDrawings,
 }: GridSidebarProps) {
   const { t } = useI18n();
+  const [contextMenu, setContextMenu] = useState<{
+    page: number;
+    x: number;
+    y: number;
+  } | null>(null);
+
+  useEffect(() => {
+    if (!contextMenu) return;
+    const close = () => setContextMenu(null);
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.isComposing) return;
+      if (e.key === "Escape") close();
+    };
+    window.addEventListener("pointerdown", close);
+    window.addEventListener("keydown", onKeyDown);
+    window.addEventListener("blur", close);
+    return () => {
+      window.removeEventListener("pointerdown", close);
+      window.removeEventListener("keydown", onKeyDown);
+      window.removeEventListener("blur", close);
+    };
+  }, [contextMenu]);
 
   const gridByPage = new Map<number, PageGridConfig>();
   for (const g of pageGrids) {
@@ -227,6 +255,12 @@ export function GridSidebar({
                 <div
                   key={page}
                   onClick={() => onJumpToPage(page)}
+                  onContextMenu={(e) => {
+                    if (readOnly && !grid) return;
+                    e.preventDefault();
+                    e.stopPropagation();
+                    setContextMenu({ page, x: e.clientX, y: e.clientY });
+                  }}
                   role="button"
                   tabIndex={0}
                   onKeyDown={(e) => {
@@ -272,17 +306,6 @@ export function GridSidebar({
                       className="mt-2 flex flex-wrap items-center gap-1"
                       onClick={(e) => e.stopPropagation()}
                     >
-                      {page < pageCount && (
-                        <button
-                          type="button"
-                          onClick={() => onCopyGridToPage(page, page + 1)}
-                          className="inline-flex items-center gap-1 rounded border border-border-subtle bg-surface-chrome px-1.5 py-0.5 font-mono text-[10px] font-medium text-ink-secondary hover:border-border-control hover:bg-surface-raised hover:text-ink-primary"
-                        >
-                          <CopyPlus className="h-3 w-3" />
-                          {t("gridMode.copyToNext", { page: page + 1 })}
-                        </button>
-                      )}
-
                       <button
                         type="button"
                         onClick={() => onTogglePageDirection(page, "row")}
@@ -437,6 +460,95 @@ export function GridSidebar({
           </div>
         )}
       </div>
+
+      {contextMenu &&
+        (() => {
+          const menuGrid = gridByPage.get(contextMenu.page) ?? null;
+          return (
+            <FloatingMenu
+              x={contextMenu.x}
+              y={contextMenu.y}
+              role="menu"
+              aria-label={t("gridMode.pageActionsAria")}
+              onPointerDown={(e) => e.stopPropagation()}
+              className="w-52 rounded-md border border-border-control bg-surface-raised py-1 text-xs shadow-2xl"
+            >
+              <button
+                type="button"
+                role="menuitem"
+                disabled={!menuGrid}
+                onClick={() => {
+                  if (!menuGrid) return;
+                  setContextMenu(null);
+                  onCopyPageGrid(contextMenu.page);
+                }}
+                className={
+                  menuGrid
+                    ? "flex w-full items-center gap-2 px-3 py-1.5 text-left text-ink-primary hover:bg-surface-hover"
+                    : "flex w-full cursor-not-allowed items-center gap-2 px-3 py-1.5 text-left text-ink-disabled"
+                }
+              >
+                <Copy
+                  className={
+                    menuGrid
+                      ? "h-3.5 w-3.5 shrink-0 text-ink-muted"
+                      : "h-3.5 w-3.5 shrink-0 text-ink-disabled"
+                  }
+                />
+                <span className="flex-1 truncate">{t("gridMode.copyGrid")}</span>
+                <span className="font-mono text-[10px] text-ink-subtle">
+                  P{contextMenu.page}
+                </span>
+              </button>
+
+              {!readOnly && (
+                <button
+                  type="button"
+                  role="menuitem"
+                  disabled={!copiedGridSummary}
+                  onClick={() => {
+                    if (!copiedGridSummary) return;
+                    setContextMenu(null);
+                    onPastePageGrid(contextMenu.page);
+                  }}
+                  className={
+                    copiedGridSummary
+                      ? "flex w-full items-center gap-2 px-3 py-1.5 text-left text-blue-300 hover:bg-blue-500/15 hover:text-blue-200"
+                      : "flex w-full cursor-not-allowed items-center gap-2 px-3 py-1.5 text-left text-ink-disabled"
+                  }
+                >
+                  <ClipboardPaste className="h-3.5 w-3.5 shrink-0" />
+                  <span className="flex-1 truncate">
+                    {t("gridMode.pasteGrid")}
+                  </span>
+                  {copiedGridSummary && (
+                    <span className="font-mono text-[10px] text-blue-300/80">
+                      {copiedGridSummary}
+                    </span>
+                  )}
+                </button>
+              )}
+
+              {!readOnly && menuGrid && (
+                <>
+                  <div className="my-1 border-t border-border-subtle" />
+                  <button
+                    type="button"
+                    role="menuitem"
+                    onClick={() => {
+                      setContextMenu(null);
+                      onClearPageGrid(contextMenu.page);
+                    }}
+                    className="flex w-full items-center gap-2 px-3 py-1.5 text-left text-rose-400 hover:bg-rose-950/60 hover:text-rose-300"
+                  >
+                    <Trash2 className="h-3.5 w-3.5 shrink-0" />
+                    <span className="truncate">{t("gridMode.clearGrid")}</span>
+                  </button>
+                </>
+              )}
+            </FloatingMenu>
+          );
+        })()}
     </div>
   );
 }

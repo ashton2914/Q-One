@@ -321,6 +321,12 @@ export function copyPageGridToPage(
   });
 }
 
+export function formatPageGridSummary(grid: PageGridConfig): string {
+  const rows = grid.yLines.length + 1;
+  const cols = grid.xLines.length + 1;
+  return `P${grid.page} · ${rows}×${cols}`;
+}
+
 export function upsertPageGrid(
   pageGrids: readonly PageGridConfig[] | undefined,
   nextGrid: PageGridConfig | null,

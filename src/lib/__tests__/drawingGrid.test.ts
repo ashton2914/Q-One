@@ -6,6 +6,7 @@ import {
   detectPageGridFromTextItems,
   findGridCellRect,
   formatMarkerLocation,
+  formatPageGridSummary,
   getEffectiveColLabels,
   getEffectiveRowLabels,
   getGridCells,
@@ -143,5 +144,38 @@ describe("drawingGrid", () => {
       { text: "12.50 ±0.05", x: 0.4, y: 0.5, width: 0.1, height: 0.02 },
     ]);
     expect(detected).toBeNull();
+  });
+
+  it("formats grid summary and deep-clones when copying across pages", () => {
+    const source = createEvenPageGrid(1, 4, 4, {
+      bounds: { left: 0.05, right: 0.95, top: 0.05, bottom: 0.95 },
+    });
+    source.rowLabels = ["R1", "R2", "R3", "R4"];
+    source.colLabels = ["C1", "C2", "C3", "C4"];
+
+    expect(formatPageGridSummary(source)).toBe("P1 · 4×4");
+
+    const snapshot = copyPageGridToPage(source, 1);
+    const pasted = copyPageGridToPage(snapshot, 5);
+
+    // Mutate source arrays/objects after copy to ensure snapshot and pasted target remain isolated
+    source.xLines.push(0.99);
+    source.yLines.push(0.99);
+    source.rowLabels[0] = "MUTATED";
+    source.colLabels[0] = "MUTATED";
+    source.bounds!.left = 0.2;
+
+    expect(snapshot.xLines).toHaveLength(3);
+    expect(snapshot.yLines).toHaveLength(3);
+    expect(snapshot.rowLabels?.[0]).toBe("R1");
+    expect(snapshot.colLabels?.[0]).toBe("C1");
+    expect(snapshot.bounds?.left).toBe(0.05);
+
+    expect(pasted.page).toBe(5);
+    expect(pasted.xLines).toHaveLength(3);
+    expect(pasted.yLines).toHaveLength(3);
+    expect(pasted.rowLabels?.[0]).toBe("R1");
+    expect(pasted.colLabels?.[0]).toBe("C1");
+    expect(pasted.bounds?.left).toBe(0.05);
   });
 });
