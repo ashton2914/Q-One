@@ -5,13 +5,17 @@ import type {
   PointGroup,
 } from "../../types/project";
 import {
+  applyDirectMentionInsertion,
   applyMentionInsertion,
   buildMetrologyMentionCandidates,
   candidateToStepMention,
   detectActiveMentionQuery,
   filterMetrologyMentionCandidates,
+  insertStepMentionInOrder,
   parseMetrologyStepSegments,
   pruneMetrologyStepMentions,
+  resolveFigureElementClickMentionCandidate,
+  resolvePointClickMentionCandidate,
 } from "../metrologyMentions";
 
 function makeEntry(): MetrologyDimensionEntry {
@@ -253,5 +257,231 @@ describe("metrologyMentions", () => {
     );
     expect(mtdP1).toHaveLength(1);
     expect(mtdP1[0].group === "mtd" && mtdP1[0].elementId).toBe("pt-1");
+  });
+
+  describe("applyDirectMentionInsertion", () => {
+    it("inserts into an empty string with trailing space", () => {
+      expect(
+        applyDirectMentionInsertion("", { start: 0, end: 0 }, "@P1"),
+      ).toEqual({
+        nextText: "@P1 ",
+        nextCursor: 4,
+        insertAt: 0,
+      });
+    });
+
+    it("inserts after text without trailing space by prepending a space", () => {
+      expect(
+        applyDirectMentionInsertion("Measure", { start: 7, end: 7 }, "@P1"),
+      ).toEqual({
+        nextText: "Measure @P1 ",
+        nextCursor: 12,
+        insertAt: 8,
+      });
+    });
+
+    it("inserts after text with trailing space without doubling space", () => {
+      expect(
+        applyDirectMentionInsertion("Measure ", { start: 8, end: 8 }, "@P1"),
+      ).toEqual({
+        nextText: "Measure @P1 ",
+        nextCursor: 12,
+        insertAt: 8,
+      });
+    });
+
+    it("inserts mid-sentence before non-whitespace with trailing space", () => {
+      expect(
+        applyDirectMentionInsertion("From to", { start: 5, end: 5 }, "@P1"),
+      ).toEqual({
+        nextText: "From @P1 to",
+        nextCursor: 9,
+        insertAt: 5,
+      });
+    });
+
+    it("inserts mid-sentence before existing space without duplicating trailing space", () => {
+      expect(
+        applyDirectMentionInsertion("From  to", { start: 5, end: 5 }, "@P1"),
+      ).toEqual({
+        nextText: "From @P1 to",
+        nextCursor: 8,
+        insertAt: 5,
+      });
+    });
+
+    it("replaces a selected range cleanly", () => {
+      expect(
+        applyDirectMentionInsertion(
+          "Measure ABC now",
+          { start: 8, end: 11 },
+          "@P1",
+        ),
+      ).toEqual({
+        nextText: "Measure @P1 now",
+        nextCursor: 11,
+        insertAt: 8,
+      });
+    });
+
+    it("replaces an active @query at cursor", () => {
+      expect(
+        applyDirectMentionInsertion("Measure @p", { start: 10, end: 10 }, "@P1"),
+      ).toEqual({
+        nextText: "Measure @P1 ",
+        nextCursor: 12,
+        insertAt: 8,
+      });
+    });
+  });
+
+  it("inserts duplicate step mentions in occurrence order", () => {
+    const entry = makeEntry();
+    const candidates = buildMetrologyMentionCandidates({
+      entry,
+      scopedDimensions: [],
+    });
+    const p1 = candidates.find(
+      (c) => c.group === "mtd" && c.elementId === "pt-1",
+    )!;
+    const p2 = candidates.find(
+      (c) => c.group === "mtd" && c.elementId === "pt-2",
+    )!;
+    const m1 = candidateToStepMention(p1);
+    const m2 = candidateToStepMention(p2);
+
+    const existing = [m1, m2];
+    const next = insertStepMentionInOrder(existing, "Start @P1 to @P2", 0, m1);
+    expect(next).toEqual([m1, m1, m2]);
+
+    const after = insertStepMentionInOrder(existing, "@P1 to @P2 ", 11, m1);
+    expect(after).toEqual([m1, m2, m1]);
+  });
+
+  it("resolves clicked MTD, reference, and drawing points to mention candidates", () => {
+    const entry = makeEntry();
+    const drwPt = makeDim({
+      id: "pt-drw-1",
+      kind: "point",
+      balloonNumber: 1,
+      name: "D1",
+    });
+    const candidates = buildMetrologyMentionCandidates({
+      entry,
+      scopedDimensions: [],
+      drawingPoints: [drwPt],
+    });
+
+    expect(
+      resolvePointClickMentionCandidate(
+        { kind: "mtdPoint", pointId: "pt-1", figureId: "fig-lab-1" },
+        candidates,
+      )?.token,
+    ).toBe("@P1");
+
+    expect(
+      resolvePointClickMentionCandidate(
+        {
+          kind: "mtdPoint",
+          pointId: "pt-ref-mtd",
+          figureId: "fig-gage-1",
+          refPointId: "pt-1",
+        },
+        candidates,
+      )?.token,
+    ).toBe("@P1");
+
+    expect(
+      resolvePointClickMentionCandidate(
+        {
+          kind: "mtdPoint",
+          pointId: "pt-ref-drw",
+          figureId: "fig-gage-1",
+          refDrawingPointId: "pt-drw-1",
+        },
+        candidates,
+      )?.token,
+    ).toBe("@D1");
+
+    expect(
+      resolvePointClickMentionCandidate(
+        { kind: "drawingPoint", dimensionId: "pt-drw-1" },
+        candidates,
+      )?.token,
+    ).toBe("@D1");
+
+    expect(
+      resolvePointClickMentionCandidate(
+        { kind: "mtdPoint", pointId: "missing", figureId: "fig-lab-1" },
+        candidates,
+      ),
+    ).toBeNull();
+  });
+
+  it("resolves clicked MTD lines, circles, ellipses, dimensions, and drawing notes", () => {
+    const entry = makeEntry();
+    const dim = makeDim({ id: "dim-1", balloonNumber: 1, name: "201" });
+    const note = makeDim({
+      id: "note-1",
+      kind: "note",
+      balloonNumber: 4,
+      name: "N4",
+      notes: "General note",
+    });
+    const candidates = buildMetrologyMentionCandidates({
+      entry,
+      scopedDimensions: [dim],
+      drawingNotes: [note],
+    });
+
+    expect(
+      resolveFigureElementClickMentionCandidate(
+        {
+          kind: "mtdElement",
+          elementKind: "line",
+          elementId: "ln-1",
+          figureId: "fig-lab-1",
+        },
+        candidates,
+      )?.token,
+    ).toBe("@L1");
+
+    expect(
+      resolveFigureElementClickMentionCandidate(
+        {
+          kind: "mtdElement",
+          elementKind: "circle",
+          elementId: "cir-1",
+          figureId: "fig-lab-1",
+        },
+        candidates,
+      )?.token,
+    ).toBe("@C1");
+
+    expect(
+      resolveFigureElementClickMentionCandidate(
+        {
+          kind: "mtdElement",
+          elementKind: "ellipse",
+          elementId: "elp-1",
+          figureId: "fig-gage-1",
+        },
+        candidates,
+      )?.token,
+    ).toBe("@E1");
+
+    expect(
+      resolveFigureElementClickMentionCandidate(
+        { kind: "annotElement", dimensionId: "dim-1" },
+        candidates,
+      )?.token,
+    ).toBe("@201");
+
+    expect(
+      resolveFigureElementClickMentionCandidate(
+        { kind: "annotElement", dimensionId: "note-1" },
+        candidates,
+      )?.token,
+    ).toBe("@N4");
   });
 });

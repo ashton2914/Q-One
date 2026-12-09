@@ -1111,6 +1111,7 @@
   "metrology.cadFitEllipse": "Ellipse einpassen",
   "metrology.cadMidline": "Mittellinie konstruieren",
   "metrology.mentionHint": "@ eingeben für MTD oder Annot",
+  "metrology.clickPointToInsert": "Klicken, um {token} in den Schritt einzufügen",
   "metrology.mentionGroupMtd": "MTD-Elemente",
   "metrology.mentionGroupAnnot": "Annot-Maße",
   "metrology.addDimensions": "Maße hinzufügen",

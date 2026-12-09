@@ -1111,6 +1111,7 @@
   "metrology.cadFitEllipse": "拟合椭圆",
   "metrology.cadMidline": "构造中线",
   "metrology.mentionHint": "输入 @ 引用 MTD 元素或 Annot 尺寸",
+  "metrology.clickPointToInsert": "点击插入 {token} 到当前步骤",
   "metrology.mentionGroupMtd": "MTD 图面元素",
   "metrology.mentionGroupAnnot": "Annot 尺寸",
   "metrology.addDimensions": "添加尺寸",

@@ -1111,6 +1111,7 @@
   "metrology.cadFitEllipse": "타원 피팅",
   "metrology.cadMidline": "중심선 생성",
   "metrology.mentionHint": "@ 입력으로 MTD 또는 치수 참조",
+  "metrology.clickPointToInsert": "클릭하여 {token}을(를) 단계에 삽입",
   "metrology.mentionGroupMtd": "MTD 요소",
   "metrology.mentionGroupAnnot": "Annot 치수",
   "metrology.addDimensions": "치수 추가",
