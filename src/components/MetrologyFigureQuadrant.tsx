@@ -130,6 +130,16 @@ export function MetrologyFigureQuadrant({
     [allEntryFigures, effectiveFigures],
   );
 
+  const pointFigureTitleById = useMemo(() => {
+    const map = new Map<string, string>();
+    for (const fig of namingPool) {
+      for (const pt of fig.points) {
+        map.set(pt.id, fig.title);
+      }
+    }
+    return map;
+  }, [namingPool]);
+
   const handleAddLinkedDrawing = () => {
     const drawingId = dimension?.drawingId ?? boundDrawingId;
     const page = dimension?.marker?.page ?? dimension?.page ?? 1;
@@ -333,6 +343,7 @@ export function MetrologyFigureQuadrant({
             allDimensionLines={allDimensionLines}
             allDimensionCircles={allDimensionCircles}
             allDimensionEllipses={allDimensionEllipses}
+            pointFigureTitleById={pointFigureTitleById}
             highlightRequest={highlightRequest}
             onChangeFigure={(nextFig) => {
               if (readOnly) return;

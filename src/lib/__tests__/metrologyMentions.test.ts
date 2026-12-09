@@ -233,4 +233,25 @@ describe("metrologyMentions", () => {
     expect(pruned[0].annotTargetKind).toBe("pointGroup");
     expect(pruned[0].pointGroupId).toBe("grp-1");
   });
+
+  it("skips reference MetrologyPoints in step @mention candidates", () => {
+    const entry = makeEntry();
+    entry.gageFigures[0].points.push({
+      id: "pt-ref-1",
+      name: "P1",
+      x: 0.3,
+      y: 0.3,
+      refPointId: "pt-1",
+    });
+
+    const candidates = buildMetrologyMentionCandidates({
+      entry,
+      scopedDimensions: [],
+    });
+    const mtdP1 = candidates.filter(
+      (c) => c.group === "mtd" && c.elementKind === "point" && c.label === "P1",
+    );
+    expect(mtdP1).toHaveLength(1);
+    expect(mtdP1[0].group === "mtd" && mtdP1[0].elementId).toBe("pt-1");
+  });
 });

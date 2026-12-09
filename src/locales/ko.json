@@ -1247,5 +1247,8 @@
   "metrology.arrDiagWideSpread": "Wide sample spread: high agreement may reflect large gaps near tolerance limits rather than gage precision.",
   "metrology.arrDiagWeakCapability": "Weak gage capability: wide gray zone or high analytic %GRR (>30% Tol) / failed agreement.",
   "metrology.arrDiagInsufficientNumeric": "Insufficient numeric reference spread: enter numeric reference values spanning both OK and NG near limits.",
-  "metrology.chartArrDetectionTitle": "Detection Probability Curve"
+  "metrology.chartArrDetectionTitle": "Detection Probability Curve",
+  "metrology.refPointNotFound": "참조할 점 \"@{name}\"을(를) 찾을 수 없습니다.",
+  "metrology.refPointSameFigure": "점 \"{name}\"은(는) 현재 뷰에 있습니다. 다른 뷰의 점을 참조하세요.",
+  "metrology.refPointNoMatch": "다른 뷰나 도면에 일치하는 점이 없습니다."
 }

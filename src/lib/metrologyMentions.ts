@@ -46,6 +46,7 @@ function buildMtdFromFigure(
   const figLabel = `${figureMode === "lab" ? "Lab" : "Gage"} · ${fig.title}`;
 
   for (const pt of fig.points) {
+    if (pt.refPointId || pt.refDrawingPointId) continue;
     const name = pt.name.trim();
     if (!name) continue;
     const token = `@${name}`;

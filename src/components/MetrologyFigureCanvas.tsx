@@ -30,16 +30,20 @@ import type {
   MetrologyPoint,
 } from "../types/project";
 import {
+  buildPointReferenceCandidates,
   clampNormalizedCoord,
+  filterPointReferenceCandidates,
   findOverlaysInNormalizedRect,
   isMetrologyCircleNameTaken,
   isMetrologyEllipseNameTaken,
   isMetrologyLineNameTaken,
-  isMetrologyPointNameTaken,
+  isMetrologyPointReference,
   nextMetrologyCircleName,
   nextMetrologyEllipseName,
   nextMetrologyLineName,
   nextMetrologyPointName,
+  resolveMetrologyPointDisplayName,
+  resolvePointRenameInput,
   toggleMetrologyFigureLock,
 } from "../lib/metrology";
 import {
@@ -130,6 +134,7 @@ export interface MetrologyFigureCanvasProps {
   allDimensionLines: readonly MetrologyAuxLine[];
   allDimensionCircles: readonly MetrologyCircle[];
   allDimensionEllipses: readonly MetrologyEllipse[];
+  pointFigureTitleById?: ReadonlyMap<string, string>;
   highlightRequest?: {
     figureId: string;
     elementKind?: "point" | "line" | "circle" | "ellipse";
@@ -158,6 +163,7 @@ export function MetrologyFigureCanvas({
   allDimensionLines,
   allDimensionCircles,
   allDimensionEllipses,
+  pointFigureTitleById,
   highlightRequest,
   onChangeFigure,
   onPasteImageFile,
@@ -199,6 +205,12 @@ export function MetrologyFigureCanvas({
     kind: OverlayKind;
     id: string;
     value: string;
+  } | null>(null);
+  const editingInputRef = useRef<HTMLInputElement>(null);
+  const [refMenuIndex, setRefMenuIndex] = useState(0);
+  const [refMenuAnchor, setRefMenuAnchor] = useState<{
+    x: number;
+    y: number;
   } | null>(null);
   const [highlightedOverlay, setHighlightedOverlay] = useState<{
     kind: OverlayKind;
@@ -1336,23 +1348,138 @@ export function MetrologyFigureCanvas({
     setContextMenu(null);
   }, [contentAspect, onChangeFigure, selectedKeys]);
 
+  const currentFigurePointIds = useMemo(
+    () => new Set(figure.points.map((p) => p.id)),
+    [figure.points],
+  );
+
+  const pointRefCandidates = useMemo(
+    () =>
+      buildPointReferenceCandidates({
+        allDimensionPoints,
+        currentFigurePointIds,
+        allDrawingPoints,
+        pointFigureTitleById,
+      }),
+    [
+      allDimensionPoints,
+      allDrawingPoints,
+      currentFigurePointIds,
+      pointFigureTitleById,
+    ],
+  );
+
+  const isPointRefQueryActive = Boolean(
+    editingLabel?.kind === "point" &&
+      editingLabel.value.trimStart().startsWith("@"),
+  );
+  const pointRefQuery = isPointRefQueryActive
+    ? editingLabel!.value.trimStart().slice(1)
+    : "";
+  const activePointRefMatches = useMemo(
+    () =>
+      isPointRefQueryActive
+        ? filterPointReferenceCandidates(pointRefCandidates, pointRefQuery).slice(
+            0,
+            12,
+          )
+        : [],
+    [isPointRefQueryActive, pointRefCandidates, pointRefQuery],
+  );
+
+  useEffect(() => {
+    setRefMenuIndex(0);
+  }, [editingLabel?.id, pointRefQuery]);
+
+  useEffect(() => {
+    if (!isPointRefQueryActive) {
+      setRefMenuAnchor(null);
+      return;
+    }
+    const updateAnchor = () => {
+      const rect = editingInputRef.current?.getBoundingClientRect();
+      if (!rect) return;
+      setRefMenuAnchor({ x: rect.left, y: rect.bottom + 4 });
+    };
+    const raf = window.requestAnimationFrame(updateAnchor);
+    return () => window.cancelAnimationFrame(raf);
+  }, [isPointRefQueryActive, editingLabel?.id, editingLabel?.value]);
+
+  const commitPointRename = useCallback(
+    (rawValue: string) => {
+      if (!editingLabel || editingLabel.kind !== "point") return;
+      const res = resolvePointRenameInput({
+        rawValue,
+        editingPointId: editingLabel.id,
+        allDimensionPoints,
+        currentFigurePointIds,
+        allDrawingPoints,
+      });
+      if (!res.ok) {
+        if (res.reason === "duplicate") {
+          onNotify?.(
+            "error",
+            t("metrology.duplicatePointName", { name: res.name }),
+          );
+        } else if (res.reason === "ref_same_figure") {
+          onNotify?.(
+            "error",
+            t("metrology.refPointSameFigure", { name: res.targetName }),
+          );
+        } else if (res.reason === "ref_not_found") {
+          onNotify?.(
+            "error",
+            t("metrology.refPointNotFound", { name: res.targetName }),
+          );
+        }
+        setEditingLabel(null);
+        return;
+      }
+      onChangeFigure({
+        ...figure,
+        points: figure.points.map((p) => {
+          if (p.id !== editingLabel.id) return p;
+          const {
+            refPointId: _oldRefPt,
+            refDrawingPointId: _oldRefDrw,
+            ...base
+          } = p;
+          if (res.mode === "ref_mtd") {
+            return { ...base, name: res.name, refPointId: res.refPointId };
+          }
+          if (res.mode === "ref_drawing") {
+            return {
+              ...base,
+              name: res.name,
+              refDrawingPointId: res.refDrawingPointId,
+            };
+          }
+          return { ...base, name: res.name };
+        }),
+      });
+      setEditingLabel(null);
+    },
+    [
+      allDimensionPoints,
+      allDrawingPoints,
+      currentFigurePointIds,
+      editingLabel,
+      figure,
+      onChangeFigure,
+      onNotify,
+      t,
+    ],
+  );
+
   const handleCommitLabelEdit = () => {
     if (!editingLabel) return;
+    if (editingLabel.kind === "point") {
+      commitPointRename(editingLabel.value);
+      return;
+    }
     const trimmed = editingLabel.value.trim();
     if (trimmed) {
-      if (editingLabel.kind === "point") {
-        if (isMetrologyPointNameTaken(allDimensionPoints, trimmed, editingLabel.id)) {
-          onNotify?.("error", t("metrology.duplicatePointName", { name: trimmed }));
-          setEditingLabel(null);
-          return;
-        }
-        onChangeFigure({
-          ...figure,
-          points: figure.points.map((p) =>
-            p.id === editingLabel.id ? { ...p, name: trimmed } : p,
-          ),
-        });
-      } else if (editingLabel.kind === "line") {
+      if (editingLabel.kind === "line") {
         if (isMetrologyLineNameTaken(allDimensionLines, trimmed, editingLabel.id)) {
           onNotify?.("error", t("metrology.duplicateLineName", { name: trimmed }));
           setEditingLabel(null);
@@ -2190,9 +2317,14 @@ export function MetrologyFigureCanvas({
           {figure.points.map((pt) => {
             const pos = normalizedToViewport(pt.x, pt.y);
             const isSel = selectedKeys.has(makeOverlayKey("point", pt.id));
+            const isRef = isMetrologyPointReference(pt);
             const isHi =
-              highlightedOverlay?.kind === "point" &&
-              highlightedOverlay.id === pt.id;
+              (highlightedOverlay?.kind === "point" &&
+                (highlightedOverlay.id === pt.id ||
+                  (pt.refPointId !== undefined &&
+                    highlightedOverlay.id === pt.refPointId))) ||
+              (pt.refDrawingPointId !== undefined &&
+                highlightedDrawingPointIds.includes(pt.refDrawingPointId));
             const isDimmed = hasAnyHighlight && !isHi;
             return (
               <g
@@ -2209,6 +2341,18 @@ export function MetrologyFigureCanvas({
                     fill="rgba(168, 85, 247, 0.22)"
                     stroke="#c084fc"
                     strokeWidth={1.5}
+                  />
+                )}
+                {isRef && (
+                  <circle
+                    cx={pos.x}
+                    cy={pos.y}
+                    r={isSel ? 8.5 : 7}
+                    fill="none"
+                    stroke="#c084fc"
+                    strokeWidth={1}
+                    strokeDasharray="2 2"
+                    opacity={0.85}
                   />
                 )}
                 <circle
@@ -2520,9 +2664,19 @@ export function MetrologyFigureCanvas({
         figure.points.map((pt) => {
           const pos = normalizedToViewport(pt.x, pt.y);
           const isSel = selectedKeys.has(makeOverlayKey("point", pt.id));
+          const isRef = isMetrologyPointReference(pt);
+          const displayName = resolveMetrologyPointDisplayName(
+            pt,
+            allDimensionPoints,
+            allDrawingPoints,
+          );
           const isHi =
-            highlightedOverlay?.kind === "point" &&
-            highlightedOverlay.id === pt.id;
+            (highlightedOverlay?.kind === "point" &&
+              (highlightedOverlay.id === pt.id ||
+                (pt.refPointId !== undefined &&
+                  highlightedOverlay.id === pt.refPointId))) ||
+            (pt.refDrawingPointId !== undefined &&
+              highlightedDrawingPointIds.includes(pt.refDrawingPointId));
           const isDimmed = hasAnyHighlight && !isHi;
           const isEditing =
             editingLabel?.kind === "point" && editingLabel.id === pt.id;
@@ -2538,6 +2692,7 @@ export function MetrologyFigureCanvas({
             >
               {isEditing ? (
                 <input
+                  ref={editingInputRef}
                   autoFocus
                   value={editingLabel.value}
                   onChange={(e) =>
@@ -2545,11 +2700,42 @@ export function MetrologyFigureCanvas({
                   }
                   onBlur={handleCommitLabelEdit}
                   onKeyDown={(e) => {
+                    e.stopPropagation();
                     if (e.nativeEvent.isComposing) return;
+                    if (isPointRefQueryActive && activePointRefMatches.length > 0) {
+                      if (e.key === "ArrowDown") {
+                        e.preventDefault();
+                        setRefMenuIndex(
+                          (idx) => (idx + 1) % activePointRefMatches.length,
+                        );
+                        return;
+                      }
+                      if (e.key === "ArrowUp") {
+                        e.preventDefault();
+                        setRefMenuIndex(
+                          (idx) =>
+                            (idx - 1 + activePointRefMatches.length) %
+                            activePointRefMatches.length,
+                        );
+                        return;
+                      }
+                      if (e.key === "Tab" || e.key === "Enter") {
+                        e.preventDefault();
+                        const chosen =
+                          activePointRefMatches[refMenuIndex] ??
+                          activePointRefMatches[0];
+                        if (chosen) {
+                          commitPointRename(chosen.token);
+                        } else {
+                          handleCommitLabelEdit();
+                        }
+                        return;
+                      }
+                    }
                     if (e.key === "Enter") handleCommitLabelEdit();
                     if (e.key === "Escape") setEditingLabel(null);
                   }}
-                  className="w-16 rounded border border-purple-400 bg-surface-chrome px-1 py-0.5 font-mono text-[10px] text-ink-primary outline-none"
+                  className="w-24 rounded border border-purple-400 bg-surface-chrome px-1 py-0.5 font-mono text-[10px] text-ink-primary outline-none"
                 />
               ) : (
                 <button
@@ -2571,7 +2757,7 @@ export function MetrologyFigureCanvas({
                       setEditingLabel({
                         kind: "point",
                         id: pt.id,
-                        value: pt.name,
+                        value: displayName,
                       });
                     }
                   }}
@@ -2579,6 +2765,8 @@ export function MetrologyFigureCanvas({
                     openOverlayContextMenu(e, { kind: "point", id: pt.id })
                   }
                   className={`rounded border px-1 py-0.2 font-mono text-[10px] leading-tight shadow-sm transition-colors ${
+                    isRef ? "border-dashed" : ""
+                  } ${
                     isHi
                       ? "border-purple-400 bg-purple-600 text-white"
                       : isSel
@@ -2586,7 +2774,7 @@ export function MetrologyFigureCanvas({
                         : "border-purple-500/50 bg-surface-chrome/90 text-purple-300"
                   }`}
                 >
-                  {pt.name}
+                  {displayName}
                 </button>
               )}
             </div>
@@ -2959,7 +3147,16 @@ export function MetrologyFigureCanvas({
               if (!parsed) return null;
               const currentName =
                 parsed.kind === "point"
-                  ? figure.points.find((p) => p.id === parsed.id)?.name
+                  ? (() => {
+                      const pt = figure.points.find((p) => p.id === parsed.id);
+                      return pt
+                        ? resolveMetrologyPointDisplayName(
+                            pt,
+                            allDimensionPoints,
+                            allDrawingPoints,
+                          )
+                        : undefined;
+                    })()
                   : parsed.kind === "line"
                     ? figure.lines.find((l) => l.id === parsed.id)?.name
                     : parsed.kind === "circle"
@@ -2997,6 +3194,50 @@ export function MetrologyFigureCanvas({
             </span>
             <span className="font-mono text-[10px] text-rose-300/70">Del</span>
           </button>
+        </FloatingMenu>
+      )}
+
+      {/* @Point Reference Autocomplete Menu */}
+      {isPointRefQueryActive && refMenuAnchor && (
+        <FloatingMenu
+          x={refMenuAnchor.x}
+          y={refMenuAnchor.y}
+          onMouseDown={(e) => e.preventDefault()}
+          onPointerDown={(e) => e.stopPropagation()}
+          className="max-h-52 w-56 overflow-y-auto rounded-md border border-border-control bg-surface-chrome py-1 shadow-2xl"
+        >
+          {activePointRefMatches.length === 0 ? (
+            <div className="px-2.5 py-1.5 text-[11px] text-ink-muted">
+              {t("metrology.refPointNoMatch")}
+            </div>
+          ) : (
+            activePointRefMatches.map((cand, idx) => {
+              const active = idx === refMenuIndex;
+              return (
+                <button
+                  key={`${cand.kind}:${cand.id}`}
+                  type="button"
+                  onMouseDown={(e) => e.preventDefault()}
+                  onClick={() => commitPointRename(cand.token)}
+                  onMouseEnter={() => setRefMenuIndex(idx)}
+                  className={`flex w-full items-center justify-between gap-2 px-2.5 py-1 text-left text-xs transition-colors ${
+                    active
+                      ? "bg-purple-950/70 text-purple-200"
+                      : "text-ink-secondary hover:bg-surface-raised hover:text-ink-primary"
+                  }`}
+                >
+                  <span className="truncate font-mono text-[11px] text-purple-300">
+                    {cand.token}
+                  </span>
+                  {cand.subtitle && (
+                    <span className="shrink-0 truncate font-mono text-[10px] text-ink-muted">
+                      {cand.subtitle}
+                    </span>
+                  )}
+                </button>
+              );
+            })
+          )}
         </FloatingMenu>
       )}
 

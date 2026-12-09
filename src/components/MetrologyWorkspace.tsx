@@ -601,7 +601,7 @@ export const MetrologyWorkspace = memo(function MetrologyWorkspace({
     if (targetIds.length === 1) {
       const targetDim = allScopedDimensions.find((d) => d.id === targetIds[0]);
       const label = targetDim
-        ? `#${targetDim.balloonNumber} ${targetDim.name.trim() || targetDim.nominal || ""}`.trim()
+        ? targetDim.name.trim() || targetDim.nominal || `#${targetDim.balloonNumber}`
         : targetIds[0];
       message = t("metrology.confirmRemoveSingleDimension", { label });
     } else {
@@ -1198,7 +1198,7 @@ export const MetrologyWorkspace = memo(function MetrologyWorkspace({
                                   onContextMenu={(e) => {
                                     handleSidebarDimContextMenu(e, dim.id);
                                   }}
-                                  className={`group flex items-center justify-between gap-1.5 rounded-md border px-2 py-2 transition-colors ${
+                                  className={`group flex items-center justify-between gap-1.5 rounded-md border px-2.5 py-2 transition-colors ${
                                     isSel
                                       ? "border-blue-500/60 bg-surface-raised text-ink-primary"
                                       : isMultiSelected
@@ -1217,11 +1217,8 @@ export const MetrologyWorkspace = memo(function MetrologyWorkspace({
                                     }}
                                     className="flex min-w-0 flex-1 items-center gap-2 text-left"
                                   >
-                                    <span className="shrink-0 rounded border border-border-control bg-surface-chrome px-1.5 py-0.5 font-mono text-[10px] text-ink-primary">
-                                      #{dim.balloonNumber}
-                                    </span>
                                     <div className="min-w-0 flex-1">
-                                      <div className="truncate text-xs font-medium">
+                                      <div className="truncate font-mono text-xs font-medium">
                                         {dim.name.trim() ||
                                           dim.nominal ||
                                           `Dim #${dim.balloonNumber}`}
@@ -2259,10 +2256,7 @@ export const MetrologyWorkspace = memo(function MetrologyWorkspace({
                         }}
                         className="h-3.5 w-3.5 shrink-0 rounded border-border-control accent-blue-500"
                       />
-                      <span className="shrink-0 rounded border border-border-control bg-surface-chrome px-1.5 py-0.5 font-mono text-[10px] text-ink-primary">
-                        #{dim.balloonNumber}
-                      </span>
-                      <span className="min-w-0 flex-1 truncate font-medium">
+                      <span className="min-w-0 flex-1 truncate font-mono font-medium">
                         {dim.name.trim() || dim.nominal || `Dim #${dim.balloonNumber}`}
                       </span>
                     </div>

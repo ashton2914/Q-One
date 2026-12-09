@@ -873,10 +873,7 @@ export function MetrologyAnalyzeView({
       {/* Header */}
       <div className="flex h-10 shrink-0 items-center justify-between gap-2 border-b border-border-subtle bg-surface-chrome/70 px-4">
         <div className="flex min-w-0 items-center gap-2.5">
-          <span className="rounded border border-border-control bg-surface-chrome px-1.5 py-0.5 font-mono text-[11px] text-ink-primary">
-            #{dimension.balloonNumber}
-          </span>
-          <span className="truncate text-xs font-semibold text-ink-primary">
+          <span className="truncate font-mono text-xs font-semibold text-ink-primary">
             {dimension.name.trim() || dimension.nominal || activeCol.headerId}
           </span>
           {(activeCol.specPrimary || activeCol.specSecondary) && (

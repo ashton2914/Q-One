@@ -107,12 +107,20 @@ export function createMetrologyDesign(params: {
 function cloneFigureWithFreshIds(
   fig: MetrologyFigure,
   idFactory: (prefix: string) => string,
+  entryPointIdMap?: Map<string, string>,
 ): MetrologyFigure {
   const pointIdMap = new Map<string, string>();
   const points = fig.points.map((pt) => {
-    const nextId = idFactory("mpt");
+    const nextId = entryPointIdMap?.get(pt.id) ?? idFactory("mpt");
     pointIdMap.set(pt.id, nextId);
-    return { ...pt, id: nextId };
+    const remappedRefPointId = pt.refPointId
+      ? entryPointIdMap?.get(pt.refPointId) ?? pt.refPointId
+      : undefined;
+    return {
+      ...pt,
+      id: nextId,
+      ...(remappedRefPointId ? { refPointId: remappedRefPointId } : {}),
+    };
   });
 
   const lineIdMap = new Map<string, string>();
@@ -161,6 +169,12 @@ function cloneEntryWithFreshIds(
   targetDimensionId: string,
   idFactory: (prefix: string) => string,
 ): MetrologyDimensionEntry {
+  const entryPointIdMap = new Map<string, string>();
+  for (const fig of [...entry.labFigures, ...entry.gageFigures]) {
+    for (const pt of fig.points) {
+      entryPointIdMap.set(pt.id, idFactory("mpt"));
+    }
+  }
   return {
     dimensionId: targetDimensionId,
     lab: {
@@ -180,8 +194,12 @@ function cloneEntryWithFreshIds(
       ...(entry.gage.constraintState ? { constraintState: entry.gage.constraintState } : {}),
       steps: entry.gage.steps.map((s) => ({ ...s, id: idFactory("step") })),
     },
-    labFigures: entry.labFigures.map((f) => cloneFigureWithFreshIds(f, idFactory)),
-    gageFigures: entry.gageFigures.map((f) => cloneFigureWithFreshIds(f, idFactory)),
+    labFigures: entry.labFigures.map((f) =>
+      cloneFigureWithFreshIds(f, idFactory, entryPointIdMap),
+    ),
+    gageFigures: entry.gageFigures.map((f) =>
+      cloneFigureWithFreshIds(f, idFactory, entryPointIdMap),
+    ),
     updatedAt: entry.updatedAt,
   };
 }
@@ -564,9 +582,33 @@ function nextSequentialLabel(existingNames: readonly string[], prefix: string): 
   return `${prefix}${Date.now().toString().slice(-4)}`;
 }
 
+export function isMetrologyPointReference(pt: MetrologyPoint): boolean {
+  return Boolean(pt.refPointId || pt.refDrawingPointId);
+}
+
+export function resolveMetrologyPointDisplayName(
+  pt: MetrologyPoint,
+  allDimensionPoints: readonly MetrologyPoint[],
+  allDrawingPoints?: readonly Dimension[],
+): string {
+  if (pt.refPointId) {
+    const target = allDimensionPoints.find((p) => p.id === pt.refPointId);
+    const resolved = target?.name.trim() || pt.name.trim();
+    return `@${resolved}`;
+  }
+  if (pt.refDrawingPointId) {
+    const target = allDrawingPoints?.find((d) => d.id === pt.refDrawingPointId);
+    const resolved = target
+      ? target.name.trim() || `#${target.balloonNumber}`
+      : pt.name.trim();
+    return `@${resolved}`;
+  }
+  return pt.name;
+}
+
 export function nextMetrologyPointName(points: readonly MetrologyPoint[]): string {
   return nextSequentialLabel(
-    points.map((p) => p.name),
+    points.filter((p) => !isMetrologyPointReference(p)).map((p) => p.name),
     "P",
   );
 }
@@ -606,8 +648,160 @@ export function isMetrologyPointNameTaken(
   const normalized = candidateName.trim().toLowerCase();
   if (!normalized) return false;
   return points.some(
-    (p) => p.id !== excludePointId && p.name.trim().toLowerCase() === normalized,
+    (p) =>
+      !isMetrologyPointReference(p) &&
+      p.id !== excludePointId &&
+      p.name.trim().toLowerCase() === normalized,
   );
+}
+
+export interface MetrologyPointRefCandidate {
+  kind: "mtdPoint" | "drawingPoint";
+  id: string;
+  name: string;
+  token: string;
+  subtitle?: string;
+}
+
+export function buildPointReferenceCandidates(params: {
+  allDimensionPoints: readonly MetrologyPoint[];
+  currentFigurePointIds: ReadonlySet<string>;
+  allDrawingPoints?: readonly Dimension[];
+  pointFigureTitleById?: ReadonlyMap<string, string>;
+}): MetrologyPointRefCandidate[] {
+  const out: MetrologyPointRefCandidate[] = [];
+  for (const p of params.allDimensionPoints) {
+    if (isMetrologyPointReference(p)) continue;
+    if (params.currentFigurePointIds.has(p.id)) continue;
+    const name = p.name.trim();
+    if (!name) continue;
+    out.push({
+      kind: "mtdPoint",
+      id: p.id,
+      name,
+      token: `@${name}`,
+      subtitle: params.pointFigureTitleById?.get(p.id),
+    });
+  }
+  for (const d of params.allDrawingPoints ?? []) {
+    const name = d.name.trim();
+    if (!name) continue;
+    const page = getAnnotationPage(d);
+    out.push({
+      kind: "drawingPoint",
+      id: d.id,
+      name,
+      token: `@${name}`,
+      subtitle: ["POINT", page !== null ? `P${page}` : ""].filter(Boolean).join(" · "),
+    });
+  }
+  return out;
+}
+
+export function filterPointReferenceCandidates(
+  candidates: readonly MetrologyPointRefCandidate[],
+  query: string,
+): MetrologyPointRefCandidate[] {
+  const q = query.trim().toLowerCase();
+  const scored: Array<{ candidate: MetrologyPointRefCandidate; score: number }> = [];
+  for (const c of candidates) {
+    const groupBase = c.kind === "mtdPoint" ? 0 : 100;
+    if (!q) {
+      scored.push({ candidate: c, score: groupBase });
+      continue;
+    }
+    const nameLower = c.name.toLowerCase();
+    const subLower = (c.subtitle ?? "").toLowerCase();
+    let matchScore: number | null = null;
+    if (nameLower === q) matchScore = 0;
+    else if (nameLower.startsWith(q)) matchScore = 1;
+    else if (nameLower.includes(q) || subLower.includes(q)) matchScore = 2;
+    if (matchScore === null) continue;
+    scored.push({ candidate: c, score: groupBase + matchScore });
+  }
+  scored.sort((a, b) => a.score - b.score);
+  return scored.map((s) => s.candidate);
+}
+
+export type PointRenameResolution =
+  | { ok: true; mode: "plain"; name: string }
+  | { ok: true; mode: "ref_mtd"; refPointId: string; name: string }
+  | { ok: true; mode: "ref_drawing"; refDrawingPointId: string; name: string }
+  | { ok: false; reason: "empty" }
+  | { ok: false; reason: "duplicate"; name: string }
+  | { ok: false; reason: "ref_same_figure"; targetName: string }
+  | { ok: false; reason: "ref_not_found"; targetName: string };
+
+export function resolvePointRenameInput(params: {
+  rawValue: string;
+  editingPointId: string;
+  allDimensionPoints: readonly MetrologyPoint[];
+  currentFigurePointIds: ReadonlySet<string>;
+  allDrawingPoints?: readonly Dimension[];
+}): PointRenameResolution {
+  const trimmed = params.rawValue.trim();
+  if (!trimmed) return { ok: false, reason: "empty" };
+
+  if (trimmed.startsWith("@")) {
+    const targetName = trimmed.slice(1).trim();
+    if (!targetName) return { ok: false, reason: "ref_not_found", targetName: "" };
+    const targetLower = targetName.toLowerCase();
+
+    const mtdTarget = params.allDimensionPoints.find(
+      (p) =>
+        !isMetrologyPointReference(p) &&
+        !params.currentFigurePointIds.has(p.id) &&
+        p.name.trim().toLowerCase() === targetLower,
+    );
+    if (mtdTarget) {
+      return {
+        ok: true,
+        mode: "ref_mtd",
+        refPointId: mtdTarget.id,
+        name: mtdTarget.name.trim(),
+      };
+    }
+
+    const sameFigTarget = params.allDimensionPoints.find(
+      (p) =>
+        !isMetrologyPointReference(p) &&
+        params.currentFigurePointIds.has(p.id) &&
+        p.name.trim().toLowerCase() === targetLower,
+    );
+    if (sameFigTarget) {
+      return {
+        ok: false,
+        reason: "ref_same_figure",
+        targetName: sameFigTarget.name.trim(),
+      };
+    }
+
+    const drwTarget = (params.allDrawingPoints ?? []).find(
+      (d) => d.name.trim().toLowerCase() === targetLower,
+    );
+    if (drwTarget) {
+      return {
+        ok: true,
+        mode: "ref_drawing",
+        refDrawingPointId: drwTarget.id,
+        name: drwTarget.name.trim(),
+      };
+    }
+
+    return { ok: false, reason: "ref_not_found", targetName };
+  }
+
+  if (
+    isMetrologyPointNameTaken(
+      params.allDimensionPoints,
+      trimmed,
+      params.editingPointId,
+    )
+  ) {
+    return { ok: false, reason: "duplicate", name: trimmed };
+  }
+
+  return { ok: true, mode: "plain", name: trimmed };
 }
 
 export function isMetrologyLineNameTaken(

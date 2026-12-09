@@ -1247,5 +1247,8 @@
   "metrology.arrDiagWideSpread": "Độ phân tán mẫu rộng: tỷ lệ đồng thuận cao có thể do thiếu mẫu gần biên dung sai.",
   "metrology.arrDiagWeakCapability": "Năng lực dưỡng đo yếu: vùng xám rộng, %GRR phân tích cao (>30% Tol) hoặc không đạt đồng thuận.",
   "metrology.arrDiagInsufficientNumeric": "Thiếu mẫu tham chiếu số: hãy nhập giá trị số bao gồm cả OK và NG quanh giới hạn.",
-  "metrology.chartArrDetectionTitle": "Đường cong xác suất phát hiện"
+  "metrology.chartArrDetectionTitle": "Đường cong xác suất phát hiện",
+  "metrology.refPointNotFound": "Không tìm thấy điểm tham chiếu \"@{name}\".",
+  "metrology.refPointSameFigure": "Điểm \"{name}\" nằm trong khung nhìn hiện tại; hãy tham chiếu điểm từ khung nhìn khác.",
+  "metrology.refPointNoMatch": "Không có điểm phù hợp ở khung nhìn khác hoặc bản vẽ."
 }
