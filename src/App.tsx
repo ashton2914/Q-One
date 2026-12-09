@@ -197,6 +197,7 @@ import {
   computeHighlightUnionRegion,
   shouldBlockWindowClose,
   shouldClearDirtyAfterSave,
+  shouldHandleDrawingDimensionShortcut,
 } from "./lib/viewerState";
 import {
   collectReferencedAssetIds,
@@ -4767,10 +4768,13 @@ export default function App() {
         !e.ctrlKey &&
         !e.altKey &&
         !e.isComposing &&
-        activeModule === "drawing" &&
-        drawingSidebarView === "dimensions" &&
-        activeDrawingId !== null &&
-        !editingDimensionId
+        shouldHandleDrawingDimensionShortcut({
+          activeModule,
+          drawingSidebarView,
+          drawingAnnotsetMode,
+          activeDrawingId,
+          editingDimensionId,
+        })
       ) {
         const target = e.target as HTMLElement | null;
         const tag = target?.tagName;
@@ -4881,6 +4885,7 @@ export default function App() {
   }, [
     activeModule,
     drawingSidebarView,
+    drawingAnnotsetMode,
     activeDrawingId,
     activeDrawingDimensions,
     selectedDimensionId,
@@ -5539,6 +5544,7 @@ export default function App() {
   }, [
     activeModule,
     drawingSidebarView,
+    drawingAnnotsetMode,
     activeDrawingId,
     editingDimensionId,
     placingDimensionId,

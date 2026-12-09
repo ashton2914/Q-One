@@ -675,3 +675,28 @@ export function buildDimensionHighlightScrollRequest(
     key,
   };
 }
+
+export interface DrawingDimensionShortcutContext {
+  activeModule: string;
+  drawingSidebarView: string;
+  drawingAnnotsetMode: string;
+  activeDrawingId: string | null;
+  editingDimensionId: string | null;
+}
+
+/**
+ * Returns true when single-key Drawing dimension shortcuts (`N`, `Enter`,
+ * `ArrowUp`/`ArrowDown`) should be handled — only in the Drawing module's
+ * annotation mode (not in Grid, Pages, or Discussion modes).
+ */
+export function shouldHandleDrawingDimensionShortcut(
+  ctx: DrawingDimensionShortcutContext,
+): boolean {
+  return (
+    ctx.activeModule === "drawing" &&
+    ctx.drawingSidebarView === "dimensions" &&
+    ctx.drawingAnnotsetMode === "annotation" &&
+    ctx.activeDrawingId !== null &&
+    ctx.editingDimensionId === null
+  );
+}

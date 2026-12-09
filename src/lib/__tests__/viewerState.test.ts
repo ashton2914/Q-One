@@ -20,6 +20,7 @@ import {
   shouldApplyScrollToPageRequest,
   shouldBlockWindowClose,
   shouldClearDirtyAfterSave,
+  shouldHandleDrawingDimensionShortcut,
 } from "../viewerState";
 
 describe("viewerState review fixes", () => {
@@ -641,5 +642,52 @@ describe("viewerState review fixes", () => {
     expect(
       resolvePreviewKeyAction({ key: "f", ...base, targetTagName: "INPUT" }),
     ).toBeNull();
+  });
+
+  it("enables drawing dimension shortcuts only in annotation mode", () => {
+    const base = {
+      activeModule: "drawing",
+      drawingSidebarView: "dimensions",
+      drawingAnnotsetMode: "annotation",
+      activeDrawingId: "drw-1",
+      editingDimensionId: null,
+    };
+    expect(shouldHandleDrawingDimensionShortcut(base)).toBe(true);
+    expect(
+      shouldHandleDrawingDimensionShortcut({
+        ...base,
+        drawingAnnotsetMode: "grid",
+      }),
+    ).toBe(false);
+    expect(
+      shouldHandleDrawingDimensionShortcut({
+        ...base,
+        drawingAnnotsetMode: "pages",
+      }),
+    ).toBe(false);
+    expect(
+      shouldHandleDrawingDimensionShortcut({
+        ...base,
+        drawingAnnotsetMode: "discussion",
+      }),
+    ).toBe(false);
+    expect(
+      shouldHandleDrawingDimensionShortcut({
+        ...base,
+        drawingSidebarView: "drawings",
+      }),
+    ).toBe(false);
+    expect(
+      shouldHandleDrawingDimensionShortcut({
+        ...base,
+        editingDimensionId: "dim-1",
+      }),
+    ).toBe(false);
+    expect(
+      shouldHandleDrawingDimensionShortcut({
+        ...base,
+        activeDrawingId: null,
+      }),
+    ).toBe(false);
   });
 });
