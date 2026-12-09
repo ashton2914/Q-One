@@ -1,9 +1,11 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Util, getDocument, type PDFDocumentProxy } from "pdfjs-dist";
 import { listen } from "@tauri-apps/api/event";
+import { getCurrentWebview } from "@tauri-apps/api/webview";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import {
   FilePlus2,
+  FileWarning,
   FolderOpen,
   FolderPlus,
   Network,
@@ -210,6 +212,10 @@ import {
   resolveUiZoomShortcut,
   stepUiZoom,
 } from "./lib/uiZoom";
+import {
+  resolveDroppedProjectFile,
+  type DroppedProjectResolution,
+} from "./lib/projectFileDrop";
 import type {
   ActiveModule,
   AnnotationKind,
@@ -545,6 +551,14 @@ export default function App() {
   const [focusNameKey, setFocusNameKey] = useState<number>(0);
   const [isDirty, setIsDirty] = useState<boolean>(false);
   const [status, setStatus] = useState<StatusMessage | null>(null);
+  const [fileDropOverlay, setFileDropOverlay] = useState<Exclude<
+    DroppedProjectResolution,
+    { kind: "empty" }
+  > | null>(null);
+  const isHandlingFileDropRef = useRef<boolean>(false);
+  const handleDroppedProjectPathsRef = useRef<
+    (paths: string[]) => Promise<void>
+  >(async () => {});
 
   const editingOriginRef = useRef<{
     id: string;
@@ -1351,6 +1365,58 @@ export default function App() {
       }
     });
   }, [openProjectFromPath]);
+
+  handleDroppedProjectPathsRef.current = async (paths: string[]) => {
+    const resolved = resolveDroppedProjectFile(paths);
+    if (resolved.kind === "empty") return;
+    if (resolved.kind === "invalid") {
+      showStatus("error", t("app.dropProjectUnsupportedDesc"));
+      return;
+    }
+    if (isHandlingFileDropRef.current) return;
+    isHandlingFileDropRef.current = true;
+    try {
+      if (!(await confirmDiscardIfDirty())) return;
+      await openProjectFromPath(resolved.path);
+    } catch (err) {
+      showStatus("error", err instanceof Error ? err.message : String(err));
+    } finally {
+      isHandlingFileDropRef.current = false;
+    }
+  };
+
+  useEffect(() => {
+    let unlisten: (() => void) | null = null;
+    let disposed = false;
+
+    void getCurrentWebview()
+      .onDragDropEvent((event) => {
+        if (event.payload.type === "enter") {
+          const resolved = resolveDroppedProjectFile(event.payload.paths);
+          setFileDropOverlay(resolved.kind === "empty" ? null : resolved);
+        } else if (event.payload.type === "leave") {
+          setFileDropOverlay(null);
+        } else if (event.payload.type === "drop") {
+          setFileDropOverlay(null);
+          void handleDroppedProjectPathsRef.current(event.payload.paths);
+        }
+      })
+      .then((fn) => {
+        if (disposed) {
+          fn();
+        } else {
+          unlisten = fn;
+        }
+      })
+      .catch(() => {
+        // Ignore outside Tauri runtime
+      });
+
+    return () => {
+      disposed = true;
+      if (unlisten) unlisten();
+    };
+  }, []);
 
   const persistProject = useCallback(
     async (forcePrompt: boolean, silent = false) => {
@@ -6529,6 +6595,58 @@ export default function App() {
           </>
         )}
       </div>
+
+      {fileDropOverlay && (
+        <div
+          className="pointer-events-none fixed inset-0 z-[90] flex items-center justify-center bg-surface-chrome/75 p-6 backdrop-blur-xs"
+          aria-live="polite"
+        >
+          <div
+            className={`flex w-full max-w-md flex-col items-center gap-3 rounded-xl border-2 border-dashed bg-surface-chrome/95 px-6 py-7 text-center shadow-2xl ${
+              fileDropOverlay.kind === "valid"
+                ? "border-accent-selection"
+                : "border-accent-danger"
+            }`}
+          >
+            <div
+              className={`flex h-12 w-12 items-center justify-center rounded-full ${
+                fileDropOverlay.kind === "valid"
+                  ? "bg-accent-selection/15 text-accent-selection"
+                  : "bg-accent-danger/15 text-accent-danger"
+              }`}
+            >
+              {fileDropOverlay.kind === "valid" ? (
+                <FolderOpen className="h-6 w-6" />
+              ) : (
+                <FileWarning className="h-6 w-6" />
+              )}
+            </div>
+            <div className="space-y-1">
+              <div className="text-sm font-semibold text-ink-primary">
+                {fileDropOverlay.kind === "valid"
+                  ? t("app.dropProjectTitle")
+                  : t("app.dropProjectUnsupportedTitle")}
+              </div>
+              <div
+                className={`truncate font-mono text-xs ${
+                  fileDropOverlay.kind === "valid"
+                    ? "text-ink-primary"
+                    : "text-ink-secondary"
+                }`}
+              >
+                {fileDropOverlay.kind === "valid"
+                  ? fileDropOverlay.filename
+                  : fileDropOverlay.firstFilename}
+              </div>
+              <div className="text-xs text-ink-muted">
+                {fileDropOverlay.kind === "valid"
+                  ? t("app.dropProjectHint")
+                  : t("app.dropProjectUnsupportedDesc")}
+              </div>
+            </div>
+          </div>
+        </div>
+      )}
 
       <PreferencesModal
         open={preferencesOpen}
