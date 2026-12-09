@@ -1214,5 +1214,17 @@
   "metrology.confirmClearStudyData": "Xóa tất cả dữ liệu {kind} đã nhập cho kênh hiện tại? Cài đặt nghiên cứu sẽ được giữ lại.",
   "metrology.viewInDrawing": "Xem trong Bản vẽ",
   "metrology.viewInAnalyze": "Xem trong Analyze",
-  "metrology.viewInDesign": "Xem trong Design"
+  "metrology.viewInDesign": "Xem trong Design",
+  "metrology.statArrGrayZone": "Vùng xám (%Tol)",
+  "metrology.statArrBoundaryGap": "Khoảng cách biên (%Tol)",
+  "metrology.statArrAnalyticGrr": "%GRR phân tích",
+  "metrology.fillDown": "Điền xuống",
+  "metrology.batchSetOk": "Đặt vùng chọn OK",
+  "metrology.batchSetNg": "Đặt vùng chọn NG",
+  "metrology.deleteSelectedRows": "Xóa {count} hàng",
+  "metrology.arrDiagStrongCapability": "Năng lực dưỡng đo mạnh: vùng xám hẹp và có mẫu sát giới hạn dung sai.",
+  "metrology.arrDiagWideSpread": "Độ phân tán mẫu rộng: tỷ lệ đồng thuận cao có thể do thiếu mẫu gần biên dung sai.",
+  "metrology.arrDiagWeakCapability": "Năng lực dưỡng đo yếu: vùng xám rộng, %GRR phân tích cao (>30% Tol) hoặc không đạt đồng thuận.",
+  "metrology.arrDiagInsufficientNumeric": "Thiếu mẫu tham chiếu số: hãy nhập giá trị số bao gồm cả OK và NG quanh giới hạn.",
+  "metrology.chartArrDetectionTitle": "Đường cong xác suất phát hiện"
 }

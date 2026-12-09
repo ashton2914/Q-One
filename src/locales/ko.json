@@ -1214,5 +1214,17 @@
   "metrology.confirmClearStudyData": "현재 채널에 입력된 모든 {kind} 데이터를 지우시겠습니까? 연구 설정은 유지됩니다.",
   "metrology.viewInDrawing": "도면에서 보기",
   "metrology.viewInAnalyze": "Analyze에서 보기",
-  "metrology.viewInDesign": "Design에서 보기"
+  "metrology.viewInDesign": "Design에서 보기",
+  "metrology.statArrGrayZone": "Gray Zone (%Tol)",
+  "metrology.statArrBoundaryGap": "Boundary Gap (%Tol)",
+  "metrology.statArrAnalyticGrr": "Analytic %GRR",
+  "metrology.fillDown": "Fill Down",
+  "metrology.batchSetOk": "Set Selection OK",
+  "metrology.batchSetNg": "Set Selection NG",
+  "metrology.deleteSelectedRows": "Delete {count} Row(s)",
+  "metrology.arrDiagStrongCapability": "Strong gage capability: narrow transition gray zone with borderline sample coverage.",
+  "metrology.arrDiagWideSpread": "Wide sample spread: high agreement may reflect large gaps near tolerance limits rather than gage precision.",
+  "metrology.arrDiagWeakCapability": "Weak gage capability: wide gray zone or high analytic %GRR (>30% Tol) / failed agreement.",
+  "metrology.arrDiagInsufficientNumeric": "Insufficient numeric reference spread: enter numeric reference values spanning both OK and NG near limits.",
+  "metrology.chartArrDetectionTitle": "Detection Probability Curve"
 }
