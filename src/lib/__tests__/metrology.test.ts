@@ -5,6 +5,7 @@ import {
   GAGE_TYPE_PRESETS,
   addDimensionsToMetrologyDesign,
   addMetrologyStep,
+  buildPointReferenceCandidates,
   clampNormalizedCoord,
   collectEntryLines,
   collectEntryPoints,
@@ -17,6 +18,7 @@ import {
   ensureDefaultLabDrawingFigures,
   canRemoveMetrologyFigure,
   filterDimensionsByMetrologyRule,
+  filterPointReferenceCandidates,
   findOverlaysInNormalizedRect,
   getIncludedDimensionsForMetrologyDesign,
   getMetrologyDimensionsForAnnotset,
@@ -25,6 +27,7 @@ import {
   isMetrologyFigureTitleTaken,
   isMetrologyLineNameTaken,
   isMetrologyPointNameTaken,
+  isMetrologyPointReference,
   moveMetrologyStep,
   nextMetrologyDesignName,
   nextMetrologyFigureTitle,
@@ -36,6 +39,8 @@ import {
   removeDimensionFromMetrologyDesign,
   removeDimensionsFromMetrologyDesign,
   removeMetrologyStep,
+  resolveMetrologyPointDisplayName,
+  resolvePointRenameInput,
   toggleMetrologyFigureLock,
   updateMetrologyDimensionEntry,
   updateMetrologyStep,
@@ -532,5 +537,153 @@ describe("metrology domain helpers", () => {
       boundDrawingId: "drw-1",
     });
     expect(defaulted[0].title).toBe("Figure1");
+  });
+
+  it("supports cross-view @point references, live display name resolution, and cloning ID remap", () => {
+    const p1 = { id: "pt-1", name: "P1", x: 0.2, y: 0.2 };
+    const p2Ref = { id: "pt-2", name: "P1", x: 0.5, y: 0.5, refPointId: "pt-1" };
+    const p3DrwRef = { id: "pt-3", name: "Y1", x: 0.7, y: 0.7, refDrawingPointId: "drw-pt-1" };
+    const drwPt = makeDim({
+      id: "drw-pt-1",
+      kind: "point",
+      balloonNumber: 12,
+      name: "Y1",
+      page: 1,
+      marker: null,
+    });
+
+    expect(isMetrologyPointReference(p1)).toBe(false);
+    expect(isMetrologyPointReference(p2Ref)).toBe(true);
+    expect(isMetrologyPointReference(p3DrwRef)).toBe(true);
+
+    // Reference points do not occupy canonical point names or increment P1..Pn
+    const allPts = [p1, p2Ref, p3DrwRef];
+    expect(isMetrologyPointNameTaken(allPts, "P1", "pt-new")).toBe(true);
+    expect(isMetrologyPointNameTaken([p2Ref], "P1", "pt-new")).toBe(false);
+    expect(nextMetrologyPointName(allPts)).toBe("P2");
+
+    // Display name syncs automatically when canonical point or drawing point renames
+    const renamedP1 = { ...p1, name: "A1" };
+    const renamedDrw = { ...drwPt, name: "Y1-Datum" };
+    expect(resolveMetrologyPointDisplayName(p2Ref, [renamedP1, p2Ref], [renamedDrw])).toBe("@A1");
+    expect(resolveMetrologyPointDisplayName(p3DrwRef, [renamedP1, p2Ref], [renamedDrw])).toBe("@Y1-Datum");
+    expect(resolveMetrologyPointDisplayName(p1, allPts, [drwPt])).toBe("P1");
+    // Deleted target falls back to @<cached name>
+    expect(resolveMetrologyPointDisplayName(p2Ref, [p2Ref], [])).toBe("@P1");
+
+    // Candidates exclude current figure points and reference points, include other figure + drawing points
+    const candidates = buildPointReferenceCandidates({
+      allDimensionPoints: [p1, p2Ref, p3DrwRef],
+      currentFigurePointIds: new Set(["pt-2", "pt-3"]),
+      allDrawingPoints: [drwPt],
+      pointFigureTitleById: new Map([["pt-1", "Figure1"]]),
+    });
+    expect(candidates).toEqual([
+      { kind: "mtdPoint", id: "pt-1", name: "P1", token: "@P1", subtitle: "Figure1" },
+      { kind: "drawingPoint", id: "drw-pt-1", name: "Y1", token: "@Y1", subtitle: "POINT · P1" },
+    ]);
+    expect(filterPointReferenceCandidates(candidates, "y1").map((c) => c.id)).toEqual(["drw-pt-1"]);
+    expect(filterPointReferenceCandidates(candidates, "").map((c) => c.id)).toEqual(["pt-1", "drw-pt-1"]);
+
+    // Resolve rename inputs
+    expect(
+      resolvePointRenameInput({
+        rawValue: "  ",
+        editingPointId: "pt-2",
+        allDimensionPoints: allPts,
+        currentFigurePointIds: new Set(["pt-2"]),
+        allDrawingPoints: [drwPt],
+      }),
+    ).toEqual({ ok: false, reason: "empty" });
+
+    expect(
+      resolvePointRenameInput({
+        rawValue: "@p1",
+        editingPointId: "pt-2",
+        allDimensionPoints: allPts,
+        currentFigurePointIds: new Set(["pt-2"]),
+        allDrawingPoints: [drwPt],
+      }),
+    ).toEqual({ ok: true, mode: "ref_mtd", refPointId: "pt-1", name: "P1" });
+
+    expect(
+      resolvePointRenameInput({
+        rawValue: "@P1",
+        editingPointId: "pt-other",
+        allDimensionPoints: allPts,
+        currentFigurePointIds: new Set(["pt-1", "pt-other"]),
+        allDrawingPoints: [drwPt],
+      }),
+    ).toEqual({ ok: false, reason: "ref_same_figure", targetName: "P1" });
+
+    expect(
+      resolvePointRenameInput({
+        rawValue: "@y1",
+        editingPointId: "pt-2",
+        allDimensionPoints: allPts,
+        currentFigurePointIds: new Set(["pt-2"]),
+        allDrawingPoints: [drwPt],
+      }),
+    ).toEqual({ ok: true, mode: "ref_drawing", refDrawingPointId: "drw-pt-1", name: "Y1" });
+
+    expect(
+      resolvePointRenameInput({
+        rawValue: "@Missing",
+        editingPointId: "pt-2",
+        allDimensionPoints: allPts,
+        currentFigurePointIds: new Set(["pt-2"]),
+        allDrawingPoints: [drwPt],
+      }),
+    ).toEqual({ ok: false, reason: "ref_not_found", targetName: "Missing" });
+
+    expect(
+      resolvePointRenameInput({
+        rawValue: "P1",
+        editingPointId: "pt-2",
+        allDimensionPoints: allPts,
+        currentFigurePointIds: new Set(["pt-2"]),
+        allDrawingPoints: [drwPt],
+      }),
+    ).toEqual({ ok: false, reason: "duplicate", name: "P1" });
+
+    expect(
+      resolvePointRenameInput({
+        rawValue: "P9",
+        editingPointId: "pt-2",
+        allDimensionPoints: allPts,
+        currentFigurePointIds: new Set(["pt-2"]),
+        allDrawingPoints: [drwPt],
+      }),
+    ).toEqual({ ok: true, mode: "plain", name: "P9" });
+
+    // Cloning a MetrologyDesign remaps refPointId across figures in the same entry
+    const sourceDesign = createMetrologyDesign({
+      partId: "part-1",
+      drawingId: "drw-1",
+      annotsetId: "as-1",
+      existingDesigns: [],
+      idFactory: (p) => `${p}-src`,
+    });
+    const entry = createEmptyMetrologyDimensionEntry("d1");
+    entry.labFigures = [
+      {
+        ...createPdfMetrologyFigure({ drawingId: "drw-1", page: 1, idFactory: () => "f1" }),
+        points: [p1],
+      },
+      {
+        ...createImageMetrologyFigure({ assetId: "a1", idFactory: () => "f2" }),
+        points: [p2Ref],
+      },
+    ];
+    sourceDesign.entries["d1"] = entry;
+    let seq = 0;
+    const dup = duplicateMetrologyDesign({
+      source: sourceDesign,
+      existingDesigns: [sourceDesign],
+      idFactory: (p) => `${p}-${++seq}`,
+    });
+    const clonedFigs = dup.entries["d1"].labFigures;
+    expect(clonedFigs[1].points[0].refPointId).toBe(clonedFigs[0].points[0].id);
+    expect(clonedFigs[1].points[0].refPointId).not.toBe("pt-1");
   });
 });
