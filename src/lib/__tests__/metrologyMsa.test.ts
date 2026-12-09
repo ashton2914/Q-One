@@ -5,6 +5,7 @@ import type {
   MetrologyVerifyRow,
   PointGroup,
 } from "../../types/project";
+import type { MeasurementColumnSpec } from "../measurements";
 import {
   DEFAULT_ARR_SETTINGS,
   DEFAULT_GRR_SETTINGS,
@@ -13,6 +14,7 @@ import {
   buildMetrologyVerifyColumns,
   computeAnovaGrr,
   computeAttributeArr,
+  extractToleranceWidth,
   generateVerifyStudyRows,
   normalizeAttributeValue,
   resolveArrPartStandard,
@@ -526,5 +528,114 @@ describe("metrologyMsa", () => {
     expect(uslLim?.bias).toBeCloseTo(0, 2);
     expect(uslLim?.repeatabilitySd).toBeGreaterThan(0);
     expect(uslLim?.analyticGrrPctTol).not.toBeNull();
+  });
+
+  it("extracts tolerance width using Q-One signed magnitude convention", () => {
+    const makeCol = (
+      kind: MeasurementColumnSpec["kind"],
+      dimOverrides: Partial<Dimension>,
+    ): MeasurementColumnSpec => {
+      const dim = makeDim({ kind, ...dimOverrides });
+      return {
+        key: dim.id,
+        dimensionId: dim.id,
+        kind,
+        headerId: dim.name,
+        instanceLabel: "",
+        dimensionType: dim.dimensionType,
+        specPrimary: dim.nominal,
+        specSecondary: "",
+        unit: dim.unit,
+        isNumeric: kind === "linear" || kind === "gdt",
+        dimension: dim,
+      };
+    };
+
+    // Symmetric bilateral tolerance: 285.65 ±0.15 -> upperTol "0.15", lowerTol "0.15" => 0.30
+    expect(
+      extractToleranceWidth(makeCol("linear", { nominal: "285.65", upperTol: "0.15", lowerTol: "0.15" })),
+    ).toBeCloseTo(0.3, 10);
+
+    // Asymmetric bilateral tolerance: +0.20 / -0.10 => 0.30
+    expect(
+      extractToleranceWidth(makeCol("linear", { upperTol: "0.20", lowerTol: "0.10" })),
+    ).toBeCloseTo(0.3, 10);
+
+    // Both-positive bilateral tolerance: +0.20 / +0.05 (upperTol "0.20", lowerTol "-0.05") => 0.15
+    expect(
+      extractToleranceWidth(makeCol("linear", { upperTol: "0.20", lowerTol: "-0.05" })),
+    ).toBeCloseTo(0.15, 10);
+
+    // Both-negative bilateral tolerance: -0.05 / -0.20 (upperTol "-0.05", lowerTol "0.20") => 0.15
+    expect(
+      extractToleranceWidth(makeCol("linear", { upperTol: "-0.05", lowerTol: "0.20" })),
+    ).toBeCloseTo(0.15, 10);
+
+    // Zero-bound bilateral tolerance: +0.15 / -0 => 0.15
+    expect(
+      extractToleranceWidth(makeCol("linear", { upperTol: "0.15", lowerTol: "0" })),
+    ).toBeCloseTo(0.15, 10);
+
+    // One-sided tolerances with empty string must return null
+    expect(
+      extractToleranceWidth(makeCol("linear", { upperTol: "0.15", lowerTol: "" })),
+    ).toBeNull();
+    expect(
+      extractToleranceWidth(makeCol("linear", { upperTol: "", lowerTol: "0.15" })),
+    ).toBeNull();
+
+    // Zero or inverted tolerance width must return null
+    expect(
+      extractToleranceWidth(makeCol("linear", { upperTol: "0", lowerTol: "0" })),
+    ).toBeNull();
+    expect(
+      extractToleranceWidth(makeCol("linear", { upperTol: "-0.20", lowerTol: "0.10" })),
+    ).toBeNull();
+
+    // GD&T tolerance
+    expect(
+      extractToleranceWidth(
+        makeCol("gdt", {
+          gdt: {
+            symbol: "position",
+            diameterZone: true,
+            tolerance: "0.10",
+            materialCondition: "",
+            datums: [],
+          },
+        }),
+      ),
+    ).toBeCloseTo(0.1, 10);
+    expect(
+      extractToleranceWidth(
+        makeCol("gdt", {
+          gdt: {
+            symbol: "position",
+            diameterZone: true,
+            tolerance: "",
+            materialCondition: "",
+            datums: [],
+          },
+        }),
+      ),
+    ).toBeNull();
+    expect(
+      extractToleranceWidth(
+        makeCol("gdt", {
+          gdt: {
+            symbol: "position",
+            diameterZone: true,
+            tolerance: "0",
+            materialCondition: "",
+            datums: [],
+          },
+        }),
+      ),
+    ).toBeNull();
+
+    // Non-linear/non-GD&T column kind
+    expect(
+      extractToleranceWidth(makeCol("requirement", { upperTol: "0.15", lowerTol: "0.15" })),
+    ).toBeNull();
   });
 });

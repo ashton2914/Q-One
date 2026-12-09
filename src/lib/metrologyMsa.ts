@@ -137,19 +137,27 @@ export function generateVerifyStudyRows(
   return nextRows;
 }
 
+function parseFiniteNumber(raw: string | undefined): number | null {
+  if (raw === undefined) return null;
+  const trimmed = raw.trim();
+  if (!trimmed) return null;
+  const n = Number(trimmed);
+  return Number.isFinite(n) ? n : null;
+}
+
 export function extractToleranceWidth(col: MeasurementColumnSpec): number | null {
   if (col.kind === "linear") {
-    const upper = Number(col.dimension.upperTol);
-    const lower = Number(col.dimension.lowerTol);
-    if (Number.isFinite(upper) && Number.isFinite(lower)) {
-      const width = upper - lower;
+    const upper = parseFiniteNumber(col.dimension.upperTol);
+    const lower = parseFiniteNumber(col.dimension.lowerTol);
+    if (upper !== null && lower !== null) {
+      const width = upper + lower;
       return width > 0 ? width : null;
     }
     return null;
   }
   if (col.kind === "gdt" && col.dimension.gdt) {
-    const tol = Number(col.dimension.gdt.tolerance);
-    return Number.isFinite(tol) && tol > 0 ? tol : null;
+    const tol = parseFiniteNumber(col.dimension.gdt.tolerance);
+    return tol !== null && tol > 0 ? tol : null;
   }
   return null;
 }
