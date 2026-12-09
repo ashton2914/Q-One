@@ -1,10 +1,12 @@
 import { describe, expect, it } from "vitest";
-import type { Dimension } from "../../types/project";
+import type { Dimension, ProjectAssetEntry, ProjectData } from "../../types/project";
 import { SCOPE_UNASSIGNED_PAGE } from "../measurementScope";
 import {
   METROLOGY_CONSTRAINT_STATES,
   addDimensionsToMetrologyDesign,
   addMetrologyStep,
+  applyMetrologyDesignDelete,
+  applyMetrologyDesignUpdate,
   buildPointReferenceCandidates,
   clampNormalizedCoord,
   collectEntryLines,
@@ -745,5 +747,177 @@ describe("metrology domain helpers", () => {
     const clonedFigs = dup.entries["d1"].labFigures;
     expect(clonedFigs[1].points[0].refPointId).toBe(clonedFigs[0].points[0].id);
     expect(clonedFigs[1].points[0].refPointId).not.toBe("pt-1");
+  });
+});
+
+describe("applyMetrologyDesignUpdate & applyMetrologyDesignDelete", () => {
+  const makeBaseProject = (): ProjectData => ({
+    schemaVersion: 1,
+    projectId: "proj-1",
+    name: "Demo",
+    createdAt: "2026-12-09T00:00:00Z",
+    updatedAt: "2026-12-09T00:00:00Z",
+    parts: [],
+    drawings: [],
+    dimensions: [],
+    pointGroups: [],
+    assets: [],
+    metrologyDesigns: [],
+  });
+
+  it("preserves a newly appended ProjectAssetEntry when design update runs immediately after import", () => {
+    const design = createMetrologyDesign({
+      partId: "part-1",
+      drawingId: "drw-1",
+      annotsetId: "as-1",
+      existingDesigns: [],
+      idFactory: (p) => `${p}-1`,
+    });
+    const baseProject: ProjectData = {
+      ...makeBaseProject(),
+      metrologyDesigns: [design],
+    };
+    const importedAsset: ProjectAssetEntry = {
+      id: "asset-new",
+      filename: "fixture.png",
+      mimeType: "image/png",
+      archivePath: "assets/asset-new.png",
+    };
+    // Simulate functional updater 1: import appends asset to prev.assets
+    const afterImport: ProjectData = {
+      ...baseProject,
+      assets: [...(baseProject.assets ?? []), importedAsset],
+    };
+    // Simulate functional updater 2: figure quadrant attaches image figure
+    const entry = createEmptyMetrologyDimensionEntry("d1");
+    entry.labFigures = [
+      createImageMetrologyFigure({ assetId: "asset-new", idFactory: () => "fig-img" }),
+    ];
+    const updatedDesign = {
+      ...design,
+      entries: { ...design.entries, d1: entry },
+    };
+
+    const { nextProject, removedAssetIds } = applyMetrologyDesignUpdate(
+      afterImport,
+      updatedDesign,
+    );
+    expect(nextProject.assets).toEqual([importedAsset]);
+    expect(removedAssetIds).toEqual([]);
+  });
+
+  it("prunes unreferenced assets on design update while keeping assets used elsewhere", () => {
+    const assetKeep: ProjectAssetEntry = {
+      id: "asset-keep",
+      filename: "keep.png",
+      mimeType: "image/png",
+      archivePath: "assets/asset-keep.png",
+    };
+    const assetDrop: ProjectAssetEntry = {
+      id: "asset-drop",
+      filename: "drop.png",
+      mimeType: "image/png",
+      archivePath: "assets/asset-drop.png",
+    };
+    const d1 = createMetrologyDesign({
+      partId: "part-1",
+      drawingId: "drw-1",
+      annotsetId: "as-1",
+      existingDesigns: [],
+      idFactory: (p) => `${p}-1`,
+    });
+    const d2 = createMetrologyDesign({
+      partId: "part-1",
+      drawingId: "drw-1",
+      annotsetId: "as-1",
+      existingDesigns: [d1],
+      idFactory: (p) => `${p}-2`,
+    });
+    const e1 = createEmptyMetrologyDimensionEntry("dim-1");
+    e1.labFigures = [
+      createImageMetrologyFigure({ assetId: "asset-keep", idFactory: () => "f-1" }),
+      createImageMetrologyFigure({ assetId: "asset-drop", idFactory: () => "f-2" }),
+    ];
+    d1.entries["dim-1"] = e1;
+
+    const e2 = createEmptyMetrologyDimensionEntry("dim-1");
+    e2.gageFigures = [
+      createImageMetrologyFigure({ assetId: "asset-keep", idFactory: () => "f-3" }),
+    ];
+    d2.entries["dim-1"] = e2;
+
+    const project: ProjectData = {
+      ...makeBaseProject(),
+      assets: [assetKeep, assetDrop],
+      metrologyDesigns: [d1, d2],
+    };
+
+    const updatedD1 = {
+      ...d1,
+      entries: {
+        ...d1.entries,
+        "dim-1": { ...e1, labFigures: [] },
+      },
+    };
+    const { nextProject, removedAssetIds } = applyMetrologyDesignUpdate(
+      project,
+      updatedD1,
+    );
+    expect(nextProject.assets).toEqual([assetKeep]);
+    expect(removedAssetIds).toEqual(["asset-drop"]);
+  });
+
+  it("prunes only unreferenced assets when deleting a design", () => {
+    const assetShared: ProjectAssetEntry = {
+      id: "asset-shared",
+      filename: "shared.png",
+      mimeType: "image/png",
+      archivePath: "assets/asset-shared.png",
+    };
+    const assetOnlyD1: ProjectAssetEntry = {
+      id: "asset-only-d1",
+      filename: "only.png",
+      mimeType: "image/png",
+      archivePath: "assets/asset-only-d1.png",
+    };
+    const d1 = createMetrologyDesign({
+      partId: "part-1",
+      drawingId: "drw-1",
+      annotsetId: "as-1",
+      existingDesigns: [],
+      idFactory: (p) => `${p}-1`,
+    });
+    const d2 = createMetrologyDesign({
+      partId: "part-1",
+      drawingId: "drw-1",
+      annotsetId: "as-1",
+      existingDesigns: [d1],
+      idFactory: (p) => `${p}-2`,
+    });
+    const e1 = createEmptyMetrologyDimensionEntry("dim-1");
+    e1.labFigures = [
+      createImageMetrologyFigure({ assetId: "asset-shared", idFactory: () => "f-1" }),
+      createImageMetrologyFigure({ assetId: "asset-only-d1", idFactory: () => "f-2" }),
+    ];
+    d1.entries["dim-1"] = e1;
+    const e2 = createEmptyMetrologyDimensionEntry("dim-1");
+    e2.labFigures = [
+      createImageMetrologyFigure({ assetId: "asset-shared", idFactory: () => "f-3" }),
+    ];
+    d2.entries["dim-1"] = e2;
+
+    const project: ProjectData = {
+      ...makeBaseProject(),
+      assets: [assetShared, assetOnlyD1],
+      metrologyDesigns: [d1, d2],
+    };
+
+    const { nextProject, removedAssetIds } = applyMetrologyDesignDelete(
+      project,
+      d1.id,
+    );
+    expect(nextProject.metrologyDesigns).toEqual([d2]);
+    expect(nextProject.assets).toEqual([assetShared]);
+    expect(removedAssetIds).toEqual(["asset-only-d1"]);
   });
 });

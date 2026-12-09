@@ -11,6 +11,7 @@ import type {
   MetrologyPoint,
   MetrologyStep,
   MetrologyStepMention,
+  ProjectData,
 } from "../types/project";
 import { getAnnotationKind } from "./annotations";
 import { getAnnotationPage } from "./dimensions";
@@ -1282,4 +1283,67 @@ export function collectReferencedAssetIds(
     }
   }
   return ids;
+}
+
+function pruneUnreferencedAssets(
+  project: ProjectData,
+  designs: readonly MetrologyDesign[],
+): { nextAssets: NonNullable<ProjectData["assets"]>; removedAssetIds: string[] } {
+  const referenced = collectReferencedAssetIds(designs);
+  const currentAssets = project.assets ?? [];
+  const nextAssets = currentAssets.filter((a) => referenced.has(a.id));
+  const removedAssetIds = currentAssets
+    .filter((a) => !referenced.has(a.id))
+    .map((a) => a.id);
+  return { nextAssets, removedAssetIds };
+}
+
+/**
+ * Pure state transition for updating a MetrologyDesign inside a ProjectData
+ * snapshot and pruning any project image assets no longer referenced by any design.
+ */
+export function applyMetrologyDesignUpdate(
+  project: ProjectData,
+  updated: MetrologyDesign,
+): { nextProject: ProjectData; removedAssetIds: string[] } {
+  const nextDesigns = (project.metrologyDesigns ?? []).map((d) =>
+    d.id === updated.id ? updated : d,
+  );
+  const { nextAssets, removedAssetIds } = pruneUnreferencedAssets(
+    project,
+    nextDesigns,
+  );
+  return {
+    nextProject: {
+      ...project,
+      metrologyDesigns: nextDesigns,
+      assets: nextAssets,
+    },
+    removedAssetIds,
+  };
+}
+
+/**
+ * Pure state transition for deleting a MetrologyDesign from a ProjectData
+ * snapshot and pruning any project image assets no longer referenced.
+ */
+export function applyMetrologyDesignDelete(
+  project: ProjectData,
+  designId: string,
+): { nextProject: ProjectData; removedAssetIds: string[] } {
+  const remaining = (project.metrologyDesigns ?? []).filter(
+    (d) => d.id !== designId,
+  );
+  const { nextAssets, removedAssetIds } = pruneUnreferencedAssets(
+    project,
+    remaining,
+  );
+  return {
+    nextProject: {
+      ...project,
+      metrologyDesigns: remaining,
+      assets: nextAssets,
+    },
+    removedAssetIds,
+  };
 }
