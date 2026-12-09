@@ -2,6 +2,7 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import {
   FileText,
   ImagePlus,
+  ImageUp,
   Lock,
   Plus,
   X,
@@ -21,6 +22,7 @@ import {
   ensureDefaultLabDrawingFigures,
   isMetrologyFigureTitleTaken,
   nextMetrologyFigureTitle,
+  replaceMetrologyFigureImage,
 } from "../lib/metrology";
 import { confirmAction } from "../lib/confirm";
 import type { MetrologyClickedFigureElement } from "../lib/metrologyMentions";
@@ -81,6 +83,8 @@ export function MetrologyFigureQuadrant({
 }: MetrologyFigureQuadrantProps) {
   const { t } = useI18n();
   const fileInputRef = useRef<HTMLInputElement>(null);
+  const replaceFileInputRef = useRef<HTMLInputElement>(null);
+  const replaceTargetFigureIdRef = useRef<string | null>(null);
   const effectiveFigures = useMemo(
     () =>
       mode === "lab"
@@ -178,6 +182,14 @@ export function MetrologyFigureQuadrant({
     setActiveFigureId(nextFig.id);
   };
 
+  const handleReplaceImage = async (figureId: string, file: File) => {
+    const assetId = await onImportImageFile(file);
+    if (!assetId) return;
+    onChangeFigures(
+      replaceMetrologyFigureImage(effectiveFigures, figureId, assetId),
+    );
+  };
+
   const handleRemoveFigure = async (fig: MetrologyFigure) => {
     if (!canRemoveMetrologyFigure(mode, effectiveFigures, fig.id)) return;
     const ok = await confirmAction(
@@ -241,6 +253,21 @@ export function MetrologyFigureQuadrant({
           e.target.value = "";
           if (file) {
             void handleImportImage(file);
+          }
+        }}
+      />
+      <input
+        ref={replaceFileInputRef}
+        type="file"
+        accept="image/png,image/jpeg,image/webp,image/gif"
+        className="hidden"
+        onChange={(e) => {
+          const file = e.target.files?.[0];
+          e.target.value = "";
+          const targetId = replaceTargetFigureIdRef.current;
+          replaceTargetFigureIdRef.current = null;
+          if (file && targetId) {
+            void handleReplaceImage(targetId, file);
           }
         }}
       />
@@ -325,9 +352,23 @@ export function MetrologyFigureQuadrant({
           })}
         </div>
 
-        {/* Add Figure Actions */}
+        {/* Add / Replace Figure Actions */}
         {!readOnly && (
           <div className="flex shrink-0 items-center gap-1">
+            {activeFigure?.sourceKind === "image" && (
+              <Button
+                variant="ghost"
+                size="xs"
+                onClick={() => {
+                  replaceTargetFigureIdRef.current = activeFigure.id;
+                  replaceFileInputRef.current?.click();
+                }}
+                title={t("metrology.replaceImage")}
+                aria-label={t("metrology.replaceImage")}
+              >
+                <ImageUp className="h-3 w-3" />
+              </Button>
+            )}
             <Button
               variant="ghost"
               size="xs"

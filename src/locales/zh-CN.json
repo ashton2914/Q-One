@@ -1075,6 +1075,7 @@
   "metrology.imageTabPrefix": "图片",
   "metrology.addLinkedDrawing": "添加关联图纸",
   "metrology.addImage": "添加图片",
+  "metrology.replaceImage": "替换图片",
   "metrology.emptyLabFiguresTitle": "暂无 Lab 图面",
   "metrology.emptyGageFiguresTitle": "暂无检具示意图",
   "metrology.emptyFiguresHint": "可一键添加关联图纸、导入图片或直接粘贴截图（⌘/Ctrl+V）。",

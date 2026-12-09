@@ -550,6 +550,8 @@ export function MetrologyFigureCanvas({
 
     let cancelled = false;
     let objectUrl: string | null = null;
+    setImageUrl(null);
+    setContentSize(null);
     setLoading(true);
     setError(null);
 
@@ -563,7 +565,13 @@ export function MetrologyFigureCanvas({
       })
       .catch((err: unknown) => {
         if (cancelled) return;
-        setError(err instanceof Error ? err.message : "Failed to load image.");
+        setError(
+          err instanceof Error
+            ? err.message
+            : typeof err === "string" && err.trim()
+              ? err
+              : "Failed to load image.",
+        );
         setLoading(false);
       });
 
@@ -1955,6 +1963,9 @@ export function MetrologyFigureCanvas({
                   height: img.naturalHeight,
                 });
               }
+            }}
+            onError={() => {
+              setError("Failed to load image.");
             }}
             className="block max-w-none"
           />

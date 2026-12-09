@@ -208,7 +208,8 @@ import {
   shouldHandleDrawingDimensionShortcut,
 } from "./lib/viewerState";
 import {
-  collectReferencedAssetIds,
+  applyMetrologyDesignDelete,
+  applyMetrologyDesignUpdate,
   createMetrologyDesign,
   duplicateMetrologyDesign,
   previewMetrologyDesignRebind,
@@ -3100,32 +3101,24 @@ export default function App() {
 
   const handleUpdateMetrologyDesign = useCallback(
     (updated: MetrologyDesign) => {
-      if (!project) return;
-      const nextDesigns = (project.metrologyDesigns ?? []).map((d) =>
-        d.id === updated.id ? updated : d,
-      );
-      const referenced = collectReferencedAssetIds(nextDesigns);
-      const removedAssetIds = (project.assets ?? [])
-        .filter((a) => !referenced.has(a.id))
-        .map((a) => a.id);
-      const nextAssets = (project.assets ?? []).filter((a) =>
-        referenced.has(a.id),
-      );
-      for (const orphanId of removedAssetIds) {
-        void removeProjectAssetBytes(orphanId).catch(() => {});
-      }
-      setProject((prev) =>
-        prev
-          ? {
-              ...prev,
-              metrologyDesigns: nextDesigns,
-              assets: nextAssets,
+      setProject((prev) => {
+        if (!prev) return prev;
+        const { nextProject, removedAssetIds } = applyMetrologyDesignUpdate(
+          prev,
+          updated,
+        );
+        if (removedAssetIds.length > 0) {
+          queueMicrotask(() => {
+            for (const orphanId of removedAssetIds) {
+              void removeProjectAssetBytes(orphanId).catch(() => {});
             }
-          : prev,
-      );
+          });
+        }
+        return nextProject;
+      });
       markDirty();
     },
-    [markDirty, project],
+    [markDirty],
   );
 
   const handleRenameMetrologyDesign = useCallback(
@@ -3225,27 +3218,23 @@ export default function App() {
       const existing = project.metrologyDesigns ?? [];
       const target = existing.find((d) => d.id === designId);
       if (!target) return;
-      const remaining = existing.filter((d) => d.id !== designId);
-      const referenced = collectReferencedAssetIds(remaining);
-      const removedAssetIds = (project.assets ?? [])
-        .filter((a) => !referenced.has(a.id))
-        .map((a) => a.id);
-      const nextAssets = (project.assets ?? []).filter((a) =>
-        referenced.has(a.id),
-      );
-      for (const orphanId of removedAssetIds) {
-        void removeProjectAssetBytes(orphanId).catch(() => {});
-      }
-      setProject((prev) =>
-        prev
-          ? {
-              ...prev,
-              metrologyDesigns: remaining,
-              assets: nextAssets,
+      setProject((prev) => {
+        if (!prev) return prev;
+        const { nextProject, removedAssetIds } = applyMetrologyDesignDelete(
+          prev,
+          designId,
+        );
+        if (removedAssetIds.length > 0) {
+          queueMicrotask(() => {
+            for (const orphanId of removedAssetIds) {
+              void removeProjectAssetBytes(orphanId).catch(() => {});
             }
-          : prev,
-      );
+          });
+        }
+        return nextProject;
+      });
       if (activeMetrologyDesignId === designId) {
+        const remaining = existing.filter((d) => d.id !== designId);
         const nextForPart = remaining.find((d) => d.partId === activePartId);
         setActiveMetrologyDesignId(nextForPart?.id ?? null);
       }
