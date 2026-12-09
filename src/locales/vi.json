@@ -1059,6 +1059,7 @@
   "metrology.labFiguresTitle": "Lab Figures",
   "metrology.gageFiguresTitle": "Gage Figures",
   "metrology.drawingTabPrefix": "Drawing",
+  "metrology.duplicateFigureTitle": "Hình \"{title}\" đã tồn tại.",
   "metrology.imageTabPrefix": "Image",
   "metrology.addLinkedDrawing": "Add Linked Drawing",
   "metrology.addImage": "Add Image",

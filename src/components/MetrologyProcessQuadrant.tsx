@@ -53,7 +53,9 @@ export type MetrologyProcessQuadrantProps = (
   onClickMtdMention?: (
     candidate: Extract<MetrologyMentionCandidate, { group: "mtd" }>,
   ) => void;
-  onClickAnnotMention?: (dimensionId: string) => void;
+  onClickAnnotMention?: (
+    candidate: Extract<MetrologyMentionCandidate, { group: "annot" }>,
+  ) => void;
 };
 
 type MentionTarget =
@@ -73,6 +75,15 @@ function mtdChipStyle(
     case "ellipse":
       return "border-amber-500/50 bg-amber-950/60 text-amber-200 hover:border-amber-400";
   }
+}
+
+function annotChipStyle(
+  targetKind: Extract<MetrologyMentionCandidate, { group: "annot" }>["annotTargetKind"],
+): string {
+  if (targetKind === "point" || targetKind === "pointGroup") {
+    return "border-purple-500/50 bg-purple-950/60 text-purple-200 hover:border-purple-400";
+  }
+  return "border-blue-500/40 bg-blue-950/60 text-blue-300 hover:border-blue-400";
 }
 
 export function MetrologyProcessQuadrant(props: MetrologyProcessQuadrantProps) {
@@ -615,10 +626,10 @@ export function MetrologyProcessQuadrant(props: MetrologyProcessQuadrantProps) {
                           type="button"
                           onClick={(e) => {
                             e.stopPropagation();
-                            props.onClickAnnotMention?.(cand.dimensionId);
+                            props.onClickAnnotMention?.(cand);
                           }}
                           title={`${cand.label} (${cand.subtitle})`}
-                          className="inline-flex items-center gap-0.5 rounded border border-blue-500/40 bg-blue-950/60 px-1.5 py-0.2 font-mono text-[11px] text-blue-300 transition-colors hover:border-blue-400"
+                          className={`inline-flex items-center gap-0.5 rounded border px-1.5 py-0.2 font-mono text-[11px] transition-colors ${annotChipStyle(cand.annotTargetKind)}`}
                         >
                           <span>{cand.token}</span>
                           <ArrowUpRight className="h-3 w-3 opacity-80" />
@@ -773,9 +784,12 @@ export function MetrologyProcessQuadrant(props: MetrologyProcessQuadrantProps) {
               {annotMatches.map((cand) => {
                 const idx = orderedMatches.indexOf(cand);
                 const isActive = idx === mentionPopup.activeIndex;
+                const isPointLike =
+                  cand.annotTargetKind === "point" ||
+                  cand.annotTargetKind === "pointGroup";
                 return (
                   <button
-                    key={`annot-${cand.dimensionId}`}
+                    key={`annot-${cand.annotTargetKind ?? "dim"}-${cand.pointGroupId ?? cand.dimensionId ?? cand.token}`}
                     type="button"
                     onMouseDown={(e) => {
                       e.preventDefault();
@@ -787,7 +801,11 @@ export function MetrologyProcessQuadrant(props: MetrologyProcessQuadrantProps) {
                         : "text-ink-secondary hover:bg-surface-raised"
                     }`}
                   >
-                    <span className="font-mono text-[11px] text-blue-300">
+                    <span
+                      className={`font-mono text-[11px] ${
+                        isPointLike ? "text-purple-300" : "text-blue-300"
+                      }`}
+                    >
                       {cand.token}
                     </span>
                     <span className="truncate font-mono text-[10px] text-ink-subtle">

@@ -22,10 +22,12 @@ import {
   getMetrologyDimensionsForAnnotset,
   getMetrologyEntryStatus,
   getOrCreateMetrologyDimensionEntry,
+  isMetrologyFigureTitleTaken,
   isMetrologyLineNameTaken,
   isMetrologyPointNameTaken,
   moveMetrologyStep,
   nextMetrologyDesignName,
+  nextMetrologyFigureTitle,
   nextMetrologyLineName,
   nextMetrologyPointName,
   parseBalloonRangeExpression,
@@ -502,5 +504,33 @@ describe("metrology domain helpers", () => {
     expect(
       filterDimensionsByMetrologyRule(dims, { query: "flat" }).map((d) => d.id),
     ).toEqual(["d2"]);
+  });
+
+  it("auto-names new figures sequentially as Figure1, Figure2... and detects duplicate titles", () => {
+    const f1 = createPdfMetrologyFigure({
+      drawingId: "drw-1",
+      page: 1,
+      title: "Figure1",
+      idFactory: () => "f1",
+    });
+    const f2 = createImageMetrologyFigure({
+      assetId: "a1",
+      title: "Figure3",
+      idFactory: () => "f2",
+    });
+    expect(nextMetrologyFigureTitle([])).toBe("Figure1");
+    expect(nextMetrologyFigureTitle([f1])).toBe("Figure2");
+    expect(nextMetrologyFigureTitle([f1, f2])).toBe("Figure2");
+
+    expect(isMetrologyFigureTitleTaken("figure1", [f1, f2])).toBe(true);
+    expect(isMetrologyFigureTitleTaken("figure1", [f1, f2], "f1")).toBe(false);
+    expect(isMetrologyFigureTitleTaken("Figure4", [f1, f2])).toBe(false);
+
+    const defaulted = ensureDefaultLabDrawingFigures({
+      figures: [],
+      dimension: null,
+      boundDrawingId: "drw-1",
+    });
+    expect(defaulted[0].title).toBe("Figure1");
   });
 });

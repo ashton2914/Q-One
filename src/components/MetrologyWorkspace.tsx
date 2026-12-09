@@ -1,4 +1,4 @@
-import { memo, useEffect, useMemo, useState } from "react";
+import { memo, useEffect, useMemo, useRef, useState } from "react";
 import {
   AlertTriangle,
   BarChart3,
@@ -37,6 +37,7 @@ import {
   collectEntryEllipses,
   collectEntryLines,
   collectEntryPoints,
+  ensureDefaultLabDrawingFigures,
   filterDimensionsByMetrologyRule,
   getIncludedDimensionsForMetrologyDesign,
   getMetrologyDimensionsForAnnotset,
@@ -653,19 +654,110 @@ export const MetrologyWorkspace = memo(function MetrologyWorkspace({
     [currentEntry],
   );
 
+  const activeDrawingPoints = useMemo(() => {
+    if (!activeDesign) return [];
+    return dimensions.filter(
+      (d) =>
+        d.drawingId === activeDesign.drawingId &&
+        (d.annotsetId ?? null) === activeDesign.annotsetId &&
+        getAnnotationKind(d) === "point",
+    );
+  }, [activeDesign, dimensions]);
+
+  const activeDrawingNotes = useMemo(() => {
+    if (!activeDesign) return [];
+    return dimensions.filter(
+      (d) =>
+        d.drawingId === activeDesign.drawingId &&
+        (d.annotsetId ?? null) === activeDesign.annotsetId &&
+        getAnnotationKind(d) === "note",
+    );
+  }, [activeDesign, dimensions]);
+
+  const activeDrawingPointGroups = useMemo(() => {
+    if (!activeDesign) return [];
+    return pointGroups.filter(
+      (g) =>
+        g.drawingId === activeDesign.drawingId &&
+        (g.annotsetId ?? null) === activeDesign.annotsetId,
+    );
+  }, [activeDesign, pointGroups]);
+
+  const linkedDrawingPoints = useMemo(() => {
+    const ids = activeDimension?.linkedPointIds ?? [];
+    if (ids.length === 0) return [];
+    const byId = new Map(activeDrawingPoints.map((p) => [p.id, p]));
+    return ids
+      .map((id) => byId.get(id))
+      .filter((p): p is Dimension => Boolean(p));
+  }, [activeDimension?.linkedPointIds, activeDrawingPoints]);
+
+  const linkedDrawingNotes = useMemo(() => {
+    const ids = activeDimension?.linkedNoteIds ?? [];
+    if (ids.length === 0) return [];
+    const byId = new Map(activeDrawingNotes.map((n) => [n.id, n]));
+    return ids
+      .map((id) => byId.get(id))
+      .filter((n): n is Dimension => Boolean(n));
+  }, [activeDimension?.linkedNoteIds, activeDrawingNotes]);
+
+  const allEntryFigures = useMemo(() => {
+    if (!currentEntry || !activeDesign) return [];
+    const labFigs = ensureDefaultLabDrawingFigures({
+      figures: currentEntry.labFigures,
+      dimension: activeDimension,
+      boundDrawingId: activeDesign.drawingId,
+    });
+    return [...labFigs, ...currentEntry.gageFigures];
+  }, [activeDesign, activeDimension, currentEntry]);
+
   const mentionCandidates = useMemo(
     () =>
       buildMetrologyMentionCandidates({
         entry: currentEntry,
         scopedDimensions: allScopedDimensions,
+        drawingPoints: activeDrawingPoints,
+        pointGroups: activeDrawingPointGroups,
       }),
-    [allScopedDimensions, currentEntry],
+    [
+      activeDrawingPointGroups,
+      activeDrawingPoints,
+      allScopedDimensions,
+      currentEntry,
+    ],
   );
 
   const [highlightState, setHighlightState] = useState<{
     figureMode: "lab" | "gage";
     request: MetrologyFigureHighlightRequest;
   } | null>(null);
+  const highlightTimerRef = useRef<number | null>(null);
+
+  const scheduleHighlightClear = () => {
+    if (highlightTimerRef.current !== null) {
+      window.clearTimeout(highlightTimerRef.current);
+    }
+    highlightTimerRef.current = window.setTimeout(() => {
+      highlightTimerRef.current = null;
+      setHighlightState(null);
+    }, 2600);
+  };
+
+  useEffect(() => {
+    if (highlightTimerRef.current !== null) {
+      window.clearTimeout(highlightTimerRef.current);
+      highlightTimerRef.current = null;
+    }
+    setHighlightState(null);
+  }, [activeDesign?.id, activeDimension?.id, activeSubModule]);
+
+  useEffect(() => {
+    return () => {
+      if (highlightTimerRef.current !== null) {
+        window.clearTimeout(highlightTimerRef.current);
+      }
+    };
+  }, []);
 
   const handleClickMtdMention = (
     candidate: Extract<MetrologyMentionCandidate, { group: "mtd" }>,
@@ -679,9 +771,69 @@ export const MetrologyWorkspace = memo(function MetrologyWorkspace({
         key: (prev?.request.key ?? 0) + 1,
       },
     }));
+    scheduleHighlightClear();
   };
 
-  const handleClickAnnotMention = (dimensionId: string) => {
+  const handleClickAnnotMention = (
+    candidate: Extract<MetrologyMentionCandidate, { group: "annot" }>,
+  ) => {
+    if (
+      candidate.annotTargetKind === "point" ||
+      candidate.annotTargetKind === "pointGroup"
+    ) {
+      let targetPointIds: string[] = [];
+      let targetPage: number | null = null;
+      if (candidate.annotTargetKind === "pointGroup" && candidate.pointGroupId) {
+        const grp = activeDrawingPointGroups.find(
+          (g) => g.id === candidate.pointGroupId,
+        );
+        if (grp) {
+          targetPointIds = [...grp.pointIds];
+          targetPage = grp.page;
+        }
+      } else if (candidate.dimensionId) {
+        const pt = activeDrawingPoints.find(
+          (p) => p.id === candidate.dimensionId,
+        );
+        if (pt) {
+          targetPointIds = [pt.id];
+          targetPage = getAnnotationPage(pt);
+        }
+      }
+      if (targetPointIds.length === 0 || !activeDesign) return;
+
+      const labFigs = currentEntry
+        ? ensureDefaultLabDrawingFigures({
+            figures: currentEntry.labFigures,
+            dimension: activeDimension,
+            boundDrawingId: activeDesign.drawingId,
+          })
+        : [];
+      const gageFigs = currentEntry?.gageFigures ?? [];
+      const matchesPage = (f: { sourceKind: string; drawingId?: string | null; page?: number | null }) =>
+        f.sourceKind === "pdf" &&
+        f.drawingId === activeDesign.drawingId &&
+        (targetPage === null || (f.page ?? 1) === targetPage);
+
+      const labMatch = labFigs.find(matchesPage);
+      const gageMatch = gageFigs.find(matchesPage);
+      const targetFig = labMatch ?? gageMatch;
+      if (!targetFig) return;
+
+      setHighlightState((prev) => ({
+        figureMode: labMatch ? "lab" : "gage",
+        request: {
+          figureId: targetFig.id,
+          drawingPointIds: targetPointIds,
+          key: (prev?.request.key ?? 0) + 1,
+        },
+      }));
+      scheduleHighlightClear();
+      return;
+    }
+
+    const dimensionId = candidate.dimensionId;
+    if (!dimensionId) return;
     if (activeDesign && !includedDimIdSet.has(dimensionId)) {
       onUpdateDesign(addDimensionsToMetrologyDesign(activeDesign, [dimensionId]));
     }
@@ -1422,6 +1574,7 @@ export const MetrologyWorkspace = memo(function MetrologyWorkspace({
               <div className="grid min-h-0 flex-1 grid-cols-2 grid-rows-2 gap-px bg-border-subtle">
                 {/* Top-Left: Lab Measurement Process */}
                 <MetrologyProcessQuadrant
+                  key={`${activeDesign.id}:${activeDimension.id}:lab`}
                   mode="lab"
                   readOnly={Boolean(activeDesign.locked)}
                   value={currentEntry.lab}
@@ -1435,6 +1588,7 @@ export const MetrologyWorkspace = memo(function MetrologyWorkspace({
 
                 {/* Top-Right: Shop-Floor Gage Process */}
                 <MetrologyProcessQuadrant
+                  key={`${activeDesign.id}:${activeDimension.id}:gage`}
                   mode="gage"
                   readOnly={Boolean(activeDesign.locked)}
                   value={currentEntry.gage}
@@ -1448,11 +1602,16 @@ export const MetrologyWorkspace = memo(function MetrologyWorkspace({
 
                 {/* Bottom-Left: Lab Drawings / Figures */}
                 <MetrologyFigureQuadrant
+                  key={`${activeDesign.id}:${activeDimension.id}:lab-fig`}
                   mode="lab"
                   readOnly={Boolean(activeDesign.locked)}
                   figures={currentEntry.labFigures}
+                  allEntryFigures={allEntryFigures}
                   dimension={activeDimension}
                   boundDrawingId={activeDesign.drawingId}
+                  linkedPoints={linkedDrawingPoints}
+                  linkedNotes={linkedDrawingNotes}
+                  allDrawingPoints={activeDrawingPoints}
                   allDimensionPoints={allDimensionPoints}
                   allDimensionLines={allDimensionLines}
                   allDimensionCircles={allDimensionCircles}
@@ -1474,11 +1633,16 @@ export const MetrologyWorkspace = memo(function MetrologyWorkspace({
 
                 {/* Bottom-Right: Gage Schematic / Figures */}
                 <MetrologyFigureQuadrant
+                  key={`${activeDesign.id}:${activeDimension.id}:gage-fig`}
                   mode="gage"
                   readOnly={Boolean(activeDesign.locked)}
                   figures={currentEntry.gageFigures}
+                  allEntryFigures={allEntryFigures}
                   dimension={activeDimension}
                   boundDrawingId={activeDesign.drawingId}
+                  linkedPoints={linkedDrawingPoints}
+                  linkedNotes={linkedDrawingNotes}
+                  allDrawingPoints={activeDrawingPoints}
                   allDimensionPoints={allDimensionPoints}
                   allDimensionLines={allDimensionLines}
                   allDimensionCircles={allDimensionCircles}

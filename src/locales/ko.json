@@ -1059,6 +1059,7 @@
   "metrology.labFiguresTitle": "Lab Figures",
   "metrology.gageFiguresTitle": "Gage Figures",
   "metrology.drawingTabPrefix": "Drawing",
+  "metrology.duplicateFigureTitle": "그림 \"{title}\"이(가) 이미 존재합니다.",
   "metrology.imageTabPrefix": "Image",
   "metrology.addLinkedDrawing": "Add Linked Drawing",
   "metrology.addImage": "Add Image",

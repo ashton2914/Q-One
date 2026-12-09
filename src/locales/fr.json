@@ -1059,6 +1059,7 @@
   "metrology.labFiguresTitle": "Figures Lab",
   "metrology.gageFiguresTitle": "Schémas de jauge",
   "metrology.drawingTabPrefix": "Dessin",
+  "metrology.duplicateFigureTitle": "La figure « {title} » existe déjà.",
   "metrology.imageTabPrefix": "Image",
   "metrology.addLinkedDrawing": "Ajouter le dessin lié",
   "metrology.addImage": "Ajouter une image",

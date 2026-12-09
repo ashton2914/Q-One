@@ -1059,6 +1059,7 @@
   "metrology.labFiguresTitle": "Lab 图纸",
   "metrology.gageFiguresTitle": "检具示意图",
   "metrology.drawingTabPrefix": "图纸",
+  "metrology.duplicateFigureTitle": "图示「{title}」已存在，不能重名。",
   "metrology.imageTabPrefix": "图片",
   "metrology.addLinkedDrawing": "添加关联图纸",
   "metrology.addImage": "添加图片",
