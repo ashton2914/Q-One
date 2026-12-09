@@ -715,6 +715,31 @@ export function findOverlaysInNormalizedRect(params: {
   return { pointIds, lineIds, circleIds, ellipseIds };
 }
 
+export function isMetrologyFigureTitleTaken(
+  title: string,
+  existingFigures: readonly MetrologyFigure[],
+  excludeFigureId?: string,
+): boolean {
+  const normalized = title.trim().toLowerCase();
+  if (!normalized) return false;
+  return existingFigures.some(
+    (fig) =>
+      fig.id !== excludeFigureId &&
+      fig.title.trim().toLowerCase() === normalized,
+  );
+}
+
+export function nextMetrologyFigureTitle(
+  existingFigures: readonly MetrologyFigure[],
+  prefix = "Figure",
+): string {
+  let idx = 1;
+  while (isMetrologyFigureTitleTaken(`${prefix}${idx}`, existingFigures)) {
+    idx += 1;
+  }
+  return `${prefix}${idx}`;
+}
+
 export function createPdfMetrologyFigure(params: {
   drawingId: string;
   page: number;
@@ -725,7 +750,7 @@ export function createPdfMetrologyFigure(params: {
   const idFactory = params.idFactory ?? makeFreshId;
   return {
     id: idFactory("fig"),
-    title: params.title?.trim() || `Drawing P${params.page}`,
+    title: params.title?.trim() || "Figure1",
     sourceKind: "pdf",
     drawingId: params.drawingId,
     page: Math.max(1, params.page),
@@ -748,7 +773,7 @@ export function createImageMetrologyFigure(params: {
   const idFactory = params.idFactory ?? makeFreshId;
   return {
     id: idFactory("fig"),
-    title: params.title?.trim() || "Image",
+    title: params.title?.trim() || "Figure1",
     sourceKind: "image",
     drawingId: null,
     page: null,
@@ -778,7 +803,7 @@ export function ensureDefaultLabDrawingFigures(params: {
   boundDrawingId: string;
   titlePrefix?: string;
 }): MetrologyFigure[] {
-  const { figures, dimension, boundDrawingId, titlePrefix = "Drawing" } = params;
+  const { figures, dimension, boundDrawingId } = params;
   if (figures.some((f) => f.sourceKind === "pdf")) {
     return [...figures];
   }
@@ -786,7 +811,7 @@ export function ensureDefaultLabDrawingFigures(params: {
   const page = Math.max(1, dimension?.marker?.page ?? dimension?.page ?? 1);
   const defaultPdf: MetrologyFigure = {
     id: `default-pdf-${dimension?.id ?? "dim"}`,
-    title: `${titlePrefix} P${page}`,
+    title: nextMetrologyFigureTitle(figures),
     sourceKind: "pdf",
     drawingId,
     page,

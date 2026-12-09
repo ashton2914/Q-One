@@ -123,14 +123,18 @@ function makeLocalId(prefix: string): string {
 export interface MetrologyFigureCanvasProps {
   figure: MetrologyFigure;
   dimension: Dimension | null;
+  linkedPoints?: readonly Dimension[];
+  linkedNotes?: readonly Dimension[];
+  allDrawingPoints?: readonly Dimension[];
   allDimensionPoints: readonly MetrologyPoint[];
   allDimensionLines: readonly MetrologyAuxLine[];
   allDimensionCircles: readonly MetrologyCircle[];
   allDimensionEllipses: readonly MetrologyEllipse[];
   highlightRequest?: {
     figureId: string;
-    elementKind: "point" | "line" | "circle" | "ellipse";
-    elementId: string;
+    elementKind?: "point" | "line" | "circle" | "ellipse";
+    elementId?: string;
+    drawingPointIds?: readonly string[];
     key: number;
   } | null;
   onChangeFigure: (next: MetrologyFigure) => void;
@@ -147,6 +151,9 @@ interface DraftPick {
 export function MetrologyFigureCanvas({
   figure,
   dimension,
+  linkedPoints = [],
+  linkedNotes = [],
+  allDrawingPoints = [],
   allDimensionPoints,
   allDimensionLines,
   allDimensionCircles,
@@ -197,15 +204,37 @@ export function MetrologyFigureCanvas({
     kind: OverlayKind;
     id: string;
   } | null>(null);
+  const [highlightedDrawingPointIds, setHighlightedDrawingPointIds] = useState<
+    string[]
+  >([]);
+  const lastHighlightKeyRef = useRef<number | null>(null);
 
   useEffect(() => {
-    if (!highlightRequest || highlightRequest.figureId !== figure.id) return;
-    setHighlightedOverlay({
-      kind: highlightRequest.elementKind,
-      id: highlightRequest.elementId,
-    });
+    if (!highlightRequest) {
+      setHighlightedOverlay(null);
+      setHighlightedDrawingPointIds([]);
+      return;
+    }
+    if (highlightRequest.figureId !== figure.id) return;
+    if (lastHighlightKeyRef.current === highlightRequest.key) return;
+    lastHighlightKeyRef.current = highlightRequest.key;
+
+    if (highlightRequest.elementKind && highlightRequest.elementId) {
+      setHighlightedOverlay({
+        kind: highlightRequest.elementKind,
+        id: highlightRequest.elementId,
+      });
+      setHighlightedDrawingPointIds([]);
+    } else if (
+      highlightRequest.drawingPointIds &&
+      highlightRequest.drawingPointIds.length > 0
+    ) {
+      setHighlightedOverlay(null);
+      setHighlightedDrawingPointIds([...highlightRequest.drawingPointIds]);
+    }
     const timer = window.setTimeout(() => {
       setHighlightedOverlay(null);
+      setHighlightedDrawingPointIds([]);
     }, 2600);
     return () => window.clearTimeout(timer);
   }, [figure.id, highlightRequest]);
@@ -1588,6 +1617,68 @@ export function MetrologyFigureCanvas({
 
   const circles = figure.circles ?? [];
   const ellipses = figure.ellipses ?? [];
+  const hasAnyHighlight =
+    highlightedOverlay !== null || highlightedDrawingPointIds.length > 0;
+  const highlightedDrawingPointSet = useMemo(
+    () => new Set(highlightedDrawingPointIds),
+    [highlightedDrawingPointIds],
+  );
+
+  const visibleDrawingPoints = useMemo(() => {
+    if (figure.sourceKind !== "pdf" || !figure.drawingId || !contentSize) {
+      return [];
+    }
+    const page = figure.page ?? 1;
+    const seen = new Set<string>();
+    const result: Dimension[] = [];
+    for (const pt of linkedPoints) {
+      if (
+        pt.marker &&
+        pt.marker.drawingId === figure.drawingId &&
+        pt.marker.page === page &&
+        !seen.has(pt.id)
+      ) {
+        seen.add(pt.id);
+        result.push(pt);
+      }
+    }
+    if (highlightedDrawingPointSet.size > 0) {
+      for (const pt of allDrawingPoints) {
+        if (
+          highlightedDrawingPointSet.has(pt.id) &&
+          pt.marker &&
+          pt.marker.drawingId === figure.drawingId &&
+          pt.marker.page === page &&
+          !seen.has(pt.id)
+        ) {
+          seen.add(pt.id);
+          result.push(pt);
+        }
+      }
+    }
+    return result;
+  }, [
+    allDrawingPoints,
+    contentSize,
+    figure.drawingId,
+    figure.page,
+    figure.sourceKind,
+    highlightedDrawingPointSet,
+    linkedPoints,
+  ]);
+
+  const visibleDrawingNotes = useMemo(() => {
+    if (figure.sourceKind !== "pdf" || !figure.drawingId || !contentSize) {
+      return [];
+    }
+    const page = figure.page ?? 1;
+    return linkedNotes.filter(
+      (nt) =>
+        nt.marker &&
+        nt.marker.drawingId === figure.drawingId &&
+        nt.marker.page === page,
+    );
+  }, [contentSize, figure.drawingId, figure.page, figure.sourceKind, linkedNotes]);
 
   return (
     <div
@@ -1641,7 +1732,9 @@ export function MetrologyFigureCanvas({
       {/* Dimension Marker Highlight (for PDF) */}
       {markerBoxViewport && (
         <div
-          className="pointer-events-none absolute rounded-[2px] border border-blue-400/80 bg-blue-500/10"
+          className={`pointer-events-none absolute rounded-[2px] border border-blue-400/80 bg-blue-500/10 transition-opacity duration-200 ${
+            hasAnyHighlight ? "opacity-45" : ""
+          }`}
           style={{
             left: markerBoxViewport.left,
             top: markerBoxViewport.top,
@@ -1650,6 +1743,71 @@ export function MetrologyFigureCanvas({
           }}
         />
       )}
+
+      {/* Linked Drawing Notes (for PDF) */}
+      {contentSize &&
+        visibleDrawingNotes.map((note) => {
+          const m = note.marker!;
+          const tl = normalizedToViewport(m.x, m.y);
+          const w = m.width * contentSize.width * effectiveScale;
+          const h = m.height * contentSize.height * effectiveScale;
+          const label = note.name.trim() || `#${note.balloonNumber}`;
+          return (
+            <div
+              key={`linked-note-${note.id}`}
+              className={`pointer-events-none absolute z-10 rounded-[2px] border border-sky-400/80 bg-sky-500/10 transition-opacity duration-200 ${
+                hasAnyHighlight ? "opacity-35" : ""
+              }`}
+              style={{ left: tl.x, top: tl.y, width: w, height: h }}
+            >
+              <span className="absolute -top-4 left-0 rounded bg-sky-600/90 px-1 py-0.2 font-mono text-[9px] leading-tight text-white shadow-sm">
+                {label}
+              </span>
+            </div>
+          );
+        })}
+
+      {/* Linked & Highlighted Drawing Points (for PDF) */}
+      {contentSize &&
+        visibleDrawingPoints.map((pt) => {
+          const m = pt.marker!;
+          const pos = normalizedToViewport(m.x, m.y);
+          const isPtHi = highlightedDrawingPointSet.has(pt.id);
+          const isDimmed = hasAnyHighlight && !isPtHi;
+          const label = pt.name.trim() || `#${pt.balloonNumber}`;
+          return (
+            <div
+              key={`linked-pt-${pt.id}`}
+              className={`pointer-events-none absolute transition-opacity duration-200 ${
+                isPtHi ? "z-30" : "z-10"
+              } ${isDimmed ? "opacity-35" : ""}`}
+              style={{
+                left: pos.x,
+                top: pos.y,
+                transform: "translate(-50%, -50%)",
+              }}
+            >
+              <div
+                className={`flex h-4 w-4 items-center justify-center rounded-full border-[1.5px] transition-all duration-200 ${
+                  isPtHi
+                    ? "border-purple-400 bg-purple-500/25 shadow-[0_0_0_2.5px_rgba(168,85,247,0.3)]"
+                    : "border-purple-400/85 bg-purple-500/15"
+                }`}
+              >
+                <span className="h-1.5 w-1.5 rounded-full bg-purple-400" />
+              </div>
+              <span
+                className={`absolute top-1/2 left-full ml-1 -translate-y-1/2 rounded px-1 py-0.2 font-mono text-[9px] leading-tight whitespace-nowrap shadow-sm transition-colors ${
+                  isPtHi
+                    ? "bg-purple-600 text-white"
+                    : "border border-purple-500/50 bg-surface-chrome/90 text-purple-200"
+                }`}
+              >
+                {label}
+              </span>
+            </div>
+          );
+        })}
 
       {/* SVG Lines, Circles, Ellipses & Points Overlay */}
       {contentSize && (
@@ -1663,8 +1821,14 @@ export function MetrologyFigureCanvas({
             const isHi =
               highlightedOverlay?.kind === "circle" &&
               highlightedOverlay.id === circle.id;
+            const isDimmed = hasAnyHighlight && !isHi;
             return (
-              <g key={circle.id}>
+              <g
+                key={circle.id}
+                className={`transition-opacity duration-200 ${
+                  isDimmed ? "opacity-35" : ""
+                }`}
+              >
                 {isHi && (
                   <ellipse
                     cx={c.x}
@@ -1673,9 +1837,8 @@ export function MetrologyFigureCanvas({
                     ry={Math.max(1, ryPx)}
                     fill="none"
                     stroke="#34d399"
-                    strokeWidth={7}
-                    strokeOpacity={0.45}
-                    className="animate-pulse"
+                    strokeWidth={4.5}
+                    strokeOpacity={0.28}
                   />
                 )}
                 <ellipse
@@ -1684,8 +1847,8 @@ export function MetrologyFigureCanvas({
                   rx={Math.max(1, rxPx)}
                   ry={Math.max(1, ryPx)}
                   fill="none"
-                  stroke={isSel || isHi ? "#3b82f6" : "#34d399"}
-                  strokeWidth={isSel || isHi ? 2.4 : 1.6}
+                  stroke={isSel ? "#3b82f6" : "#34d399"}
+                  strokeWidth={isSel || isHi ? 2.2 : 1.6}
                   strokeDasharray="5 3"
                 />
                 <circle cx={c.x} cy={c.y} r={2.5} fill="#34d399" />
@@ -1731,8 +1894,14 @@ export function MetrologyFigureCanvas({
             const isHi =
               highlightedOverlay?.kind === "ellipse" &&
               highlightedOverlay.id === el.id;
+            const isDimmed = hasAnyHighlight && !isHi;
             return (
-              <g key={el.id}>
+              <g
+                key={el.id}
+                className={`transition-opacity duration-200 ${
+                  isDimmed ? "opacity-35" : ""
+                }`}
+              >
                 {isHi && (
                   <ellipse
                     cx={c.x}
@@ -1742,9 +1911,8 @@ export function MetrologyFigureCanvas({
                     transform={`rotate(${el.rotationDeg} ${c.x} ${c.y})`}
                     fill="none"
                     stroke="#fbbf24"
-                    strokeWidth={7}
-                    strokeOpacity={0.45}
-                    className="animate-pulse"
+                    strokeWidth={4.5}
+                    strokeOpacity={0.28}
                   />
                 )}
                 <ellipse
@@ -1754,8 +1922,8 @@ export function MetrologyFigureCanvas({
                   ry={Math.max(1, ryPx)}
                   transform={`rotate(${el.rotationDeg} ${c.x} ${c.y})`}
                   fill="none"
-                  stroke={isSel || isHi ? "#3b82f6" : "#fbbf24"}
-                  strokeWidth={isSel || isHi ? 2.4 : 1.6}
+                  stroke={isSel ? "#3b82f6" : "#fbbf24"}
+                  strokeWidth={isSel || isHi ? 2.2 : 1.6}
                   strokeDasharray="5 3"
                 />
                 <circle cx={c.x} cy={c.y} r={2.5} fill="#fbbf24" />
@@ -1804,23 +1972,28 @@ export function MetrologyFigureCanvas({
             const isMidline =
               line.constructionKind === "midline_lines" ||
               line.constructionKind === "midline_points";
-            const strokeColor = isSel || isHi
+            const isDimmed = hasAnyHighlight && !isHi;
+            const strokeColor = isSel
               ? "#3b82f6"
               : isMidline
                 ? "#22d3ee"
                 : "#38bdf8";
             return (
-              <g key={line.id}>
+              <g
+                key={line.id}
+                className={`transition-opacity duration-200 ${
+                  isDimmed ? "opacity-35" : ""
+                }`}
+              >
                 {isHi && (
                   <line
                     x1={p1.x}
                     y1={p1.y}
                     x2={p2.x}
                     y2={p2.y}
-                    stroke="#38bdf8"
-                    strokeWidth={8}
-                    strokeOpacity={0.45}
-                    className="animate-pulse"
+                    stroke={strokeColor}
+                    strokeWidth={5}
+                    strokeOpacity={0.28}
                   />
                 )}
                 <line
@@ -1829,7 +2002,7 @@ export function MetrologyFigureCanvas({
                   x2={p2.x}
                   y2={p2.y}
                   stroke={strokeColor}
-                  strokeWidth={isSel || isHi ? 2.4 : 1.6}
+                  strokeWidth={isSel || isHi ? 2.2 : 1.6}
                   strokeDasharray={isMidline ? "8 3 2 3" : "6 3"}
                 />
                 {!figure.locked && (
@@ -2020,24 +2193,29 @@ export function MetrologyFigureCanvas({
             const isHi =
               highlightedOverlay?.kind === "point" &&
               highlightedOverlay.id === pt.id;
+            const isDimmed = hasAnyHighlight && !isHi;
             return (
-              <g key={pt.id}>
+              <g
+                key={pt.id}
+                className={`transition-opacity duration-200 ${
+                  isDimmed ? "opacity-35" : ""
+                }`}
+              >
                 {isHi && (
                   <circle
                     cx={pos.x}
                     cy={pos.y}
-                    r={12}
-                    fill="none"
+                    r={8}
+                    fill="rgba(168, 85, 247, 0.22)"
                     stroke="#c084fc"
-                    strokeWidth={2.5}
-                    className="animate-ping"
+                    strokeWidth={1.5}
                   />
                 )}
                 <circle
                   cx={pos.x}
                   cy={pos.y}
-                  r={isSel || isHi ? 6 : 4.5}
-                  fill={isSel || isHi ? "#3b82f6" : "#c084fc"}
+                  r={isSel ? 6 : isHi ? 4.5 : 4.5}
+                  fill={isSel ? "#3b82f6" : "#c084fc"}
                   stroke="#0a0a0a"
                   strokeWidth={1.5}
                   className={
@@ -2107,6 +2285,10 @@ export function MetrologyFigureCanvas({
         circles.map((circle) => {
           const pos = normalizedToViewport(circle.cx, circle.cy);
           const isSel = selectedKeys.has(makeOverlayKey("circle", circle.id));
+          const isHi =
+            highlightedOverlay?.kind === "circle" &&
+            highlightedOverlay.id === circle.id;
+          const isDimmed = hasAnyHighlight && !isHi;
           const isEditing =
             editingLabel?.kind === "circle" && editingLabel.id === circle.id;
           return (
@@ -2114,7 +2296,9 @@ export function MetrologyFigureCanvas({
               key={`lbl-${circle.id}`}
               data-canvas-ui="true"
               style={{ left: pos.x + 6, top: pos.y + 6 }}
-              className="absolute z-20"
+              className={`absolute transition-opacity duration-200 ${
+                isHi ? "z-30" : "z-20"
+              } ${isDimmed ? "opacity-35" : ""}`}
             >
               {isEditing ? (
                 <input
@@ -2158,10 +2342,12 @@ export function MetrologyFigureCanvas({
                   onContextMenu={(e) =>
                     openOverlayContextMenu(e, { kind: "circle", id: circle.id })
                   }
-                  className={`rounded border px-1 py-0.2 font-mono text-[10px] leading-tight shadow-sm ${
-                    isSel
-                      ? "border-blue-400 bg-blue-950/90 text-blue-200"
-                      : "border-emerald-500/50 bg-surface-chrome/90 text-emerald-300"
+                  className={`rounded border px-1 py-0.2 font-mono text-[10px] leading-tight shadow-sm transition-colors ${
+                    isHi
+                      ? "border-emerald-400 bg-emerald-600 text-white"
+                      : isSel
+                        ? "border-blue-400 bg-blue-950/90 text-blue-200"
+                        : "border-emerald-500/50 bg-surface-chrome/90 text-emerald-300"
                   }`}
                 >
                   {circle.name}
@@ -2176,6 +2362,10 @@ export function MetrologyFigureCanvas({
         ellipses.map((el) => {
           const pos = normalizedToViewport(el.cx, el.cy);
           const isSel = selectedKeys.has(makeOverlayKey("ellipse", el.id));
+          const isHi =
+            highlightedOverlay?.kind === "ellipse" &&
+            highlightedOverlay.id === el.id;
+          const isDimmed = hasAnyHighlight && !isHi;
           const isEditing =
             editingLabel?.kind === "ellipse" && editingLabel.id === el.id;
           return (
@@ -2183,7 +2373,9 @@ export function MetrologyFigureCanvas({
               key={`lbl-${el.id}`}
               data-canvas-ui="true"
               style={{ left: pos.x + 6, top: pos.y + 6 }}
-              className="absolute z-20"
+              className={`absolute transition-opacity duration-200 ${
+                isHi ? "z-30" : "z-20"
+              } ${isDimmed ? "opacity-35" : ""}`}
             >
               {isEditing ? (
                 <input
@@ -2227,10 +2419,12 @@ export function MetrologyFigureCanvas({
                   onContextMenu={(e) =>
                     openOverlayContextMenu(e, { kind: "ellipse", id: el.id })
                   }
-                  className={`rounded border px-1 py-0.2 font-mono text-[10px] leading-tight shadow-sm ${
-                    isSel
-                      ? "border-blue-400 bg-blue-950/90 text-blue-200"
-                      : "border-amber-500/50 bg-surface-chrome/90 text-amber-300"
+                  className={`rounded border px-1 py-0.2 font-mono text-[10px] leading-tight shadow-sm transition-colors ${
+                    isHi
+                      ? "border-amber-400 bg-amber-600 text-white"
+                      : isSel
+                        ? "border-blue-400 bg-blue-950/90 text-blue-200"
+                        : "border-amber-500/50 bg-surface-chrome/90 text-amber-300"
                   }`}
                 >
                   {el.name}
@@ -2248,6 +2442,10 @@ export function MetrologyFigureCanvas({
           const mx = (p1.x + p2.x) / 2;
           const my = (p1.y + p2.y) / 2;
           const isSel = selectedKeys.has(makeOverlayKey("line", line.id));
+          const isHi =
+            highlightedOverlay?.kind === "line" &&
+            highlightedOverlay.id === line.id;
+          const isDimmed = hasAnyHighlight && !isHi;
           const isEditing =
             editingLabel?.kind === "line" && editingLabel.id === line.id;
 
@@ -2256,7 +2454,9 @@ export function MetrologyFigureCanvas({
               key={`lbl-${line.id}`}
               data-canvas-ui="true"
               style={{ left: mx, top: my - 12, transform: "translate(-50%, -50%)" }}
-              className="absolute z-20"
+              className={`absolute transition-opacity duration-200 ${
+                isHi ? "z-30" : "z-20"
+              } ${isDimmed ? "opacity-35" : ""}`}
             >
               {isEditing ? (
                 <input
@@ -2300,10 +2500,12 @@ export function MetrologyFigureCanvas({
                   onContextMenu={(e) =>
                     openOverlayContextMenu(e, { kind: "line", id: line.id })
                   }
-                  className={`rounded border px-1 py-0.2 font-mono text-[10px] leading-tight shadow-sm ${
-                    isSel
-                      ? "border-blue-400 bg-blue-950/90 text-blue-200"
-                      : "border-sky-500/50 bg-surface-chrome/90 text-sky-300"
+                  className={`rounded border px-1 py-0.2 font-mono text-[10px] leading-tight shadow-sm transition-colors ${
+                    isHi
+                      ? "border-sky-400 bg-sky-600 text-white"
+                      : isSel
+                        ? "border-blue-400 bg-blue-950/90 text-blue-200"
+                        : "border-sky-500/50 bg-surface-chrome/90 text-sky-300"
                   }`}
                 >
                   {line.name}
@@ -2318,6 +2520,10 @@ export function MetrologyFigureCanvas({
         figure.points.map((pt) => {
           const pos = normalizedToViewport(pt.x, pt.y);
           const isSel = selectedKeys.has(makeOverlayKey("point", pt.id));
+          const isHi =
+            highlightedOverlay?.kind === "point" &&
+            highlightedOverlay.id === pt.id;
+          const isDimmed = hasAnyHighlight && !isHi;
           const isEditing =
             editingLabel?.kind === "point" && editingLabel.id === pt.id;
 
@@ -2326,7 +2532,9 @@ export function MetrologyFigureCanvas({
               key={`lbl-${pt.id}`}
               data-canvas-ui="true"
               style={{ left: pos.x + 8, top: pos.y - 8 }}
-              className="absolute z-20"
+              className={`absolute transition-opacity duration-200 ${
+                isHi ? "z-30" : "z-20"
+              } ${isDimmed ? "opacity-35" : ""}`}
             >
               {isEditing ? (
                 <input
@@ -2370,10 +2578,12 @@ export function MetrologyFigureCanvas({
                   onContextMenu={(e) =>
                     openOverlayContextMenu(e, { kind: "point", id: pt.id })
                   }
-                  className={`rounded border px-1 py-0.2 font-mono text-[10px] leading-tight shadow-sm ${
-                    isSel
-                      ? "border-blue-400 bg-blue-950/90 text-blue-200"
-                      : "border-purple-500/50 bg-surface-chrome/90 text-purple-300"
+                  className={`rounded border px-1 py-0.2 font-mono text-[10px] leading-tight shadow-sm transition-colors ${
+                    isHi
+                      ? "border-purple-400 bg-purple-600 text-white"
+                      : isSel
+                        ? "border-blue-400 bg-blue-950/90 text-blue-200"
+                        : "border-purple-500/50 bg-surface-chrome/90 text-purple-300"
                   }`}
                 >
                   {pt.name}

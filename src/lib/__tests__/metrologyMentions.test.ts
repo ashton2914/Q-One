@@ -1,5 +1,9 @@
 import { describe, expect, it } from "vitest";
-import type { Dimension, MetrologyDimensionEntry } from "../../types/project";
+import type {
+  Dimension,
+  MetrologyDimensionEntry,
+  PointGroup,
+} from "../../types/project";
 import {
   applyMentionInsertion,
   buildMetrologyMentionCandidates,
@@ -176,5 +180,57 @@ describe("metrologyMentions", () => {
     expect(pruned).toHaveLength(1);
     expect(pruned[0].group).toBe("annot");
     expect(pruned[0].dimensionId).toBe("dim-p1");
+  });
+
+  it("supports @mentioning drawing points and multi-word point groups", () => {
+    const entry = makeEntry();
+    const pt = makeDim({
+      id: "pt-drw-1",
+      kind: "point",
+      balloonNumber: 10,
+      name: "D1",
+      page: 2,
+      point: { x: "1.2", y: "3.4", z: "0", datums: [] },
+    });
+    const grp: PointGroup = {
+      id: "grp-1",
+      drawingId: "drw-1",
+      annotsetId: "as-1",
+      page: 2,
+      name: "F1~F2, F5",
+      pointIds: ["pt-drw-1"],
+    };
+
+    const candidates = buildMetrologyMentionCandidates({
+      entry,
+      scopedDimensions: [],
+      drawingPoints: [pt],
+      pointGroups: [grp],
+    });
+
+    const ptCand = candidates.find(
+      (c) => c.group === "annot" && c.annotTargetKind === "point",
+    )!;
+    const grpCand = candidates.find(
+      (c) => c.group === "annot" && c.annotTargetKind === "pointGroup",
+    )!;
+    expect(ptCand?.token).toBe("@D1");
+    expect(grpCand?.token).toBe("@F1~F2, F5");
+
+    const recorded = [
+      candidateToStepMention(ptCand),
+      candidateToStepMention(grpCand),
+    ];
+    const text = "Check @D1 and @F1~F2, F5 on P2.";
+    const segments = parseMetrologyStepSegments(text, candidates, recorded);
+    const mentions = segments.filter((s) => s.type === "mention");
+    expect(mentions).toHaveLength(2);
+    expect(mentions[0].text).toBe("@D1");
+    expect(mentions[1].text).toBe("@F1~F2, F5");
+
+    const pruned = pruneMetrologyStepMentions("Only @F1~F2, F5", recorded);
+    expect(pruned).toHaveLength(1);
+    expect(pruned[0].annotTargetKind).toBe("pointGroup");
+    expect(pruned[0].pointGroupId).toBe("grp-1");
   });
 });

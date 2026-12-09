@@ -3,8 +3,10 @@ import type {
   MetrologyDimensionEntry,
   MetrologyFigure,
   MetrologyStepMention,
+  PointGroup,
 } from "../types/project";
 import { getAnnotationKind } from "./annotations";
+import { getAnnotationPage } from "./dimensions";
 
 export type MetrologyMtdElementKind = "point" | "line" | "circle" | "ellipse";
 
@@ -26,8 +28,10 @@ export type MetrologyMentionCandidate =
       label: string;
       subtitle: string;
       searchText: string;
-      dimensionId: string;
-      balloonNumber: number;
+      annotTargetKind?: "dimension" | "point" | "pointGroup";
+      dimensionId?: string;
+      balloonNumber?: number;
+      pointGroupId?: string;
     };
 
 export type MetrologyStepSegment =
@@ -123,6 +127,8 @@ function buildAnnotToken(dim: Dimension): string {
 export function buildMetrologyMentionCandidates(params: {
   entry: MetrologyDimensionEntry | null;
   scopedDimensions: readonly Dimension[];
+  drawingPoints?: readonly Dimension[];
+  pointGroups?: readonly PointGroup[];
 }): MetrologyMentionCandidate[] {
   const mtd: MetrologyMentionCandidate[] = [];
   if (params.entry) {
@@ -147,12 +153,55 @@ export function buildMetrologyMentionCandidates(params: {
       label,
       subtitle: [kind, spec].filter(Boolean).join(" · "),
       searchText: `${token} #${dim.balloonNumber} ${dim.name} ${dim.nominal} ${dim.notes}`.toLowerCase(),
+      annotTargetKind: "dimension",
       dimensionId: dim.id,
       balloonNumber: dim.balloonNumber,
     };
   });
 
-  return [...mtd, ...annot];
+  const drawingPointCandidates: MetrologyMentionCandidate[] = [];
+  for (const pt of params.drawingPoints ?? []) {
+    const name = pt.name.trim();
+    if (!name) continue;
+    const token = /\s/.test(name) ? `@#${pt.balloonNumber}` : `@${name}`;
+    const page = getAnnotationPage(pt);
+    const coords =
+      pt.point && (pt.point.x || pt.point.y)
+        ? `(${pt.point.x || "0"}, ${pt.point.y || "0"})`
+        : "";
+    drawingPointCandidates.push({
+      group: "annot",
+      token,
+      label: name,
+      subtitle: ["POINT", page !== null ? `P${page}` : "", coords]
+        .filter(Boolean)
+        .join(" · "),
+      searchText: `${token} ${name} point p${page ?? ""} ${pt.notes}`.toLowerCase(),
+      annotTargetKind: "point",
+      dimensionId: pt.id,
+      balloonNumber: pt.balloonNumber,
+    });
+  }
+
+  const pointGroupCandidates: MetrologyMentionCandidate[] = [];
+  for (const grp of params.pointGroups ?? []) {
+    const name = grp.name.trim();
+    if (!name) continue;
+    const token = `@${name}`;
+    pointGroupCandidates.push({
+      group: "annot",
+      token,
+      label: name,
+      subtitle: ["GROUP", `P${grp.page}`, `${grp.pointIds.length} pts`].join(
+        " · ",
+      ),
+      searchText: `${token} ${name} group p${grp.page}`.toLowerCase(),
+      annotTargetKind: "pointGroup",
+      pointGroupId: grp.id,
+    });
+  }
+
+  return [...mtd, ...annot, ...drawingPointCandidates, ...pointGroupCandidates];
 }
 
 export function filterMetrologyMentionCandidates(
@@ -218,8 +267,6 @@ export function applyMentionInsertion(
   };
 }
 
-const STEP_MENTION_TOKEN_REGEX = /(^|\s)(@[^\s.,;:!?()[\]{}"']+)/g;
-
 export function candidateToStepMention(
   candidate: MetrologyMentionCandidate,
 ): MetrologyStepMention {
@@ -235,8 +282,68 @@ export function candidateToStepMention(
   return {
     group: "annot",
     token: candidate.token,
+    annotTargetKind: candidate.annotTargetKind,
     dimensionId: candidate.dimensionId,
+    pointGroupId: candidate.pointGroupId,
   };
+}
+
+interface MentionTokenMatch {
+  start: number;
+  end: number;
+  token: string;
+}
+
+function findMentionTokenMatches(
+  text: string,
+  knownComplexTokens: readonly string[],
+): MentionTokenMatch[] {
+  const complexTokens = Array.from(
+    new Set(
+      knownComplexTokens
+        .filter((t) => t.startsWith("@") && /[\s.,;:!?()[\]{}"']/.test(t.slice(1)))
+        .map((t) => t.trim()),
+    ),
+  ).sort((a, b) => b.length - a.length);
+
+  const matches: MentionTokenMatch[] = [];
+  let i = 0;
+  while (i < text.length) {
+    if (text[i] === "@" && (i === 0 || /\s/.test(text[i - 1]))) {
+      const rest = text.slice(i);
+      const restLower = rest.toLowerCase();
+      let matchedToken: string | null = null;
+
+      for (const ct of complexTokens) {
+        if (restLower.startsWith(ct.toLowerCase())) {
+          const nextChar = rest[ct.length];
+          if (nextChar === undefined || /[\s.!?;:()[\]{}"']/.test(nextChar)) {
+            matchedToken = rest.slice(0, ct.length);
+            break;
+          }
+        }
+      }
+
+      if (!matchedToken) {
+        const simple = /^@[^\s.,;:!?()[\]{}"']+/.exec(rest);
+        if (simple) {
+          matchedToken = simple[0];
+        }
+      }
+
+      if (matchedToken) {
+        matches.push({
+          start: i,
+          end: i + matchedToken.length,
+          token: matchedToken,
+        });
+        i += matchedToken.length;
+        continue;
+      }
+    }
+    i += 1;
+  }
+  return matches;
 }
 
 export function pruneMetrologyStepMentions(
@@ -245,7 +352,9 @@ export function pruneMetrologyStepMentions(
 ): MetrologyStepMention[] {
   if (!text || mentions.length === 0) return [];
   const queues = new Map<string, MetrologyStepMention[]>();
+  const knownTokens: string[] = [];
   for (const mention of mentions) {
+    knownTokens.push(mention.token);
     const key = mention.token.toLowerCase();
     const list = queues.get(key);
     if (list) list.push(mention);
@@ -253,11 +362,8 @@ export function pruneMetrologyStepMentions(
   }
 
   const kept: MetrologyStepMention[] = [];
-  const regex = new RegExp(STEP_MENTION_TOKEN_REGEX.source, "g");
-  let match: RegExpExecArray | null;
-  while ((match = regex.exec(text)) !== null) {
-    const token = match[2];
-    const queue = queues.get(token.toLowerCase());
+  for (const m of findMentionTokenMatches(text, knownTokens)) {
+    const queue = queues.get(m.token.toLowerCase());
     const next = queue?.shift();
     if (next) kept.push(next);
   }
@@ -276,10 +382,20 @@ function findCandidateForRecordedMention(
         (!mention.elementKind || c.elementKind === mention.elementKind),
     );
   }
-  if (mention.group === "annot" && mention.dimensionId) {
-    return candidates.find(
-      (c) => c.group === "annot" && c.dimensionId === mention.dimensionId,
-    );
+  if (mention.group === "annot") {
+    if (mention.annotTargetKind === "pointGroup" && mention.pointGroupId) {
+      return candidates.find(
+        (c) =>
+          c.group === "annot" &&
+          c.annotTargetKind === "pointGroup" &&
+          c.pointGroupId === mention.pointGroupId,
+      );
+    }
+    if (mention.dimensionId) {
+      return candidates.find(
+        (c) => c.group === "annot" && c.dimensionId === mention.dimensionId,
+      );
+    }
   }
   return undefined;
 }
@@ -292,7 +408,9 @@ export function parseMetrologyStepSegments(
   if (!text) return [];
   // Build fallback lookup prioritizing MTD candidates on token collision
   const byToken = new Map<string, MetrologyMentionCandidate>();
+  const knownTokens: string[] = [];
   for (const c of candidates) {
+    knownTokens.push(c.token);
     const key = c.token.toLowerCase();
     const existing = byToken.get(key);
     if (!existing || (existing.group !== "mtd" && c.group === "mtd")) {
@@ -303,6 +421,7 @@ export function parseMetrologyStepSegments(
   const recordedQueues = new Map<string, MetrologyStepMention[]>();
   if (recordedMentions && recordedMentions.length > 0) {
     for (const mention of recordedMentions) {
+      knownTokens.push(mention.token);
       const key = mention.token.toLowerCase();
       const list = recordedQueues.get(key);
       if (list) list.push(mention);
@@ -311,33 +430,28 @@ export function parseMetrologyStepSegments(
   }
 
   const segments: MetrologyStepSegment[] = [];
-  const regex = new RegExp(STEP_MENTION_TOKEN_REGEX.source, "g");
   let lastIndex = 0;
-  let match: RegExpExecArray | null;
 
-  while ((match = regex.exec(text)) !== null) {
-    const leadingWs = match[1];
-    const token = match[2];
-    const tokenStart = match.index + leadingWs.length;
-    const key = token.toLowerCase();
+  for (const m of findMentionTokenMatches(text, knownTokens)) {
+    const key = m.token.toLowerCase();
     const recorded = recordedQueues.get(key)?.shift();
     const candidate =
       (recorded ? findCandidateForRecordedMention(recorded, candidates) : undefined) ??
       byToken.get(key);
     if (!candidate) continue;
 
-    if (tokenStart > lastIndex) {
+    if (m.start > lastIndex) {
       segments.push({
         type: "text",
-        text: text.slice(lastIndex, tokenStart),
+        text: text.slice(lastIndex, m.start),
       });
     }
     segments.push({
       type: "mention",
-      text: token,
+      text: m.token,
       candidate,
     });
-    lastIndex = tokenStart + token.length;
+    lastIndex = m.end;
   }
 
   if (lastIndex < text.length) {

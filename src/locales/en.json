@@ -1058,6 +1058,7 @@
   "metrology.labFiguresTitle": "Lab Figures",
   "metrology.gageFiguresTitle": "Gage Figures",
   "metrology.drawingTabPrefix": "Drawing",
+  "metrology.duplicateFigureTitle": "Figure \"{title}\" already exists.",
   "metrology.imageTabPrefix": "Image",
   "metrology.addLinkedDrawing": "Add Linked Drawing",
   "metrology.addImage": "Add Image",

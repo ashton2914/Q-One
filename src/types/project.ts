@@ -27,6 +27,8 @@ export interface MetrologyStepMention {
   elementId?: string;
   figureId?: string;
   dimensionId?: string;
+  annotTargetKind?: "dimension" | "point" | "pointGroup";
+  pointGroupId?: string;
 }
 
 export interface MetrologyStep {

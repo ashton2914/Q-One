@@ -19,6 +19,8 @@ import {
   createImageMetrologyFigure,
   createPdfMetrologyFigure,
   ensureDefaultLabDrawingFigures,
+  isMetrologyFigureTitleTaken,
+  nextMetrologyFigureTitle,
 } from "../lib/metrology";
 import { confirmAction } from "../lib/confirm";
 import { useI18n } from "../contexts/I18nContext";
@@ -27,8 +29,9 @@ import { Button, EmptyState, IconButton } from "./ui";
 
 export interface MetrologyFigureHighlightRequest {
   figureId: string;
-  elementKind: "point" | "line" | "circle" | "ellipse";
-  elementId: string;
+  elementKind?: "point" | "line" | "circle" | "ellipse";
+  elementId?: string;
+  drawingPointIds?: readonly string[];
   key: number;
 }
 
@@ -36,8 +39,12 @@ export interface MetrologyFigureQuadrantProps {
   mode: "lab" | "gage";
   readOnly?: boolean;
   figures: MetrologyFigure[];
+  allEntryFigures?: readonly MetrologyFigure[];
   dimension: Dimension | null;
   boundDrawingId: string;
+  linkedPoints?: readonly Dimension[];
+  linkedNotes?: readonly Dimension[];
+  allDrawingPoints?: readonly Dimension[];
   allDimensionPoints: readonly MetrologyPoint[];
   allDimensionLines: readonly MetrologyAuxLine[];
   allDimensionCircles: readonly MetrologyCircle[];
@@ -52,8 +59,12 @@ export function MetrologyFigureQuadrant({
   mode,
   readOnly = false,
   figures,
+  allEntryFigures,
   dimension,
   boundDrawingId,
+  linkedPoints = [],
+  linkedNotes = [],
+  allDrawingPoints = [],
   allDimensionPoints,
   allDimensionLines,
   allDimensionCircles,
@@ -82,6 +93,7 @@ export function MetrologyFigureQuadrant({
   );
   const [renamingId, setRenamingId] = useState<string | null>(null);
   const [renameValue, setRenameValue] = useState("");
+  const lastHighlightKeyRef = useRef<number | null>(null);
 
   useEffect(() => {
     if (effectiveFigures.length === 0) {
@@ -98,7 +110,9 @@ export function MetrologyFigureQuadrant({
 
   useEffect(() => {
     if (!highlightRequest) return;
+    if (lastHighlightKeyRef.current === highlightRequest.key) return;
     if (effectiveFigures.some((f) => f.id === highlightRequest.figureId)) {
+      lastHighlightKeyRef.current = highlightRequest.key;
       setActiveFigureId(highlightRequest.figureId);
     }
   }, [effectiveFigures, highlightRequest]);
@@ -108,13 +122,21 @@ export function MetrologyFigureQuadrant({
     effectiveFigures[0] ??
     null;
 
+  const namingPool = useMemo(
+    () =>
+      allEntryFigures && allEntryFigures.length > 0
+        ? allEntryFigures
+        : effectiveFigures,
+    [allEntryFigures, effectiveFigures],
+  );
+
   const handleAddLinkedDrawing = () => {
     const drawingId = dimension?.drawingId ?? boundDrawingId;
     const page = dimension?.marker?.page ?? dimension?.page ?? 1;
     const nextFig = createPdfMetrologyFigure({
       drawingId,
       page,
-      title: `${t("metrology.drawingTabPrefix")} P${page}`,
+      title: nextMetrologyFigureTitle(namingPool),
     });
     onChangeFigures([...effectiveFigures, nextFig]);
     setActiveFigureId(nextFig.id);
@@ -123,10 +145,9 @@ export function MetrologyFigureQuadrant({
   const handleImportImage = async (file: File) => {
     const assetId = await onImportImageFile(file);
     if (!assetId) return;
-    const baseName = file.name.replace(/\.[^.]+$/, "").trim() || t("metrology.imageTabPrefix");
     const nextFig = createImageMetrologyFigure({
       assetId,
-      title: baseName,
+      title: nextMetrologyFigureTitle(namingPool),
     });
     onChangeFigures([...effectiveFigures, nextFig]);
     setActiveFigureId(nextFig.id);
@@ -146,6 +167,14 @@ export function MetrologyFigureQuadrant({
     if (!renamingId) return;
     const trimmed = renameValue.trim();
     if (trimmed) {
+      if (isMetrologyFigureTitleTaken(trimmed, namingPool, renamingId)) {
+        onNotify?.(
+          "error",
+          t("metrology.duplicateFigureTitle", { title: trimmed }),
+        );
+        setRenamingId(null);
+        return;
+      }
       onChangeFigures(
         effectiveFigures.map((f) =>
           f.id === renamingId ? { ...f, title: trimmed } : f,
@@ -297,6 +326,9 @@ export function MetrologyFigureQuadrant({
           <MetrologyFigureCanvas
             figure={readOnly ? { ...activeFigure, locked: true } : activeFigure}
             dimension={dimension}
+            linkedPoints={linkedPoints}
+            linkedNotes={linkedNotes}
+            allDrawingPoints={allDrawingPoints}
             allDimensionPoints={allDimensionPoints}
             allDimensionLines={allDimensionLines}
             allDimensionCircles={allDimensionCircles}
