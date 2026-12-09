@@ -438,6 +438,8 @@ export function MetrologyFigureCanvas({
 
     let cancelled = false;
     let objectUrl: string | null = null;
+    setImageUrl(null);
+    setContentSize(null);
     setLoading(true);
     setError(null);
 

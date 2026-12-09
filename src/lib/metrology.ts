@@ -1269,6 +1269,27 @@ function migrateFigureWithIdsOrKeep(
   return migrateFigureOnRebind(fig, targetDrawingId, targetPageCount, idFactory);
 }
 
+/**
+ * Replace the image asset of an existing image figure while preserving its ID,
+ * title, lock state, and all annotated overlays (points, lines, circles, ellipses).
+ * Resets the viewport transform so the replacement image auto-fits cleanly.
+ */
+export function replaceMetrologyFigureImage(
+  figures: readonly MetrologyFigure[],
+  figureId: string,
+  nextAssetId: string,
+): MetrologyFigure[] {
+  return figures.map((fig) => {
+    if (fig.id !== figureId || fig.sourceKind !== "image") return fig;
+    return {
+      ...fig,
+      assetId: nextAssetId,
+      view: { zoomFactor: 1, panX: 0, panY: 0 },
+      needsReview: false,
+    };
+  });
+}
+
 export function collectReferencedAssetIds(
   designs: readonly MetrologyDesign[],
 ): Set<string> {

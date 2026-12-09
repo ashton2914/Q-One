@@ -1075,6 +1075,7 @@
   "metrology.imageTabPrefix": "Image",
   "metrology.addLinkedDrawing": "Add Linked Drawing",
   "metrology.addImage": "Add Image",
+  "metrology.replaceImage": "Bild ersetzen",
   "metrology.emptyLabFiguresTitle": "No Lab Figures",
   "metrology.emptyGageFiguresTitle": "No Gage Figures",
   "metrology.emptyFiguresHint": "Add the linked drawing, import an image, or paste from clipboard (⌘/Ctrl+V).",

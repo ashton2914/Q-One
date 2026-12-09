@@ -40,6 +40,7 @@ import {
   rebindMetrologyDesignToAnnotset,
   removeDimensionFromMetrologyDesign,
   removeDimensionsFromMetrologyDesign,
+  replaceMetrologyFigureImage,
   removeMetrologyStep,
   resolveMetrologyPointDisplayName,
   resolvePointRenameInput,
@@ -919,5 +920,84 @@ describe("applyMetrologyDesignUpdate & applyMetrologyDesignDelete", () => {
     expect(nextProject.metrologyDesigns).toEqual([d2]);
     expect(nextProject.assets).toEqual([assetShared]);
     expect(removedAssetIds).toEqual(["asset-only-d1"]);
+  });
+
+  it("replaces an image figure's asset while preserving overlays and pruning the old asset", () => {
+    const oldAsset: ProjectAssetEntry = {
+      id: "asset-old",
+      filename: "old.png",
+      mimeType: "image/png",
+      archivePath: "assets/asset-old.png",
+    };
+    const newAsset: ProjectAssetEntry = {
+      id: "asset-new",
+      filename: "new.png",
+      mimeType: "image/png",
+      archivePath: "assets/asset-new.png",
+    };
+    const design = createMetrologyDesign({
+      partId: "part-1",
+      drawingId: "drw-1",
+      annotsetId: "as-1",
+      existingDesigns: [],
+      idFactory: (p) => `${p}-1`,
+    });
+    const entry = createEmptyMetrologyDimensionEntry("d1");
+    const pdfFig = createPdfMetrologyFigure({
+      drawingId: "drw-1",
+      page: 1,
+      idFactory: () => "fig-pdf",
+    });
+    const imgFig = {
+      ...createImageMetrologyFigure({
+        assetId: "asset-old",
+        title: "Fixture Front",
+        idFactory: () => "fig-img",
+      }),
+      locked: true,
+      needsReview: true,
+      view: { zoomFactor: 2.5, panX: 40, panY: -20 },
+      points: [{ id: "pt-1", name: "P1", x: 0.3, y: 0.4 }],
+    };
+    entry.labFigures = [pdfFig, imgFig];
+    design.entries["d1"] = entry;
+
+    const afterImport: ProjectData = {
+      ...makeBaseProject(),
+      assets: [oldAsset, newAsset],
+      metrologyDesigns: [design],
+    };
+
+    const nextFigures = replaceMetrologyFigureImage(
+      entry.labFigures,
+      "fig-img",
+      "asset-new",
+    );
+    expect(nextFigures[0]).toBe(pdfFig);
+    expect(nextFigures[1].assetId).toBe("asset-new");
+    expect(nextFigures[1].title).toBe("Fixture Front");
+    expect(nextFigures[1].locked).toBe(true);
+    expect(nextFigures[1].needsReview).toBe(false);
+    expect(nextFigures[1].points).toEqual(imgFig.points);
+    expect(nextFigures[1].view).toEqual({ zoomFactor: 1, panX: 0, panY: 0 });
+
+    // Non-image figures are ignored even if their ID is passed
+    expect(replaceMetrologyFigureImage(entry.labFigures, "fig-pdf", "asset-new")[0]).toBe(
+      pdfFig,
+    );
+
+    const updatedDesign = {
+      ...design,
+      entries: {
+        ...design.entries,
+        d1: { ...entry, labFigures: nextFigures },
+      },
+    };
+    const { nextProject, removedAssetIds } = applyMetrologyDesignUpdate(
+      afterImport,
+      updatedDesign,
+    );
+    expect(nextProject.assets).toEqual([newAsset]);
+    expect(removedAssetIds).toEqual(["asset-old"]);
   });
 });

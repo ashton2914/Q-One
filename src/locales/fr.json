@@ -1075,6 +1075,7 @@
   "metrology.imageTabPrefix": "Image",
   "metrology.addLinkedDrawing": "Ajouter le dessin lié",
   "metrology.addImage": "Ajouter une image",
+  "metrology.replaceImage": "Remplacer l'image",
   "metrology.emptyLabFiguresTitle": "Aucune figure Lab",
   "metrology.emptyGageFiguresTitle": "Aucun schéma de jauge",
   "metrology.emptyFiguresHint": "Ajoutez le dessin lié, importez une image ou collez depuis le presse-papiers (⌘/Ctrl+V).",
