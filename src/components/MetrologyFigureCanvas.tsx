@@ -57,17 +57,13 @@ import {
   translateFigureSelection,
 } from "../lib/metrologyGeometry";
 import {
-  DEFAULT_PDF_DISPLAY_SETTINGS,
   buildPdfCanvasFilter,
   configureLineWeightContext,
-  type PdfDisplaySettings,
+  getPdfDisplayCanvasRenderKey,
 } from "../lib/pdfDisplay";
 import {
-  arePdfDisplaySettingsEqual,
-  getCachedPdfDisplaySettings,
   getCachedRenderedPdfPage,
   getOrLoadCachedPdfDoc,
-  setCachedPdfDisplaySettings,
   setCachedRenderedPdfPage,
 } from "../lib/metrologyPdfCache";
 import {
@@ -78,9 +74,9 @@ import {
 import {
   getDrawingBytes,
   getProjectAssetBytes,
-  loadAppSettings,
 } from "../lib/tauriApi";
 import { useI18n } from "../contexts/I18nContext";
+import { usePdfDisplay } from "../contexts/PdfDisplayContext";
 import { Badge, Button, FloatingMenu, IconButton } from "./ui";
 
 if (!GlobalWorkerOptions.workerSrc) {
@@ -181,9 +177,7 @@ export function MetrologyFigureCanvas({
   const viewportRef = useRef<HTMLDivElement>(null);
   const pdfCanvasRef = useRef<HTMLCanvasElement>(null);
 
-  const [displaySettings, setDisplaySettings] = useState<PdfDisplaySettings>(
-    () => getCachedPdfDisplaySettings() ?? DEFAULT_PDF_DISPLAY_SETTINGS,
-  );
+  const { displaySettings } = usePdfDisplay();
   const [viewportSize, setViewportSize] = useState({ width: 0, height: 0 });
   const [contentSize, setContentSize] = useState<{
     width: number;
@@ -272,20 +266,6 @@ export function MetrologyFigureCanvas({
     return contentSize.width / contentSize.height;
   }, [contentSize]);
 
-  // Load PDF display settings
-  useEffect(() => {
-    let cancelled = false;
-    void loadAppSettings().then((s) => {
-      if (cancelled) return;
-      setCachedPdfDisplaySettings(s.pdfDisplay);
-      setDisplaySettings((prev) =>
-        arePdfDisplaySettingsEqual(prev, s.pdfDisplay) ? prev : s.pdfDisplay,
-      );
-    });
-    return () => {
-      cancelled = true;
-    };
-  }, []);
 
   // Measure viewport
   useEffect(() => {
@@ -371,7 +351,7 @@ export function MetrologyFigureCanvas({
       return;
     }
 
-    const renderKey = `${drawingId}::${pageNumReq}::${JSON.stringify(displaySettings)}`;
+    const renderKey = `${drawingId}::${pageNumReq}::${getPdfDisplayCanvasRenderKey(displaySettings)}`;
     if (renderedPdfKeyRef.current === renderKey && contentSizeRef.current !== null) {
       return;
     }
@@ -469,7 +449,9 @@ export function MetrologyFigureCanvas({
     figure.sourceKind,
     figure.drawingId,
     figure.page,
-    displaySettings,
+    displaySettings.lineWeightMode,
+    displaySettings.customLineWidth,
+    displaySettings.highContrast,
     getOrLoadPdfDoc,
   ]);
 

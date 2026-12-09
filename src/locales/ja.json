@@ -114,6 +114,8 @@
   "preferences.display.sortAlphaAsc": "A–Z",
   "preferences.display.sortAlphaDesc": "Z–A",
   "preferences.display.viewerHint": "PDFビューアのテーマ、ベクター線の太さ、ハイコントラスト設定は、図面ツールバーの「表示」ポップオーバーからリアルタイムに調整でき、同じ設定ファイルに自動保存されます。",
+  "preferences.display.pdfDisplayTitle": "PDF 図面表示",
+  "preferences.display.pdfDisplayDesc": "PDF テーマ、ベクター線の太さ、ハイコントラスト、グリッド表示のグローバルユーザー設定。ロック済み注釈セットを含むすべての図面ビューにリアルタイムで適用されます。",
   "preferences.mcp.heading": "MCPサーバー",
   "preferences.mcp.subtitle": "AI支援によるAnnotset作成用のローカルStreamable HTTP Model Context Protocolブリッジを公開します。",
   "preferences.mcp.statusError": "エラー",

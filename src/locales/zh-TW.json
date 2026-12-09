@@ -114,6 +114,8 @@
   "preferences.display.sortAlphaAsc": "A–Z",
   "preferences.display.sortAlphaDesc": "Z–A",
   "preferences.display.viewerHint": "PDF 檢視器佈景主題、向量線寬與高對比設定，皆可從「圖面」工具列的「顯示」彈出面板即時調整，並會自動儲存至同一份設定檔。",
+  "preferences.display.pdfDisplayTitle": "PDF 圖面顯示",
+  "preferences.display.pdfDisplayDesc": "PDF 佈景主題、向量線寬、高對比與格線覆蓋的全域使用者偏好設定。即時套用至所有圖面檢視（含已鎖定標註集）。",
   "preferences.mcp.heading": "MCP 伺服器",
   "preferences.mcp.subtitle": "提供本地 Streamable HTTP Model Context Protocol 橋接，用於 AI 輔助建立標註集。",
   "preferences.mcp.statusError": "錯誤",

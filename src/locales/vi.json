@@ -114,6 +114,8 @@
   "preferences.display.sortAlphaAsc": "A–Z",
   "preferences.display.sortAlphaDesc": "Z–A",
   "preferences.display.viewerHint": "Chủ đề trình xem PDF, độ dày nét vector và cài đặt độ tương phản cao có thể điều chỉnh trực tiếp từ menu bật lên Hiển thị trong thanh công cụ Bản vẽ và được tự động lưu vào cùng một tệp cấu hình.",
+  "preferences.display.pdfDisplayTitle": "Hiển thị bản vẽ PDF",
+  "preferences.display.pdfDisplayDesc": "Tùy chọn người dùng toàn cục cho chủ đề PDF, độ dày nét vector, độ tương phản cao và lớp phủ lưới. Áp dụng trực tiếp trên mọi chế độ xem bản vẽ, bao gồm cả tập chú thích đã khóa.",
   "preferences.mcp.heading": "Máy chủ MCP",
   "preferences.mcp.subtitle": "Cung cấp cầu nối Giao thức Ngữ cảnh Mô hình HTTP Truyền phát cục bộ cho tính năng tạo Annotset hỗ trợ bằng AI.",
   "preferences.mcp.statusError": "Lỗi",

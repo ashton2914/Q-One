@@ -59,6 +59,34 @@ export function hasCustomPdfDisplaySettings(
 }
 
 /**
+ * Merges a partial PDF display settings update into `current` and normalizes
+ * all fields (clamping customLineWidth, validating enum values).
+ */
+export function updatePdfDisplaySettings(
+  current: PdfDisplaySettings,
+  patch: Partial<PdfDisplaySettings>,
+): PdfDisplaySettings {
+  return normalizePdfDisplaySettings({
+    ...current,
+    ...patch,
+  });
+}
+
+/**
+ * Builds a cache key for Canvas2D PDF rendering. Only vector stroke settings
+ * (lineWeightMode, customLineWidth, highContrast) require canvas re-rendering;
+ * theme and showGrid are applied via CSS filter / overlay without re-rendering.
+ */
+export function getPdfDisplayCanvasRenderKey(
+  settings: Pick<
+    PdfDisplaySettings,
+    "lineWeightMode" | "customLineWidth" | "highContrast"
+  >,
+): string {
+  return `${settings.lineWeightMode}:${settings.customLineWidth}:${settings.highContrast ? 1 : 0}`;
+}
+
+/**
  * Computes the CSS `filter` applied to rendered PDF canvases:
  * - Dark mode inverts white paper to dark CAD background while rotating hue 180deg
  *   so colored CAD lines (blue, red, green) preserve their hue & readability.
