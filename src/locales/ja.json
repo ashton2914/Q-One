@@ -1109,6 +1109,7 @@
   "metrology.cadFitEllipse": "楕円を近似",
   "metrology.cadMidline": "中心線を作成",
   "metrology.mentionHint": "@ で MTD 要素や寸法を引用",
+  "metrology.clickPointToInsert": "クリックして {token} を手順に挿入",
   "metrology.mentionGroupMtd": "MTD 要素",
   "metrology.mentionGroupAnnot": "Annot 寸法",
   "metrology.addDimensions": "寸法を追加",

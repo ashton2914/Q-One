@@ -46,6 +46,7 @@ import {
   resolvePointRenameInput,
   toggleMetrologyFigureLock,
 } from "../lib/metrology";
+import type { MetrologyClickedPoint } from "../lib/metrologyMentions";
 import {
   adjustMidlineEndpointOffset,
   constructMidlineFromLines,
@@ -145,6 +146,8 @@ export interface MetrologyFigureCanvasProps {
   onChangeFigure: (next: MetrologyFigure) => void;
   onPasteImageFile?: (file: File) => void;
   onNotify?: (kind: "info" | "error", text: string) => void;
+  pickPointActive?: boolean;
+  onPickPoint?: (clicked: MetrologyClickedPoint) => void;
 }
 
 interface DraftPick {
@@ -168,6 +171,8 @@ export function MetrologyFigureCanvas({
   onChangeFigure,
   onPasteImageFile,
   onNotify,
+  pickPointActive = false,
+  onPickPoint,
 }: MetrologyFigureCanvasProps) {
   const { t } = useI18n();
   const viewportRef = useRef<HTMLDivElement>(null);
@@ -1902,10 +1907,38 @@ export function MetrologyFigureCanvas({
           const isPtHi = highlightedDrawingPointSet.has(pt.id);
           const isDimmed = hasAnyHighlight && !isPtHi;
           const label = pt.name.trim() || `#${pt.balloonNumber}`;
+          const insertToken = /\s/.test(pt.name.trim())
+            ? `@#${pt.balloonNumber}`
+            : `@${label}`;
           return (
             <div
               key={`linked-pt-${pt.id}`}
-              className={`pointer-events-none absolute transition-opacity duration-200 ${
+              data-canvas-ui={pickPointActive ? "true" : undefined}
+              title={
+                pickPointActive
+                  ? t("metrology.clickPointToInsert", { token: insertToken })
+                  : undefined
+              }
+              onMouseDown={(ev) => {
+                if (pickPointActive && ev.button === 0) {
+                  ev.preventDefault();
+                }
+              }}
+              onPointerDown={(ev) => {
+                if (pickPointActive && ev.button === 0) {
+                  ev.preventDefault();
+                  ev.stopPropagation();
+                  onPickPoint?.({
+                    kind: "drawingPoint",
+                    dimensionId: pt.id,
+                  });
+                }
+              }}
+              className={`absolute transition-opacity duration-200 ${
+                pickPointActive
+                  ? "pointer-events-auto cursor-pointer"
+                  : "pointer-events-none"
+              } ${
                 isPtHi ? "z-30" : "z-10"
               } ${isDimmed ? "opacity-35" : ""}`}
               style={{
@@ -2363,12 +2396,31 @@ export function MetrologyFigureCanvas({
                   stroke="#0a0a0a"
                   strokeWidth={1.5}
                   className={
-                    figure.locked
-                      ? "pointer-events-none"
-                      : "pointer-events-auto cursor-move"
+                    pickPointActive
+                      ? "pointer-events-auto cursor-pointer"
+                      : figure.locked
+                        ? "pointer-events-none"
+                        : "pointer-events-auto cursor-move"
                   }
                   data-canvas-ui="true"
+                  onMouseDown={(ev) => {
+                    if (pickPointActive && ev.button === 0) {
+                      ev.preventDefault();
+                    }
+                  }}
                   onPointerDown={(ev) => {
+                    if (pickPointActive && ev.button === 0) {
+                      ev.preventDefault();
+                      ev.stopPropagation();
+                      onPickPoint?.({
+                        kind: "mtdPoint",
+                        pointId: pt.id,
+                        figureId: figure.id,
+                        refPointId: pt.refPointId,
+                        refDrawingPointId: pt.refDrawingPointId,
+                      });
+                      return;
+                    }
                     if (figure.locked || ev.button !== 0) return;
                     if (
                       tool === "line" ||
@@ -2740,8 +2792,31 @@ export function MetrologyFigureCanvas({
               ) : (
                 <button
                   type="button"
+                  title={
+                    pickPointActive
+                      ? t("metrology.clickPointToInsert", {
+                          token: `@${displayName}`,
+                        })
+                      : undefined
+                  }
+                  onMouseDown={(ev) => {
+                    if (pickPointActive && ev.button === 0) {
+                      ev.preventDefault();
+                    }
+                  }}
                   onClick={(e) => {
                     e.stopPropagation();
+                    if (pickPointActive) {
+                      e.preventDefault();
+                      onPickPoint?.({
+                        kind: "mtdPoint",
+                        pointId: pt.id,
+                        figureId: figure.id,
+                        refPointId: pt.refPointId,
+                        refDrawingPointId: pt.refDrawingPointId,
+                      });
+                      return;
+                    }
                     if (!figure.locked) {
                       viewportRef.current?.focus();
                       selectOverlay(
@@ -2753,6 +2828,10 @@ export function MetrologyFigureCanvas({
                   }}
                   onDoubleClick={(e) => {
                     e.stopPropagation();
+                    if (pickPointActive) {
+                      e.preventDefault();
+                      return;
+                    }
                     if (!figure.locked) {
                       setEditingLabel({
                         kind: "point",
@@ -2765,6 +2844,8 @@ export function MetrologyFigureCanvas({
                     openOverlayContextMenu(e, { kind: "point", id: pt.id })
                   }
                   className={`rounded border px-1 py-0.2 font-mono text-[10px] leading-tight shadow-sm transition-colors ${
+                    pickPointActive ? "cursor-pointer" : ""
+                  } ${
                     isRef ? "border-dashed" : ""
                   } ${
                     isHi

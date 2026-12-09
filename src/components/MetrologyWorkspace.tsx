@@ -67,9 +67,14 @@ import {
 } from "../lib/measurementScope";
 import {
   buildMetrologyMentionCandidates,
+  resolvePointClickMentionCandidate,
+  type MetrologyClickedPoint,
   type MetrologyMentionCandidate,
 } from "../lib/metrologyMentions";
-import { MetrologyProcessQuadrant } from "./MetrologyProcessQuadrant";
+import {
+  MetrologyProcessQuadrant,
+  type MetrologyProcessQuadrantHandle,
+} from "./MetrologyProcessQuadrant";
 import {
   MetrologyFigureQuadrant,
   type MetrologyFigureHighlightRequest,
@@ -732,6 +737,11 @@ export const MetrologyWorkspace = memo(function MetrologyWorkspace({
     request: MetrologyFigureHighlightRequest;
   } | null>(null);
   const highlightTimerRef = useRef<number | null>(null);
+  const labProcessRef = useRef<MetrologyProcessQuadrantHandle>(null);
+  const gageProcessRef = useRef<MetrologyProcessQuadrantHandle>(null);
+  const [activeStepEditorMode, setActiveStepEditorMode] = useState<
+    "lab" | "gage" | null
+  >(null);
 
   const scheduleHighlightClear = () => {
     if (highlightTimerRef.current !== null) {
@@ -749,6 +759,7 @@ export const MetrologyWorkspace = memo(function MetrologyWorkspace({
       highlightTimerRef.current = null;
     }
     setHighlightState(null);
+    setActiveStepEditorMode(null);
   }, [activeDesign?.id, activeDimension?.id, activeSubModule]);
 
   useEffect(() => {
@@ -758,6 +769,20 @@ export const MetrologyWorkspace = memo(function MetrologyWorkspace({
       }
     };
   }, []);
+
+  const handlePickPointForStep = (clicked: MetrologyClickedPoint) => {
+    if (!activeStepEditorMode) return;
+    const candidate = resolvePointClickMentionCandidate(
+      clicked,
+      mentionCandidates,
+    );
+    if (!candidate) return;
+    const handle =
+      activeStepEditorMode === "lab"
+        ? labProcessRef.current
+        : gageProcessRef.current;
+    handle?.insertMentionCandidate(candidate);
+  };
 
   const handleClickMtdMention = (
     candidate: Extract<MetrologyMentionCandidate, { group: "mtd" }>,
@@ -1571,11 +1596,17 @@ export const MetrologyWorkspace = memo(function MetrologyWorkspace({
               <div className="grid min-h-0 flex-1 grid-cols-2 grid-rows-2 gap-px bg-border-subtle">
                 {/* Top-Left: Lab Measurement Process */}
                 <MetrologyProcessQuadrant
+                  ref={labProcessRef}
                   key={`${activeDesign.id}:${activeDimension.id}:lab`}
                   mode="lab"
                   readOnly={Boolean(activeDesign.locked)}
                   value={currentEntry.lab}
                   mentionCandidates={mentionCandidates}
+                  onStepEditingChange={(active) =>
+                    setActiveStepEditorMode((prev) =>
+                      active ? "lab" : prev === "lab" ? null : prev,
+                    )
+                  }
                   onClickMtdMention={handleClickMtdMention}
                   onClickAnnotMention={handleClickAnnotMention}
                   onChange={(nextLab) =>
@@ -1585,11 +1616,17 @@ export const MetrologyWorkspace = memo(function MetrologyWorkspace({
 
                 {/* Top-Right: Shop-Floor Gage Process */}
                 <MetrologyProcessQuadrant
+                  ref={gageProcessRef}
                   key={`${activeDesign.id}:${activeDimension.id}:gage`}
                   mode="gage"
                   readOnly={Boolean(activeDesign.locked)}
                   value={currentEntry.gage}
                   mentionCandidates={mentionCandidates}
+                  onStepEditingChange={(active) =>
+                    setActiveStepEditorMode((prev) =>
+                      active ? "gage" : prev === "gage" ? null : prev,
+                    )
+                  }
                   onClickMtdMention={handleClickMtdMention}
                   onClickAnnotMention={handleClickAnnotMention}
                   onChange={(nextGage) =>
@@ -1618,6 +1655,10 @@ export const MetrologyWorkspace = memo(function MetrologyWorkspace({
                       ? highlightState.request
                       : null
                   }
+                  pickPointActive={
+                    activeStepEditorMode !== null && !activeDesign.locked
+                  }
+                  onPickPoint={handlePickPointForStep}
                   onChangeFigures={(nextFigs) =>
                     handleUpdateCurrentEntry((e) => ({
                       ...e,
@@ -1649,6 +1690,10 @@ export const MetrologyWorkspace = memo(function MetrologyWorkspace({
                       ? highlightState.request
                       : null
                   }
+                  pickPointActive={
+                    activeStepEditorMode !== null && !activeDesign.locked
+                  }
+                  onPickPoint={handlePickPointForStep}
                   onChangeFigures={(nextFigs) =>
                     handleUpdateCurrentEntry((e) => ({
                       ...e,

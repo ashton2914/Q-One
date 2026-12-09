@@ -1109,6 +1109,7 @@
   "metrology.cadFitEllipse": "Ajuster ellipse",
   "metrology.cadMidline": "Construire médiane",
   "metrology.mentionHint": "Taper @ pour lier MTD ou Annot",
+  "metrology.clickPointToInsert": "Cliquer pour insérer {token} dans l'étape",
   "metrology.mentionGroupMtd": "Éléments MTD",
   "metrology.mentionGroupAnnot": "Dimensions Annot",
   "metrology.addDimensions": "Ajouter des dimensions",
