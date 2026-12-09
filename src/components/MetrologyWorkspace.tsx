@@ -1,5 +1,6 @@
 import { memo, useEffect, useMemo, useState } from "react";
 import {
+  AlertTriangle,
   BarChart3,
   ChevronLeft,
   ClipboardCheck,
@@ -743,18 +744,23 @@ export const MetrologyWorkspace = memo(function MetrologyWorkspace({
     );
   }, [activeDesign, allScopedDimensions, dimensions, pointGroups]);
 
-  const handleLockDesign = async (target: MetrologyDesign | null = activeDesign) => {
+  const [pendingLockDesign, setPendingLockDesign] =
+    useState<MetrologyDesign | null>(null);
+
+  const handleLockDesign = (target: MetrologyDesign | null = activeDesign) => {
     if (!target || target.locked) return;
-    const ok = await confirmAction(
-      t("metrology.confirmLockDesign", { name: target.name }),
-      { title: t("metrology.lockDesignTitle"), kind: "warning" },
-    );
-    if (!ok) return;
+    setPendingLockDesign(target);
+  };
+
+  const handleConfirmLockDesign = () => {
+    if (!pendingLockDesign || pendingLockDesign.locked) {
+      setPendingLockDesign(null);
+      return;
+    }
+    const target = pendingLockDesign;
+    setPendingLockDesign(null);
     onUpdateDesign(lockMetrologyDesign(target));
-    onNotify?.(
-      "info",
-      t("metrology.statusLocked", { name: target.name }),
-    );
+    onNotify?.("info", t("metrology.statusLocked", { name: target.name }));
   };
 
   const handleUpdateCurrentEntry = (
@@ -802,7 +808,7 @@ export const MetrologyWorkspace = memo(function MetrologyWorkspace({
             <Button
               variant="secondary"
               size="xs"
-              onClick={() => void handleLockDesign()}
+              onClick={() => handleLockDesign()}
             >
               <Lock className="h-3.5 w-3.5 text-emerald-400" />
               {t("metrology.lockDesign")}
@@ -1339,7 +1345,7 @@ export const MetrologyWorkspace = memo(function MetrologyWorkspace({
                     <Button
                       variant="primary"
                       size="sm"
-                      onClick={() => void handleLockDesign()}
+                      onClick={() => handleLockDesign()}
                     >
                       <Lock className="h-4 w-4" />
                       {t("metrology.lockDesign")}
@@ -1500,7 +1506,7 @@ export const MetrologyWorkspace = memo(function MetrologyWorkspace({
               onClick={() => {
                 const target = menuDesign;
                 setMenuState(null);
-                void handleLockDesign(target);
+                handleLockDesign(target);
               }}
               className="flex w-full items-center gap-2 px-3 py-1.5 text-left text-xs text-ink-secondary hover:bg-surface-raised hover:text-ink-primary"
             >
@@ -2148,6 +2154,91 @@ export const MetrologyWorkspace = memo(function MetrologyWorkspace({
             </Button>
           </div>
         </div>
+      </Modal>
+
+      {/* Lock Design Secondary Confirmation Modal */}
+      <Modal
+        open={Boolean(pendingLockDesign)}
+        onClose={() => setPendingLockDesign(null)}
+        title={t("metrology.lockDesignTitle")}
+        icon={<Lock className="h-4 w-4 text-emerald-400" />}
+        size="sm"
+      >
+        {pendingLockDesign && (() => {
+          const lockMeta = resolveAnnotsetById(
+            drawings,
+            pendingLockDesign.drawingId,
+            pendingLockDesign.annotsetId,
+          );
+          const lockDimCount =
+            pendingLockDesign.includedDimensionIds !== undefined
+              ? pendingLockDesign.includedDimensionIds.length
+              : getMetrologyDimensionsForAnnotset(
+                  dimensions,
+                  pendingLockDesign.drawingId,
+                  pendingLockDesign.annotsetId,
+                ).length;
+          return (
+            <div className="space-y-4">
+              <p className="text-xs leading-relaxed text-ink-primary">
+                {t("metrology.confirmLockDesign", {
+                  name: pendingLockDesign.name,
+                })}
+              </p>
+
+              <div className="rounded-lg border border-border-subtle bg-surface-canvas/80 p-3">
+                <dl className="grid grid-cols-[96px_1fr] gap-x-3 gap-y-1.5 text-[11px]">
+                  <dt className="text-ink-subtle">
+                    {t("metrology.lockDesignFieldDesign")}
+                  </dt>
+                  <dd
+                    className="truncate font-mono text-ink-primary"
+                    title={pendingLockDesign.name}
+                  >
+                    {pendingLockDesign.name}
+                  </dd>
+
+                  <dt className="text-ink-subtle">
+                    {t("metrology.lockDesignFieldAnnotset")}
+                  </dt>
+                  <dd className="truncate font-mono text-ink-primary">
+                    {lockMeta
+                      ? `${lockMeta.drawing.version?.trim() || lockMeta.drawing.filename} / ${lockMeta.annotset.name}`
+                      : pendingLockDesign.annotsetId}
+                  </dd>
+
+                  <dt className="text-ink-subtle">
+                    {t("metrology.lockDesignFieldDimensions")}
+                  </dt>
+                  <dd className="font-mono text-ink-primary">{lockDimCount}</dd>
+                </dl>
+              </div>
+
+              <div className="flex items-start gap-2 rounded-lg border border-amber-800/60 bg-amber-950/30 px-3 py-2.5 text-[11px] leading-relaxed text-amber-200/90">
+                <AlertTriangle className="mt-0.5 h-3.5 w-3.5 shrink-0 text-amber-400" />
+                <span>{t("metrology.lockDesignWarning")}</span>
+              </div>
+
+              <div className="flex items-center justify-end gap-2 border-t border-border-subtle pt-3">
+                <Button
+                  variant="secondary"
+                  size="sm"
+                  onClick={() => setPendingLockDesign(null)}
+                >
+                  {t("common.cancel")}
+                </Button>
+                <Button
+                  variant="primary"
+                  size="sm"
+                  onClick={handleConfirmLockDesign}
+                >
+                  <Lock className="h-3.5 w-3.5" />
+                  {t("metrology.lockDesignConfirmAction")}
+                </Button>
+              </div>
+            </div>
+          );
+        })()}
       </Modal>
     </div>
   );
