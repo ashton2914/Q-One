@@ -18,7 +18,7 @@ import {
   Unlock,
   X,
 } from "lucide-react";
-import { GlobalWorkerOptions, getDocument, type PDFDocumentProxy } from "pdfjs-dist";
+import { GlobalWorkerOptions, getDocument } from "pdfjs-dist";
 import pdfWorkerUrl from "pdfjs-dist/build/pdf.worker.min.mjs?url";
 import type {
   Dimension,
@@ -63,6 +63,11 @@ import {
   configureLineWeightContext,
   getPdfDisplayCanvasRenderKey,
 } from "../lib/pdfDisplay";
+import {
+  getCachedRenderedPdfPage,
+  getOrLoadCachedPdfDoc,
+  setCachedRenderedPdfPage,
+} from "../lib/metrologyPdfCache";
 import {
   computeWheelPanDelta,
   computeWheelTargetZoom,
@@ -177,10 +182,6 @@ export function MetrologyFigureCanvas({
   const { t } = useI18n();
   const viewportRef = useRef<HTMLDivElement>(null);
   const pdfCanvasRef = useRef<HTMLCanvasElement>(null);
-  const pdfDocCacheRef = useRef<{
-    drawingId: string;
-    promise: Promise<PDFDocumentProxy>;
-  } | null>(null);
 
   const { displaySettings } = usePdfDisplay();
   const [viewportSize, setViewportSize] = useState({ width: 0, height: 0 });
@@ -188,6 +189,8 @@ export function MetrologyFigureCanvas({
     width: number;
     height: number;
   } | null>(null);
+  const contentSizeRef = useRef(contentSize);
+  contentSizeRef.current = contentSize;
   const [imageUrl, setImageUrl] = useState<string | null>(null);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -344,6 +347,7 @@ export function MetrologyFigureCanvas({
     return contentSize.width / contentSize.height;
   }, [contentSize]);
 
+
   // Measure viewport
   useEffect(() => {
     const el = viewportRef.current;
@@ -361,22 +365,23 @@ export function MetrologyFigureCanvas({
     return () => ro.disconnect();
   }, []);
 
-  // Clean up PDF doc cache on unmount
-  useEffect(() => {
-    return () => {
-      const cached = pdfDocCacheRef.current;
-      pdfDocCacheRef.current = null;
-      if (cached) {
-        void cached.promise.then((doc) => doc.destroy()).catch(() => {});
-      }
-    };
-  }, []);
-
   const clearDrafts = useCallback(() => {
     setDraftPicks([]);
     setDraftMidlineLineIds([]);
     setDraftCursor(null);
   }, []);
+
+  // Reset ephemeral canvas state when switching dimensions or figures while mounted
+  useEffect(() => {
+    clearDrafts();
+    setEditingLabel(null);
+    setSelectedKeys(new Set());
+    setMarqueeBox(null);
+    setContextMenu(null);
+    setHighlightedOverlay(null);
+    setHighlightedDrawingPointIds([]);
+    lastHighlightKeyRef.current = null;
+  }, [clearDrafts, dimension?.id, figure.id]);
 
   useEffect(() => {
     if (figure.locked) {
@@ -405,18 +410,11 @@ export function MetrologyFigureCanvas({
 
   // Load PDF or Image content
   const getOrLoadPdfDoc = useCallback((targetDrawingId: string) => {
-    const existing = pdfDocCacheRef.current;
-    if (existing && existing.drawingId === targetDrawingId) {
-      return existing.promise;
-    }
-    if (existing) {
-      void existing.promise.then((doc) => doc.destroy()).catch(() => {});
-    }
-    const promise = getDrawingBytes(targetDrawingId).then((bytes) =>
-      getDocument({ data: bytes.slice() }).promise,
+    return getOrLoadCachedPdfDoc(targetDrawingId, () =>
+      getDrawingBytes(targetDrawingId).then((bytes) =>
+        getDocument({ data: bytes.slice() }).promise,
+      ),
     );
-    pdfDocCacheRef.current = { drawingId: targetDrawingId, promise };
-    return promise;
   }, []);
 
   const renderedPdfKeyRef = useRef<string | null>(null);
@@ -435,8 +433,30 @@ export function MetrologyFigureCanvas({
     }
 
     const renderKey = `${drawingId}::${pageNumReq}::${getPdfDisplayCanvasRenderKey(displaySettings)}`;
-    if (renderedPdfKeyRef.current === renderKey && contentSize !== null) {
+    if (renderedPdfKeyRef.current === renderKey && contentSizeRef.current !== null) {
       return;
+    }
+
+    const cachedPage = getCachedRenderedPdfPage(renderKey);
+    const currentCanvas = pdfCanvasRef.current;
+    if (cachedPage && currentCanvas) {
+      currentCanvas.width = cachedPage.width;
+      currentCanvas.height = cachedPage.height;
+      const ctx = currentCanvas.getContext("2d");
+      if (ctx) {
+        ctx.drawImage(cachedPage.canvas, 0, 0);
+        renderedPdfKeyRef.current = renderKey;
+        setContentSize((prev) =>
+          prev &&
+          prev.width === cachedPage.width &&
+          prev.height === cachedPage.height
+            ? prev
+            : { width: cachedPage.width, height: cachedPage.height },
+        );
+        setLoading(false);
+        setError(null);
+        return;
+      }
     }
 
     let cancelled = false;
@@ -477,6 +497,18 @@ export function MetrologyFigureCanvas({
         renderTask = page.render({ canvas, canvasContext: ctx, viewport });
         await renderTask.promise;
         if (!cancelled) {
+          const snapshot = document.createElement("canvas");
+          snapshot.width = w;
+          snapshot.height = h;
+          const snapCtx = snapshot.getContext("2d");
+          if (snapCtx) {
+            snapCtx.drawImage(canvas, 0, 0);
+            setCachedRenderedPdfPage(renderKey, {
+              canvas: snapshot,
+              width: w,
+              height: h,
+            });
+          }
           renderedPdfKeyRef.current = renderKey;
           setContentSize({ width: w, height: h });
           setLoading(false);
@@ -502,7 +534,6 @@ export function MetrologyFigureCanvas({
     displaySettings.customLineWidth,
     displaySettings.highContrast,
     getOrLoadPdfDoc,
-    contentSize,
   ]);
 
   useEffect(() => {

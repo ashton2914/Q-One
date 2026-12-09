@@ -1642,7 +1642,7 @@ export const MetrologyWorkspace = memo(function MetrologyWorkspace({
 
                 {/* Bottom-Left: Lab Drawings / Figures */}
                 <MetrologyFigureQuadrant
-                  key={`${activeDesign.id}:${activeDimension.id}:lab-fig`}
+                  key={`${activeDesign.id}:lab-fig`}
                   mode="lab"
                   readOnly={Boolean(activeDesign.locked)}
                   figures={currentEntry.labFigures}
@@ -1677,7 +1677,7 @@ export const MetrologyWorkspace = memo(function MetrologyWorkspace({
 
                 {/* Bottom-Right: Gage Schematic / Figures */}
                 <MetrologyFigureQuadrant
-                  key={`${activeDesign.id}:${activeDimension.id}:gage-fig`}
+                  key={`${activeDesign.id}:gage-fig`}
                   mode="gage"
                   readOnly={Boolean(activeDesign.locked)}
                   figures={currentEntry.gageFigures}
