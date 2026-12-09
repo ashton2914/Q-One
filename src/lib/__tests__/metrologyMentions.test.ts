@@ -14,6 +14,7 @@ import {
   insertStepMentionInOrder,
   parseMetrologyStepSegments,
   pruneMetrologyStepMentions,
+  resolveFigureElementClickMentionCandidate,
   resolvePointClickMentionCandidate,
 } from "../metrologyMentions";
 
@@ -415,5 +416,72 @@ describe("metrologyMentions", () => {
         candidates,
       ),
     ).toBeNull();
+  });
+
+  it("resolves clicked MTD lines, circles, ellipses, dimensions, and drawing notes", () => {
+    const entry = makeEntry();
+    const dim = makeDim({ id: "dim-1", balloonNumber: 1, name: "201" });
+    const note = makeDim({
+      id: "note-1",
+      kind: "note",
+      balloonNumber: 4,
+      name: "N4",
+      notes: "General note",
+    });
+    const candidates = buildMetrologyMentionCandidates({
+      entry,
+      scopedDimensions: [dim],
+      drawingNotes: [note],
+    });
+
+    expect(
+      resolveFigureElementClickMentionCandidate(
+        {
+          kind: "mtdElement",
+          elementKind: "line",
+          elementId: "ln-1",
+          figureId: "fig-lab-1",
+        },
+        candidates,
+      )?.token,
+    ).toBe("@L1");
+
+    expect(
+      resolveFigureElementClickMentionCandidate(
+        {
+          kind: "mtdElement",
+          elementKind: "circle",
+          elementId: "cir-1",
+          figureId: "fig-lab-1",
+        },
+        candidates,
+      )?.token,
+    ).toBe("@C1");
+
+    expect(
+      resolveFigureElementClickMentionCandidate(
+        {
+          kind: "mtdElement",
+          elementKind: "ellipse",
+          elementId: "elp-1",
+          figureId: "fig-gage-1",
+        },
+        candidates,
+      )?.token,
+    ).toBe("@E1");
+
+    expect(
+      resolveFigureElementClickMentionCandidate(
+        { kind: "annotElement", dimensionId: "dim-1" },
+        candidates,
+      )?.token,
+    ).toBe("@201");
+
+    expect(
+      resolveFigureElementClickMentionCandidate(
+        { kind: "annotElement", dimensionId: "note-1" },
+        candidates,
+      )?.token,
+    ).toBe("@N4");
   });
 });

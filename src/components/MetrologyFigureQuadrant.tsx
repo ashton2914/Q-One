@@ -23,7 +23,7 @@ import {
   nextMetrologyFigureTitle,
 } from "../lib/metrology";
 import { confirmAction } from "../lib/confirm";
-import type { MetrologyClickedPoint } from "../lib/metrologyMentions";
+import type { MetrologyClickedFigureElement } from "../lib/metrologyMentions";
 import { useI18n } from "../contexts/I18nContext";
 import { MetrologyFigureCanvas } from "./MetrologyFigureCanvas";
 import { Button, EmptyState, IconButton } from "./ui";
@@ -55,7 +55,7 @@ export interface MetrologyFigureQuadrantProps {
   onImportImageFile: (file: File) => Promise<string | null>;
   onNotify?: (kind: "info" | "error", text: string) => void;
   pickPointActive?: boolean;
-  onPickPoint?: (clicked: MetrologyClickedPoint) => void;
+  onPickPoint?: (clicked: MetrologyClickedFigureElement) => void;
 }
 
 export function MetrologyFigureQuadrant({

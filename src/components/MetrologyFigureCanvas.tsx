@@ -46,7 +46,7 @@ import {
   resolvePointRenameInput,
   toggleMetrologyFigureLock,
 } from "../lib/metrology";
-import type { MetrologyClickedPoint } from "../lib/metrologyMentions";
+import type { MetrologyClickedFigureElement } from "../lib/metrologyMentions";
 import {
   adjustMidlineEndpointOffset,
   constructMidlineFromLines,
@@ -147,7 +147,7 @@ export interface MetrologyFigureCanvasProps {
   onPasteImageFile?: (file: File) => void;
   onNotify?: (kind: "info" | "error", text: string) => void;
   pickPointActive?: boolean;
-  onPickPoint?: (clicked: MetrologyClickedPoint) => void;
+  onPickPoint?: (clicked: MetrologyClickedFigureElement) => void;
 }
 
 interface DraftPick {
@@ -1864,7 +1864,37 @@ export function MetrologyFigureCanvas({
       {/* Dimension Marker Highlight (for PDF) */}
       {markerBoxViewport && (
         <div
-          className={`pointer-events-none absolute rounded-[2px] border border-blue-400/80 bg-blue-500/10 transition-opacity duration-200 ${
+          data-canvas-ui={pickPointActive && dimension ? "true" : undefined}
+          title={
+            pickPointActive && dimension
+              ? t("metrology.clickPointToInsert", {
+                  token:
+                    dimension.name.trim() && !/\s/.test(dimension.name.trim())
+                      ? `@${dimension.name.trim()}`
+                      : `@#${dimension.balloonNumber}`,
+                })
+              : undefined
+          }
+          onMouseDown={(ev) => {
+            if (pickPointActive && dimension && ev.button === 0) {
+              ev.preventDefault();
+            }
+          }}
+          onPointerDown={(ev) => {
+            if (pickPointActive && dimension && ev.button === 0) {
+              ev.preventDefault();
+              ev.stopPropagation();
+              onPickPoint?.({
+                kind: "annotElement",
+                dimensionId: dimension.id,
+              });
+            }
+          }}
+          className={`absolute rounded-[2px] border border-blue-400/80 bg-blue-500/10 transition-opacity duration-200 ${
+            pickPointActive && dimension
+              ? "pointer-events-auto cursor-pointer"
+              : "pointer-events-none"
+          } ${
             hasAnyHighlight ? "opacity-45" : ""
           }`}
           style={{
@@ -1884,10 +1914,39 @@ export function MetrologyFigureCanvas({
           const w = m.width * contentSize.width * effectiveScale;
           const h = m.height * contentSize.height * effectiveScale;
           const label = note.name.trim() || `#${note.balloonNumber}`;
+          const noteToken =
+            note.name.trim() && !/\s/.test(note.name.trim())
+              ? `@${note.name.trim()}`
+              : `@#${note.balloonNumber}`;
           return (
             <div
               key={`linked-note-${note.id}`}
-              className={`pointer-events-none absolute z-10 rounded-[2px] border border-sky-400/80 bg-sky-500/10 transition-opacity duration-200 ${
+              data-canvas-ui={pickPointActive ? "true" : undefined}
+              title={
+                pickPointActive
+                  ? t("metrology.clickPointToInsert", { token: noteToken })
+                  : undefined
+              }
+              onMouseDown={(ev) => {
+                if (pickPointActive && ev.button === 0) {
+                  ev.preventDefault();
+                }
+              }}
+              onPointerDown={(ev) => {
+                if (pickPointActive && ev.button === 0) {
+                  ev.preventDefault();
+                  ev.stopPropagation();
+                  onPickPoint?.({
+                    kind: "annotElement",
+                    dimensionId: note.id,
+                  });
+                }
+              }}
+              className={`absolute z-10 rounded-[2px] border border-sky-400/80 bg-sky-500/10 transition-opacity duration-200 ${
+                pickPointActive
+                  ? "pointer-events-auto cursor-pointer"
+                  : "pointer-events-none"
+              } ${
                 hasAnyHighlight ? "opacity-35" : ""
               }`}
               style={{ left: tl.x, top: tl.y, width: w, height: h }}
@@ -2012,7 +2071,7 @@ export function MetrologyFigureCanvas({
                   strokeDasharray="5 3"
                 />
                 <circle cx={c.x} cy={c.y} r={2.5} fill="#34d399" />
-                {!figure.locked && (
+                {(pickPointActive || !figure.locked) && (
                   <ellipse
                     cx={c.x}
                     cy={c.y}
@@ -2021,10 +2080,30 @@ export function MetrologyFigureCanvas({
                     fill="none"
                     stroke="transparent"
                     strokeWidth={10}
-                    className="pointer-events-auto cursor-move"
+                    className={
+                      pickPointActive
+                        ? "pointer-events-auto cursor-pointer"
+                        : "pointer-events-auto cursor-move"
+                    }
                     data-canvas-ui="true"
+                    onMouseDown={(ev) => {
+                      if (pickPointActive && ev.button === 0) {
+                        ev.preventDefault();
+                      }
+                    }}
                     onPointerDown={(ev) => {
-                      if (ev.button !== 0) return;
+                      if (pickPointActive && ev.button === 0) {
+                        ev.preventDefault();
+                        ev.stopPropagation();
+                        onPickPoint?.({
+                          kind: "mtdElement",
+                          elementKind: "circle",
+                          elementId: circle.id,
+                          figureId: figure.id,
+                        });
+                        return;
+                      }
+                      if (figure.locked || ev.button !== 0) return;
                       ev.stopPropagation();
                       viewportRef.current?.focus();
                       const additive = ev.shiftKey || ev.metaKey || ev.ctrlKey;
@@ -2087,7 +2166,7 @@ export function MetrologyFigureCanvas({
                   strokeDasharray="5 3"
                 />
                 <circle cx={c.x} cy={c.y} r={2.5} fill="#fbbf24" />
-                {!figure.locked && (
+                {(pickPointActive || !figure.locked) && (
                   <ellipse
                     cx={c.x}
                     cy={c.y}
@@ -2097,10 +2176,30 @@ export function MetrologyFigureCanvas({
                     fill="none"
                     stroke="transparent"
                     strokeWidth={10}
-                    className="pointer-events-auto cursor-move"
+                    className={
+                      pickPointActive
+                        ? "pointer-events-auto cursor-pointer"
+                        : "pointer-events-auto cursor-move"
+                    }
                     data-canvas-ui="true"
+                    onMouseDown={(ev) => {
+                      if (pickPointActive && ev.button === 0) {
+                        ev.preventDefault();
+                      }
+                    }}
                     onPointerDown={(ev) => {
-                      if (ev.button !== 0) return;
+                      if (pickPointActive && ev.button === 0) {
+                        ev.preventDefault();
+                        ev.stopPropagation();
+                        onPickPoint?.({
+                          kind: "mtdElement",
+                          elementKind: "ellipse",
+                          elementId: el.id,
+                          figureId: figure.id,
+                        });
+                        return;
+                      }
+                      if (figure.locked || ev.button !== 0) return;
                       ev.stopPropagation();
                       viewportRef.current?.focus();
                       const additive = ev.shiftKey || ev.metaKey || ev.ctrlKey;
@@ -2165,7 +2264,7 @@ export function MetrologyFigureCanvas({
                   strokeWidth={isSel || isHi ? 2.2 : 1.6}
                   strokeDasharray={isMidline ? "8 3 2 3" : "6 3"}
                 />
-                {!figure.locked && (
+                {(pickPointActive || !figure.locked) && (
                   <line
                     x1={p1.x}
                     y1={p1.y}
@@ -2173,10 +2272,30 @@ export function MetrologyFigureCanvas({
                     y2={p2.y}
                     stroke="transparent"
                     strokeWidth={10}
-                    className="pointer-events-auto cursor-move"
+                    className={
+                      pickPointActive
+                        ? "pointer-events-auto cursor-pointer"
+                        : "pointer-events-auto cursor-move"
+                    }
                     data-canvas-ui="true"
+                    onMouseDown={(ev) => {
+                      if (pickPointActive && ev.button === 0) {
+                        ev.preventDefault();
+                      }
+                    }}
                     onPointerDown={(ev) => {
-                      if (ev.button !== 0) return;
+                      if (pickPointActive && ev.button === 0) {
+                        ev.preventDefault();
+                        ev.stopPropagation();
+                        onPickPoint?.({
+                          kind: "mtdElement",
+                          elementKind: "line",
+                          elementId: line.id,
+                          figureId: figure.id,
+                        });
+                        return;
+                      }
+                      if (figure.locked || ev.button !== 0) return;
                       ev.stopPropagation();
                       viewportRef.current?.focus();
                       if (tool === "midline") {
@@ -2514,8 +2633,30 @@ export function MetrologyFigureCanvas({
               ) : (
                 <button
                   type="button"
+                  title={
+                    pickPointActive
+                      ? t("metrology.clickPointToInsert", {
+                          token: `@${circle.name}`,
+                        })
+                      : undefined
+                  }
+                  onMouseDown={(ev) => {
+                    if (pickPointActive && ev.button === 0) {
+                      ev.preventDefault();
+                    }
+                  }}
                   onClick={(e) => {
                     e.stopPropagation();
+                    if (pickPointActive) {
+                      e.preventDefault();
+                      onPickPoint?.({
+                        kind: "mtdElement",
+                        elementKind: "circle",
+                        elementId: circle.id,
+                        figureId: figure.id,
+                      });
+                      return;
+                    }
                     if (!figure.locked) {
                       viewportRef.current?.focus();
                       selectOverlay(
@@ -2527,6 +2668,10 @@ export function MetrologyFigureCanvas({
                   }}
                   onDoubleClick={(e) => {
                     e.stopPropagation();
+                    if (pickPointActive) {
+                      e.preventDefault();
+                      return;
+                    }
                     if (!figure.locked) {
                       setEditingLabel({
                         kind: "circle",
@@ -2539,6 +2684,8 @@ export function MetrologyFigureCanvas({
                     openOverlayContextMenu(e, { kind: "circle", id: circle.id })
                   }
                   className={`rounded border px-1 py-0.2 font-mono text-[10px] leading-tight shadow-sm transition-colors ${
+                    pickPointActive ? "cursor-pointer" : ""
+                  } ${
                     isHi
                       ? "border-emerald-400 bg-emerald-600 text-white"
                       : isSel
@@ -2591,8 +2738,30 @@ export function MetrologyFigureCanvas({
               ) : (
                 <button
                   type="button"
+                  title={
+                    pickPointActive
+                      ? t("metrology.clickPointToInsert", {
+                          token: `@${el.name}`,
+                        })
+                      : undefined
+                  }
+                  onMouseDown={(ev) => {
+                    if (pickPointActive && ev.button === 0) {
+                      ev.preventDefault();
+                    }
+                  }}
                   onClick={(e) => {
                     e.stopPropagation();
+                    if (pickPointActive) {
+                      e.preventDefault();
+                      onPickPoint?.({
+                        kind: "mtdElement",
+                        elementKind: "ellipse",
+                        elementId: el.id,
+                        figureId: figure.id,
+                      });
+                      return;
+                    }
                     if (!figure.locked) {
                       viewportRef.current?.focus();
                       selectOverlay(
@@ -2604,6 +2773,10 @@ export function MetrologyFigureCanvas({
                   }}
                   onDoubleClick={(e) => {
                     e.stopPropagation();
+                    if (pickPointActive) {
+                      e.preventDefault();
+                      return;
+                    }
                     if (!figure.locked) {
                       setEditingLabel({
                         kind: "ellipse",
@@ -2616,6 +2789,8 @@ export function MetrologyFigureCanvas({
                     openOverlayContextMenu(e, { kind: "ellipse", id: el.id })
                   }
                   className={`rounded border px-1 py-0.2 font-mono text-[10px] leading-tight shadow-sm transition-colors ${
+                    pickPointActive ? "cursor-pointer" : ""
+                  } ${
                     isHi
                       ? "border-amber-400 bg-amber-600 text-white"
                       : isSel
@@ -2672,8 +2847,30 @@ export function MetrologyFigureCanvas({
               ) : (
                 <button
                   type="button"
+                  title={
+                    pickPointActive
+                      ? t("metrology.clickPointToInsert", {
+                          token: `@${line.name}`,
+                        })
+                      : undefined
+                  }
+                  onMouseDown={(ev) => {
+                    if (pickPointActive && ev.button === 0) {
+                      ev.preventDefault();
+                    }
+                  }}
                   onClick={(e) => {
                     e.stopPropagation();
+                    if (pickPointActive) {
+                      e.preventDefault();
+                      onPickPoint?.({
+                        kind: "mtdElement",
+                        elementKind: "line",
+                        elementId: line.id,
+                        figureId: figure.id,
+                      });
+                      return;
+                    }
                     if (!figure.locked) {
                       viewportRef.current?.focus();
                       selectOverlay(
@@ -2685,6 +2882,10 @@ export function MetrologyFigureCanvas({
                   }}
                   onDoubleClick={(e) => {
                     e.stopPropagation();
+                    if (pickPointActive) {
+                      e.preventDefault();
+                      return;
+                    }
                     if (!figure.locked) {
                       setEditingLabel({
                         kind: "line",
@@ -2697,6 +2898,8 @@ export function MetrologyFigureCanvas({
                     openOverlayContextMenu(e, { kind: "line", id: line.id })
                   }
                   className={`rounded border px-1 py-0.2 font-mono text-[10px] leading-tight shadow-sm transition-colors ${
+                    pickPointActive ? "cursor-pointer" : ""
+                  } ${
                     isHi
                       ? "border-sky-400 bg-sky-600 text-white"
                       : isSel

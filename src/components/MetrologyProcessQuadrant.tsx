@@ -317,18 +317,21 @@ export const MetrologyProcessQuadrant = forwardRef<
     return false;
   };
 
+  const onStepEditingChangeRef = useRef(props.onStepEditingChange);
+  onStepEditingChangeRef.current = props.onStepEditingChange;
+
   useEffect(() => {
     return () => {
-      props.onStepEditingChange?.(false);
+      onStepEditingChangeRef.current?.(false);
     };
-  }, [props.onStepEditingChange]);
+  }, []);
 
   useEffect(() => {
     if (editingStepId === null && focusedTargetRef.current?.kind === "step") {
       focusedTargetRef.current = null;
-      props.onStepEditingChange?.(false);
+      onStepEditingChangeRef.current?.(false);
     }
-  }, [editingStepId, props.onStepEditingChange]);
+  }, [editingStepId]);
 
   useImperativeHandle(
     ref,

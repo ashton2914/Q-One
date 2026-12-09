@@ -129,6 +129,7 @@ export function buildMetrologyMentionCandidates(params: {
   entry: MetrologyDimensionEntry | null;
   scopedDimensions: readonly Dimension[];
   drawingPoints?: readonly Dimension[];
+  drawingNotes?: readonly Dimension[];
   pointGroups?: readonly PointGroup[];
 }): MetrologyMentionCandidate[] {
   const mtd: MetrologyMentionCandidate[] = [];
@@ -202,7 +203,35 @@ export function buildMetrologyMentionCandidates(params: {
     });
   }
 
-  return [...mtd, ...annot, ...drawingPointCandidates, ...pointGroupCandidates];
+  const scopedDimIds = new Set(params.scopedDimensions.map((d) => d.id));
+  const drawingNoteCandidates: MetrologyMentionCandidate[] = [];
+  for (const nt of params.drawingNotes ?? []) {
+    if (scopedDimIds.has(nt.id)) continue;
+    const token = buildAnnotToken(nt);
+    const kind = getAnnotationKind(nt).toUpperCase();
+    const spec = nt.notes.trim() || nt.name.trim();
+    const label = nt.name.trim()
+      ? `#${nt.balloonNumber} ${nt.name.trim()}`
+      : `#${nt.balloonNumber}`;
+    drawingNoteCandidates.push({
+      group: "annot",
+      token,
+      label,
+      subtitle: [kind, spec].filter(Boolean).join(" · "),
+      searchText: `${token} #${nt.balloonNumber} ${nt.name} ${nt.notes}`.toLowerCase(),
+      annotTargetKind: "dimension",
+      dimensionId: nt.id,
+      balloonNumber: nt.balloonNumber,
+    });
+  }
+
+  return [
+    ...mtd,
+    ...annot,
+    ...drawingNoteCandidates,
+    ...drawingPointCandidates,
+    ...pointGroupCandidates,
+  ];
 }
 
 export function filterMetrologyMentionCandidates(
@@ -268,7 +297,7 @@ export function applyMentionInsertion(
   };
 }
 
-export type MetrologyClickedPoint =
+export type MetrologyClickedFigureElement =
   | {
       kind: "mtdPoint";
       pointId: string;
@@ -277,9 +306,21 @@ export type MetrologyClickedPoint =
       refDrawingPointId?: string;
     }
   | {
+      kind: "mtdElement";
+      elementKind: "line" | "circle" | "ellipse";
+      elementId: string;
+      figureId: string;
+    }
+  | {
       kind: "drawingPoint";
       dimensionId: string;
+    }
+  | {
+      kind: "annotElement";
+      dimensionId: string;
     };
+
+export type MetrologyClickedPoint = MetrologyClickedFigureElement;
 
 export function applyDirectMentionInsertion(
   text: string,
@@ -349,8 +390,8 @@ export function insertStepMentionInOrder(
   return next;
 }
 
-export function resolvePointClickMentionCandidate(
-  clicked: MetrologyClickedPoint,
+export function resolveFigureElementClickMentionCandidate(
+  clicked: MetrologyClickedFigureElement,
   candidates: readonly MetrologyMentionCandidate[],
 ): MetrologyMentionCandidate | null {
   if (clicked.kind === "drawingPoint") {
@@ -360,6 +401,26 @@ export function resolvePointClickMentionCandidate(
           c.group === "annot" &&
           c.annotTargetKind === "point" &&
           c.dimensionId === clicked.dimensionId,
+      ) ?? null
+    );
+  }
+  if (clicked.kind === "annotElement") {
+    return (
+      candidates.find(
+        (c) =>
+          c.group === "annot" &&
+          c.annotTargetKind !== "pointGroup" &&
+          c.dimensionId === clicked.dimensionId,
+      ) ?? null
+    );
+  }
+  if (clicked.kind === "mtdElement") {
+    return (
+      candidates.find(
+        (c) =>
+          c.group === "mtd" &&
+          c.elementKind === clicked.elementKind &&
+          c.elementId === clicked.elementId,
       ) ?? null
     );
   }
@@ -383,6 +444,9 @@ export function resolvePointClickMentionCandidate(
     ) ?? null
   );
 }
+
+export const resolvePointClickMentionCandidate =
+  resolveFigureElementClickMentionCandidate;
 
 export function candidateToStepMention(
   candidate: MetrologyMentionCandidate,
