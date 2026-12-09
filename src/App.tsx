@@ -35,6 +35,10 @@ import { PreferencesModal } from "./components/PreferencesModal";
 import { ProjectLockModal } from "./components/ProjectLockModal";
 import { I18nProvider } from "./contexts/I18nContext";
 import {
+  PdfDisplayProvider,
+  type PdfDisplaySettingsUpdater,
+} from "./contexts/PdfDisplayContext";
+import {
   DEFAULT_LANGUAGE_PREFERENCE,
   createTranslator,
   resolveLocale,
@@ -149,7 +153,11 @@ import {
   resolveLatestDrawingId,
   type DrawingSortMode,
 } from "./lib/partTree";
-import { DEFAULT_PDF_DISPLAY_SETTINGS } from "./lib/pdfDisplay";
+import {
+  DEFAULT_PDF_DISPLAY_SETTINGS,
+  normalizePdfDisplaySettings,
+  type PdfDisplaySettings,
+} from "./lib/pdfDisplay";
 import type { AutoEditDrawingVersionRequest } from "./lib/drawingVersionEdit";
 import {
   DEFAULT_MCP_SETTINGS,
@@ -456,17 +464,78 @@ export default function App() {
     };
   }, []);
 
-  const handleUpdateAppSettings = useCallback((patch: Partial<AppSettings>) => {
-    const normalizedPatch: Partial<AppSettings> =
-      patch.uiZoom !== undefined
-        ? { ...patch, uiZoom: normalizeUiZoom(patch.uiZoom) }
-        : patch;
-    setAppSettings((prev) => ({
-      ...prev,
-      ...normalizedPatch,
-    }));
-    void saveAppSettings(normalizedPatch);
+  const pdfDisplaySaveTimerRef = useRef<number | null>(null);
+
+  useEffect(() => {
+    return () => {
+      if (pdfDisplaySaveTimerRef.current !== null) {
+        window.clearTimeout(pdfDisplaySaveTimerRef.current);
+      }
+    };
   }, []);
+
+  const schedulePdfDisplaySave = useCallback((nextPdfDisplay: PdfDisplaySettings) => {
+    if (pdfDisplaySaveTimerRef.current !== null) {
+      window.clearTimeout(pdfDisplaySaveTimerRef.current);
+    }
+    pdfDisplaySaveTimerRef.current = window.setTimeout(() => {
+      pdfDisplaySaveTimerRef.current = null;
+      void saveAppSettings({ pdfDisplay: nextPdfDisplay });
+    }, 180);
+  }, []);
+
+  const handleUpdatePdfDisplay = useCallback(
+    (updater: PdfDisplaySettingsUpdater) => {
+      setAppSettings((prev) => {
+        const rawNext =
+          typeof updater === "function"
+            ? updater(prev.pdfDisplay)
+            : { ...prev.pdfDisplay, ...updater };
+        const normalized = normalizePdfDisplaySettings(rawNext);
+        schedulePdfDisplaySave(normalized);
+        return {
+          ...prev,
+          pdfDisplay: normalized,
+        };
+      });
+    },
+    [schedulePdfDisplaySave],
+  );
+
+  const handleUpdateAppSettings = useCallback(
+    (patch: Partial<AppSettings>) => {
+      const normalizedPatch: Partial<AppSettings> = {
+        ...patch,
+        ...(patch.uiZoom !== undefined
+          ? { uiZoom: normalizeUiZoom(patch.uiZoom) }
+          : {}),
+        ...(patch.pdfDisplay !== undefined
+          ? { pdfDisplay: normalizePdfDisplaySettings(patch.pdfDisplay) }
+          : {}),
+      };
+      setAppSettings((prev) => ({
+        ...prev,
+        ...normalizedPatch,
+      }));
+      const patchKeys = Object.keys(normalizedPatch);
+      if (
+        patchKeys.length === 1 &&
+        normalizedPatch.pdfDisplay !== undefined
+      ) {
+        schedulePdfDisplaySave(normalizedPatch.pdfDisplay);
+        return;
+      }
+      if (
+        normalizedPatch.pdfDisplay !== undefined &&
+        pdfDisplaySaveTimerRef.current !== null
+      ) {
+        window.clearTimeout(pdfDisplaySaveTimerRef.current);
+        pdfDisplaySaveTimerRef.current = null;
+      }
+      void saveAppSettings(normalizedPatch);
+    },
+    [schedulePdfDisplaySave],
+  );
 
   useEffect(() => {
     void applyUiZoom(appSettings.uiZoom);
@@ -5927,7 +5996,11 @@ export default function App() {
 
   return (
     <I18nProvider language={appSettings.language}>
-      <div className="flex h-full flex-col bg-neutral-950 text-neutral-100">
+      <PdfDisplayProvider
+        displaySettings={appSettings.pdfDisplay}
+        onUpdateDisplaySettings={handleUpdatePdfDisplay}
+      >
+        <div className="flex h-full flex-col bg-neutral-950 text-neutral-100">
       <MenuBar
         projectName={displayedProjectName}
         partName={activePart ? activePart.name.trim() || "Untitled Part" : null}
@@ -6677,7 +6750,8 @@ export default function App() {
         onCancel={() => setPendingLockConflict(null)}
         onForceUnlock={() => void handleForceUnlockOpen()}
       />
-      </div>
+        </div>
+      </PdfDisplayProvider>
     </I18nProvider>
   );
 }

@@ -44,6 +44,12 @@ import {
   stepUiZoom,
 } from "../lib/uiZoom";
 import { Badge, Button, Input, Modal, Switch } from "./ui";
+import { PdfDisplayControls } from "./PdfDisplayControls";
+import {
+  DEFAULT_PDF_DISPLAY_SETTINGS,
+  hasCustomPdfDisplaySettings,
+  updatePdfDisplaySettings,
+} from "../lib/pdfDisplay";
 
 export type PreferenceSectionId =
   | "general"
@@ -507,8 +513,44 @@ export function PreferencesModal({
                   </div>
                 </div>
 
-                <div className="rounded-lg border border-neutral-800/80 bg-neutral-900/30 p-3.5 text-[11px] text-neutral-400">
-                  {t("preferences.display.viewerHint")}
+                <div className="rounded-lg border border-border-subtle bg-surface-canvas/50 p-3.5">
+                  <div className="mb-3 flex items-start justify-between gap-4 border-b border-border-subtle pb-2.5">
+                    <div className="min-w-0">
+                      <div className="text-xs font-medium text-ink-primary">
+                        {t("preferences.display.pdfDisplayTitle")}
+                      </div>
+                      <p className="mt-1 text-[11px] leading-relaxed text-ink-muted">
+                        {t("preferences.display.pdfDisplayDesc")}
+                      </p>
+                    </div>
+                    <Button
+                      variant="ghost"
+                      size="xs"
+                      disabled={
+                        !hasCustomPdfDisplaySettings(settings.pdfDisplay)
+                      }
+                      onClick={() =>
+                        onUpdateSettings({
+                          pdfDisplay: { ...DEFAULT_PDF_DISPLAY_SETTINGS },
+                        })
+                      }
+                    >
+                      <RotateCcw className="h-3 w-3" />
+                      {t("viewer.reset")}
+                    </Button>
+                  </div>
+                  <PdfDisplayControls
+                    settings={settings.pdfDisplay}
+                    onChange={(patch) =>
+                      onUpdateSettings({
+                        pdfDisplay: updatePdfDisplaySettings(
+                          settings.pdfDisplay,
+                          patch,
+                        ),
+                      })
+                    }
+                    layout="preferences"
+                  />
                 </div>
               </div>
             )}

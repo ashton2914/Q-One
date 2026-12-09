@@ -57,10 +57,9 @@ import {
   translateFigureSelection,
 } from "../lib/metrologyGeometry";
 import {
-  DEFAULT_PDF_DISPLAY_SETTINGS,
   buildPdfCanvasFilter,
   configureLineWeightContext,
-  type PdfDisplaySettings,
+  getPdfDisplayCanvasRenderKey,
 } from "../lib/pdfDisplay";
 import {
   computeWheelPanDelta,
@@ -70,9 +69,9 @@ import {
 import {
   getDrawingBytes,
   getProjectAssetBytes,
-  loadAppSettings,
 } from "../lib/tauriApi";
 import { useI18n } from "../contexts/I18nContext";
+import { usePdfDisplay } from "../contexts/PdfDisplayContext";
 import { Badge, Button, FloatingMenu, IconButton } from "./ui";
 
 if (!GlobalWorkerOptions.workerSrc) {
@@ -177,9 +176,7 @@ export function MetrologyFigureCanvas({
     promise: Promise<PDFDocumentProxy>;
   } | null>(null);
 
-  const [displaySettings, setDisplaySettings] = useState<PdfDisplaySettings>(
-    DEFAULT_PDF_DISPLAY_SETTINGS,
-  );
+  const { displaySettings } = usePdfDisplay();
   const [viewportSize, setViewportSize] = useState({ width: 0, height: 0 });
   const [contentSize, setContentSize] = useState<{
     width: number;
@@ -265,17 +262,6 @@ export function MetrologyFigureCanvas({
     if (!contentSize || contentSize.height <= 0) return 1;
     return contentSize.width / contentSize.height;
   }, [contentSize]);
-
-  // Load PDF display settings
-  useEffect(() => {
-    let cancelled = false;
-    void loadAppSettings().then((s) => {
-      if (!cancelled) setDisplaySettings(s.pdfDisplay);
-    });
-    return () => {
-      cancelled = true;
-    };
-  }, []);
 
   // Measure viewport
   useEffect(() => {
@@ -367,7 +353,7 @@ export function MetrologyFigureCanvas({
       return;
     }
 
-    const renderKey = `${drawingId}::${pageNumReq}::${JSON.stringify(displaySettings)}`;
+    const renderKey = `${drawingId}::${pageNumReq}::${getPdfDisplayCanvasRenderKey(displaySettings)}`;
     if (renderedPdfKeyRef.current === renderKey && contentSize !== null) {
       return;
     }
@@ -431,7 +417,9 @@ export function MetrologyFigureCanvas({
     figure.sourceKind,
     figure.drawingId,
     figure.page,
-    displaySettings,
+    displaySettings.lineWeightMode,
+    displaySettings.customLineWidth,
+    displaySettings.highContrast,
     getOrLoadPdfDoc,
     contentSize,
   ]);
