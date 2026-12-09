@@ -259,6 +259,59 @@ describe("metrologyMentions", () => {
     expect(mtdP1[0].group === "mtd" && mtdP1[0].elementId).toBe("pt-1");
   });
 
+  it("preserves annotTargetKind when resolving recorded mentions", () => {
+    const entry = makeEntry();
+    const pt = {
+      id: "pt-drw-1",
+      drawingId: "dwg-1",
+      balloonNumber: 1,
+      kind: "point" as const,
+      name: "P1",
+      dimensionType: "",
+      nominal: "",
+      upperTol: "",
+      lowerTol: "",
+      unit: "mm" as const,
+      quantity: 1,
+      notes: "",
+      marker: { drawingId: "dwg-1", page: 1, x: 0.2, y: 0.3, width: 0, height: 0 },
+    };
+    const dim = {
+      id: "dim-1",
+      drawingId: "dwg-1",
+      balloonNumber: 2,
+      kind: "gdt" as const,
+      name: "Flatness",
+      dimensionType: "Flatness",
+      nominal: "0.05",
+      upperTol: "",
+      lowerTol: "",
+      unit: "mm" as const,
+      quantity: 1,
+      notes: "",
+      marker: { drawingId: "dwg-1", page: 1, x: 0.5, y: 0.5, width: 0.1, height: 0.05 },
+    };
+    const candidates = buildMetrologyMentionCandidates({
+      entry,
+      scopedDimensions: [dim],
+      drawingPoints: [pt],
+    });
+    const segments = parseMetrologyStepSegments("Measure @P1", candidates, [
+      {
+        group: "annot",
+        token: "@P1",
+        annotTargetKind: "point",
+        dimensionId: "pt-drw-1",
+      },
+    ]);
+    const mentionSeg = segments.find((s) => s.type === "mention");
+    expect(mentionSeg?.type).toBe("mention");
+    if (mentionSeg?.type === "mention" && mentionSeg.candidate.group === "annot") {
+      expect(mentionSeg.candidate.annotTargetKind).toBe("point");
+      expect(mentionSeg.candidate.dimensionId).toBe("pt-drw-1");
+    }
+  });
+
   describe("applyDirectMentionInsertion", () => {
     it("inserts into an empty string with trailing space", () => {
       expect(
