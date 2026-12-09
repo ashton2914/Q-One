@@ -114,6 +114,8 @@
   "preferences.display.sortAlphaAsc": "A–Z",
   "preferences.display.sortAlphaDesc": "Z–A",
   "preferences.display.viewerHint": "PDF Viewer theme, vector line weight, and high-contrast settings can be adjusted live from the Display popover in the Drawing toolbar and are automatically persisted to the same configuration file.",
+  "preferences.display.pdfDisplayTitle": "PDF Drawing Display",
+  "preferences.display.pdfDisplayDesc": "Global user preferences for PDF theme, vector line weight, high contrast, and grid overlay. Applies live across all drawing views, including locked annotsets.",
   "preferences.mcp.heading": "MCP Server",
   "preferences.mcp.subtitle": "Expose a local Streamable HTTP Model Context Protocol bridge for AI-assisted annotset creation.",
   "preferences.mcp.statusError": "Error",

@@ -114,6 +114,8 @@
   "preferences.display.sortAlphaAsc": "A–Z",
   "preferences.display.sortAlphaDesc": "Z–A",
   "preferences.display.viewerHint": "PDF-Viewer-Thema, Vektorlinienstärke und Kontrasteinstellungen können live über das Anzeigemenü in der Zeichnungs-Symbolleiste angepasst und automatisch in derselben Konfigurationsdatei gespeichert werden.",
+  "preferences.display.pdfDisplayTitle": "PDF-Zeichnungsanzeige",
+  "preferences.display.pdfDisplayDesc": "Globale Benutzereinstellungen für PDF-Thema, Vektorlinienstärke, hohen Kontrast und Rasterüberlagerung. Wirkt sich live auf alle Zeichnungsansichten aus, einschließlich gesperrter Annotsets.",
   "preferences.mcp.heading": "MCP-Server",
   "preferences.mcp.subtitle": "Stellt eine lokale Streamable HTTP Model Context Protocol-Schnittstelle für die KI-gestützte Annotsetsnerstellung bereit.",
   "preferences.mcp.statusError": "Fehler",

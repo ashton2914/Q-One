@@ -18,7 +18,6 @@ import {
   ChevronLeft,
   ChevronRight,
   ClipboardPaste,
-  Contrast,
   Copy,
   Crosshair,
   GitCompareArrows,
@@ -28,7 +27,6 @@ import {
   LocateFixed,
   Maximize2,
   MessageSquarePlus,
-  Moon,
   Move,
   MoveHorizontal,
   MoveVertical,
@@ -38,7 +36,6 @@ import {
   ScanText,
   SlidersHorizontal,
   Sparkles,
-  Sun,
   TextCursor,
   Trash2,
   X,
@@ -67,17 +64,16 @@ import {
 import { BalloonOverlay } from "./BalloonOverlay";
 import { GridOverlay } from "./GridOverlay";
 import { FloatingMenu } from "./ui";
+import { PdfDisplayControls } from "./PdfDisplayControls";
 import { useI18n } from "../contexts/I18nContext";
+import { usePdfDisplay } from "../contexts/PdfDisplayContext";
 import {
-  DEFAULT_PDF_DISPLAY_SETTINGS,
-  MAX_CUSTOM_LINE_WIDTH,
-  MIN_CUSTOM_LINE_WIDTH,
   buildPdfCanvasFilter,
   configureLineWeightContext,
+  getPdfDisplayCanvasRenderKey,
   hasCustomPdfDisplaySettings,
   type PdfDisplaySettings,
 } from "../lib/pdfDisplay";
-import { loadAppSettings, saveAppSettings } from "../lib/tauriApi";
 import { isReviewEligibleDimension } from "../lib/reviewDiff";
 import { getAnnotationKind } from "../lib/annotations";
 import { getAnnotationPage } from "../lib/dimensions";
@@ -482,7 +478,7 @@ const PdfPageItem = memo(function PdfPageItem({
       0.1,
       Math.min(rawOverviewScale, overviewMaxSide, overviewMaxArea),
     );
-    const lineWeightKey = `${displaySettings.lineWeightMode}:${displaySettings.customLineWidth}:${displaySettings.highContrast ? 1 : 0}`;
+    const lineWeightKey = getPdfDisplayCanvasRenderKey(displaySettings);
     // Avoid re-rendering overview layer once rendered at sufficient overview quality with matching line weights
     if (
       baseCanvas.width > 0 &&
@@ -607,7 +603,7 @@ const PdfPageItem = memo(function PdfPageItem({
       detailTileRef.current = null;
       return;
     }
-    const lineWeightKey = `${displaySettings.lineWeightMode}:${displaySettings.customLineWidth}:${displaySettings.highContrast ? 1 : 0}`;
+    const lineWeightKey = getPdfDisplayCanvasRenderKey(displaySettings);
     if (
       existing &&
       existing.lineWeightKey === lineWeightKey &&
@@ -1062,36 +1058,12 @@ export const PdfViewer = memo(function PdfViewer({
       manualReviewInputRef.current?.focus();
     }
   }, [manualReviewOpen]);
-  const [displaySettings, setDisplaySettings] = useState<PdfDisplaySettings>(
-    DEFAULT_PDF_DISPLAY_SETTINGS,
-  );
-  const displaySettingsHydratedRef = useRef<boolean>(false);
+  const { displaySettings, updateDisplaySettings, resetDisplaySettings } =
+    usePdfDisplay();
   const [displayMenuPos, setDisplayMenuPos] = useState<{
     x: number;
     y: number;
   } | null>(null);
-
-  // Load persisted PDF display settings from ~/.config/qone/settings.json on mount
-  useEffect(() => {
-    let cancelled = false;
-    void loadAppSettings().then((loaded) => {
-      if (cancelled) return;
-      setDisplaySettings(loaded.pdfDisplay);
-      displaySettingsHydratedRef.current = true;
-    });
-    return () => {
-      cancelled = true;
-    };
-  }, []);
-
-  // Persist PDF display settings to ~/.config/qone/settings.json whenever user changes them
-  useEffect(() => {
-    if (!displaySettingsHydratedRef.current) return;
-    const timer = window.setTimeout(() => {
-      void saveAppSettings({ pdfDisplay: displaySettings });
-    }, 180);
-    return () => window.clearTimeout(timer);
-  }, [displaySettings]);
 
   useEffect(() => {
     if (!displayMenuPos) return;
@@ -2439,36 +2411,34 @@ export const PdfViewer = memo(function PdfViewer({
   return (
     <div className="relative flex flex-1 flex-col overflow-hidden bg-neutral-900">
       <div className="flex h-10 shrink-0 items-center justify-between gap-2 border-b border-neutral-800 bg-neutral-950/90 px-3 text-xs text-neutral-300">
-        {!readOnly && (
-          <button
-            type="button"
-            onPointerDown={(e) => e.stopPropagation()}
-            onClick={(e) => {
-              if (displayMenuPos) {
-                setDisplayMenuPos(null);
-                return;
-              }
-              const rect = e.currentTarget.getBoundingClientRect();
-              setDisplayMenuPos({ x: rect.left, y: rect.bottom + 6 });
-            }}
-            aria-label={t("viewer.displaySettingsAria")}
-            aria-expanded={Boolean(displayMenuPos)}
-            title={t("viewer.displaySettingsTitle")}
-            className={`relative inline-flex items-center gap-1.5 rounded border px-2 py-1 text-[11px] font-medium transition-colors ${
-              displayMenuPos || hasCustomPdfDisplaySettings(displaySettings)
-                ? "border-neutral-600 bg-neutral-800 text-neutral-100"
-                : "border-neutral-800 bg-neutral-900 text-neutral-300 hover:border-neutral-700 hover:bg-neutral-800 hover:text-white"
-            }`}
-          >
-            <SlidersHorizontal className="h-3.5 w-3.5" />
-            <span>{t("viewer.display")}</span>
-            {hasCustomPdfDisplaySettings(displaySettings) && (
-              <span className="h-1.5 w-1.5 rounded-full bg-blue-400" />
-            )}
-          </button>
-        )}
+        <button
+          type="button"
+          onPointerDown={(e) => e.stopPropagation()}
+          onClick={(e) => {
+            if (displayMenuPos) {
+              setDisplayMenuPos(null);
+              return;
+            }
+            const rect = e.currentTarget.getBoundingClientRect();
+            setDisplayMenuPos({ x: rect.left, y: rect.bottom + 6 });
+          }}
+          aria-label={t("viewer.displaySettingsAria")}
+          aria-expanded={Boolean(displayMenuPos)}
+          title={t("viewer.displaySettingsTitle")}
+          className={`relative inline-flex items-center gap-1.5 rounded border px-2 py-1 text-[11px] font-medium transition-colors ${
+            displayMenuPos || hasCustomPdfDisplaySettings(displaySettings)
+              ? "border-neutral-600 bg-neutral-800 text-neutral-100"
+              : "border-neutral-800 bg-neutral-900 text-neutral-300 hover:border-neutral-700 hover:bg-neutral-800 hover:text-white"
+          }`}
+        >
+          <SlidersHorizontal className="h-3.5 w-3.5" />
+          <span>{t("viewer.display")}</span>
+          {hasCustomPdfDisplaySettings(displaySettings) && (
+            <span className="h-1.5 w-1.5 rounded-full bg-blue-400" />
+          )}
+        </button>
 
-        {!readOnly && displayMenuPos && (
+        {displayMenuPos && (
           <FloatingMenu
             x={displayMenuPos.x}
             y={displayMenuPos.y}
@@ -2484,7 +2454,7 @@ export const PdfViewer = memo(function PdfViewer({
               {hasCustomPdfDisplaySettings(displaySettings) && (
                 <button
                   type="button"
-                  onClick={() => setDisplaySettings(DEFAULT_PDF_DISPLAY_SETTINGS)}
+                  onClick={resetDisplaySettings}
                   className="inline-flex items-center gap-1 rounded px-1.5 py-0.5 text-[10px] text-neutral-400 hover:bg-neutral-800 hover:text-neutral-100"
                 >
                   <RotateCcw className="h-3 w-3" />
@@ -2493,195 +2463,11 @@ export const PdfViewer = memo(function PdfViewer({
               )}
             </div>
 
-            <div className="flex flex-col gap-3">
-              {/* 1. Light / Dark Theme */}
-              <div className="flex flex-col gap-1.5">
-                <span className="text-[11px] text-neutral-400">
-                  {t("viewer.backgroundTheme")}
-                </span>
-                <div className="grid grid-cols-2 gap-1 rounded bg-neutral-900 p-0.5 ring-1 ring-neutral-800">
-                  <button
-                    type="button"
-                    onClick={() =>
-                      setDisplaySettings((prev) => ({
-                        ...prev,
-                        theme: "light",
-                      }))
-                    }
-                    className={`inline-flex items-center justify-center gap-1.5 rounded py-1 text-[11px] font-medium transition-colors ${
-                      displaySettings.theme === "light"
-                        ? "bg-neutral-700 text-white"
-                        : "text-neutral-400 hover:text-neutral-200"
-                    }`}
-                  >
-                    <Sun className="h-3.5 w-3.5" />
-                    {t("viewer.themeLight")}
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() =>
-                      setDisplaySettings((prev) => ({
-                        ...prev,
-                        theme: "dark",
-                      }))
-                    }
-                    className={`inline-flex items-center justify-center gap-1.5 rounded py-1 text-[11px] font-medium transition-colors ${
-                      displaySettings.theme === "dark"
-                        ? "bg-neutral-700 text-white"
-                        : "text-neutral-400 hover:text-neutral-200"
-                    }`}
-                  >
-                    <Moon className="h-3.5 w-3.5" />
-                    {t("viewer.themeDark")}
-                  </button>
-                </div>
-              </div>
-
-              {/* 2. Line Weight */}
-              <div className="flex flex-col gap-1.5">
-                <div className="flex items-center justify-between">
-                  <span className="text-[11px] text-neutral-400">
-                    {t("viewer.lineWeight")}
-                  </span>
-                  {displaySettings.lineWeightMode === "custom" && (
-                    <span className="font-mono text-[10px] text-neutral-300">
-                      {displaySettings.customLineWidth.toFixed(2)}px
-                    </span>
-                  )}
-                </div>
-                <div className="grid grid-cols-3 gap-1 rounded bg-neutral-900 p-0.5 ring-1 ring-neutral-800">
-                  {(
-                    [
-                      { value: "original", label: t("viewer.lineWeightOriginal") },
-                      { value: "thin", label: t("viewer.lineWeightHairline") },
-                      { value: "custom", label: t("viewer.lineWeightCustom") },
-                    ] as const
-                  ).map((opt) => (
-                    <button
-                      key={opt.value}
-                      type="button"
-                      onClick={() =>
-                        setDisplaySettings((prev) => ({
-                          ...prev,
-                          lineWeightMode: opt.value,
-                        }))
-                      }
-                      className={`rounded py-1 text-[11px] font-medium transition-colors ${
-                        displaySettings.lineWeightMode === opt.value
-                          ? "bg-neutral-700 text-white"
-                          : "text-neutral-400 hover:text-neutral-200"
-                      }`}
-                    >
-                      {opt.label}
-                    </button>
-                  ))}
-                </div>
-                {displaySettings.lineWeightMode === "custom" && (
-                  <div className="flex items-center gap-2 pt-0.5">
-                    <span className="font-mono text-[10px] text-neutral-500">
-                      {MIN_CUSTOM_LINE_WIDTH}
-                    </span>
-                    <input
-                      type="range"
-                      min={MIN_CUSTOM_LINE_WIDTH}
-                      max={MAX_CUSTOM_LINE_WIDTH}
-                      step={0.25}
-                      value={displaySettings.customLineWidth}
-                      onChange={(e) => {
-                        const val = Number.parseFloat(e.target.value);
-                        if (Number.isFinite(val)) {
-                          setDisplaySettings((prev) => ({
-                            ...prev,
-                            customLineWidth: val,
-                          }));
-                        }
-                      }}
-                      className="h-1.5 flex-1 cursor-pointer accent-neutral-200"
-                    />
-                    <span className="font-mono text-[10px] text-neutral-500">
-                      {MAX_CUSTOM_LINE_WIDTH}
-                    </span>
-                  </div>
-                )}
-              </div>
-
-              {/* 3. High Contrast Monochrome */}
-              <div className="flex items-center justify-between border-t border-neutral-800 pt-2.5">
-                <div className="flex items-center gap-2">
-                  <Contrast className="h-3.5 w-3.5 text-neutral-400" />
-                  <div className="flex flex-col">
-                    <span className="text-[11px] font-medium text-neutral-200">
-                      {t("viewer.highContrast")}
-                    </span>
-                    <span className="text-[10px] text-neutral-500">
-                      {t("viewer.highContrastDescription")}
-                    </span>
-                  </div>
-                </div>
-                <button
-                  type="button"
-                  role="switch"
-                  aria-checked={displaySettings.highContrast}
-                  onClick={() =>
-                    setDisplaySettings((prev) => ({
-                      ...prev,
-                      highContrast: !prev.highContrast,
-                    }))
-                  }
-                  className={`relative h-5 w-9 rounded-full transition-colors ${
-                    displaySettings.highContrast
-                      ? "bg-blue-500"
-                      : "bg-neutral-700"
-                  }`}
-                >
-                  <span
-                    className={`absolute top-0.5 left-0.5 h-4 w-4 rounded-full bg-white transition-transform ${
-                      displaySettings.highContrast
-                        ? "translate-x-4"
-                        : "translate-x-0"
-                    }`}
-                  />
-                </button>
-              </div>
-
-              {/* 4. Show Grid Overlay */}
-              <div className="flex items-center justify-between border-t border-neutral-800 pt-2.5">
-                <div className="flex items-center gap-2">
-                  <Grid3X3 className="h-3.5 w-3.5 text-neutral-400" />
-                  <div className="flex flex-col">
-                    <span className="text-[11px] font-medium text-neutral-200">
-                      {t("viewer.showGrid")}
-                    </span>
-                    <span className="text-[10px] text-neutral-500">
-                      {t("viewer.showGridDescription")}
-                    </span>
-                  </div>
-                </div>
-                <button
-                  type="button"
-                  role="switch"
-                  aria-label={t("viewer.showGrid")}
-                  aria-checked={displaySettings.showGrid}
-                  onClick={() =>
-                    setDisplaySettings((prev) => ({
-                      ...prev,
-                      showGrid: !prev.showGrid,
-                    }))
-                  }
-                  className={`relative h-5 w-9 rounded-full transition-colors ${
-                    displaySettings.showGrid ? "bg-blue-500" : "bg-neutral-700"
-                  }`}
-                >
-                  <span
-                    className={`absolute top-0.5 left-0.5 h-4 w-4 rounded-full bg-white transition-transform ${
-                      displaySettings.showGrid
-                        ? "translate-x-4"
-                        : "translate-x-0"
-                    }`}
-                  />
-                </button>
-              </div>
-            </div>
+            <PdfDisplayControls
+              settings={displaySettings}
+              onChange={updateDisplaySettings}
+              layout="popover"
+            />
           </FloatingMenu>
         )}
 
@@ -2922,11 +2708,7 @@ export const PdfViewer = memo(function PdfViewer({
           </FloatingMenu>
         )}
 
-        <div
-          className={`flex items-center gap-2 ${
-            readOnly ? "w-full justify-between" : ""
-          }`}
-        >
+        <div className="flex items-center gap-2">
           <div className="flex shrink-0 items-center gap-1 rounded bg-neutral-900 px-1 py-0.5 ring-1 ring-neutral-800">
             <button
               type="button"
