@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import type { MetrologyFigure } from "../../types/project";
 import {
   adjustMidlineEndpointOffset,
+  computeFocusViewForNormalizedPoints,
   constructMidlineFromLines,
   constructMidlineFromPoints,
   fitCircleFromPoints,
@@ -308,5 +309,85 @@ describe("metrology CAD geometry engine", () => {
     expect(l3Re.y1).toBeCloseTo(0.5, 4);
     expect(l3Re.x1).toBeCloseTo(0.3, 4);
     expect(l3Re.x2).toBeCloseTo(0.9, 4);
+  });
+
+  it("computes focus view for normalized points only when targets are outside padded viewport", () => {
+    const contentSize = { width: 1000, height: 800 };
+    const viewportSize = { width: 500, height: 400 };
+    const baseScale = 0.45;
+    const currentView = { zoomFactor: 2, panX: 0, panY: 0 };
+
+    // Empty or invalid inputs -> null
+    expect(
+      computeFocusViewForNormalizedPoints({
+        points: [],
+        currentView,
+        contentSize,
+        viewportSize,
+        baseScale,
+        minZoom: 0.25,
+        maxZoom: 8,
+      }),
+    ).toBeNull();
+    expect(
+      computeFocusViewForNormalizedPoints({
+        points: [{ x: 0.5, y: 0.5 }],
+        currentView,
+        contentSize,
+        viewportSize: { width: 0, height: 400 },
+        baseScale,
+        minZoom: 0.25,
+        maxZoom: 8,
+      }),
+    ).toBeNull();
+
+    // Point already inside padded viewport (eff = 0.9, (0.25*1000*0.9, 0.25*800*0.9) = (225, 180)) -> null
+    expect(
+      computeFocusViewForNormalizedPoints({
+        points: [{ x: 0.25, y: 0.25 }],
+        currentView,
+        contentSize,
+        viewportSize,
+        baseScale,
+        minZoom: 0.25,
+        maxZoom: 8,
+      }),
+    ).toBeNull();
+
+    // Single point outside viewport -> keeps zoomFactor and centers point at (250, 200)
+    const panned = computeFocusViewForNormalizedPoints({
+      points: [{ x: 0.8, y: 0.75 }],
+      currentView,
+      contentSize,
+      viewportSize,
+      baseScale,
+      minZoom: 0.25,
+      maxZoom: 8,
+    });
+    expect(panned).not.toBeNull();
+    expect(panned!.zoomFactor).toBe(2);
+    const eff = baseScale * panned!.zoomFactor;
+    expect(panned!.panX + 0.8 * contentSize.width * eff).toBeCloseTo(250, 4);
+    expect(panned!.panY + 0.75 * contentSize.height * eff).toBeCloseTo(200, 4);
+
+    // Multi-point group exceeding current viewport span -> zooms out to fit within 78% of viewport and centers
+    const zoomedOut = computeFocusViewForNormalizedPoints({
+      points: [
+        { x: 0.1, y: 0.1 },
+        { x: 0.9, y: 0.9 },
+      ],
+      currentView: { zoomFactor: 4, panX: 0, panY: 0 },
+      contentSize,
+      viewportSize,
+      baseScale,
+      minZoom: 0.25,
+      maxZoom: 8,
+    });
+    expect(zoomedOut).not.toBeNull();
+    expect(zoomedOut!.zoomFactor).toBeLessThan(4);
+    expect(zoomedOut!.zoomFactor).toBeGreaterThanOrEqual(0.25);
+    const outEff = baseScale * zoomedOut!.zoomFactor;
+    expect(zoomedOut!.panX + 0.5 * contentSize.width * outEff).toBeCloseTo(250, 4);
+    expect(zoomedOut!.panY + 0.5 * contentSize.height * outEff).toBeCloseTo(200, 4);
   });
 });

@@ -48,6 +48,7 @@ import {
 } from "../lib/metrology";
 import {
   adjustMidlineEndpointOffset,
+  computeFocusViewForNormalizedPoints,
   constructMidlineFromLines,
   constructMidlineFromPoints,
   fitCircleFromPoints,
@@ -219,7 +220,20 @@ export function MetrologyFigureCanvas({
   const [highlightedDrawingPointIds, setHighlightedDrawingPointIds] = useState<
     string[]
   >([]);
+  const [transientFocusView, setTransientFocusView] =
+    useState<MetrologyFigureView | null>(null);
   const lastHighlightKeyRef = useRef<number | null>(null);
+  const allDrawingPointsRef = useRef(allDrawingPoints);
+  allDrawingPointsRef.current = allDrawingPoints;
+  const focusLayoutRef = useRef<{
+    contentSize: { width: number; height: number } | null;
+    viewportSize: { width: number; height: number };
+    baseScale: number;
+  }>({ contentSize: null, viewportSize: { width: 0, height: 0 }, baseScale: 1 });
+
+  useEffect(() => {
+    setTransientFocusView(null);
+  }, [figure.id, dimension?.id]);
 
   useEffect(() => {
     if (!highlightRequest) {
@@ -231,19 +245,81 @@ export function MetrologyFigureCanvas({
     if (lastHighlightKeyRef.current === highlightRequest.key) return;
     lastHighlightKeyRef.current = highlightRequest.key;
 
+    const fig = figureRef.current;
+    const targetCoords: Array<{ x: number; y: number }> = [];
+
     if (highlightRequest.elementKind && highlightRequest.elementId) {
       setHighlightedOverlay({
         kind: highlightRequest.elementKind,
         id: highlightRequest.elementId,
       });
       setHighlightedDrawingPointIds([]);
+
+      const targetId = highlightRequest.elementId;
+      if (highlightRequest.elementKind === "point") {
+        const pt = fig.points.find(
+          (p) => p.id === targetId || p.refPointId === targetId,
+        );
+        if (pt) targetCoords.push({ x: pt.x, y: pt.y });
+      } else if (highlightRequest.elementKind === "line") {
+        const ln = fig.lines.find((l) => l.id === targetId);
+        if (ln) {
+          targetCoords.push({ x: ln.x1, y: ln.y1 }, { x: ln.x2, y: ln.y2 });
+        }
+      } else if (highlightRequest.elementKind === "circle") {
+        const cir = (fig.circles ?? []).find((c) => c.id === targetId);
+        if (cir) targetCoords.push({ x: cir.cx, y: cir.cy });
+      } else if (highlightRequest.elementKind === "ellipse") {
+        const el = (fig.ellipses ?? []).find((e) => e.id === targetId);
+        if (el) targetCoords.push({ x: el.cx, y: el.cy });
+      }
     } else if (
       highlightRequest.drawingPointIds &&
       highlightRequest.drawingPointIds.length > 0
     ) {
       setHighlightedOverlay(null);
       setHighlightedDrawingPointIds([...highlightRequest.drawingPointIds]);
+
+      const idSet = new Set(highlightRequest.drawingPointIds);
+      const figPage = fig.page ?? 1;
+      for (const pt of allDrawingPointsRef.current) {
+        if (
+          idSet.has(pt.id) &&
+          pt.marker &&
+          pt.marker.drawingId === fig.drawingId &&
+          pt.marker.page === figPage
+        ) {
+          targetCoords.push({ x: pt.marker.x, y: pt.marker.y });
+        }
+      }
+      for (const pt of fig.points) {
+        if (pt.refDrawingPointId && idSet.has(pt.refDrawingPointId)) {
+          targetCoords.push({ x: pt.x, y: pt.y });
+        }
+      }
     }
+
+    const { contentSize: cSize, viewportSize: vSize, baseScale: bScale } =
+      focusLayoutRef.current;
+    if (cSize && targetCoords.length > 0) {
+      const nextView = computeFocusViewForNormalizedPoints({
+        points: targetCoords,
+        currentView: resolvedViewRef.current,
+        contentSize: cSize,
+        viewportSize: vSize,
+        baseScale: bScale,
+        minZoom: MIN_ZOOM_FACTOR,
+        maxZoom: MAX_ZOOM_FACTOR,
+      });
+      if (nextView) {
+        if (fig.locked) {
+          setTransientFocusView(nextView);
+        } else {
+          updateViewRef.current(nextView);
+        }
+      }
+    }
+
     const timer = window.setTimeout(() => {
       setHighlightedOverlay(null);
       setHighlightedDrawingPointIds([]);
@@ -545,13 +621,16 @@ export function MetrologyFigureCanvas({
     viewportSize.width,
   ]);
 
-  const resolvedViewRef = useRef(resolvedView);
-  resolvedViewRef.current = resolvedView;
+  const activeView = transientFocusView ?? resolvedView;
+  const resolvedViewRef = useRef(activeView);
+  resolvedViewRef.current = activeView;
 
-  const effectiveScale = baseScale * resolvedView.zoomFactor;
+  const effectiveScale = baseScale * activeView.zoomFactor;
+  focusLayoutRef.current = { contentSize, viewportSize, baseScale };
 
   const updateView = useCallback(
     (nextView: MetrologyFigureView) => {
+      setTransientFocusView(null);
       onChangeFigure({
         ...figureRef.current,
         view: nextView,
@@ -559,6 +638,8 @@ export function MetrologyFigureCanvas({
     },
     [onChangeFigure],
   );
+  const updateViewRef = useRef(updateView);
+  updateViewRef.current = updateView;
 
   const handleResetView = useCallback(() => {
     if (!contentSize || viewportSize.width <= 0 || viewportSize.height <= 0) {
@@ -711,13 +792,13 @@ export function MetrologyFigureCanvas({
   const normalizedToViewport = useCallback(
     (nx: number, ny: number): { x: number; y: number } => {
       if (!contentSize) return { x: 0, y: 0 };
-      const { panX, panY } = resolvedView;
+      const { panX, panY } = activeView;
       return {
         x: panX + nx * contentSize.width * effectiveScale,
         y: panY + ny * contentSize.height * effectiveScale,
       };
     },
-    [contentSize, effectiveScale, resolvedView],
+    [activeView, contentSize, effectiveScale],
   );
 
   const findSnapPoint = useCallback(
@@ -1825,7 +1906,7 @@ export function MetrologyFigureCanvas({
         style={{
           width: contentSize?.width ?? 0,
           height: contentSize?.height ?? 0,
-          transform: `translate(${resolvedView.panX}px, ${resolvedView.panY}px) scale(${effectiveScale})`,
+          transform: `translate(${activeView.panX}px, ${activeView.panY}px) scale(${effectiveScale})`,
           transformOrigin: "0 0",
         }}
       >
@@ -1860,7 +1941,7 @@ export function MetrologyFigureCanvas({
       {markerBoxViewport && (
         <div
           className={`pointer-events-none absolute rounded-[2px] border border-blue-400/80 bg-blue-500/10 transition-opacity duration-200 ${
-            hasAnyHighlight ? "opacity-45" : ""
+            hasAnyHighlight ? "opacity-20" : ""
           }`}
           style={{
             left: markerBoxViewport.left,
@@ -1915,19 +1996,19 @@ export function MetrologyFigureCanvas({
               }}
             >
               <div
-                className={`flex h-4 w-4 items-center justify-center rounded-full border-[1.5px] transition-all duration-200 ${
+                className={`flex h-4 w-4 items-center justify-center rounded-full transition-all duration-200 ${
                   isPtHi
-                    ? "border-purple-400 bg-purple-500/25 shadow-[0_0_0_2.5px_rgba(168,85,247,0.3)]"
-                    : "border-purple-400/85 bg-purple-500/15"
+                    ? "border-2 border-purple-300 bg-purple-500/35 ring-4 ring-purple-400/35 shadow-[0_0_0_2.5px_rgba(168,85,247,0.35)]"
+                    : "border-[1.5px] border-purple-400/85 bg-purple-500/15"
                 }`}
               >
                 <span className="h-1.5 w-1.5 rounded-full bg-purple-400" />
               </div>
               <span
-                className={`absolute top-1/2 left-full ml-1 -translate-y-1/2 rounded px-1 py-0.2 font-mono text-[9px] leading-tight whitespace-nowrap shadow-sm transition-colors ${
+                className={`absolute top-1/2 left-full ml-1 -translate-y-1/2 rounded px-1 py-0.2 font-mono text-[9px] leading-tight whitespace-nowrap transition-colors ${
                   isPtHi
-                    ? "bg-purple-600 text-white"
-                    : "border border-purple-500/50 bg-surface-chrome/90 text-purple-200"
+                    ? "bg-purple-600 font-semibold text-white ring-1 ring-purple-300/60 shadow-md"
+                    : "border border-purple-500/50 bg-surface-chrome/90 text-purple-200 shadow-sm"
                 }`}
               >
                 {label}

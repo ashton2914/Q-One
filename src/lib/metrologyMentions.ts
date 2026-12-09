@@ -394,7 +394,10 @@ function findCandidateForRecordedMention(
     }
     if (mention.dimensionId) {
       return candidates.find(
-        (c) => c.group === "annot" && c.dimensionId === mention.dimensionId,
+        (c) =>
+          c.group === "annot" &&
+          c.dimensionId === mention.dimensionId &&
+          (!mention.annotTargetKind || c.annotTargetKind === mention.annotTargetKind),
       );
     }
   }

@@ -3,6 +3,7 @@ import type {
   MetrologyCircle,
   MetrologyEllipse,
   MetrologyFigure,
+  MetrologyFigureView,
   MetrologyPoint,
 } from "../types/project";
 
@@ -705,4 +706,93 @@ export function adjustMidlineEndpointOffset(
   };
 
   return recomputeAssociatedGeometry(nextFig, a);
+}
+
+/**
+ * Computes an updated figure view to bring normalized target point(s) into view
+ * when any target falls outside the padded viewport. Returns `null` when all
+ * targets are already comfortably visible or inputs are invalid.
+ */
+export function computeFocusViewForNormalizedPoints(params: {
+  points: readonly { x: number; y: number }[];
+  currentView: MetrologyFigureView;
+  contentSize: { width: number; height: number };
+  viewportSize: { width: number; height: number };
+  baseScale: number;
+  minZoom: number;
+  maxZoom: number;
+  marginRatio?: number;
+}): MetrologyFigureView | null {
+  const {
+    points,
+    currentView,
+    contentSize,
+    viewportSize,
+    baseScale,
+    minZoom,
+    maxZoom,
+    marginRatio = 0.12,
+  } = params;
+  if (
+    points.length === 0 ||
+    contentSize.width <= 0 ||
+    contentSize.height <= 0 ||
+    viewportSize.width <= 0 ||
+    viewportSize.height <= 0 ||
+    baseScale <= 0
+  ) {
+    return null;
+  }
+
+  let minX = Number.POSITIVE_INFINITY;
+  let maxX = Number.NEGATIVE_INFINITY;
+  let minY = Number.POSITIVE_INFINITY;
+  let maxY = Number.NEGATIVE_INFINITY;
+  for (const pt of points) {
+    if (!Number.isFinite(pt.x) || !Number.isFinite(pt.y)) continue;
+    if (pt.x < minX) minX = pt.x;
+    if (pt.x > maxX) maxX = pt.x;
+    if (pt.y < minY) minY = pt.y;
+    if (pt.y > maxY) maxY = pt.y;
+  }
+  if (!Number.isFinite(minX)) return null;
+
+  const eff = baseScale * currentView.zoomFactor;
+  const padX = viewportSize.width * marginRatio;
+  const padY = viewportSize.height * marginRatio;
+  const leftPx = currentView.panX + minX * contentSize.width * eff;
+  const rightPx = currentView.panX + maxX * contentSize.width * eff;
+  const topPx = currentView.panY + minY * contentSize.height * eff;
+  const bottomPx = currentView.panY + maxY * contentSize.height * eff;
+
+  const allInside =
+    leftPx >= padX &&
+    rightPx <= viewportSize.width - padX &&
+    topPx >= padY &&
+    bottomPx <= viewportSize.height - padY;
+  if (allInside) return null;
+
+  let nextZoom = currentView.zoomFactor;
+  const spanW = (maxX - minX) * contentSize.width;
+  const spanH = (maxY - minY) * contentSize.height;
+  if (spanW > 0 || spanH > 0) {
+    const usableW = viewportSize.width * 0.78;
+    const usableH = viewportSize.height * 0.78;
+    if (spanW * eff > usableW || spanH * eff > usableH) {
+      const fitEff = Math.min(
+        spanW > 0 ? usableW / spanW : eff,
+        spanH > 0 ? usableH / spanH : eff,
+      );
+      nextZoom = Math.max(minZoom, Math.min(maxZoom, fitEff / baseScale));
+    }
+  }
+
+  const nextEff = baseScale * nextZoom;
+  const cx = ((minX + maxX) / 2) * contentSize.width;
+  const cy = ((minY + maxY) / 2) * contentSize.height;
+  return {
+    zoomFactor: nextZoom,
+    panX: viewportSize.width / 2 - cx * nextEff,
+    panY: viewportSize.height / 2 - cy * nextEff,
+  };
 }

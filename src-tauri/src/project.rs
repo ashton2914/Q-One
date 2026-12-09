@@ -410,7 +410,11 @@ pub struct MetrologyStepMention {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub figure_id: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub annot_target_kind: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub dimension_id: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub point_group_id: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
@@ -2108,14 +2112,28 @@ mod tests {
                     steps: vec![MetrologyStep {
                         id: "step-1".to_string(),
                         text: "Probe @P1 on Datum A plane".to_string(),
-                        mentions: vec![MetrologyStepMention {
-                            group: "mtd".to_string(),
-                            token: "P1".to_string(),
-                            element_kind: Some("point".to_string()),
-                            element_id: Some("pt-1".to_string()),
-                            figure_id: Some("fig-1".to_string()),
-                            dimension_id: None,
-                        }],
+                        mentions: vec![
+                            MetrologyStepMention {
+                                group: "mtd".to_string(),
+                                token: "P1".to_string(),
+                                element_kind: Some("point".to_string()),
+                                element_id: Some("pt-1".to_string()),
+                                figure_id: Some("fig-1".to_string()),
+                                annot_target_kind: None,
+                                dimension_id: None,
+                                point_group_id: None,
+                            },
+                            MetrologyStepMention {
+                                group: "annot".to_string(),
+                                token: "@G1".to_string(),
+                                element_kind: None,
+                                element_id: None,
+                                figure_id: None,
+                                annot_target_kind: Some("pointGroup".to_string()),
+                                dimension_id: None,
+                                point_group_id: Some("grp-1".to_string()),
+                            },
+                        ],
                     }],
                 },
                 gage: MetrologyGageSpec {
