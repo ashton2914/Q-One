@@ -406,4 +406,71 @@ describe("annotationTable", () => {
     expect(noteDiffPage.skippedDuplicateIds).toEqual([]);
     expect(noteDiffPage.updatedDimensions.find((d) => d.id === "n3")?.name).toBe("N1");
   });
+
+  it("reports duplicate ID conflicts with sequential suggestions and supports auto-rename strategy", () => {
+    const l1 = makeDim({ id: "l1", kind: "linear", name: "319-CL5", page: 1 });
+    const l2 = makeDim({ id: "l2", kind: "linear", name: "319-CL6", page: 1 });
+    const l3 = makeDim({ id: "l3", kind: "linear", name: "319-CL8", page: 1 });
+    const l4 = makeDim({ id: "l4", kind: "linear", name: "319-CL9", page: 1 });
+    const all = [l1, l2, l3, l4];
+    const cols = getColumnsForKind("linear");
+    const nameCol = cols.findIndex((c) => c.key === "name");
+
+    // Batch paste setting l3 and l4 to "319-CL5" (with 319-CL6 already taken)
+    const edits = [
+      { row: 2, col: nameCol, value: "319-CL5" },
+      { row: 3, col: nameCol, value: "319-CL5" },
+    ];
+
+    const rejected = applyTableCellEdits(all, all, cols, edits, [], 5, {
+      duplicateIdStrategy: "reject",
+    });
+    expect(rejected.changedCount).toBe(0);
+    expect(rejected.duplicateIdConflicts).toHaveLength(2);
+    expect(rejected.duplicateIdConflicts[0]).toMatchObject({
+      dimensionId: "l3",
+      attemptedName: "319-CL5",
+      suggestedName: "319-CL7",
+    });
+    expect(rejected.duplicateIdConflicts[1]).toMatchObject({
+      dimensionId: "l4",
+      attemptedName: "319-CL5",
+      suggestedName: "319-CL8",
+    });
+
+    const renamed = applyTableCellEdits(all, all, cols, edits, [], 5, {
+      duplicateIdStrategy: "auto-rename",
+    });
+    expect(renamed.changedCount).toBe(2);
+    expect(renamed.duplicateIdConflicts).toEqual([]);
+    expect(renamed.autoRenamedIds).toEqual([
+      { from: "319-CL5", to: "319-CL7" },
+      { from: "319-CL5", to: "319-CL8" },
+    ]);
+    expect(renamed.updatedDimensions.find((d) => d.id === "l3")?.name).toBe("319-CL7");
+    expect(renamed.updatedDimensions.find((d) => d.id === "l4")?.name).toBe("319-CL8");
+  });
+
+  it("auto-renames page-scoped points using same-page uniqueness", () => {
+    const p1 = makeDim({ id: "p1", kind: "point", name: "P1", page: 1 });
+    const p2 = makeDim({ id: "p2", kind: "point", name: "P2", page: 1 });
+    const p3 = makeDim({ id: "p3", kind: "point", name: "P4", page: 1 });
+    const p4 = makeDim({ id: "p4", kind: "point", name: "P3", page: 2 });
+    const all = [p1, p2, p3, p4];
+    const cols = getColumnsForKind("point");
+    const nameCol = cols.findIndex((c) => c.key === "name");
+
+    const renamed = applyTableCellEdits(
+      all,
+      all,
+      cols,
+      [{ row: 2, col: nameCol, value: "P1" }],
+      [],
+      5,
+      { duplicateIdStrategy: "auto-rename" },
+    );
+    expect(renamed.changedCount).toBe(1);
+    expect(renamed.autoRenamedIds).toEqual([{ from: "P1", to: "P3" }]);
+    expect(renamed.updatedDimensions.find((d) => d.id === "p3")?.name).toBe("P3");
+  });
 });

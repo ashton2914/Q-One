@@ -1,5 +1,6 @@
 import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import {
+  AlertTriangle,
   Copy,
   CopyPlus,
   Crosshair,
@@ -26,7 +27,9 @@ import {
   formatMarkerPosition,
   getColumnsForKind,
   type AnnotationTableContext,
+  type ApplyEditsResult,
   type CellEdit,
+  type DuplicateIdConflict,
 } from "../lib/annotationTable";
 import { formatTolerance, getAnnotationPage } from "../lib/dimensions";
 import { formatMarkerLocation } from "../lib/drawingGrid";
@@ -41,7 +44,15 @@ import type {
 import { useI18n } from "../contexts/I18nContext";
 import type { DrawingSwitchOption } from "./PdfViewer";
 import { SpreadsheetGrid } from "./SpreadsheetGrid";
-import { Badge, Button, EmptyState, IconButton, Input, ToolbarGroup } from "./ui";
+import {
+  Badge,
+  Button,
+  EmptyState,
+  IconButton,
+  Input,
+  Modal,
+  ToolbarGroup,
+} from "./ui";
 
 export interface AnnotationsWorkspaceProps {
   isActive?: boolean;
@@ -364,6 +375,27 @@ export const AnnotationsWorkspace = memo(function AnnotationsWorkspace({
   );
   const gridRowIds = useMemo(() => editRows.map((d) => d.id), [editRows]);
 
+  const [pendingDuplicateIdPrompt, setPendingDuplicateIdPrompt] = useState<{
+    edits: CellEdit[];
+    conflicts: DuplicateIdConflict[];
+  } | null>(null);
+
+  const commitTableResult = useCallback(
+    (result: ApplyEditsResult) => {
+      if (result.changedCount <= 0) return;
+      setUndoStack((prev) => [
+        ...prev.slice(-(MAX_UNDO_STACK - 1)),
+        { dimensions, pointGroups },
+      ]);
+      setRedoStack([]);
+      onReplaceDrawingDimensions(
+        result.updatedDimensions,
+        result.updatedPointGroups,
+      );
+    },
+    [dimensions, pointGroups, onReplaceDrawingDimensions],
+  );
+
   const handleApplyEdits = useCallback(
     (edits: CellEdit[]) => {
       if (edits.length === 0) return;
@@ -375,6 +407,13 @@ export const AnnotationsWorkspace = memo(function AnnotationsWorkspace({
         pointGroups,
         activeDrawing?.pageCount,
       );
+      if (result.duplicateIdConflicts.length > 0) {
+        setPendingDuplicateIdPrompt({
+          edits,
+          conflicts: result.duplicateIdConflicts,
+        });
+        return;
+      }
       if (result.skippedDuplicateIds.length > 0) {
         const uniq = [...new Set(result.skippedDuplicateIds)].join(", ");
         onNotify(
@@ -388,17 +427,7 @@ export const AnnotationsWorkspace = memo(function AnnotationsWorkspace({
           t("annotations.duplicatePointIdSkipped", { ids: uniq }),
         );
       }
-      if (result.changedCount > 0) {
-        setUndoStack((prev) => [
-          ...prev.slice(-(MAX_UNDO_STACK - 1)),
-          { dimensions, pointGroups },
-        ]);
-        setRedoStack([]);
-        onReplaceDrawingDimensions(
-          result.updatedDimensions,
-          result.updatedPointGroups,
-        );
-      }
+      commitTableResult(result);
     },
     [
       dimensions,
@@ -406,11 +435,73 @@ export const AnnotationsWorkspace = memo(function AnnotationsWorkspace({
       editColumns,
       pointGroups,
       activeDrawing?.pageCount,
-      onReplaceDrawingDimensions,
+      commitTableResult,
       onNotify,
       t,
     ],
   );
+
+  const handleRejectDuplicateIds = useCallback(() => {
+    if (!pendingDuplicateIdPrompt) return;
+    const { edits } = pendingDuplicateIdPrompt;
+    setPendingDuplicateIdPrompt(null);
+    const result = applyTableCellEdits(
+      dimensions,
+      editRows,
+      editColumns,
+      edits,
+      pointGroups,
+      activeDrawing?.pageCount,
+      { duplicateIdStrategy: "reject" },
+    );
+    if (result.skippedDuplicateIds.length > 0) {
+      const uniq = [...new Set(result.skippedDuplicateIds)].join(", ");
+      onNotify("error", t("annotations.duplicateIdSkipped", { ids: uniq }));
+    }
+    commitTableResult(result);
+  }, [
+    activeDrawing?.pageCount,
+    commitTableResult,
+    dimensions,
+    editColumns,
+    editRows,
+    onNotify,
+    pendingDuplicateIdPrompt,
+    pointGroups,
+    t,
+  ]);
+
+  const handleAutoRenameDuplicateIds = useCallback(() => {
+    if (!pendingDuplicateIdPrompt) return;
+    const { edits } = pendingDuplicateIdPrompt;
+    setPendingDuplicateIdPrompt(null);
+    const result = applyTableCellEdits(
+      dimensions,
+      editRows,
+      editColumns,
+      edits,
+      pointGroups,
+      activeDrawing?.pageCount,
+      { duplicateIdStrategy: "auto-rename" },
+    );
+    commitTableResult(result);
+    if (result.autoRenamedIds.length > 0) {
+      const summary = result.autoRenamedIds
+        .map((r) => `${r.from} → ${r.to}`)
+        .join(", ");
+      onNotify("info", t("annotations.duplicateIdAutoRenamed", { summary }));
+    }
+  }, [
+    activeDrawing?.pageCount,
+    commitTableResult,
+    dimensions,
+    editColumns,
+    editRows,
+    onNotify,
+    pendingDuplicateIdPrompt,
+    pointGroups,
+    t,
+  ]);
 
   const handleUndo = useCallback(() => {
     setUndoStack((prev) => {
@@ -1368,6 +1459,66 @@ export const AnnotationsWorkspace = memo(function AnnotationsWorkspace({
           </div>
         </>
       )}
+
+      {/* Duplicate ID Conflict Prompt Modal */}
+      <Modal
+        open={Boolean(pendingDuplicateIdPrompt)}
+        onClose={handleRejectDuplicateIds}
+        title={t("annotations.duplicateIdModalTitle")}
+        icon={<AlertTriangle className="h-4 w-4 text-amber-400" />}
+        size="sm"
+      >
+        {pendingDuplicateIdPrompt && (
+          <div className="space-y-4">
+            <p className="text-xs leading-relaxed text-ink-primary">
+              {t("annotations.duplicateIdModalDesc", {
+                count: pendingDuplicateIdPrompt.conflicts.length,
+              })}
+            </p>
+
+            <div className="max-h-48 space-y-1.5 overflow-y-auto rounded-lg border border-border-subtle bg-surface-canvas/80 p-2.5">
+              {pendingDuplicateIdPrompt.conflicts.map((c, idx) => (
+                <div
+                  key={`${c.dimensionId}-${idx}`}
+                  className="flex items-center justify-between gap-2 rounded bg-surface-chrome/60 px-2 py-1 font-mono text-[11px]"
+                >
+                  <div className="flex min-w-0 items-center gap-1.5">
+                    <span className="truncate text-rose-300">
+                      {c.attemptedName}
+                    </span>
+                    {c.page !== null && (
+                      <span className="shrink-0 text-[10px] text-ink-subtle">
+                        P{c.page}
+                      </span>
+                    )}
+                  </div>
+                  <span className="shrink-0 text-ink-subtle">→</span>
+                  <span className="shrink-0 text-emerald-300">
+                    {c.suggestedName || c.currentName}
+                  </span>
+                </div>
+              ))}
+            </div>
+
+            <div className="flex items-center justify-end gap-2 border-t border-border-subtle pt-3">
+              <Button
+                variant="secondary"
+                size="sm"
+                onClick={handleRejectDuplicateIds}
+              >
+                {t("annotations.duplicateIdRejectAction")}
+              </Button>
+              <Button
+                variant="primary"
+                size="sm"
+                onClick={handleAutoRenameDuplicateIds}
+              >
+                {t("annotations.duplicateIdAutoRenameAction")}
+              </Button>
+            </div>
+          </div>
+        )}
+      </Modal>
     </div>
   );
 });
