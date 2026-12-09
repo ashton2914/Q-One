@@ -2,6 +2,7 @@ import type {
   Dimension,
   MetrologyAuxLine,
   MetrologyCircle,
+  MetrologyConstraintState,
   MetrologyDesign,
   MetrologyDimensionEntry,
   MetrologyEllipse,
@@ -18,17 +19,10 @@ import {
   type PrimaryMeasurableKind,
 } from "./measurementScope";
 
-export const GAGE_TYPE_PRESETS: readonly string[] = [
-  "Pin Gage",
-  "Thread Gage",
-  "Go/No-Go Gage",
-  "Fixture Gage",
-  "Caliper",
-  "Micrometer",
-  "Height Gage",
-  "Dial Indicator",
-  "Optical Comparator",
-  "CMM",
+export const METROLOGY_CONSTRAINT_STATES: readonly MetrologyConstraintState[] = [
+  "free",
+  "restrict",
+  "constraint",
 ];
 
 function makeFreshId(prefix: string): string {
@@ -173,12 +167,17 @@ function cloneEntryWithFreshIds(
       equipmentName: entry.lab.equipmentName,
       fixtureName: entry.lab.fixtureName,
       ...(entry.lab.outputType ? { outputType: entry.lab.outputType } : {}),
+      ...(entry.lab.constraintState ? { constraintState: entry.lab.constraintState } : {}),
       steps: entry.lab.steps.map((s) => ({ ...s, id: idFactory("step") })),
     },
     gage: {
       gageName: entry.gage.gageName,
-      gageType: entry.gage.gageType,
+      ...(entry.gage.gageType ? { gageType: entry.gage.gageType } : {}),
+      ...(entry.gage.inspectionFrequency !== undefined
+        ? { inspectionFrequency: entry.gage.inspectionFrequency }
+        : {}),
       ...(entry.gage.outputType ? { outputType: entry.gage.outputType } : {}),
+      ...(entry.gage.constraintState ? { constraintState: entry.gage.constraintState } : {}),
       steps: entry.gage.steps.map((s) => ({ ...s, id: idFactory("step") })),
     },
     labFigures: entry.labFigures.map((f) => cloneFigureWithFreshIds(f, idFactory)),
@@ -428,7 +427,7 @@ export function createEmptyMetrologyDimensionEntry(
     },
     gage: {
       gageName: "",
-      gageType: "",
+      inspectionFrequency: "",
       steps: [],
     },
     labFigures: [],
@@ -478,11 +477,14 @@ export function getMetrologyEntryStatus(entry: MetrologyDimensionEntry | undefin
   const hasLab =
     entry.lab.equipmentName.trim().length > 0 ||
     entry.lab.fixtureName.trim().length > 0 ||
+    Boolean(entry.lab.constraintState) ||
     entry.lab.steps.length > 0 ||
     entry.labFigures.length > 0;
   const hasGage =
     entry.gage.gageName.trim().length > 0 ||
-    entry.gage.gageType.trim().length > 0 ||
+    (entry.gage.gageType ?? "").trim().length > 0 ||
+    (entry.gage.inspectionFrequency ?? "").trim().length > 0 ||
+    Boolean(entry.gage.constraintState) ||
     entry.gage.steps.length > 0 ||
     entry.gageFigures.length > 0;
   const allFigs = [...entry.labFigures, ...entry.gageFigures];
@@ -1001,12 +1003,21 @@ export function rebindMetrologyDesignToAnnotset(params: {
         equipmentName: srcEntry.lab.equipmentName,
         fixtureName: srcEntry.lab.fixtureName,
         ...(srcEntry.lab.outputType ? { outputType: srcEntry.lab.outputType } : {}),
+        ...(srcEntry.lab.constraintState
+          ? { constraintState: srcEntry.lab.constraintState }
+          : {}),
         steps: srcEntry.lab.steps.map((s) => ({ ...s, id: idFactory("step") })),
       },
       gage: {
         gageName: srcEntry.gage.gageName,
-        gageType: srcEntry.gage.gageType,
+        ...(srcEntry.gage.gageType ? { gageType: srcEntry.gage.gageType } : {}),
+        ...(srcEntry.gage.inspectionFrequency !== undefined
+          ? { inspectionFrequency: srcEntry.gage.inspectionFrequency }
+          : {}),
         ...(srcEntry.gage.outputType ? { outputType: srcEntry.gage.outputType } : {}),
+        ...(srcEntry.gage.constraintState
+          ? { constraintState: srcEntry.gage.constraintState }
+          : {}),
         steps: srcEntry.gage.steps.map((s) => ({ ...s, id: idFactory("step") })),
       },
       labFigures: srcEntry.labFigures.map((f) =>

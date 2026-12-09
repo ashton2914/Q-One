@@ -18,7 +18,7 @@ function makeEntry(): MetrologyDimensionEntry {
   return {
     dimensionId: "dim-1",
     lab: { equipmentName: "", fixtureName: "", steps: [] },
-    gage: { gageName: "", gageType: "", steps: [] },
+    gage: { gageName: "", inspectionFrequency: "", steps: [] },
     labFigures: [
       {
         id: "fig-lab-1",

@@ -525,6 +525,8 @@ pub struct MetrologyLabSpec {
     pub fixture_name: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub output_type: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub constraint_state: Option<String>,
     #[serde(default)]
     pub steps: Vec<MetrologyStep>,
 }
@@ -534,10 +536,14 @@ pub struct MetrologyLabSpec {
 pub struct MetrologyGageSpec {
     #[serde(default)]
     pub gage_name: String,
-    #[serde(default)]
+    #[serde(default, skip_serializing_if = "String::is_empty")]
     pub gage_type: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub inspection_frequency: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub output_type: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub constraint_state: Option<String>,
     #[serde(default)]
     pub steps: Vec<MetrologyStep>,
 }
@@ -2094,6 +2100,7 @@ mod tests {
                     equipment_name: "Zeiss Contura CMM".to_string(),
                     fixture_name: "Datum A-B Nest".to_string(),
                     output_type: Some("variable".to_string()),
+                    constraint_state: Some("restrict".to_string()),
                     steps: vec![MetrologyStep {
                         id: "step-1".to_string(),
                         text: "Probe @P1 on Datum A plane".to_string(),
@@ -2110,7 +2117,9 @@ mod tests {
                 gage: MetrologyGageSpec {
                     gage_name: "Pin Gage 25.00".to_string(),
                     gage_type: "Pin Gage".to_string(),
+                    inspection_frequency: Some("5 pcs / shift".to_string()),
                     output_type: Some("attribute".to_string()),
+                    constraint_state: Some("free".to_string()),
                     steps: vec![MetrologyStep {
                         id: "gstep-1".to_string(),
                         text: "Check Go/No-Go fit".to_string(),
