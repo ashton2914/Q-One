@@ -281,6 +281,7 @@
   "annotations.kindPoint": "Point",
   "annotations.kindDatum": "Datum",
   "annotations.duplicatePointIdSkipped": "Duplicate Point ID on the same page skipped: {ids}",
+  "annotations.duplicateIdSkipped": "Duplicate annotation ID skipped: {ids}",
   "annotations.noDrawingActiveTitle": "No Drawing Active",
   "annotations.noDrawingActiveDescription": "Select or attach a PDF drawing in the Project or Drawing module to inspect and edit its annotations here.",
   "annotations.goToProject": "Go to Project",

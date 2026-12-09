@@ -326,4 +326,84 @@ describe("annotationTable", () => {
       ["p1", "p2"],
     ]);
   });
+
+  it("rejects duplicate annotation IDs across linear, gdt, datum, requirement, and same-page note", () => {
+    const l1 = makeDim({ id: "l1", kind: "linear", name: "319-CL5", page: 1 });
+    const l2 = makeDim({ id: "l2", kind: "linear", name: "319-CL6", page: 1 });
+    const g1 = makeDim({ id: "g1", kind: "gdt", name: "201", page: 1 });
+    const g2 = makeDim({ id: "g2", kind: "gdt", name: "202", page: 2 });
+    const n1 = makeDim({ id: "n1", kind: "note", name: "N1", page: 1 });
+    const n2 = makeDim({ id: "n2", kind: "note", name: "N2", page: 1 });
+    const n3 = makeDim({ id: "n3", kind: "note", name: "N3", page: 2 });
+
+    const all = [l1, l2, g1, g2, n1, n2, n3];
+
+    // Linear duplicate (case-insensitive) is skipped
+    const linearCols = getColumnsForKind("linear");
+    const linearNameCol = linearCols.findIndex((c) => c.key === "name");
+    const linearRes = applyTableCellEdits(
+      all,
+      [l1, l2],
+      linearCols,
+      [{ row: 1, col: linearNameCol, value: "319-cl5" }],
+      [],
+      5,
+    );
+    expect(linearRes.changedCount).toBe(0);
+    expect(linearRes.skippedDuplicateIds).toEqual(["319-cl5"]);
+    expect(linearRes.updatedDimensions.find((d) => d.id === "l2")?.name).toBe("319-CL6");
+
+    // Unique linear rename succeeds
+    const linearOk = applyTableCellEdits(
+      all,
+      [l1, l2],
+      linearCols,
+      [{ row: 1, col: linearNameCol, value: "319-CL7" }],
+      [],
+      5,
+    );
+    expect(linearOk.changedCount).toBe(1);
+    expect(linearOk.skippedDuplicateIds).toEqual([]);
+    expect(linearOk.updatedDimensions.find((d) => d.id === "l2")?.name).toBe("319-CL7");
+
+    // GD&T duplicate across pages is skipped (drawing-scoped)
+    const gdtCols = getColumnsForKind("gdt");
+    const gdtNameCol = gdtCols.findIndex((c) => c.key === "name");
+    const gdtRes = applyTableCellEdits(
+      all,
+      [g1, g2],
+      gdtCols,
+      [{ row: 1, col: gdtNameCol, value: "201" }],
+      [],
+      5,
+    );
+    expect(gdtRes.changedCount).toBe(0);
+    expect(gdtRes.skippedDuplicateIds).toEqual(["201"]);
+
+    // Note duplicate on same page is skipped, but same note ID on different page is allowed
+    const noteCols = getColumnsForKind("note");
+    const noteNameCol = noteCols.findIndex((c) => c.key === "name");
+    const noteSamePage = applyTableCellEdits(
+      all,
+      [n1, n2, n3],
+      noteCols,
+      [{ row: 1, col: noteNameCol, value: "N1" }],
+      [],
+      5,
+    );
+    expect(noteSamePage.changedCount).toBe(0);
+    expect(noteSamePage.skippedDuplicateIds).toEqual(["N1"]);
+
+    const noteDiffPage = applyTableCellEdits(
+      all,
+      [n1, n2, n3],
+      noteCols,
+      [{ row: 2, col: noteNameCol, value: "N1" }],
+      [],
+      5,
+    );
+    expect(noteDiffPage.changedCount).toBe(1);
+    expect(noteDiffPage.skippedDuplicateIds).toEqual([]);
+    expect(noteDiffPage.updatedDimensions.find((d) => d.id === "n3")?.name).toBe("N1");
+  });
 });

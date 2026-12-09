@@ -281,6 +281,7 @@
   "annotations.kindPoint": "点位",
   "annotations.kindDatum": "基准",
   "annotations.duplicatePointIdSkipped": "已跳过同一页上重复的点 ID：{ids}",
+  "annotations.duplicateIdSkipped": "已跳过重复的标注编号：{ids}",
   "annotations.noDrawingActiveTitle": "无活动图纸",
   "annotations.noDrawingActiveDescription": "在“项目”或“图纸”模块中选择或附加 PDF 图纸，以在此处查看和编辑其标注。",
   "annotations.goToProject": "前往项目",

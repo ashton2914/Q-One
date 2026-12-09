@@ -281,6 +281,7 @@
   "annotations.kindPoint": "點",
   "annotations.kindDatum": "基準",
   "annotations.duplicatePointIdSkipped": "已略過同一頁面上重複的點 ID：{ids}",
+  "annotations.duplicateIdSkipped": "已略過重複的標註編號：{ids}",
   "annotations.noDrawingActiveTitle": "尚未啟用圖面",
   "annotations.noDrawingActiveDescription": "請在「專案」或「圖面」模組中選取或附加 PDF 圖面，以在此檢視及編輯其標註。",
   "annotations.goToProject": "前往專案",
