@@ -15,8 +15,10 @@ import {
   computeAttributeArr,
   generateVerifyStudyRows,
   normalizeAttributeValue,
+  resolveArrPartStandard,
   updateDesignGrrStudy,
 } from "../metrologyMsa";
+import { buildMeasurementColumnsByTab } from "../measurements";
 import {
   createEmptyMetrologyDimensionEntry,
   duplicateMetrologyDesign,
@@ -309,5 +311,220 @@ describe("metrologyMsa", () => {
     expect(noStd.hasStandards).toBe(false);
     expect(noStd.missRatePct).toBeNull();
     expect(noStd.falseAlarmRatePct).toBeNull();
+  });
+
+  it("derives OK/NG from numeric ARR references for linear, gdt, and numeric requirement columns while preserving boolean/legacy compatibility", () => {
+    const linDim = makeDim({
+      id: "lin-1",
+      kind: "linear",
+      nominal: "10.0",
+      upperTol: "0.5",
+      lowerTol: "0.5",
+    });
+    const gdtDim = makeDim({
+      id: "gdt-1",
+      balloonNumber: 2,
+      kind: "gdt",
+      gdt: {
+        symbol: "flatness",
+        tolerance: "0.2",
+        diameterZone: false,
+        materialCondition: "RFS",
+        datums: [],
+      },
+    });
+    const reqNumDim = makeDim({
+      id: "req-num",
+      balloonNumber: 3,
+      kind: "requirement",
+      nominal: "5.0",
+      upperTol: "1.0",
+      lowerTol: "1.0",
+      requirementInputMode: "numeric",
+    });
+    const reqBoolDim = makeDim({
+      id: "req-bool",
+      balloonNumber: 4,
+      kind: "requirement",
+      requirementInputMode: "boolean",
+    });
+    const cols = buildMeasurementColumnsByTab(
+      [linDim, gdtDim, reqNumDim, reqBoolDim],
+      [],
+    ).dimensions;
+    const linCol = cols.find((c) => c.key === "lin-1")!;
+    const gdtCol = cols.find((c) => c.key === "gdt-1")!;
+    const reqNumCol = cols.find((c) => c.key === "req-num")!;
+    const reqBoolCol = cols.find((c) => c.key === "req-bool")!;
+
+    expect(resolveArrPartStandard("10.2", linCol)).toEqual({
+      standard: "OK",
+      numericRef: 10.2,
+    });
+    expect(resolveArrPartStandard("10.6", linCol)).toEqual({
+      standard: "NG",
+      numericRef: 10.6,
+    });
+    expect(resolveArrPartStandard("9.4", linCol)).toEqual({
+      standard: "NG",
+      numericRef: 9.4,
+    });
+    // "0" and "1" in numeric columns must be parsed as numbers, not booleans!
+    expect(resolveArrPartStandard("0", gdtCol)).toEqual({
+      standard: "OK",
+      numericRef: 0,
+    });
+    expect(resolveArrPartStandard("1", gdtCol)).toEqual({
+      standard: "NG",
+      numericRef: 1,
+    });
+    expect(resolveArrPartStandard("5.5", reqNumCol)).toEqual({
+      standard: "OK",
+      numericRef: 5.5,
+    });
+    // Legacy boolean fallback on numeric column
+    expect(resolveArrPartStandard(true, linCol)).toEqual({
+      standard: "OK",
+      numericRef: null,
+    });
+    // Boolean requirement column keeps boolean behavior
+    expect(resolveArrPartStandard("OK", reqBoolCol)).toEqual({
+      standard: "OK",
+      numericRef: null,
+    });
+    expect(resolveArrPartStandard("0", reqBoolCol)).toEqual({
+      standard: "NG",
+      numericRef: null,
+    });
+  });
+
+  it("distinguishes wide sample spread vs. strong gage capability and fits Probit analytic GRR when transition exists", () => {
+    const linDim = makeDim({
+      id: "lin-1",
+      kind: "linear",
+      nominal: "10.0",
+      upperTol: "0.5",
+      lowerTol: "0.5",
+    }); // LSL = 9.5, USL = 10.5, Tol = 1.0
+    const linCol = buildMeasurementColumnsByTab([linDim], []).dimensions[0];
+
+    // Case 1: Wide sample spread (100% agreement, but huge gap across USL=10.5)
+    const wideStandards: Record<string, Record<string, string>> = {
+      P1: { "lin-1": "10.0" },
+      P2: { "lin-1": "10.1" },
+      P3: { "lin-1": "10.8" },
+      P4: { "lin-1": "10.9" },
+    };
+    const wideRows: MetrologyVerifyRow[] = [];
+    for (const op of ["Op1", "Op2"]) {
+      for (const part of ["P1", "P2", "P3", "P4"]) {
+        const rating = Number(wideStandards[part]["lin-1"]) <= 10.5 ? "OK" : "NG";
+        for (const trial of ["1", "2"]) {
+          wideRows.push({
+            id: `${op}-${part}-${trial}`,
+            part,
+            operator: op,
+            trial,
+            values: { "lin-1": rating },
+          });
+        }
+      }
+    }
+    const wideRes = computeAttributeArr(
+      wideRows,
+      wideStandards,
+      "lin-1",
+      DEFAULT_ARR_SETTINGS,
+      linCol,
+    );
+    expect(wideRes.verdict).toBe("pass");
+    expect(wideRes.numericAnalysis?.diagnosis).toBe("wide_sample_spread");
+    expect(wideRes.numericAnalysis?.boundaryGapPctTol).toBeCloseTo(70, 5);
+    expect(
+      wideRes.numericAnalysis?.limits.find((l) => l.side === "usl")
+        ?.probitStatus,
+    ).toBe("step_separation");
+
+    // Case 2: Strong capability (borderline samples tightly bracketing USL=10.5, 100% agreement)
+    const tightStandards: Record<string, Record<string, string>> = {
+      P1: { "lin-1": "10.42" },
+      P2: { "lin-1": "10.46" },
+      P3: { "lin-1": "10.54" },
+      P4: { "lin-1": "10.58" },
+    };
+    const tightRows: MetrologyVerifyRow[] = [];
+    for (const op of ["Op1", "Op2"]) {
+      for (const part of ["P1", "P2", "P3", "P4"]) {
+        const rating = Number(tightStandards[part]["lin-1"]) <= 10.5 ? "OK" : "NG";
+        for (const trial of ["1", "2"]) {
+          tightRows.push({
+            id: `${op}-${part}-${trial}`,
+            part,
+            operator: op,
+            trial,
+            values: { "lin-1": rating },
+          });
+        }
+      }
+    }
+    const tightRes = computeAttributeArr(
+      tightRows,
+      tightStandards,
+      "lin-1",
+      DEFAULT_ARR_SETTINGS,
+      linCol,
+    );
+    expect(tightRes.verdict).toBe("pass");
+    expect(tightRes.numericAnalysis?.diagnosis).toBe("strong_capability");
+    expect(tightRes.numericAnalysis?.boundaryGapPctTol).toBeCloseTo(8, 5);
+
+    // Case 3: Transition zone -> Probit IRLS fits bias & repeatability
+    const probitStandards: Record<string, Record<string, string>> = {
+      P1: { "lin-1": "10.40" }, // 0/4 NG
+      P2: { "lin-1": "10.48" }, // 1/4 NG
+      P3: { "lin-1": "10.50" }, // 2/4 NG
+      P4: { "lin-1": "10.52" }, // 3/4 NG
+      P5: { "lin-1": "10.60" }, // 4/4 NG
+    };
+    const ngCounts: Record<string, number> = {
+      P1: 0,
+      P2: 1,
+      P3: 2,
+      P4: 3,
+      P5: 4,
+    };
+    const probitRows: MetrologyVerifyRow[] = [];
+    for (const part of ["P1", "P2", "P3", "P4", "P5"]) {
+      let rem = ngCounts[part];
+      for (const op of ["Op1", "Op2"]) {
+        for (const trial of ["1", "2"]) {
+          const val = rem > 0 ? "NG" : "OK";
+          if (rem > 0) rem -= 1;
+          probitRows.push({
+            id: `${op}-${part}-${trial}`,
+            part,
+            operator: op,
+            trial,
+            values: { "lin-1": val },
+          });
+        }
+      }
+    }
+    const probitRes = computeAttributeArr(
+      probitRows,
+      probitStandards,
+      "lin-1",
+      DEFAULT_ARR_SETTINGS,
+      linCol,
+    );
+    expect(probitRes.numericAnalysis?.probitFitted).toBe(true);
+    const uslLim = probitRes.numericAnalysis?.limits.find(
+      (l) => l.side === "usl",
+    );
+    expect(uslLim?.probitStatus).toBe("fitted");
+    expect(uslLim?.mu50).toBeCloseTo(10.5, 2);
+    expect(uslLim?.bias).toBeCloseTo(0, 2);
+    expect(uslLim?.repeatabilitySd).toBeGreaterThan(0);
+    expect(uslLim?.analyticGrrPctTol).not.toBeNull();
   });
 });

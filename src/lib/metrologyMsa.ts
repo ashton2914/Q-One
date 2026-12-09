@@ -15,6 +15,11 @@ import type {
 } from "../types/project";
 import { getAnnotationKind } from "./annotations";
 import {
+  normalCdf,
+  resolveColumnSpecLimits,
+  type ColumnSpecLimits,
+} from "./cpkStats";
+import {
   buildMeasurementColumnsByTab,
   type MeasurementColumnSpec,
 } from "./measurements";
@@ -718,6 +723,658 @@ export function attributeValueToBoolean(
   return null;
 }
 
+export interface ArrResolvedSpecLimits extends ColumnSpecLimits {
+  toleranceWidth: number | null;
+  isNumeric: boolean;
+  kind: MeasurementColumnSpec["kind"] | null;
+}
+
+function parseFiniteSpecNumber(raw: string | undefined): number | null {
+  if (raw === undefined) return null;
+  const trimmed = raw.trim();
+  if (!trimmed) return null;
+  const n = Number(trimmed);
+  return Number.isFinite(n) ? n : null;
+}
+
+/**
+ * Resolves numeric USL / LSL / toleranceWidth for an ARR column.
+ * Follows `cpkStats.resolveColumnSpecLimits` for `linear` and `gdt`,
+ * and parses `nominal` + `upperTol`/`lowerTol` for numeric `requirement` columns.
+ */
+export function resolveArrSpecLimits(
+  col?: MeasurementColumnSpec,
+): ArrResolvedSpecLimits {
+  if (!col || !col.isNumeric) {
+    return {
+      usl: null,
+      lsl: null,
+      toleranceWidth: null,
+      isNumeric: false,
+      kind: col?.kind ?? null,
+    };
+  }
+
+  if (col.kind === "linear" || col.kind === "gdt") {
+    const { usl, lsl } = resolveColumnSpecLimits(col);
+    const toleranceWidth =
+      col.kind === "gdt"
+        ? usl !== null && usl > 0
+          ? usl
+          : null
+        : usl !== null && lsl !== null && usl > lsl
+          ? usl - lsl
+          : null;
+    return { usl, lsl, toleranceWidth, isNumeric: true, kind: col.kind };
+  }
+
+  if (col.kind === "requirement") {
+    const nominal = parseFiniteSpecNumber(col.dimension.nominal);
+    if (nominal === null) {
+      return {
+        usl: null,
+        lsl: null,
+        toleranceWidth: null,
+        isNumeric: true,
+        kind: col.kind,
+      };
+    }
+    const upper = parseFiniteSpecNumber(col.dimension.upperTol);
+    const lower = parseFiniteSpecNumber(col.dimension.lowerTol);
+    const usl = upper !== null ? nominal + upper : null;
+    const lsl = lower !== null ? nominal - lower : null;
+    const toleranceWidth =
+      usl !== null && lsl !== null && usl > lsl ? usl - lsl : null;
+    return { usl, lsl, toleranceWidth, isNumeric: true, kind: col.kind };
+  }
+
+  return {
+    usl: null,
+    lsl: null,
+    toleranceWidth: null,
+    isNumeric: true,
+    kind: col.kind,
+  };
+}
+
+const ARR_LIMIT_EPS = 1e-12;
+
+export function evaluateNumericStandard(
+  value: number,
+  limits: Pick<ArrResolvedSpecLimits, "usl" | "lsl" | "kind">,
+): "OK" | "NG" | null {
+  if (!Number.isFinite(value)) return null;
+  if (limits.usl === null && limits.lsl === null) return null;
+  if (limits.kind === "gdt" && value < -ARR_LIMIT_EPS) return "NG";
+  if (limits.usl !== null && value > limits.usl + ARR_LIMIT_EPS) return "NG";
+  if (limits.lsl !== null && value < limits.lsl - ARR_LIMIT_EPS) return "NG";
+  return "OK";
+}
+
+/**
+ * Resolves a part's reference standard for ARR.
+ * When `col?.isNumeric` is true, numeric strings (including "0" and "1") are parsed as
+ * numbers first and evaluated against spec limits; non-numeric / boolean values fall back
+ * to `normalizeAttributeValue` for backward compatibility with legacy boolean standards.
+ */
+export function resolveArrPartStandard(
+  raw: MetrologyVerifyCellValue | null | undefined,
+  col?: MeasurementColumnSpec,
+): { standard: "OK" | "NG" | null; numericRef: number | null } {
+  if (col?.isNumeric) {
+    if (typeof raw === "string") {
+      const trimmed = raw.trim();
+      if (trimmed.length > 0) {
+        const num = Number(trimmed);
+        if (Number.isFinite(num)) {
+          const limits = resolveArrSpecLimits(col);
+          return {
+            standard: evaluateNumericStandard(num, limits),
+            numericRef: num,
+          };
+        }
+      }
+    }
+    return {
+      standard: normalizeAttributeValue(raw),
+      numericRef: null,
+    };
+  }
+  return {
+    standard: normalizeAttributeValue(raw),
+    numericRef: null,
+  };
+}
+
+export type ArrCapabilityDiagnosis =
+  | "strong_capability"
+  | "wide_sample_spread"
+  | "weak_capability"
+  | "insufficient_numeric_ref";
+
+export interface ArrLimitCapabilityPoint {
+  part: string;
+  x: number;
+  ngRate: number;
+  okRate: number;
+  n: number;
+  standard: "OK" | "NG";
+}
+
+export interface ArrLimitCapabilityResult {
+  side: "lsl" | "usl";
+  specLimit: number;
+  /** Plan A: Signal Detection Gray Zone [zoneLow, zoneHigh] */
+  grayZoneLow: number | null;
+  grayZoneHigh: number | null;
+  grayZoneWidth: number | null;
+  grayZonePctTol: number | null;
+  /** Plan A: Distance between closest true-OK and closest true-NG reference samples */
+  boundaryGap: number | null;
+  boundaryGapPctTol: number | null;
+  borderlineSampleCount: number;
+  /** Plan B: AIAG 4th Ed. Analytic Method (Probit IRLS) */
+  probitStatus: "fitted" | "step_separation" | "insufficient_transition";
+  bias: number | null;
+  biasPctTol: number | null;
+  repeatabilitySd: number | null;
+  analyticGrr6Sigma: number | null;
+  analyticGrrPctTol: number | null;
+  mu50: number | null;
+  /** Points for S-curve plotting (sorted by x) */
+  points: ArrLimitCapabilityPoint[];
+}
+
+export interface ArrNumericCapabilityResult {
+  isNumeric: boolean;
+  usl: number | null;
+  lsl: number | null;
+  toleranceWidth: number | null;
+  numericPartCount: number;
+  /** Worst-case (max) across active limits */
+  grayZonePctTol: number | null;
+  boundaryGapPctTol: number | null;
+  borderlineSampleCount: number;
+  /** Fitted Probit analytic %GRR (6σ/Tol) and bias */
+  probitFitted: boolean;
+  analyticGrrPctTol: number | null;
+  maxAbsBias: number | null;
+  diagnosis: ArrCapabilityDiagnosis;
+  limits: ArrLimitCapabilityResult[];
+}
+
+function normalPdf(z: number): number {
+  return Math.exp(-0.5 * z * z) / Math.sqrt(2 * Math.PI);
+}
+
+function fitProbitLimit(
+  points: readonly { x: number; k: number; n: number }[],
+  toleranceWidth: number | null,
+): {
+  status: "fitted" | "step_separation" | "insufficient_transition";
+  mu: number | null;
+  sigma: number | null;
+} {
+  if (points.length < 3) {
+    return { status: "insufficient_transition", mu: null, sigma: null };
+  }
+
+  const hasZeroOrPartial = points.some((p) => p.k < p.n);
+  const hasFullOrPartial = points.some((p) => p.k > 0);
+  if (!hasZeroOrPartial || !hasFullOrPartial) {
+    return { status: "insufficient_transition", mu: null, sigma: null };
+  }
+
+  const allPure = points.every((p) => p.k === 0 || p.k === p.n);
+  if (allPure) {
+    let maxZeroX = -Infinity;
+    let minFullX = Infinity;
+    for (const p of points) {
+      if (p.k === 0 && p.x > maxZeroX) maxZeroX = p.x;
+      if (p.k === p.n && p.x < minFullX) minFullX = p.x;
+    }
+    if (maxZeroX < minFullX) {
+      return { status: "step_separation", mu: null, sigma: null };
+    }
+  }
+
+  const xs = points.map((p) => p.x);
+  const xMin = Math.min(...xs);
+  const xMax = Math.max(...xs);
+  const xSpan = xMax - xMin;
+  if (xSpan <= 1e-12) {
+    return { status: "insufficient_transition", mu: null, sigma: null };
+  }
+
+  // Center and scale x for numerical stability during IRLS
+  const xCenter = (xMin + xMax) / 2;
+  const xScale = xSpan / 2;
+  const scaled = points.map((p) => ({
+    u: (p.x - xCenter) / xScale,
+    k: p.k,
+    n: p.n,
+  }));
+
+  const mixedUs = scaled.filter((p) => p.k > 0 && p.k < p.n).map((p) => p.u);
+  let muU =
+    mixedUs.length > 0
+      ? mixedUs.reduce((a, b) => a + b, 0) / mixedUs.length
+      : 0;
+  let sigmaU = 0.5;
+  let beta = 1 / sigmaU;
+  let alpha = -muU * beta;
+
+  const logLik = (a: number, b: number): number => {
+    let ll = 0;
+    for (const pt of scaled) {
+      const p = Math.max(1e-9, Math.min(1 - 1e-9, normalCdf(a + b * pt.u)));
+      ll += pt.k * Math.log(p) + (pt.n - pt.k) * Math.log(1 - p);
+    }
+    return ll;
+  };
+
+  let curLl = logLik(alpha, beta);
+  for (let iter = 0; iter < 50; iter += 1) {
+    let g0 = 0;
+    let g1 = 0;
+    let h00 = 1e-9;
+    let h01 = 0;
+    let h11 = 1e-9;
+
+    for (const pt of scaled) {
+      const z = alpha + beta * pt.u;
+      const p = Math.max(1e-7, Math.min(1 - 1e-7, normalCdf(z)));
+      const phi = normalPdf(z);
+      const denom = p * (1 - p);
+      const scoreWeight = (phi * (pt.k - pt.n * p)) / denom;
+      const infoWeight = (pt.n * phi * phi) / denom;
+      g0 += scoreWeight;
+      g1 += scoreWeight * pt.u;
+      h00 += infoWeight;
+      h01 += infoWeight * pt.u;
+      h11 += infoWeight * pt.u * pt.u;
+    }
+
+    const det = h00 * h11 - h01 * h01;
+    if (!Number.isFinite(det) || Math.abs(det) < 1e-15) break;
+
+    const dAlpha = (h11 * g0 - h01 * g1) / det;
+    const dBeta = (-h01 * g0 + h00 * g1) / det;
+    if (!Number.isFinite(dAlpha) || !Number.isFinite(dBeta)) break;
+
+    let step = 1.0;
+    let accepted = false;
+    for (let ls = 0; ls < 12; ls += 1) {
+      const nextA = alpha + step * dAlpha;
+      const nextB = beta + step * dBeta;
+      if (nextB > 1e-4) {
+        const nextLl = logLik(nextA, nextB);
+        if (nextLl >= curLl - 1e-9) {
+          alpha = nextA;
+          beta = nextB;
+          curLl = nextLl;
+          accepted = true;
+          break;
+        }
+      }
+      step *= 0.5;
+    }
+
+    if (!accepted) break;
+    if (Math.abs(step * dAlpha) < 1e-6 && Math.abs(step * dBeta) < 1e-6) {
+      break;
+    }
+  }
+
+  if (!Number.isFinite(beta) || beta <= 1e-6) {
+    return { status: "insufficient_transition", mu: null, sigma: null };
+  }
+
+  muU = -alpha / beta;
+  sigmaU = 1 / beta;
+  const mu = xCenter + muU * xScale;
+  const sigma = sigmaU * xScale;
+  const maxAllowedSigma = (toleranceWidth ?? xSpan) * 10;
+
+  if (
+    !Number.isFinite(mu) ||
+    !Number.isFinite(sigma) ||
+    sigma <= 1e-9 ||
+    sigma > maxAllowedSigma
+  ) {
+    return { status: "insufficient_transition", mu: null, sigma: null };
+  }
+
+  return { status: "fitted", mu, sigma };
+}
+
+function analyzeLimitSide(params: {
+  side: "lsl" | "usl";
+  specLimit: number;
+  toleranceWidth: number | null;
+  partPoints: readonly {
+    part: string;
+    x: number;
+    okCount: number;
+    ngCount: number;
+    n: number;
+    standard: "OK" | "NG";
+  }[];
+}): ArrLimitCapabilityResult {
+  const sorted = [...params.partPoints].sort((a, b) => a.x - b.x);
+  const points: ArrLimitCapabilityPoint[] = sorted.map((p) => ({
+    part: p.part,
+    x: p.x,
+    ngRate: p.ngCount / p.n,
+    okRate: p.okCount / p.n,
+    n: p.n,
+    standard: p.standard,
+  }));
+
+  const refSpan =
+    sorted.length >= 2 ? sorted[sorted.length - 1].x - sorted[0].x : 0;
+  const borderlineBand =
+    params.toleranceWidth !== null
+      ? params.toleranceWidth * 0.15
+      : refSpan * 0.15;
+  const borderlineSampleCount = sorted.filter(
+    (p) => Math.abs(p.x - params.specLimit) <= borderlineBand,
+  ).length;
+
+  // Plan A: Gray Zone (transition band from 0% to 100% response)
+  // For USL: response is ngRate (increases with x). For LSL: response is okRate (increases with x).
+  const response = (p: ArrLimitCapabilityPoint) =>
+    params.side === "usl" ? p.ngRate : p.okRate;
+
+  const nonZero = points.filter((p) => response(p) > 0);
+  const nonOne = points.filter((p) => response(p) < 1);
+  let grayZoneLow: number | null = null;
+  let grayZoneHigh: number | null = null;
+  let grayZoneWidth: number | null = null;
+  let grayZonePctTol: number | null = null;
+
+  if (nonZero.length > 0 && nonOne.length > 0) {
+    const firstNonZeroX = nonZero[0].x;
+    const lastNonOneX = nonOne[nonOne.length - 1].x;
+    const pureZeroBefore = points.filter(
+      (p) => response(p) === 0 && p.x < firstNonZeroX,
+    );
+    const pureOneAfter = points.filter(
+      (p) => response(p) === 1 && p.x > lastNonOneX,
+    );
+    const startX =
+      pureZeroBefore.length > 0
+        ? pureZeroBefore[pureZeroBefore.length - 1].x
+        : firstNonZeroX;
+    const endX =
+      pureOneAfter.length > 0 ? pureOneAfter[0].x : lastNonOneX;
+    grayZoneLow = Math.min(startX, endX);
+    grayZoneHigh = Math.max(startX, endX);
+    grayZoneWidth = Math.max(0, grayZoneHigh - grayZoneLow);
+    grayZonePctTol =
+      params.toleranceWidth !== null && params.toleranceWidth > 0
+        ? (grayZoneWidth / params.toleranceWidth) * 100
+        : null;
+  }
+
+  // Plan A: Boundary Gap between closest true-OK and closest true-NG reference parts
+  let boundaryGap: number | null = null;
+  let boundaryGapPctTol: number | null = null;
+  const okXs = sorted.filter((p) => p.standard === "OK").map((p) => p.x);
+  const ngXs = sorted.filter((p) => p.standard === "NG").map((p) => p.x);
+  if (okXs.length > 0 && ngXs.length > 0) {
+    if (params.side === "usl") {
+      const closestOk = Math.max(...okXs);
+      const closestNg = Math.min(...ngXs);
+      if (closestNg >= closestOk) {
+        boundaryGap = closestNg - closestOk;
+      }
+    } else {
+      const closestNg = Math.max(...ngXs);
+      const closestOk = Math.min(...okXs);
+      if (closestOk >= closestNg) {
+        boundaryGap = closestOk - closestNg;
+      }
+    }
+    if (
+      boundaryGap !== null &&
+      params.toleranceWidth !== null &&
+      params.toleranceWidth > 0
+    ) {
+      boundaryGapPctTol = (boundaryGap / params.toleranceWidth) * 100;
+    }
+  }
+
+  // Plan B: Probit IRLS
+  const probit = fitProbitLimit(
+    sorted.map((p) => ({
+      x: p.x,
+      k: params.side === "usl" ? p.ngCount : p.okCount,
+      n: p.n,
+    })),
+    params.toleranceWidth,
+  );
+
+  let bias: number | null = null;
+  let biasPctTol: number | null = null;
+  let repeatabilitySd: number | null = null;
+  let analyticGrr6Sigma: number | null = null;
+  let analyticGrrPctTol: number | null = null;
+
+  if (probit.status === "fitted" && probit.mu !== null && probit.sigma !== null) {
+    bias =
+      params.side === "usl"
+        ? probit.mu - params.specLimit
+        : params.specLimit - probit.mu;
+    repeatabilitySd = probit.sigma;
+    analyticGrr6Sigma = 6 * probit.sigma;
+    if (params.toleranceWidth !== null && params.toleranceWidth > 0) {
+      biasPctTol = (bias / params.toleranceWidth) * 100;
+      analyticGrrPctTol = (analyticGrr6Sigma / params.toleranceWidth) * 100;
+    }
+  }
+
+  return {
+    side: params.side,
+    specLimit: params.specLimit,
+    grayZoneLow,
+    grayZoneHigh,
+    grayZoneWidth,
+    grayZonePctTol,
+    boundaryGap,
+    boundaryGapPctTol,
+    borderlineSampleCount,
+    probitStatus: probit.status,
+    bias,
+    biasPctTol,
+    repeatabilitySd,
+    analyticGrr6Sigma,
+    analyticGrrPctTol,
+    mu50: probit.mu,
+    points,
+  };
+}
+
+function computeArrNumericCapability(params: {
+  col: MeasurementColumnSpec;
+  parts: readonly {
+    part: string;
+    numericRef: number | null;
+    standard: "OK" | "NG" | null;
+    okCount: number;
+    ngCount: number;
+    n: number;
+  }[];
+  verdict: MsaVerdict;
+}): ArrNumericCapabilityResult {
+  const spec = resolveArrSpecLimits(params.col);
+  const validParts = params.parts.filter(
+    (
+      p,
+    ): p is {
+      part: string;
+      numericRef: number;
+      standard: "OK" | "NG";
+      okCount: number;
+      ngCount: number;
+      n: number;
+    } => p.numericRef !== null && p.standard !== null && p.n > 0,
+  );
+
+  if (
+    validParts.length < 2 ||
+    (spec.lsl === null && spec.usl === null)
+  ) {
+    return {
+      isNumeric: true,
+      usl: spec.usl,
+      lsl: spec.lsl,
+      toleranceWidth: spec.toleranceWidth,
+      numericPartCount: validParts.length,
+      grayZonePctTol: null,
+      boundaryGapPctTol: null,
+      borderlineSampleCount: 0,
+      probitFitted: false,
+      analyticGrrPctTol: null,
+      maxAbsBias: null,
+      diagnosis: "insufficient_numeric_ref",
+      limits: [],
+    };
+  }
+
+  const limits: ArrLimitCapabilityResult[] = [];
+  const midpoint =
+    spec.lsl !== null && spec.usl !== null
+      ? (spec.lsl + spec.usl) / 2
+      : null;
+
+  if (spec.lsl !== null) {
+    const lslParts =
+      midpoint !== null
+        ? validParts.filter((p) => p.numericRef <= midpoint)
+        : validParts;
+    if (lslParts.length > 0) {
+      limits.push(
+        analyzeLimitSide({
+          side: "lsl",
+          specLimit: spec.lsl,
+          toleranceWidth: spec.toleranceWidth,
+          partPoints: lslParts.map((p) => ({
+            part: p.part,
+            x: p.numericRef,
+            okCount: p.okCount,
+            ngCount: p.ngCount,
+            n: p.n,
+            standard: p.standard,
+          })),
+        }),
+      );
+    }
+  }
+
+  if (spec.usl !== null) {
+    const uslParts =
+      midpoint !== null
+        ? validParts.filter((p) => p.numericRef >= midpoint)
+        : validParts;
+    if (uslParts.length > 0) {
+      limits.push(
+        analyzeLimitSide({
+          side: "usl",
+          specLimit: spec.usl,
+          toleranceWidth: spec.toleranceWidth,
+          partPoints: uslParts.map((p) => ({
+            part: p.part,
+            x: p.numericRef,
+            okCount: p.okCount,
+            ngCount: p.ngCount,
+            n: p.n,
+            standard: p.standard,
+          })),
+        }),
+      );
+    }
+  }
+
+  const grayZoneVals = limits
+    .map((l) => l.grayZonePctTol)
+    .filter((v): v is number => v !== null);
+  const boundaryGapVals = limits
+    .map((l) => l.boundaryGapPctTol)
+    .filter((v): v is number => v !== null);
+  const analyticGrrVals = limits
+    .map((l) => l.analyticGrrPctTol)
+    .filter((v): v is number => v !== null);
+  const biasVals = limits
+    .map((l) => (l.bias !== null ? Math.abs(l.bias) : null))
+    .filter((v): v is number => v !== null);
+
+  const grayZonePctTol =
+    grayZoneVals.length > 0 ? Math.max(...grayZoneVals) : null;
+  const boundaryGapPctTol =
+    boundaryGapVals.length > 0 ? Math.max(...boundaryGapVals) : null;
+  const analyticGrrPctTol =
+    analyticGrrVals.length > 0 ? Math.max(...analyticGrrVals) : null;
+  const maxAbsBias = biasVals.length > 0 ? Math.max(...biasVals) : null;
+  const probitFitted = limits.some((l) => l.probitStatus === "fitted");
+  const borderlineSampleCount = limits.reduce(
+    (sum, l) => sum + l.borderlineSampleCount,
+    0,
+  );
+
+  const hasBothOkAndNg = limits.some(
+    (l) =>
+      l.points.some((pt) => pt.standard === "OK") &&
+      l.points.some((pt) => pt.standard === "NG"),
+  );
+  const hasMixedRatings = validParts.some(
+    (p) => p.okCount > 0 && p.ngCount > 0,
+  );
+
+  let diagnosis: ArrCapabilityDiagnosis;
+  if (!hasBothOkAndNg) {
+    diagnosis = "insufficient_numeric_ref";
+  } else if (
+    params.verdict === "fail" ||
+    (probitFitted && analyticGrrPctTol !== null && analyticGrrPctTol > 30) ||
+    (hasMixedRatings && grayZonePctTol !== null && grayZonePctTol > 30)
+  ) {
+    diagnosis = "weak_capability";
+  } else if (
+    params.verdict === "pass" &&
+    (boundaryGapPctTol === null ||
+      boundaryGapPctTol > 30 ||
+      borderlineSampleCount === 0)
+  ) {
+    diagnosis = "wide_sample_spread";
+  } else if (
+    params.verdict === "pass" &&
+    boundaryGapPctTol !== null &&
+    boundaryGapPctTol <= 30 &&
+    (grayZonePctTol === null || grayZonePctTol <= 30)
+  ) {
+    diagnosis = "strong_capability";
+  } else {
+    diagnosis = "weak_capability";
+  }
+
+  return {
+    isNumeric: true,
+    usl: spec.usl,
+    lsl: spec.lsl,
+    toleranceWidth: spec.toleranceWidth,
+    numericPartCount: validParts.length,
+    grayZonePctTol,
+    boundaryGapPctTol,
+    borderlineSampleCount,
+    probitFitted,
+    analyticGrrPctTol,
+    maxAbsBias,
+    diagnosis,
+    limits,
+  };
+}
+
 export interface AttributeArrResult {
   verdict: MsaVerdict;
   partsCount: number;
@@ -743,6 +1400,8 @@ export interface AttributeArrResult {
   partMatrix: {
     part: string;
     standard: "OK" | "NG" | null;
+    numericRef: number | null;
+    okRate: number | null;
     allAgree: boolean;
     allMatchStandard: boolean;
     byOperator: {
@@ -752,6 +1411,7 @@ export interface AttributeArrResult {
       matchesStandard: boolean;
     }[];
   }[];
+  numericAnalysis: ArrNumericCapabilityResult | null;
 }
 
 export function computeAttributeArr(
@@ -759,6 +1419,7 @@ export function computeAttributeArr(
   standards: Readonly<Record<string, Readonly<Record<string, MetrologyVerifyCellValue>>>>,
   colKey: string,
   settings: MetrologyArrStudySettings = DEFAULT_ARR_SETTINGS,
+  col?: MeasurementColumnSpec,
 ): AttributeArrResult {
   const empty: AttributeArrResult = {
     verdict: "insufficient",
@@ -776,6 +1437,7 @@ export function computeAttributeArr(
     missRatePct: null,
     falseAlarmRatePct: null,
     partMatrix: [],
+    numericAnalysis: null,
   };
 
   const partOrder: string[] = [];
@@ -836,11 +1498,22 @@ export function computeAttributeArr(
     };
   });
 
+  const partStandardByPart = new Map<
+    string,
+    { standard: "OK" | "NG" | null; numericRef: number | null }
+  >();
+  for (const part of partOrder) {
+    partStandardByPart.set(
+      part,
+      resolveArrPartStandard(standards[part]?.[colKey], col),
+    );
+  }
+
   const vsStandardByOperator = opOrder.map((op) => {
     let matched = 0;
     let total = 0;
     for (const part of partOrder) {
-      const std = normalizeAttributeValue(standards[part]?.[colKey] ?? "");
+      const std = partStandardByPart.get(part)?.standard ?? null;
       const list = cells.get(`${op}||${part}`) ?? [];
       if (!std || list.length === 0) continue;
       total += 1;
@@ -870,9 +1543,22 @@ export function computeAttributeArr(
   let totalNg = 0;
   let totalRatings = 0;
   const partAgreementP: number[] = [];
+  const numericCapabilityParts: {
+    part: string;
+    numericRef: number | null;
+    standard: "OK" | "NG" | null;
+    okCount: number;
+    ngCount: number;
+    n: number;
+  }[] = [];
 
   const partMatrix = partOrder.map((part) => {
-    const std = normalizeAttributeValue(standards[part]?.[colKey] ?? "");
+    const resolvedStd = partStandardByPart.get(part) ?? {
+      standard: null,
+      numericRef: null,
+    };
+    const std = resolvedStd.standard;
+    const numericRef = resolvedStd.numericRef;
     const allPartValues: ("OK" | "NG")[] = [];
     const byOperator = opOrder.map((op) => {
       const list = cells.get(`${op}||${part}`) ?? [];
@@ -914,9 +1600,18 @@ export function computeAttributeArr(
     }
 
     const n = allPartValues.length;
+    const okCount = allPartValues.filter((v) => v === "OK").length;
+    const ngCount = n - okCount;
+    const okRate = n > 0 ? okCount / n : null;
+    numericCapabilityParts.push({
+      part,
+      numericRef,
+      standard: std,
+      okCount,
+      ngCount,
+      n,
+    });
     if (n >= 2) {
-      const okCount = allPartValues.filter((v) => v === "OK").length;
-      const ngCount = n - okCount;
       totalOk += okCount;
       totalNg += ngCount;
       totalRatings += n;
@@ -928,6 +1623,8 @@ export function computeAttributeArr(
     return {
       part,
       standard: std,
+      numericRef,
+      okRate,
       allAgree,
       allMatchStandard,
       byOperator,
@@ -998,6 +1695,15 @@ export function computeAttributeArr(
     }
   }
 
+  const numericAnalysis =
+    col?.isNumeric
+      ? computeArrNumericCapability({
+          col,
+          parts: numericCapabilityParts,
+          verdict,
+        })
+      : null;
+
   return {
     verdict,
     partsCount: partOrder.length,
@@ -1014,6 +1720,7 @@ export function computeAttributeArr(
     missRatePct,
     falseAlarmRatePct,
     partMatrix,
+    numericAnalysis,
   };
 }
 

@@ -1214,5 +1214,17 @@
   "metrology.confirmClearStudyData": "現在のチャネルに入力されたすべての {kind} データをクリアしますか？試験設定は保持されます。",
   "metrology.viewInDrawing": "図面で表示",
   "metrology.viewInAnalyze": "Analyze で表示",
-  "metrology.viewInDesign": "Design で表示"
+  "metrology.viewInDesign": "Design で表示",
+  "metrology.statArrGrayZone": "Gray Zone (%Tol)",
+  "metrology.statArrBoundaryGap": "Boundary Gap (%Tol)",
+  "metrology.statArrAnalyticGrr": "Analytic %GRR",
+  "metrology.fillDown": "Fill Down",
+  "metrology.batchSetOk": "Set Selection OK",
+  "metrology.batchSetNg": "Set Selection NG",
+  "metrology.deleteSelectedRows": "Delete {count} Row(s)",
+  "metrology.arrDiagStrongCapability": "Strong gage capability: narrow transition gray zone with borderline sample coverage.",
+  "metrology.arrDiagWideSpread": "Wide sample spread: high agreement may reflect large gaps near tolerance limits rather than gage precision.",
+  "metrology.arrDiagWeakCapability": "Weak gage capability: wide gray zone or high analytic %GRR (>30% Tol) / failed agreement.",
+  "metrology.arrDiagInsufficientNumeric": "Insufficient numeric reference spread: enter numeric reference values spanning both OK and NG near limits.",
+  "metrology.chartArrDetectionTitle": "Detection Probability Curve"
 }

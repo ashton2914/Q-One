@@ -1,10 +1,21 @@
-import React, { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import React, {
+  useCallback,
+  useEffect,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+} from "react";
 import {
   Check,
   ChevronDown,
+  ClipboardCopy,
+  ClipboardPaste,
+  Eraser,
   FlaskConical,
   Pin,
   Plus,
+  Scissors,
   Settings2,
   Trash2,
   Wrench,
@@ -20,11 +31,38 @@ import type {
   MetrologyVerifyRow,
   PointGroup,
 } from "../types/project";
-import { parseClipboardTsv } from "../lib/annotationTable";
+import {
+  normalizeGridRange,
+  parseClipboardTsv,
+  type GridPosition,
+  type NormalizedGridRange,
+} from "../lib/annotationTable";
+import {
+  clampSelection,
+  createCellSelection,
+  extendSelectionByArrow,
+  getContiguousSelectionRange,
+  getSelectionIndices,
+  isAllGridSelected,
+  isColHeaderSelected,
+  isRowSelected,
+  startColHeaderDrag,
+  startRowHeaderDrag,
+  updateHeaderDrag,
+  type HeaderDragSession,
+  type MeasurementGridSelection,
+} from "../lib/measurementGridSelection";
+import {
+  applyVerifyBatchEdits,
+  buildVerifySelectionTsv,
+  computeVerifyFillEdits,
+  getVerifyGridCellDisplayValue,
+  isVerifyCellEditable,
+  type VerifyGridCellEdit,
+} from "../lib/metrologyVerifyGrid";
 import {
   DEFAULT_ARR_SETTINGS,
   DEFAULT_GRR_SETTINGS,
-  attributeValueToBoolean,
   buildMetrologyVerifyColumns,
   computeAnovaGrr,
   computeAttributeArr,
@@ -33,6 +71,7 @@ import {
   getOrCreateArrStudy,
   getOrCreateGrrStudy,
   normalizeAttributeValue,
+  resolveArrPartStandard,
   updateDesignArrStudy,
   updateDesignGrrStudy,
   type AnovaGrrResult,
@@ -77,7 +116,10 @@ type ArrStatKey =
   | "allVsStandardPct"
   | "fleissKappa"
   | "missRatePct"
-  | "falseAlarmRatePct";
+  | "falseAlarmRatePct"
+  | "grayZonePctTol"
+  | "boundaryGapPctTol"
+  | "analyticGrrPctTol";
 
 const GRR_STAT_KEYS: GrrStatKey[] = [
   "pctGrrTol",
@@ -94,6 +136,9 @@ const ARR_STAT_KEYS: ArrStatKey[] = [
   "fleissKappa",
   "missRatePct",
   "falseAlarmRatePct",
+  "grayZonePctTol",
+  "boundaryGapPctTol",
+  "analyticGrrPctTol",
 ];
 
 const STAT_ROW_HEIGHT = 28;
@@ -121,6 +166,7 @@ export function MetrologyVerifyView({
   openSettingsTrigger,
   onChangeChannel,
   onUpdateDesign,
+  onNotify,
 }: MetrologyVerifyViewProps) {
   const { t } = useI18n();
   const outputType = verifyKind === "grr" ? "variable" : "attribute";
@@ -178,23 +224,26 @@ export function MetrologyVerifyView({
   const rows: MetrologyVerifyRow[] =
     verifyKind === "grr" ? grrStudy.rows : arrStudy.rows;
 
-  const commitRows = (nextRows: MetrologyVerifyRow[]) => {
-    if (verifyKind === "grr") {
-      onUpdateDesign(
-        updateDesignGrrStudy(design, channel, {
-          ...grrStudy,
-          rows: nextRows,
-        }),
-      );
-    } else {
-      onUpdateDesign(
-        updateDesignArrStudy(design, channel, {
-          ...arrStudy,
-          rows: nextRows,
-        }),
-      );
-    }
-  };
+  const commitRows = useCallback(
+    (nextRows: MetrologyVerifyRow[]) => {
+      if (verifyKind === "grr") {
+        onUpdateDesign(
+          updateDesignGrrStudy(design, channel, {
+            ...grrStudy,
+            rows: nextRows,
+          }),
+        );
+      } else {
+        onUpdateDesign(
+          updateDesignArrStudy(design, channel, {
+            ...arrStudy,
+            rows: nextRows,
+          }),
+        );
+      }
+    },
+    [arrStudy, channel, design, grrStudy, onUpdateDesign, verifyKind],
+  );
 
   // Full per-column MSA results for summary statistics rows & header badges
   const grrResultsMap = useMemo(() => {
@@ -213,7 +262,13 @@ export function MetrologyVerifyView({
     for (const col of columns) {
       map.set(
         col.key,
-        computeAttributeArr(rows, arrStudy.standards, col.key, arrStudy.settings),
+        computeAttributeArr(
+          rows,
+          arrStudy.standards,
+          col.key,
+          arrStudy.settings,
+          col,
+        ),
       );
     }
     return map;
@@ -405,11 +460,11 @@ export function MetrologyVerifyView({
   const handleStandardChange = (
     part: string,
     colKey: string,
-    val: boolean | null,
+    val: MetrologyVerifyCellValue | null,
   ) => {
     const prevPart = arrStudy.standards[part] ?? {};
     const nextPart = { ...prevPart };
-    if (val === null) {
+    if (val === null || val === "") {
       delete nextPart[colKey];
     } else {
       nextPart[colKey] = val;
@@ -441,199 +496,760 @@ export function MetrologyVerifyView({
     ]);
   };
 
-  // Multi-cell Excel TSV paste handler starting at (startRow, startColIdx)
   // Note: in ARR mode, visual rowIdx 0..arrParts.length-1 are Reference Standard rows,
   // and trial rows start at visualRowOffset = arrParts.length.
   const visualRefCount = verifyKind === "arr" ? arrParts.length : 0;
+  const totalVisualRows = visualRefCount + rows.length;
+  const totalCols = 3 + columns.length;
 
-  const orderedFieldKeys = useMemo(
-    () => ["__part", "__operator", "__trial", ...columns.map((c) => c.key)],
-    [columns],
+  const gridContainerRef = useRef<HTMLDivElement | null>(null);
+  const editInputRef = useRef<HTMLInputElement | null>(null);
+  const skipNextBlurCommitRef = useRef(false);
+
+  const [activeCell, setActiveCell] = useState<GridPosition | null>(null);
+  const [selection, setSelection] = useState<MeasurementGridSelection | null>(
+    null,
   );
+  const [editCell, setEditCell] = useState<GridPosition | null>(null);
+  const [editValue, setEditValue] = useState("");
+  const [fillPreviewRange, setFillPreviewRange] =
+    useState<NormalizedGridRange | null>(null);
+  const [contextMenu, setContextMenu] = useState<{
+    x: number;
+    y: number;
+    visualRow: number;
+    col: number;
+  } | null>(null);
 
-  const handleTrialGridPaste = (
-    e: React.ClipboardEvent<HTMLElement>,
-    startRowIdx: number,
-    startFieldIdx: number,
-  ) => {
-    const text = e.clipboardData?.getData("text/plain") ?? "";
-    if (!text.includes("\t") && !text.includes("\n") && verifyKind !== "arr") {
+  useEffect(() => {
+    if (totalVisualRows === 0 || totalCols === 0) {
+      setActiveCell(null);
+      setSelection(null);
+      setEditCell(null);
       return;
     }
-    e.preventDefault();
-    const matrix = parseClipboardTsv(text);
-    if (matrix.length === 0) return;
+    setActiveCell((prev) => {
+      if (!prev) return null;
+      const nr = Math.min(prev.row, totalVisualRows - 1);
+      const nc = Math.min(prev.col, totalCols - 1);
+      return nr === prev.row && nc === prev.col ? prev : { row: nr, col: nc };
+    });
+    setSelection((prev) => clampSelection(prev, totalVisualRows, totalCols));
+  }, [totalVisualRows, totalCols]);
 
-    const nextRows = rows.map((r) => ({ ...r, values: { ...r.values } }));
-    while (nextRows.length < startRowIdx + matrix.length) {
-      nextRows.push({
-        id: `vrow-${Date.now().toString(36)}-${nextRows.length}`,
-        part: `P${nextRows.length + 1}`,
-        operator: "Op1",
-        trial: "1",
-        values: {},
-      });
+  useEffect(() => {
+    if (!editCell) return;
+    const input = editInputRef.current;
+    if (input) {
+      input.focus();
+      input.setSelectionRange(input.value.length, input.value.length);
     }
+  }, [editCell]);
 
-    for (let rOff = 0; rOff < matrix.length; rOff += 1) {
-      const targetRow = nextRows[startRowIdx + rOff];
-      const cells = matrix[rOff];
-      for (let cOff = 0; cOff < cells.length; cOff += 1) {
-        const fieldKey = orderedFieldKeys[startFieldIdx + cOff];
-        if (!fieldKey) continue;
-        const val = cells[cOff].trim();
-        if (fieldKey === "__part") targetRow.part = val;
-        else if (fieldKey === "__operator") targetRow.operator = val;
-        else if (fieldKey === "__trial") targetRow.trial = val;
-        else if (verifyKind === "arr") {
-          const boolVal = attributeValueToBoolean(val);
-          if (boolVal === null) delete targetRow.values[fieldKey];
-          else targetRow.values[fieldKey] = boolVal;
-        } else {
-          targetRow.values[fieldKey] = val;
+  useEffect(() => {
+    if (!contextMenu) return;
+    const onPointerDown = () => setContextMenu(null);
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === "Escape") setContextMenu(null);
+    };
+    window.addEventListener("pointerdown", onPointerDown);
+    window.addEventListener("keydown", onKeyDown);
+    return () => {
+      window.removeEventListener("pointerdown", onPointerDown);
+      window.removeEventListener("keydown", onKeyDown);
+    };
+  }, [contextMenu]);
+
+  const selectedIndices = useMemo(
+    () =>
+      getSelectionIndices(selection, activeCell, totalVisualRows, totalCols),
+    [selection, activeCell, totalVisualRows, totalCols],
+  );
+
+  const contiguousRange = useMemo<NormalizedGridRange | null>(
+    () =>
+      getContiguousSelectionRange(
+        selection,
+        activeCell,
+        totalVisualRows,
+        totalCols,
+      ),
+    [selection, activeCell, totalVisualRows, totalCols],
+  );
+
+  const selectedRowSet = useMemo<ReadonlySet<number> | null>(() => {
+    if (selection?.kind !== "rows") return null;
+    return new Set(selection.rows);
+  }, [selection]);
+
+  const selectedColSet = useMemo<ReadonlySet<number> | null>(() => {
+    if (selection?.kind !== "cols") return null;
+    return new Set(selection.cols);
+  }, [selection]);
+
+  const allGridSelected = useMemo(
+    () => isAllGridSelected(selection, totalVisualRows, totalCols),
+    [selection, totalVisualRows, totalCols],
+  );
+
+  const readVisualCell = useCallback(
+    (visualRow: number, col: number) =>
+      getVerifyGridCellDisplayValue({
+        verifyKind,
+        visualRow,
+        col,
+        rows,
+        standards: arrStudy.standards,
+        arrParts,
+        columns,
+      }),
+    [verifyKind, rows, arrStudy.standards, arrParts, columns],
+  );
+
+  const applyBatchEdits = useCallback(
+    (edits: readonly VerifyGridCellEdit[]) => {
+      if (edits.length === 0) return;
+      const res = applyVerifyBatchEdits({
+        verifyKind,
+        rows,
+        standards: arrStudy.standards,
+        arrParts,
+        columns,
+        edits,
+      });
+      if (verifyKind === "grr") {
+        if (res.rowsChanged) {
+          onUpdateDesign(
+            updateDesignGrrStudy(design, channel, {
+              ...grrStudy,
+              rows: res.nextRows,
+            }),
+          );
+        }
+      } else if (res.rowsChanged || res.standardsChanged) {
+        onUpdateDesign(
+          updateDesignArrStudy(design, channel, {
+            ...arrStudy,
+            standards: res.nextStandards,
+            rows: res.nextRows,
+          }),
+        );
+      }
+    },
+    [
+      verifyKind,
+      rows,
+      arrStudy,
+      arrParts,
+      columns,
+      onUpdateDesign,
+      design,
+      channel,
+      grrStudy,
+    ],
+  );
+
+  const isCellBooleanArr = useCallback(
+    (visualRow: number, col: number): boolean => {
+      if (verifyKind !== "arr" || col < 3) return false;
+      const spec = columns[col - 3];
+      if (!spec) return false;
+      if (visualRow < visualRefCount) {
+        return !spec.isNumeric;
+      }
+      return true;
+    },
+    [verifyKind, columns, visualRefCount],
+  );
+
+  const scrollVisualCellIntoView = useCallback(
+    (visualRow: number, col: number) => {
+      const el = document.querySelector<HTMLElement>(
+        `[data-verify-cell="${visualRow}-${col}"]`,
+      );
+      el?.scrollIntoView({ block: "nearest", inline: "nearest" });
+    },
+    [],
+  );
+
+  const startEditingCell = useCallback(
+    (visualRow: number, col: number, initialValue?: string) => {
+      if (
+        visualRow < 0 ||
+        visualRow >= totalVisualRows ||
+        col < 0 ||
+        col >= totalCols
+      ) {
+        return;
+      }
+      if (!isVerifyCellEditable(visualRow, col, visualRefCount)) return;
+      if (isCellBooleanArr(visualRow, col)) return;
+      scrollVisualCellIntoView(visualRow, col);
+      setEditCell({ row: visualRow, col });
+      setEditValue(
+        initialValue !== undefined
+          ? initialValue
+          : readVisualCell(visualRow, col),
+      );
+    },
+    [
+      totalVisualRows,
+      totalCols,
+      visualRefCount,
+      isCellBooleanArr,
+      scrollVisualCellIntoView,
+      readVisualCell,
+    ],
+  );
+
+  const commitEdit = useCallback(
+    (moveDir?: "down" | "up" | "right" | "left") => {
+      if (!editCell) return;
+      const { row, col } = editCell;
+      const prev = readVisualCell(row, col);
+      setEditCell(null);
+      if (editValue !== prev) {
+        applyBatchEdits([{ visualRow: row, col, value: editValue }]);
+      }
+      if (moveDir) {
+        const nextRow =
+          moveDir === "down"
+            ? Math.min(totalVisualRows - 1, row + 1)
+            : moveDir === "up"
+              ? Math.max(0, row - 1)
+              : row;
+        const nextCol =
+          moveDir === "right"
+            ? Math.min(totalCols - 1, col + 1)
+            : moveDir === "left"
+              ? Math.max(0, col - 1)
+              : col;
+        setActiveCell({ row: nextRow, col: nextCol });
+        setSelection(createCellSelection(nextRow, nextCol, nextRow, nextCol));
+        scrollVisualCellIntoView(nextRow, nextCol);
+      }
+      requestAnimationFrame(() =>
+        gridContainerRef.current?.focus({ preventScroll: true }),
+      );
+    },
+    [
+      editCell,
+      editValue,
+      readVisualCell,
+      applyBatchEdits,
+      totalVisualRows,
+      totalCols,
+      scrollVisualCellIntoView,
+    ],
+  );
+
+  const cancelEdit = useCallback(() => {
+    skipNextBlurCommitRef.current = true;
+    setEditCell(null);
+    requestAnimationFrame(() =>
+      gridContainerRef.current?.focus({ preventScroll: true }),
+    );
+  }, []);
+
+  const copySelectionToClipboard = useCallback(
+    async (headerMode: "none" | "headers" = "none") => {
+      if (!selectedIndices) return;
+      const tsv = buildVerifySelectionTsv({
+        verifyKind,
+        rows,
+        standards: arrStudy.standards,
+        arrParts,
+        columns,
+        rowIndices: selectedIndices.rowIndices,
+        colIndices: selectedIndices.colIndices,
+        headerMode,
+        metaHeaders: [
+          t("metrology.colPart"),
+          t("metrology.colOperator"),
+          t("metrology.colTrial"),
+        ],
+      });
+      if (!tsv) return;
+      try {
+        await navigator.clipboard.writeText(tsv);
+        onNotify?.("info", t("common.copied"));
+      } catch {
+        onNotify?.("error", t("grid.clipboardWriteFailed"));
+      }
+    },
+    [
+      selectedIndices,
+      verifyKind,
+      rows,
+      arrStudy.standards,
+      arrParts,
+      columns,
+      t,
+      onNotify,
+    ],
+  );
+
+  const clearSelection = useCallback(() => {
+    if (!selectedIndices) return;
+    const edits: VerifyGridCellEdit[] = [];
+    for (const r of selectedIndices.rowIndices) {
+      for (const c of selectedIndices.colIndices) {
+        if (isVerifyCellEditable(r, c, visualRefCount)) {
+          edits.push({ visualRow: r, col: c, value: null });
         }
       }
     }
-    commitRows(nextRows);
-  };
+    if (edits.length > 0) {
+      applyBatchEdits(edits);
+    }
+  }, [selectedIndices, visualRefCount, applyBatchEdits]);
 
-  const handleStandardPaste = (
-    e: React.ClipboardEvent<HTMLElement>,
-    startPartIdx: number,
-    startFieldIdx: number,
-  ) => {
-    const text = e.clipboardData?.getData("text/plain") ?? "";
-    if (!text) return;
-    e.preventDefault();
-    const matrix = parseClipboardTsv(text);
-    if (matrix.length === 0) return;
+  const cutSelection = useCallback(async () => {
+    await copySelectionToClipboard("none");
+    clearSelection();
+  }, [copySelectionToClipboard, clearSelection]);
 
-    const nextStandards: Record<string, Record<string, MetrologyVerifyCellValue>> =
-      { ...arrStudy.standards };
-    for (let rOff = 0; rOff < matrix.length; rOff += 1) {
-      const part = arrParts[startPartIdx + rOff];
-      if (!part) continue;
-      const nextPart = { ...(nextStandards[part] ?? {}) };
-      const cells = matrix[rOff];
-      for (let cOff = 0; cOff < cells.length; cOff += 1) {
-        const fieldKey = orderedFieldKeys[startFieldIdx + cOff];
-        if (!fieldKey || fieldKey.startsWith("__")) continue;
-        const boolVal = attributeValueToBoolean(cells[cOff]);
-        if (boolVal === null) delete nextPart[fieldKey];
-        else nextPart[fieldKey] = boolVal;
+  const pasteFromText = useCallback(
+    (rawText: string) => {
+      if (!selectedIndices || totalCols === 0) return;
+      const parsed = parseClipboardTsv(rawText);
+      if (parsed.length === 0) return;
+      const edits: VerifyGridCellEdit[] = [];
+      if (parsed.length === 1 && parsed[0].length === 1) {
+        const val = parsed[0][0];
+        for (const r of selectedIndices.rowIndices) {
+          for (const c of selectedIndices.colIndices) {
+            if (isVerifyCellEditable(r, c, visualRefCount)) {
+              edits.push({ visualRow: r, col: c, value: val });
+            }
+          }
+        }
+      } else {
+        const startRow = selectedIndices.rowIndices[0];
+        const startCol = selectedIndices.colIndices[0];
+        for (let dr = 0; dr < parsed.length; dr += 1) {
+          const targetRow = startRow + dr;
+          const srcRow = parsed[dr];
+          for (let dc = 0; dc < srcRow.length; dc += 1) {
+            const targetCol = startCol + dc;
+            if (targetCol >= totalCols) break;
+            if (isVerifyCellEditable(targetRow, targetCol, visualRefCount)) {
+              edits.push({
+                visualRow: targetRow,
+                col: targetCol,
+                value: srcRow[dc],
+              });
+            }
+          }
+        }
       }
-      if (Object.keys(nextPart).length === 0) delete nextStandards[part];
-      else nextStandards[part] = nextPart;
-    }
-    onUpdateDesign(
-      updateDesignArrStudy(design, channel, {
-        ...arrStudy,
-        standards: nextStandards,
-      }),
-    );
-  };
-
-  const totalVisualRows = visualRefCount + rows.length;
-
-  const focusVisualCell = (visualR: number, colIdx: number) => {
-    const clampedR = Math.max(0, Math.min(totalVisualRows - 1, visualR));
-    const clampedC = Math.max(0, Math.min(orderedFieldKeys.length - 1, colIdx));
-    const targetEl = document.querySelector<HTMLElement>(
-      `[data-verify-cell="${clampedR}-${clampedC}"]`,
-    );
-    targetEl?.focus();
-    if (targetEl instanceof HTMLInputElement) {
-      targetEl.select();
-    }
-  };
-
-  const handleCellKeyDown = (
-    e: React.KeyboardEvent<HTMLInputElement>,
-    visualRowIdx: number,
-    colIdx: number,
-  ) => {
-    if (e.nativeEvent.isComposing) return;
-    if (e.key === "ArrowDown" || e.key === "Enter") {
-      e.preventDefault();
-      focusVisualCell(visualRowIdx + 1, colIdx);
-    } else if (e.key === "ArrowUp") {
-      e.preventDefault();
-      focusVisualCell(visualRowIdx - 1, colIdx);
-    } else if (
-      e.key === "ArrowRight" &&
-      e.currentTarget.selectionStart === e.currentTarget.value.length
-    ) {
-      focusVisualCell(visualRowIdx, colIdx + 1);
-    } else if (e.key === "ArrowLeft" && e.currentTarget.selectionStart === 0) {
-      focusVisualCell(visualRowIdx, colIdx - 1);
-    }
-  };
-
-  const handleBooleanCellKeyDown = (
-    e: React.KeyboardEvent<HTMLDivElement>,
-    opts: {
-      visualRowIdx: number;
-      fieldIdx: number;
-      kind: "standard" | "trial";
-      part?: string;
-      rowIndex?: number;
-      colKey: string;
+      if (edits.length > 0) {
+        applyBatchEdits(edits);
+      }
     },
-  ) => {
-    if (e.nativeEvent.isComposing) return;
-    if (e.metaKey || e.ctrlKey || e.altKey) return;
+    [selectedIndices, totalCols, visualRefCount, applyBatchEdits],
+  );
 
-    const commitBool = (val: boolean | null) => {
-      if (opts.kind === "standard" && opts.part) {
-        handleStandardChange(opts.part, opts.colKey, val);
-      } else if (opts.kind === "trial" && opts.rowIndex !== undefined) {
-        handleCellChange(opts.rowIndex, opts.colKey, val);
+  const pasteFromClipboard = useCallback(async () => {
+    try {
+      const text = await navigator.clipboard.readText();
+      if (text) pasteFromText(text);
+    } catch {
+      onNotify?.("error", t("grid.clipboardReadFailed"));
+    }
+  }, [pasteFromText, onNotify, t]);
+
+  const fillDownSelection = useCallback(() => {
+    if (!selectedIndices || selectedIndices.rowIndices.length <= 1) return;
+    const [firstRow, ...restRows] = selectedIndices.rowIndices;
+    const edits: VerifyGridCellEdit[] = [];
+    for (const c of selectedIndices.colIndices) {
+      const sourceVal = readVisualCell(firstRow, c);
+      for (const r of restRows) {
+        if (isVerifyCellEditable(r, c, visualRefCount)) {
+          edits.push({ visualRow: r, col: c, value: sourceVal });
+        }
+      }
+    }
+    if (edits.length > 0) applyBatchEdits(edits);
+  }, [selectedIndices, readVisualCell, visualRefCount, applyBatchEdits]);
+
+  const setBatchBooleanSelection = useCallback(
+    (val: boolean | null) => {
+      if (!selectedIndices) return;
+      const edits: VerifyGridCellEdit[] = [];
+      for (const r of selectedIndices.rowIndices) {
+        for (const c of selectedIndices.colIndices) {
+          if (isCellBooleanArr(r, c)) {
+            edits.push({ visualRow: r, col: c, value: val });
+          }
+        }
+      }
+      if (edits.length > 0) {
+        applyBatchEdits(edits);
+      }
+    },
+    [selectedIndices, isCellBooleanArr, applyBatchEdits],
+  );
+
+  const selectedTrialRowIndices = useMemo(() => {
+    if (!selectedIndices) return [];
+    return selectedIndices.rowIndices
+      .filter((r) => r >= visualRefCount)
+      .map((r) => r - visualRefCount);
+  }, [selectedIndices, visualRefCount]);
+
+  const deleteSelectedTrialRows = useCallback(() => {
+    if (selectedTrialRowIndices.length === 0) return;
+    const delSet = new Set(selectedTrialRowIndices);
+    commitRows(rows.filter((_, idx) => !delSet.has(idx)));
+  }, [selectedTrialRowIndices, commitRows, rows]);
+
+  const dragAnchorRef = useRef<GridPosition | null>(null);
+  const headerDragCleanupRef = useRef<(() => void) | null>(null);
+  useEffect(() => {
+    return () => {
+      headerDragCleanupRef.current?.();
+      headerDragCleanupRef.current = null;
+    };
+  }, []);
+
+  const beginHeaderDrag = useCallback(
+    (session: HeaderDragSession) => {
+      headerDragCleanupRef.current?.();
+      const onPointerMove = (e: PointerEvent) => {
+        const el = document.elementFromPoint(e.clientX, e.clientY);
+        if (session.axis === "row") {
+          const rowAttr = el
+            ?.closest("[data-verify-row-header]")
+            ?.getAttribute("data-verify-row-header");
+          if (rowAttr !== null && rowAttr !== undefined) {
+            const idx = Number(rowAttr);
+            if (Number.isInteger(idx)) {
+              setSelection(updateHeaderDrag(session, idx));
+            }
+          }
+        } else {
+          const colAttr = el
+            ?.closest("[data-verify-col-header]")
+            ?.getAttribute("data-verify-col-header");
+          if (colAttr !== null && colAttr !== undefined) {
+            const idx = Number(colAttr);
+            if (Number.isInteger(idx)) {
+              setSelection(updateHeaderDrag(session, idx));
+            }
+          }
+        }
+      };
+      const cleanup = () => {
+        window.removeEventListener("pointermove", onPointerMove);
+        window.removeEventListener("pointerup", cleanup);
+        window.removeEventListener("pointercancel", cleanup);
+        headerDragCleanupRef.current = null;
+      };
+      headerDragCleanupRef.current = cleanup;
+      window.addEventListener("pointermove", onPointerMove);
+      window.addEventListener("pointerup", cleanup);
+      window.addEventListener("pointercancel", cleanup);
+    },
+    [],
+  );
+
+  const beginCellDrag = useCallback((anchor: GridPosition) => {
+    dragAnchorRef.current = anchor;
+    const onPointerMove = (e: PointerEvent) => {
+      const el = document.elementFromPoint(e.clientX, e.clientY);
+      const cellEl = el?.closest<HTMLElement>("[data-verify-cell]");
+      if (!cellEl) return;
+      const r = Number(cellEl.dataset.verifyRow);
+      const c = Number(cellEl.dataset.verifyCol);
+      if (Number.isInteger(r) && Number.isInteger(c) && dragAnchorRef.current) {
+        setSelection(
+          createCellSelection(
+            dragAnchorRef.current.row,
+            dragAnchorRef.current.col,
+            r,
+            c,
+          ),
+        );
       }
     };
+    const cleanup = () => {
+      dragAnchorRef.current = null;
+      window.removeEventListener("pointermove", onPointerMove);
+      window.removeEventListener("pointerup", cleanup);
+      window.removeEventListener("pointercancel", cleanup);
+    };
+    window.addEventListener("pointermove", onPointerMove);
+    window.addEventListener("pointerup", cleanup);
+    window.addEventListener("pointercancel", cleanup);
+  }, []);
 
+  const beginFillHandleDrag = useCallback(
+    (e: React.PointerEvent<HTMLDivElement>) => {
+      e.stopPropagation();
+      e.preventDefault();
+      if (!contiguousRange) return;
+      const base = contiguousRange;
+      let latestTarget: NormalizedGridRange = base;
+      setFillPreviewRange(base);
+
+      const onPointerMove = (ev: PointerEvent) => {
+        const el = document.elementFromPoint(ev.clientX, ev.clientY);
+        const cellEl = el?.closest<HTMLElement>("[data-verify-cell]");
+        if (!cellEl) return;
+        const r = Number(cellEl.dataset.verifyRow);
+        const c = Number(cellEl.dataset.verifyCol);
+        if (!Number.isInteger(r) || !Number.isInteger(c)) return;
+
+        const dRow = r > base.r2 ? r - base.r2 : r < base.r1 ? base.r1 - r : 0;
+        const dCol = c > base.c2 ? c - base.c2 : c < base.c1 ? base.c1 - c : 0;
+        const next: NormalizedGridRange =
+          dRow >= dCol
+            ? {
+                r1: Math.min(base.r1, r),
+                r2: Math.max(base.r2, r),
+                c1: base.c1,
+                c2: base.c2,
+              }
+            : {
+                r1: base.r1,
+                r2: base.r2,
+                c1: Math.min(base.c1, c),
+                c2: Math.max(base.c2, c),
+              };
+        latestTarget = next;
+        setFillPreviewRange(next);
+      };
+
+      const cleanup = () => {
+        window.removeEventListener("pointermove", onPointerMove);
+        window.removeEventListener("pointerup", cleanup);
+        window.removeEventListener("pointercancel", cleanup);
+        setFillPreviewRange(null);
+        const edits = computeVerifyFillEdits({
+          sourceRange: base,
+          targetRange: latestTarget,
+          visualRefCount,
+          readCell: readVisualCell,
+        });
+        if (edits.length > 0) {
+          applyBatchEdits(edits);
+          setSelection(
+            createCellSelection(
+              latestTarget.r1,
+              latestTarget.c1,
+              latestTarget.r2,
+              latestTarget.c2,
+            ),
+          );
+        }
+      };
+
+      window.addEventListener("pointermove", onPointerMove);
+      window.addEventListener("pointerup", cleanup);
+      window.addEventListener("pointercancel", cleanup);
+    },
+    [contiguousRange, visualRefCount, readVisualCell, applyBatchEdits],
+  );
+
+  const handleGridKeyDown = (e: React.KeyboardEvent<HTMLDivElement>) => {
+    if (e.nativeEvent.isComposing) return;
+    if (editCell) return;
+    if (totalVisualRows === 0 || totalCols === 0) return;
+
+    const modKey = e.metaKey || e.ctrlKey;
     const k = e.key.toLowerCase();
-    if (k === "1" || k === "o" || k === "y") {
+
+    if (modKey && k === "a") {
       e.preventDefault();
-      commitBool(true);
-      focusVisualCell(opts.visualRowIdx + 1, opts.fieldIdx);
+      setActiveCell({ row: 0, col: 0 });
+      setSelection(
+        createCellSelection(0, 0, totalVisualRows - 1, totalCols - 1),
+      );
       return;
     }
-    if (k === "0" || k === "n") {
+    if (modKey && k === "c") {
       e.preventDefault();
-      commitBool(false);
-      focusVisualCell(opts.visualRowIdx + 1, opts.fieldIdx);
+      void copySelectionToClipboard(e.shiftKey ? "headers" : "none");
       return;
     }
-    if (e.key === "Backspace" || e.key === "Delete") {
+    if (modKey && k === "x") {
       e.preventDefault();
-      commitBool(null);
+      void cutSelection();
       return;
     }
+    if (modKey && k === "v") {
+      e.preventDefault();
+      void pasteFromClipboard();
+      return;
+    }
+    if (modKey && k === "d") {
+      e.preventDefault();
+      fillDownSelection();
+      return;
+    }
+
+    if (e.key === "Delete" || e.key === "Backspace") {
+      e.preventDefault();
+      clearSelection();
+      return;
+    }
+
+    const cur = activeCell ?? { row: 0, col: 0 };
+    if (
+      e.key === "ArrowDown" ||
+      e.key === "ArrowUp" ||
+      e.key === "ArrowLeft" ||
+      e.key === "ArrowRight"
+    ) {
+      e.preventDefault();
+      const dir =
+        e.key === "ArrowDown"
+          ? "down"
+          : e.key === "ArrowUp"
+            ? "up"
+            : e.key === "ArrowRight"
+              ? "right"
+              : "left";
+      if (e.shiftKey) {
+        const res = extendSelectionByArrow(
+          selection,
+          cur,
+          dir,
+          totalVisualRows,
+          totalCols,
+        );
+        setSelection(res.selection);
+        setActiveCell(res.focus);
+        scrollVisualCellIntoView(res.focus.row, res.focus.col);
+      } else {
+        const nr =
+          dir === "down"
+            ? Math.min(totalVisualRows - 1, cur.row + 1)
+            : dir === "up"
+              ? Math.max(0, cur.row - 1)
+              : cur.row;
+        const nc =
+          dir === "right"
+            ? Math.min(totalCols - 1, cur.col + 1)
+            : dir === "left"
+              ? Math.max(0, cur.col - 1)
+              : cur.col;
+        setActiveCell({ row: nr, col: nc });
+        setSelection(createCellSelection(nr, nc, nr, nc));
+        scrollVisualCellIntoView(nr, nc);
+      }
+      return;
+    }
+
+    if (e.key === "Tab") {
+      e.preventDefault();
+      const nc = e.shiftKey
+        ? Math.max(0, cur.col - 1)
+        : Math.min(totalCols - 1, cur.col + 1);
+      setActiveCell({ row: cur.row, col: nc });
+      setSelection(createCellSelection(cur.row, nc, cur.row, nc));
+      scrollVisualCellIntoView(cur.row, nc);
+      return;
+    }
+
+    if (modKey || e.altKey) return;
+
+    // ARR boolean shortcut keys apply across selection (or single cell + step down)
+    const hasBoolSelection =
+      selectedIndices !== null &&
+      selectedIndices.rowIndices.some((r) =>
+        selectedIndices.colIndices.some((c) => isCellBooleanArr(r, c)),
+      );
+    if (hasBoolSelection && (k === "1" || k === "o" || k === "y")) {
+      e.preventDefault();
+      setBatchBooleanSelection(true);
+      if (
+        selectedIndices &&
+        selectedIndices.rowIndices.length === 1 &&
+        selectedIndices.colIndices.length === 1
+      ) {
+        const nr = Math.min(totalVisualRows - 1, cur.row + 1);
+        setActiveCell({ row: nr, col: cur.col });
+        setSelection(createCellSelection(nr, cur.col, nr, cur.col));
+        scrollVisualCellIntoView(nr, cur.col);
+      }
+      return;
+    }
+    if (hasBoolSelection && (k === "0" || k === "n")) {
+      e.preventDefault();
+      setBatchBooleanSelection(false);
+      if (
+        selectedIndices &&
+        selectedIndices.rowIndices.length === 1 &&
+        selectedIndices.colIndices.length === 1
+      ) {
+        const nr = Math.min(totalVisualRows - 1, cur.row + 1);
+        setActiveCell({ row: nr, col: cur.col });
+        setSelection(createCellSelection(nr, cur.col, nr, cur.col));
+        scrollVisualCellIntoView(nr, cur.col);
+      }
+      return;
+    }
+
+    if (e.key === "Enter" || e.key === "F2") {
+      e.preventDefault();
+      if (isCellBooleanArr(cur.row, cur.col)) {
+        const cellEl = document.querySelector<HTMLElement>(
+          `[data-verify-cell="${cur.row}-${cur.col}"]`,
+        );
+        const rect = cellEl?.getBoundingClientRect();
+        if (rect && cur.col >= 3) {
+          const spec = columns[cur.col - 3];
+          if (spec) {
+            setArrMenu({
+              x: rect.left,
+              y: rect.bottom + 2,
+              kind: cur.row < visualRefCount ? "standard" : "trial",
+              part: cur.row < visualRefCount ? arrParts[cur.row] : undefined,
+              rowIndex:
+                cur.row >= visualRefCount ? cur.row - visualRefCount : undefined,
+              colKey: spec.key,
+            });
+          }
+        }
+      } else {
+        startEditingCell(cur.row, cur.col);
+      }
+      return;
+    }
+
     if (e.key === " ") {
-      e.preventDefault();
-      const rect = e.currentTarget.getBoundingClientRect();
-      setArrMenu({
-        x: rect.left,
-        y: rect.bottom + 2,
-        kind: opts.kind,
-        part: opts.part,
-        rowIndex: opts.rowIndex,
-        colKey: opts.colKey,
-      });
+      if (isCellBooleanArr(cur.row, cur.col)) {
+        e.preventDefault();
+        const cellEl = document.querySelector<HTMLElement>(
+          `[data-verify-cell="${cur.row}-${cur.col}"]`,
+        );
+        const rect = cellEl?.getBoundingClientRect();
+        const spec = cur.col >= 3 ? columns[cur.col - 3] : undefined;
+        if (rect && spec) {
+          setArrMenu({
+            x: rect.left,
+            y: rect.bottom + 2,
+            kind: cur.row < visualRefCount ? "standard" : "trial",
+            part: cur.row < visualRefCount ? arrParts[cur.row] : undefined,
+            rowIndex:
+              cur.row >= visualRefCount ? cur.row - visualRefCount : undefined,
+            colKey: spec.key,
+          });
+        }
+      }
       return;
     }
-    if (e.key === "ArrowDown" || e.key === "Enter") {
+
+    if (
+      e.key.length === 1 &&
+      !isCellBooleanArr(cur.row, cur.col) &&
+      isVerifyCellEditable(cur.row, cur.col, visualRefCount)
+    ) {
       e.preventDefault();
-      focusVisualCell(opts.visualRowIdx + 1, opts.fieldIdx);
-    } else if (e.key === "ArrowUp") {
-      e.preventDefault();
-      focusVisualCell(opts.visualRowIdx - 1, opts.fieldIdx);
-    } else if (e.key === "ArrowRight") {
-      e.preventDefault();
-      focusVisualCell(opts.visualRowIdx, opts.fieldIdx + 1);
-    } else if (e.key === "ArrowLeft") {
-      e.preventDefault();
-      focusVisualCell(opts.visualRowIdx, opts.fieldIdx - 1);
+      startEditingCell(cur.row, cur.col, e.key);
     }
   };
 
@@ -784,6 +1400,51 @@ export function MetrologyVerifyView({
           toneClass: v <= maxFalseAlarm ? "text-emerald-400" : "text-rose-400",
         };
       }
+      case "grayZonePctTol": {
+        const v = res.numericAnalysis?.grayZonePctTol ?? null;
+        if (v === null) {
+          return { text: "—", toneClass: "text-ink-disabled" };
+        }
+        return {
+          text: `${v.toFixed(1)}%`,
+          toneClass:
+            v <= 10
+              ? "text-emerald-400"
+              : v <= 30
+                ? "text-amber-400"
+                : "text-rose-400",
+        };
+      }
+      case "boundaryGapPctTol": {
+        const v = res.numericAnalysis?.boundaryGapPctTol ?? null;
+        if (v === null) {
+          return { text: "—", toneClass: "text-ink-disabled" };
+        }
+        return {
+          text: `${v.toFixed(1)}%`,
+          toneClass:
+            v <= 15
+              ? "text-emerald-400"
+              : v <= 30
+                ? "text-amber-400"
+                : "text-rose-400",
+        };
+      }
+      case "analyticGrrPctTol": {
+        const v = res.numericAnalysis?.analyticGrrPctTol ?? null;
+        if (v === null) {
+          return { text: "—", toneClass: "text-ink-disabled" };
+        }
+        return {
+          text: `${v.toFixed(1)}%`,
+          toneClass:
+            v <= 10
+              ? "text-emerald-400"
+              : v <= 30
+                ? "text-amber-400"
+                : "text-rose-400",
+        };
+      }
     }
   };
 
@@ -811,81 +1472,285 @@ export function MetrologyVerifyView({
         return t("metrology.statArrMissRate");
       case "falseAlarmRatePct":
         return t("metrology.statArrFalseAlarm");
+      case "grayZonePctTol":
+        return t("metrology.statArrGrayZone");
+      case "boundaryGapPctTol":
+        return t("metrology.statArrBoundaryGap");
+      case "analyticGrrPctTol":
+        return t("metrology.statArrAnalyticGrr");
       default:
         return key;
     }
   };
 
-  const renderBooleanCell = (opts: {
+  const isCellSelected = (visualRowIdx: number, colIdx: number): boolean => {
+    if (selectedRowSet && selectedRowSet.has(visualRowIdx)) return true;
+    if (selectedColSet && selectedColSet.has(colIdx)) return true;
+    if (selection?.kind === "cells") {
+      const norm = normalizeGridRange(selection.range);
+      return (
+        visualRowIdx >= norm.r1 &&
+        visualRowIdx <= norm.r2 &&
+        colIdx >= norm.c1 &&
+        colIdx <= norm.c2
+      );
+    }
+    return activeCell?.row === visualRowIdx && activeCell?.col === colIdx;
+  };
+
+  const isCellInFillPreview = (visualRowIdx: number, colIdx: number): boolean => {
+    if (!fillPreviewRange) return false;
+    return (
+      visualRowIdx >= fillPreviewRange.r1 &&
+      visualRowIdx <= fillPreviewRange.r2 &&
+      colIdx >= fillPreviewRange.c1 &&
+      colIdx <= fillPreviewRange.c2
+    );
+  };
+
+  const renderVerifyCell = (opts: {
     visualRowIdx: number;
-    fieldIdx: number;
+    colIdx: number;
     kind: "standard" | "trial";
     part?: string;
     rowIndex?: number;
-    colKey: string;
-    rawVal: MetrologyVerifyCellValue | undefined;
+    colSpec?: (typeof columns)[number];
+    rawVal?: MetrologyVerifyCellValue;
+    align?: "left" | "center" | "right";
+    stickyLeftClass?: string;
+    baseBgClass?: string;
+    borderBottomClass?: string;
+    borderRightClass?: string;
   }) => {
-    const norm = normalizeAttributeValue(opts.rawVal);
+    const { visualRowIdx, colIdx } = opts;
+    const isActive =
+      activeCell?.row === visualRowIdx && activeCell?.col === colIdx;
+    const isSelected = isCellSelected(visualRowIdx, colIdx);
+    const inFill = isCellInFillPreview(visualRowIdx, colIdx);
+    const isEditing =
+      editCell?.row === visualRowIdx && editCell?.col === colIdx;
+    const showFillHandle =
+      !editCell &&
+      contiguousRange !== null &&
+      contiguousRange.r2 === visualRowIdx &&
+      contiguousRange.c2 === colIdx;
+
+    const isBoolArr = isCellBooleanArr(visualRowIdx, colIdx);
+    const isNumericArrRef =
+      opts.kind === "standard" && Boolean(opts.colSpec?.isNumeric);
+    const editable = isVerifyCellEditable(visualRowIdx, colIdx, visualRefCount);
+
+    const displayText = readVisualCell(visualRowIdx, colIdx);
+    const resolvedNumericRef =
+      isNumericArrRef && opts.colSpec
+        ? resolveArrPartStandard(opts.rawVal, opts.colSpec)
+        : null;
+    const boolNorm = isBoolArr ? normalizeAttributeValue(opts.rawVal) : null;
+
+    const handleCellPointerDown = (e: React.PointerEvent<HTMLTableCellElement>) => {
+      if (e.button !== 0) return;
+      if (isEditing) return;
+      setContextMenu(null);
+      setArrMenu(null);
+      gridContainerRef.current?.focus({ preventScroll: true });
+
+      if (e.shiftKey && activeCell) {
+        setSelection(
+          createCellSelection(
+            activeCell.row,
+            activeCell.col,
+            visualRowIdx,
+            colIdx,
+          ),
+        );
+        return;
+      }
+      setActiveCell({ row: visualRowIdx, col: colIdx });
+      setSelection(
+        createCellSelection(visualRowIdx, colIdx, visualRowIdx, colIdx),
+      );
+      beginCellDrag({ row: visualRowIdx, col: colIdx });
+    };
+
+    const handleCellContextMenu = (
+      e: React.MouseEvent<HTMLTableCellElement>,
+    ) => {
+      e.preventDefault();
+      e.stopPropagation();
+      setArrMenu(null);
+      if (!isSelected) {
+        setActiveCell({ row: visualRowIdx, col: colIdx });
+        setSelection(
+          createCellSelection(visualRowIdx, colIdx, visualRowIdx, colIdx),
+        );
+      }
+      setContextMenu({
+        x: e.clientX,
+        y: e.clientY,
+        visualRow: visualRowIdx,
+        col: colIdx,
+      });
+    };
+
+    const tdClasses = [
+      opts.stickyLeftClass ?? "",
+      opts.borderRightClass ?? "border-r",
+      opts.borderBottomClass ?? "border-b",
+      "border-border-subtle p-0 relative select-none",
+      opts.baseBgClass ?? "",
+      isSelected ? "bg-blue-500/15" : "",
+      inFill ? "ring-1 ring-inset ring-dashed ring-blue-400/80" : "",
+      isActive ? "ring-1 ring-inset ring-blue-500 z-[15]" : "",
+    ]
+      .filter(Boolean)
+      .join(" ");
+
     return (
-      <div
-        role="button"
-        tabIndex={0}
-        data-verify-cell={`${opts.visualRowIdx}-${opts.fieldIdx}`}
-        onKeyDown={(e) => handleBooleanCellKeyDown(e, opts)}
-        onPaste={(e) => {
-          if (opts.kind === "standard") {
-            handleStandardPaste(e, opts.visualRowIdx, opts.fieldIdx);
-          } else if (opts.rowIndex !== undefined) {
-            handleTrialGridPaste(e, opts.rowIndex, opts.fieldIdx);
+      <td
+        key={opts.colSpec ? opts.colSpec.key : `meta-${colIdx}`}
+        data-verify-cell={`${visualRowIdx}-${colIdx}`}
+        data-verify-row={visualRowIdx}
+        data-verify-col={colIdx}
+        onPointerDown={handleCellPointerDown}
+        onContextMenu={handleCellContextMenu}
+        onDoubleClick={() => {
+          if (!editable) return;
+          if (isBoolArr && opts.colSpec) {
+            const el = document.querySelector<HTMLElement>(
+              `[data-verify-cell="${visualRowIdx}-${colIdx}"]`,
+            );
+            const rect = el?.getBoundingClientRect();
+            if (rect) {
+              setArrMenu({
+                x: rect.left,
+                y: rect.bottom + 2,
+                kind: opts.kind,
+                part: opts.part,
+                rowIndex: opts.rowIndex,
+                colKey: opts.colSpec.key,
+              });
+            }
+          } else {
+            startEditingCell(visualRowIdx, colIdx);
           }
         }}
-        onDoubleClick={(e) => {
-          const rect = e.currentTarget.getBoundingClientRect();
-          setArrMenu({
-            x: rect.left,
-            y: rect.bottom + 2,
-            kind: opts.kind,
-            part: opts.part,
-            rowIndex: opts.rowIndex,
-            colKey: opts.colKey,
-          });
-        }}
-        className="group/bool flex h-7 w-full items-center justify-between gap-1 px-2 font-mono text-xs outline-none focus:bg-surface-raised focus:ring-1 focus:ring-blue-500/60"
+        className={tdClasses}
       >
-        <span
-          className={
-            norm === "OK"
-              ? "font-semibold text-emerald-300"
-              : norm === "NG"
-                ? "font-semibold text-rose-300"
-                : "text-ink-disabled"
-          }
-        >
-          {norm ?? "—"}
-        </span>
-        <button
-          type="button"
-          tabIndex={-1}
-          aria-label="OK / NG"
-          onClick={(e) => {
-            e.stopPropagation();
-            const cellRect =
-              e.currentTarget.parentElement?.getBoundingClientRect();
-            const r = cellRect ?? e.currentTarget.getBoundingClientRect();
-            setArrMenu({
-              x: r.left,
-              y: r.bottom + 2,
-              kind: opts.kind,
-              part: opts.part,
-              rowIndex: opts.rowIndex,
-              colKey: opts.colKey,
-            });
-          }}
-          className="flex h-4 w-4 shrink-0 items-center justify-center rounded text-ink-subtle opacity-0 transition-opacity group-hover/bool:opacity-100 group-focus/bool:opacity-100 hover:bg-surface-canvas hover:text-ink-primary"
-        >
-          <ChevronDown className="h-3 w-3" />
-        </button>
-      </div>
+        {isEditing ? (
+          <input
+            ref={editInputRef}
+            value={editValue}
+            onChange={(e) => setEditValue(e.target.value)}
+            onBlur={() => {
+              if (skipNextBlurCommitRef.current) {
+                skipNextBlurCommitRef.current = false;
+                return;
+              }
+              commitEdit();
+            }}
+            onKeyDown={(e) => {
+              if (e.nativeEvent.isComposing) return;
+              if (e.key === "Enter") {
+                e.preventDefault();
+                commitEdit(e.shiftKey ? "up" : "down");
+              } else if (e.key === "Tab") {
+                e.preventDefault();
+                commitEdit(e.shiftKey ? "left" : "right");
+              } else if (e.key === "Escape") {
+                e.preventDefault();
+                cancelEdit();
+              }
+            }}
+            className={`h-7 w-full bg-surface-raised px-2 font-mono text-xs text-ink-primary tabular-nums outline-none ${
+              opts.align === "right" || isNumericArrRef
+                ? "text-right"
+                : opts.align === "center"
+                  ? "text-center"
+                  : "text-left"
+            }`}
+          />
+        ) : isBoolArr && opts.colSpec ? (
+          <div className="group/bool flex h-7 w-full items-center justify-between gap-1 px-2 font-mono text-xs">
+            <span
+              className={
+                boolNorm === "OK"
+                  ? "font-semibold text-emerald-300"
+                  : boolNorm === "NG"
+                    ? "font-semibold text-rose-300"
+                    : "text-ink-disabled"
+              }
+            >
+              {boolNorm ?? "—"}
+            </span>
+            <button
+              type="button"
+              tabIndex={-1}
+              aria-label="OK / NG"
+              onPointerDown={(e) => e.stopPropagation()}
+              onClick={(e) => {
+                e.stopPropagation();
+                const cellRect =
+                  e.currentTarget.parentElement?.getBoundingClientRect();
+                const r = cellRect ?? e.currentTarget.getBoundingClientRect();
+                setArrMenu({
+                  x: r.left,
+                  y: r.bottom + 2,
+                  kind: opts.kind,
+                  part: opts.part,
+                  rowIndex: opts.rowIndex,
+                  colKey: opts.colSpec!.key,
+                });
+              }}
+              className="flex h-4 w-4 shrink-0 items-center justify-center rounded text-ink-subtle opacity-0 transition-opacity group-hover/bool:opacity-100 hover:bg-surface-canvas hover:text-ink-primary"
+            >
+              <ChevronDown className="h-3 w-3" />
+            </button>
+          </div>
+        ) : isNumericArrRef ? (
+          <div className="flex h-7 w-full items-center justify-between gap-1.5 px-2 font-mono text-xs tabular-nums">
+            {resolvedNumericRef?.standard ? (
+              <span
+                className={`shrink-0 rounded px-1 py-0.2 text-[9px] font-semibold ${
+                  resolvedNumericRef.standard === "OK"
+                    ? "bg-emerald-950/70 text-emerald-300"
+                    : "bg-rose-950/70 text-rose-300"
+                }`}
+              >
+                {resolvedNumericRef.standard}
+              </span>
+            ) : (
+              <span />
+            )}
+            <span
+              className={
+                displayText ? "text-ink-primary" : "text-ink-disabled"
+              }
+            >
+              {displayText || "—"}
+            </span>
+          </div>
+        ) : (
+          <div
+            className={`flex h-7 w-full items-center px-2 font-mono text-xs tabular-nums ${
+              opts.align === "right"
+                ? "justify-end"
+                : opts.align === "center"
+                  ? "justify-center"
+                  : "justify-start"
+            } ${displayText ? "text-ink-primary" : "text-ink-disabled"}`}
+          >
+            <span className="truncate">{displayText || "—"}</span>
+          </div>
+        )}
+
+        {showFillHandle && (
+          <div
+            onPointerDown={beginFillHandleDrag}
+            title={t("metrology.fillDown")}
+            className="absolute -right-[3px] -bottom-[3px] z-20 h-2 w-2 cursor-crosshair border border-surface-canvas bg-blue-500"
+          />
+        )}
+      </td>
     );
   };
 
@@ -973,28 +1838,127 @@ export function MetrologyVerifyView({
       ) : (
         <div className="relative min-h-0 flex-1">
           <div className="pointer-events-none absolute -top-px right-0 left-0 z-40 h-[3px] bg-surface-chrome" />
-          <div className="h-full w-full overflow-auto">
+          <div
+            ref={gridContainerRef}
+            tabIndex={0}
+            onKeyDown={handleGridKeyDown}
+            onPaste={(e) => {
+              if (editCell) return;
+              const text = e.clipboardData?.getData("text/plain") ?? "";
+              if (!text) return;
+              e.preventDefault();
+              pasteFromText(text);
+            }}
+            className="h-full w-full overflow-auto outline-none"
+          >
             <table className="w-max min-w-full border-separate border-spacing-0 text-xs">
               <thead ref={theadRef}>
                 <tr>
-                  <th className="sticky top-0 left-0 z-30 w-10 min-w-10 border-r border-b border-border-subtle bg-surface-chrome px-2 py-2 text-center font-mono text-[10px] text-ink-subtle">
+                  <th
+                    onClick={() => {
+                      if (totalVisualRows > 0 && totalCols > 0) {
+                        setActiveCell({ row: 0, col: 0 });
+                        setSelection(
+                          createCellSelection(
+                            0,
+                            0,
+                            totalVisualRows - 1,
+                            totalCols - 1,
+                          ),
+                        );
+                        gridContainerRef.current?.focus({ preventScroll: true });
+                      }
+                    }}
+                    title={t("grid.selectAll")}
+                    className={`sticky top-0 left-0 z-30 w-10 min-w-10 cursor-pointer border-r border-b border-border-subtle px-2 py-2 text-center font-mono text-[10px] select-none ${
+                      allGridSelected
+                        ? "bg-blue-950/60 text-blue-300"
+                        : "bg-surface-chrome text-ink-subtle hover:text-ink-primary"
+                    }`}
+                  >
                     #
                   </th>
-                  <th className="sticky top-0 left-10 z-30 w-20 min-w-20 border-r border-b border-border-subtle bg-surface-chrome px-2 py-2 text-left font-mono text-[10px] font-semibold text-ink-secondary">
-                    {t("metrology.colPart")}
-                  </th>
-                  <th className="sticky top-0 left-[120px] z-30 w-24 min-w-24 border-r border-b border-border-subtle bg-surface-chrome px-2 py-2 text-left font-mono text-[10px] font-semibold text-ink-secondary">
-                    {t("metrology.colOperator")}
-                  </th>
-                  <th className="sticky top-0 left-[216px] z-30 w-16 min-w-16 border-r border-b border-border-subtle bg-surface-chrome px-2 py-2 text-center font-mono text-[10px] font-semibold text-ink-secondary">
-                    {t("metrology.colTrial")}
-                  </th>
-                  {columns.map((col) => {
+                  {[
+                    {
+                      idx: 0,
+                      label: t("metrology.colPart"),
+                      cls: "sticky top-0 left-10 z-30 w-20 min-w-20 text-left",
+                    },
+                    {
+                      idx: 1,
+                      label: t("metrology.colOperator"),
+                      cls: "sticky top-0 left-[120px] z-30 w-24 min-w-24 text-left",
+                    },
+                    {
+                      idx: 2,
+                      label: t("metrology.colTrial"),
+                      cls: "sticky top-0 left-[216px] z-30 w-16 min-w-16 text-center",
+                    },
+                  ].map((meta) => {
+                    const colSel = isColHeaderSelected(
+                      selection,
+                      activeCell,
+                      meta.idx,
+                      totalVisualRows,
+                      totalCols,
+                    );
+                    return (
+                      <th
+                        key={meta.idx}
+                        data-verify-col-header={meta.idx}
+                        onPointerDown={(e) => {
+                          if (e.button !== 0) return;
+                          gridContainerRef.current?.focus({
+                            preventScroll: true,
+                          });
+                          const res = startColHeaderDrag(selection, meta.idx, {
+                            shiftKey: e.shiftKey,
+                            modKey: e.metaKey || e.ctrlKey,
+                            fallbackAnchorCol: activeCell?.col,
+                          });
+                          setSelection(res.selection);
+                          beginHeaderDrag(res.drag);
+                        }}
+                        className={`${meta.cls} cursor-pointer border-r border-b border-border-subtle px-2 py-2 font-mono text-[10px] font-semibold select-none ${
+                          colSel
+                            ? "bg-blue-950/60 text-blue-200"
+                            : "bg-surface-chrome text-ink-secondary"
+                        }`}
+                      >
+                        {meta.label}
+                      </th>
+                    );
+                  })}
+                  {columns.map((col, cIdx) => {
+                    const colIdx = cIdx + 3;
                     const stat = colStats.get(col.key);
+                    const colSel = isColHeaderSelected(
+                      selection,
+                      activeCell,
+                      colIdx,
+                      totalVisualRows,
+                      totalCols,
+                    );
                     return (
                       <th
                         key={col.key}
-                        className="sticky top-0 z-20 min-w-[132px] border-r border-b border-border-subtle bg-surface-chrome px-2.5 py-2 text-left align-top"
+                        data-verify-col-header={colIdx}
+                        onPointerDown={(e) => {
+                          if (e.button !== 0) return;
+                          gridContainerRef.current?.focus({
+                            preventScroll: true,
+                          });
+                          const res = startColHeaderDrag(selection, colIdx, {
+                            shiftKey: e.shiftKey,
+                            modKey: e.metaKey || e.ctrlKey,
+                            fallbackAnchorCol: activeCell?.col,
+                          });
+                          setSelection(res.selection);
+                          beginHeaderDrag(res.drag);
+                        }}
+                        className={`sticky top-0 z-20 min-w-[132px] cursor-pointer border-r border-b border-border-subtle px-2.5 py-2 text-left align-top select-none ${
+                          colSel ? "bg-blue-950/60" : "bg-surface-chrome"
+                        }`}
                       >
                         <div className="flex items-center justify-between gap-1.5">
                           <span className="font-mono text-[11px] font-semibold text-ink-primary">
@@ -1152,13 +2116,37 @@ export function MetrologyVerifyView({
                     const borderBottom = isLastRef
                       ? "border-b-2 border-b-border-control"
                       : "border-b border-b-border-subtle";
+                    const rowSel = isRowSelected(
+                      selection,
+                      activeCell,
+                      pIdx,
+                      totalVisualRows,
+                    );
                     return (
                       <tr
                         key={`ref-${part}`}
                         className="group bg-surface-chrome/40 hover:bg-surface-raised/30"
                       >
                         <td
-                          className={`sticky left-0 z-10 border-r ${borderBottom} border-border-subtle bg-surface-chrome px-2 py-1 text-center font-mono text-[10px] text-amber-400/90`}
+                          data-verify-row-header={pIdx}
+                          onPointerDown={(e) => {
+                            if (e.button !== 0) return;
+                            gridContainerRef.current?.focus({
+                              preventScroll: true,
+                            });
+                            const res = startRowHeaderDrag(selection, pIdx, {
+                              shiftKey: e.shiftKey,
+                              modKey: e.metaKey || e.ctrlKey,
+                              fallbackAnchorRow: activeCell?.row,
+                            });
+                            setSelection(res.selection);
+                            beginHeaderDrag(res.drag);
+                          }}
+                          className={`sticky left-0 z-10 cursor-pointer border-r ${borderBottom} border-border-subtle px-2 py-1 text-center font-mono text-[10px] select-none ${
+                            rowSel
+                              ? "bg-blue-950/60 text-blue-300"
+                              : "bg-surface-chrome text-amber-400/90"
+                          }`}
                         >
                           R{pIdx + 1}
                         </td>
@@ -1179,24 +2167,17 @@ export function MetrologyVerifyView({
                         >
                           —
                         </td>
-                        {columns.map((col, cIdx) => {
-                          const fieldIdx = cIdx + 3;
-                          return (
-                            <td
-                              key={col.key}
-                              className={`border-r ${borderBottom} border-border-subtle p-0`}
-                            >
-                              {renderBooleanCell({
-                                visualRowIdx: pIdx,
-                                fieldIdx,
-                                kind: "standard",
-                                part,
-                                colKey: col.key,
-                                rawVal: arrStudy.standards[part]?.[col.key],
-                              })}
-                            </td>
-                          );
-                        })}
+                        {columns.map((col, cIdx) =>
+                          renderVerifyCell({
+                            visualRowIdx: pIdx,
+                            colIdx: cIdx + 3,
+                            kind: "standard",
+                            part,
+                            colSpec: col,
+                            rawVal: arrStudy.standards[part]?.[col.key],
+                            borderBottomClass: borderBottom,
+                          }),
+                        )}
                         <td className={`${borderBottom} border-border-subtle`} />
                       </tr>
                     );
@@ -1204,112 +2185,82 @@ export function MetrologyVerifyView({
 
                 {rows.map((row, rowIdx) => {
                   const visualRowIdx = visualRefCount + rowIdx;
+                  const rowSel = isRowSelected(
+                    selection,
+                    activeCell,
+                    visualRowIdx,
+                    totalVisualRows,
+                  );
                   return (
                     <tr
                       key={row.id}
                       className="group hover:bg-surface-raised/30"
                     >
-                      <td className="sticky left-0 z-10 border-r border-b border-border-subtle bg-surface-chrome px-2 py-1 text-center font-mono text-[10px] text-ink-subtle">
+                      <td
+                        data-verify-row-header={visualRowIdx}
+                        onPointerDown={(e) => {
+                          if (e.button !== 0) return;
+                          gridContainerRef.current?.focus({
+                            preventScroll: true,
+                          });
+                          const res = startRowHeaderDrag(
+                            selection,
+                            visualRowIdx,
+                            {
+                              shiftKey: e.shiftKey,
+                              modKey: e.metaKey || e.ctrlKey,
+                              fallbackAnchorRow: activeCell?.row,
+                            },
+                          );
+                          setSelection(res.selection);
+                          beginHeaderDrag(res.drag);
+                        }}
+                        className={`sticky left-0 z-10 cursor-pointer border-r border-b border-border-subtle px-2 py-1 text-center font-mono text-[10px] select-none ${
+                          rowSel
+                            ? "bg-blue-950/60 text-blue-300"
+                            : "bg-surface-chrome text-ink-subtle"
+                        }`}
+                      >
                         {rowIdx + 1}
                       </td>
-                      <td className="sticky left-10 z-10 border-r border-b border-border-subtle bg-surface-chrome p-0">
-                        <input
-                          data-verify-cell={`${visualRowIdx}-0`}
-                          value={row.part}
-                          onChange={(e) =>
-                            handleCellChange(rowIdx, "__part", e.target.value)
-                          }
-                          onPaste={(e) => handleTrialGridPaste(e, rowIdx, 0)}
-                          onKeyDown={(e) =>
-                            handleCellKeyDown(e, visualRowIdx, 0)
-                          }
-                          className="h-7 w-full bg-transparent px-2 font-mono text-xs text-ink-primary outline-none focus:bg-surface-raised focus:ring-1 focus:ring-blue-500/60"
-                        />
-                      </td>
-                      <td className="sticky left-[120px] z-10 border-r border-b border-border-subtle bg-surface-chrome p-0">
-                        <input
-                          data-verify-cell={`${visualRowIdx}-1`}
-                          value={row.operator}
-                          onChange={(e) =>
-                            handleCellChange(
-                              rowIdx,
-                              "__operator",
-                              e.target.value,
-                            )
-                          }
-                          onPaste={(e) => handleTrialGridPaste(e, rowIdx, 1)}
-                          onKeyDown={(e) =>
-                            handleCellKeyDown(e, visualRowIdx, 1)
-                          }
-                          className="h-7 w-full bg-transparent px-2 font-mono text-xs text-ink-primary outline-none focus:bg-surface-raised focus:ring-1 focus:ring-blue-500/60"
-                        />
-                      </td>
-                      <td className="sticky left-[216px] z-10 border-r border-b border-border-subtle bg-surface-chrome p-0">
-                        <input
-                          data-verify-cell={`${visualRowIdx}-2`}
-                          value={row.trial}
-                          onChange={(e) =>
-                            handleCellChange(rowIdx, "__trial", e.target.value)
-                          }
-                          onPaste={(e) => handleTrialGridPaste(e, rowIdx, 2)}
-                          onKeyDown={(e) =>
-                            handleCellKeyDown(e, visualRowIdx, 2)
-                          }
-                          className="h-7 w-full bg-transparent px-2 text-center font-mono text-xs text-ink-primary outline-none focus:bg-surface-raised focus:ring-1 focus:ring-blue-500/60"
-                        />
-                      </td>
-                      {columns.map((col, cIdx) => {
-                        const fieldIdx = cIdx + 3;
-                        const rawVal = row.values[col.key];
-                        if (verifyKind === "arr") {
-                          return (
-                            <td
-                              key={col.key}
-                              className="border-r border-b border-border-subtle p-0"
-                            >
-                              {renderBooleanCell({
-                                visualRowIdx,
-                                fieldIdx,
-                                kind: "trial",
-                                rowIndex: rowIdx,
-                                colKey: col.key,
-                                rawVal,
-                              })}
-                            </td>
-                          );
-                        }
-                        const strVal =
-                          typeof rawVal === "string"
-                            ? rawVal
-                            : typeof rawVal === "boolean"
-                              ? String(rawVal)
-                              : "";
-                        return (
-                          <td
-                            key={col.key}
-                            className="border-r border-b border-border-subtle p-0"
-                          >
-                            <input
-                              data-verify-cell={`${visualRowIdx}-${fieldIdx}`}
-                              value={strVal}
-                              onChange={(e) =>
-                                handleCellChange(
-                                  rowIdx,
-                                  col.key,
-                                  e.target.value,
-                                )
-                              }
-                              onPaste={(e) =>
-                                handleTrialGridPaste(e, rowIdx, fieldIdx)
-                              }
-                              onKeyDown={(e) =>
-                                handleCellKeyDown(e, visualRowIdx, fieldIdx)
-                              }
-                              className="h-7 w-full bg-transparent px-2 text-right font-mono text-xs text-ink-primary tabular-nums outline-none focus:bg-surface-raised focus:ring-1 focus:ring-blue-500/60"
-                            />
-                          </td>
-                        );
+                      {renderVerifyCell({
+                        visualRowIdx,
+                        colIdx: 0,
+                        kind: "trial",
+                        rowIndex: rowIdx,
+                        align: "left",
+                        stickyLeftClass: "sticky left-10 z-10",
+                        baseBgClass: "bg-surface-chrome",
                       })}
+                      {renderVerifyCell({
+                        visualRowIdx,
+                        colIdx: 1,
+                        kind: "trial",
+                        rowIndex: rowIdx,
+                        align: "left",
+                        stickyLeftClass: "sticky left-[120px] z-10",
+                        baseBgClass: "bg-surface-chrome",
+                      })}
+                      {renderVerifyCell({
+                        visualRowIdx,
+                        colIdx: 2,
+                        kind: "trial",
+                        rowIndex: rowIdx,
+                        align: "center",
+                        stickyLeftClass: "sticky left-[216px] z-10",
+                        baseBgClass: "bg-surface-chrome",
+                      })}
+                      {columns.map((col, cIdx) =>
+                        renderVerifyCell({
+                          visualRowIdx,
+                          colIdx: cIdx + 3,
+                          kind: "trial",
+                          rowIndex: rowIdx,
+                          colSpec: col,
+                          rawVal: row.values[col.key],
+                          align: verifyKind === "grr" ? "right" : "left",
+                        }),
+                      )}
                       <td className="border-b border-border-subtle px-1 text-center">
                         <IconButton
                           variant="danger"
@@ -1372,6 +2323,141 @@ export function MetrologyVerifyView({
         </div>
       )}
 
+      {/* Grid Batch Context Menu */}
+      {contextMenu && (
+        <FloatingMenu
+          x={contextMenu.x}
+          y={contextMenu.y}
+          onPointerDown={(e) => e.stopPropagation()}
+          className="w-48 rounded-md border border-border-control bg-surface-chrome py-1 text-xs shadow-2xl"
+        >
+          <button
+            type="button"
+            onClick={() => {
+              setContextMenu(null);
+              void copySelectionToClipboard("none");
+            }}
+            className="flex w-full items-center justify-between px-3 py-1.5 text-left text-ink-secondary hover:bg-surface-raised hover:text-ink-primary"
+          >
+            <span className="flex items-center gap-2">
+              <ClipboardCopy className="h-3.5 w-3.5 text-ink-muted" />
+              {t("grid.copy")}
+            </span>
+            <span className="font-mono text-[10px] text-ink-subtle">⌘C</span>
+          </button>
+          <button
+            type="button"
+            onClick={() => {
+              setContextMenu(null);
+              void copySelectionToClipboard("headers");
+            }}
+            className="flex w-full items-center justify-between px-3 py-1.5 text-left text-ink-secondary hover:bg-surface-raised hover:text-ink-primary"
+          >
+            <span className="flex items-center gap-2">
+              <ClipboardCopy className="h-3.5 w-3.5 text-ink-muted" />
+              {t("grid.copyWithHeaders")}
+            </span>
+            <span className="font-mono text-[10px] text-ink-subtle">⇧⌘C</span>
+          </button>
+          <button
+            type="button"
+            onClick={() => {
+              setContextMenu(null);
+              void cutSelection();
+            }}
+            className="flex w-full items-center gap-2 px-3 py-1.5 text-left text-ink-secondary hover:bg-surface-raised hover:text-ink-primary"
+          >
+            <Scissors className="h-3.5 w-3.5 text-ink-muted" />
+            {t("grid.cut")}
+          </button>
+          <button
+            type="button"
+            onClick={() => {
+              setContextMenu(null);
+              void pasteFromClipboard();
+            }}
+            className="flex w-full items-center gap-2 px-3 py-1.5 text-left text-ink-secondary hover:bg-surface-raised hover:text-ink-primary"
+          >
+            <ClipboardPaste className="h-3.5 w-3.5 text-ink-muted" />
+            {t("grid.paste")}
+          </button>
+          {selectedIndices && selectedIndices.rowIndices.length > 1 && (
+            <button
+              type="button"
+              onClick={() => {
+                setContextMenu(null);
+                fillDownSelection();
+              }}
+              className="flex w-full items-center justify-between px-3 py-1.5 text-left text-ink-secondary hover:bg-surface-raised hover:text-ink-primary"
+            >
+              <span>{t("metrology.fillDown")}</span>
+              <span className="font-mono text-[10px] text-ink-subtle">⌘D</span>
+            </button>
+          )}
+          <button
+            type="button"
+            onClick={() => {
+              setContextMenu(null);
+              clearSelection();
+            }}
+            className="flex w-full items-center gap-2 px-3 py-1.5 text-left text-ink-secondary hover:bg-surface-raised hover:text-ink-primary"
+          >
+            <Eraser className="h-3.5 w-3.5 text-ink-muted" />
+            {t("grid.clearCells")}
+          </button>
+
+          {selectedIndices &&
+            selectedIndices.rowIndices.some((r) =>
+              selectedIndices.colIndices.some((c) => isCellBooleanArr(r, c)),
+            ) && (
+              <>
+                <div className="my-1 border-t border-border-subtle" />
+                <button
+                  type="button"
+                  onClick={() => {
+                    setContextMenu(null);
+                    setBatchBooleanSelection(true);
+                  }}
+                  className="flex w-full items-center justify-between px-3 py-1.5 text-left font-mono text-emerald-300 hover:bg-surface-raised"
+                >
+                  <span>{t("metrology.batchSetOk")}</span>
+                  <Check className="h-3.5 w-3.5" />
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setContextMenu(null);
+                    setBatchBooleanSelection(false);
+                  }}
+                  className="flex w-full items-center justify-between px-3 py-1.5 text-left font-mono text-rose-300 hover:bg-surface-raised"
+                >
+                  <span>{t("metrology.batchSetNg")}</span>
+                  <X className="h-3.5 w-3.5" />
+                </button>
+              </>
+            )}
+
+          {selectedTrialRowIndices.length > 0 && (
+            <>
+              <div className="my-1 border-t border-border-subtle" />
+              <button
+                type="button"
+                onClick={() => {
+                  setContextMenu(null);
+                  deleteSelectedTrialRows();
+                }}
+                className="flex w-full items-center gap-2 px-3 py-1.5 text-left text-rose-400 hover:bg-surface-raised hover:text-rose-300"
+              >
+                <Trash2 className="h-3.5 w-3.5" />
+                {t("metrology.deleteSelectedRows", {
+                  count: selectedTrialRowIndices.length,
+                })}
+              </button>
+            </>
+          )}
+        </FloatingMenu>
+      )}
+
       {/* ARR OK / NG Dropdown Portal */}
       {arrMenu && (
         <FloatingMenu
@@ -1383,7 +2469,14 @@ export function MetrologyVerifyView({
           <button
             type="button"
             onClick={() => {
-              if (arrMenu.kind === "standard" && arrMenu.part) {
+              if (
+                selectedIndices &&
+                selectedIndices.rowIndices.length *
+                  selectedIndices.colIndices.length >
+                  1
+              ) {
+                setBatchBooleanSelection(true);
+              } else if (arrMenu.kind === "standard" && arrMenu.part) {
                 handleStandardChange(arrMenu.part, arrMenu.colKey, true);
               } else if (
                 arrMenu.kind === "trial" &&
@@ -1401,7 +2494,14 @@ export function MetrologyVerifyView({
           <button
             type="button"
             onClick={() => {
-              if (arrMenu.kind === "standard" && arrMenu.part) {
+              if (
+                selectedIndices &&
+                selectedIndices.rowIndices.length *
+                  selectedIndices.colIndices.length >
+                  1
+              ) {
+                setBatchBooleanSelection(false);
+              } else if (arrMenu.kind === "standard" && arrMenu.part) {
                 handleStandardChange(arrMenu.part, arrMenu.colKey, false);
               } else if (
                 arrMenu.kind === "trial" &&
@@ -1420,7 +2520,14 @@ export function MetrologyVerifyView({
           <button
             type="button"
             onClick={() => {
-              if (arrMenu.kind === "standard" && arrMenu.part) {
+              if (
+                selectedIndices &&
+                selectedIndices.rowIndices.length *
+                  selectedIndices.colIndices.length >
+                  1
+              ) {
+                setBatchBooleanSelection(null);
+              } else if (arrMenu.kind === "standard" && arrMenu.part) {
                 handleStandardChange(arrMenu.part, arrMenu.colKey, null);
               } else if (
                 arrMenu.kind === "trial" &&

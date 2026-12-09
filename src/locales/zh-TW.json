@@ -1214,5 +1214,17 @@
   "metrology.confirmClearStudyData": "確定清空目前通道下已輸入的所有 {kind} 試驗資料嗎？試驗參數設定將保留。",
   "metrology.viewInDrawing": "在圖紙中查看",
   "metrology.viewInAnalyze": "在 Analyze 中查看",
-  "metrology.viewInDesign": "在 Design 中查看"
+  "metrology.viewInDesign": "在 Design 中查看",
+  "metrology.statArrGrayZone": "灰區寬度 (%Tol)",
+  "metrology.statArrBoundaryGap": "邊界間距 (%Tol)",
+  "metrology.statArrAnalyticGrr": "解析 %GRR",
+  "metrology.fillDown": "向下填滿",
+  "metrology.batchSetOk": "批次設為 OK",
+  "metrology.batchSetNg": "批次設為 NG",
+  "metrology.deleteSelectedRows": "刪除所選 {count} 列",
+  "metrology.arrDiagStrongCapability": "檢具檢出能力強：公差邊界有臨近樣本覆蓋且灰區窄。",
+  "metrology.arrDiagWideSpread": "樣本差異較大：高一致率可能源於公差邊界附近缺少臨近樣本，建議補充邊界樣。",
+  "metrology.arrDiagWeakCapability": "檢具檢出能力不足：灰區較寬、解析 %GRR 偏高 (>30% Tol) 或一致率未達標。",
+  "metrology.arrDiagInsufficientNumeric": "數值參考樣本不足：請輸入跨越公差邊界（含 OK 與 NG）的參考數值。",
+  "metrology.chartArrDetectionTitle": "檢出機率曲線"
 }

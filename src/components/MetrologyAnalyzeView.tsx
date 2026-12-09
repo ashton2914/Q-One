@@ -6,6 +6,7 @@ import type {
   MetrologyDesign,
   PointGroup,
 } from "../types/project";
+import { normalCdf } from "../lib/cpkStats";
 import {
   buildMetrologyVerifyColumns,
   computeAnovaGrr,
@@ -15,6 +16,7 @@ import {
   getOrCreateArrStudy,
   getOrCreateGrrStudy,
   type AnovaGrrResult,
+  type ArrLimitCapabilityResult,
   type AttributeArrResult,
   type MsaVerdict,
 } from "../lib/metrologyMsa";
@@ -629,6 +631,147 @@ function ArrAgreementChart({
   );
 }
 
+function ArrDetectionCurveChart({
+  limit,
+}: {
+  limit: ArrLimitCapabilityResult;
+}) {
+  const xs = [
+    ...limit.points.map((p) => p.x),
+    limit.specLimit,
+    ...(limit.grayZoneLow !== null ? [limit.grayZoneLow] : []),
+    ...(limit.grayZoneHigh !== null ? [limit.grayZoneHigh] : []),
+  ];
+  const [xMin, xMax] = niceDomain(xs);
+  const w = 420;
+  const h = 190;
+  const padL = 44;
+  const padR = 14;
+  const padT = 16;
+  const padB = 26;
+  const plotW = w - padL - padR;
+  const plotH = h - padT - padB;
+  const mapX = (x: number) =>
+    padL + ((x - xMin) / (xMax - xMin || 1)) * plotW;
+  const mapY = (rate: number) => padT + plotH - rate * plotH;
+
+  let probitPath = "";
+  if (
+    limit.probitStatus === "fitted" &&
+    limit.mu50 !== null &&
+    limit.repeatabilitySd !== null &&
+    limit.repeatabilitySd > 0
+  ) {
+    const steps = 48;
+    const pts: string[] = [];
+    for (let i = 0; i <= steps; i += 1) {
+      const x = xMin + (i / steps) * (xMax - xMin);
+      const rate = normalCdf((x - limit.mu50) / limit.repeatabilitySd);
+      pts.push(
+        `${i === 0 ? "M" : "L"}${mapX(x).toFixed(1)},${mapY(rate).toFixed(1)}`,
+      );
+    }
+    probitPath = pts.join(" ");
+  }
+
+  return (
+    <svg viewBox={`0 0 ${w} ${h}`} className="h-44 w-full select-none">
+      {[0, 0.5, 1].map((tick) => {
+        const y = mapY(tick);
+        return (
+          <g key={tick}>
+            <line
+              x1={padL}
+              y1={y}
+              x2={w - padR}
+              y2={y}
+              stroke="#262626"
+              strokeDasharray={tick === 0 ? undefined : "2 2"}
+            />
+            <text
+              x={padL - 4}
+              y={y + 3}
+              textAnchor="end"
+              className="fill-neutral-500 font-mono text-[9px]"
+            >
+              {(tick * 100).toFixed(0)}%
+            </text>
+          </g>
+        );
+      })}
+      {limit.grayZoneLow !== null && limit.grayZoneHigh !== null && (
+        <rect
+          x={mapX(limit.grayZoneLow)}
+          y={padT}
+          width={Math.max(
+            2,
+            mapX(limit.grayZoneHigh) - mapX(limit.grayZoneLow),
+          )}
+          height={plotH}
+          fill="#fbbf24"
+          fillOpacity={0.14}
+        />
+      )}
+      <line
+        x1={mapX(limit.specLimit)}
+        y1={padT}
+        x2={mapX(limit.specLimit)}
+        y2={padT + plotH}
+        stroke="#60a5fa"
+        strokeDasharray="4 3"
+        strokeWidth={1.25}
+      />
+      <text
+        x={mapX(limit.specLimit)}
+        y={padT - 4}
+        textAnchor="middle"
+        className="fill-blue-400 font-mono text-[8px]"
+      >
+        {limit.side.toUpperCase()} {limit.specLimit}
+      </text>
+      {probitPath && (
+        <path
+          d={probitPath}
+          fill="none"
+          stroke="#60a5fa"
+          strokeWidth={1.75}
+        />
+      )}
+      {limit.points.map((pt) => {
+        const yVal = limit.side === "usl" ? pt.ngRate : pt.okRate;
+        return (
+          <circle
+            key={pt.part}
+            cx={mapX(pt.x)}
+            cy={mapY(yVal)}
+            r={3}
+            fill={pt.standard === "OK" ? "#34d399" : "#fb7185"}
+            fillOpacity={0.9}
+          >
+            <title>{`${pt.part}: ref=${pt.x} (${pt.standard}), rate=${(yVal * 100).toFixed(0)}%`}</title>
+          </circle>
+        );
+      })}
+      <text
+        x={padL}
+        y={h - 6}
+        textAnchor="start"
+        className="fill-neutral-500 font-mono text-[9px]"
+      >
+        {xMin.toFixed(2)}
+      </text>
+      <text
+        x={w - padR}
+        y={h - 6}
+        textAnchor="end"
+        className="fill-neutral-500 font-mono text-[9px]"
+      >
+        {xMax.toFixed(2)}
+      </text>
+    </svg>
+  );
+}
+
 export function MetrologyAnalyzeView({
   design,
   dimension,
@@ -703,8 +846,15 @@ export function MetrologyAnalyzeView({
       arrStudy.standards,
       activeCol.key,
       arrStudy.settings,
+      activeCol,
     );
-  }, [activeCol, arrStudy.rows, arrStudy.settings, arrStudy.standards, outputType]);
+  }, [
+    activeCol,
+    arrStudy.rows,
+    arrStudy.settings,
+    arrStudy.standards,
+    outputType,
+  ]);
 
   if (!dimension || !activeCol) {
     return (
@@ -924,8 +1074,46 @@ export function MetrologyAnalyzeView({
             </div>
           ) : (
             <div className="space-y-4">
+              {/* Numeric Reference Capability Diagnostic Banner */}
+              {arrResult.numericAnalysis && (
+                <div
+                  className={`flex flex-wrap items-center justify-between gap-2 rounded-lg border px-3 py-2 text-xs ${
+                    arrResult.numericAnalysis.diagnosis === "strong_capability"
+                      ? "border-emerald-500/40 bg-emerald-950/35 text-emerald-200"
+                      : arrResult.numericAnalysis.diagnosis ===
+                          "wide_sample_spread"
+                        ? "border-amber-500/40 bg-amber-950/35 text-amber-200"
+                        : arrResult.numericAnalysis.diagnosis ===
+                            "weak_capability"
+                          ? "border-rose-500/40 bg-rose-950/35 text-rose-200"
+                          : "border-border-subtle bg-surface-chrome text-ink-muted"
+                  }`}
+                >
+                  <span className="font-medium">
+                    {arrResult.numericAnalysis.diagnosis === "strong_capability"
+                      ? t("metrology.arrDiagStrongCapability")
+                      : arrResult.numericAnalysis.diagnosis ===
+                          "wide_sample_spread"
+                        ? t("metrology.arrDiagWideSpread")
+                        : arrResult.numericAnalysis.diagnosis ===
+                            "weak_capability"
+                          ? t("metrology.arrDiagWeakCapability")
+                          : t("metrology.arrDiagInsufficientNumeric")}
+                  </span>
+                  <span className="font-mono text-[10px] opacity-80">
+                    {arrResult.numericAnalysis.probitFitted
+                      ? `Probit Analytic · n=${arrResult.numericAnalysis.numericPartCount}`
+                      : `Gray Zone · n=${arrResult.numericAnalysis.numericPartCount}`}
+                  </span>
+                </div>
+              )}
+
               {/* ARR KPI Strip */}
-              <div className="grid grid-cols-2 gap-2.5 sm:grid-cols-5">
+              <div
+                className={`grid grid-cols-2 gap-2.5 ${
+                  arrResult.numericAnalysis ? "sm:grid-cols-4 lg:grid-cols-8" : "sm:grid-cols-5"
+                }`}
+              >
                 <div className="rounded-lg border border-border-subtle bg-surface-chrome p-2.5">
                   <div className="text-[10px] text-ink-muted uppercase">
                     {t("metrology.kpiVerdict")}
@@ -962,31 +1150,98 @@ export function MetrologyAnalyzeView({
                     {arrResult.fleissKappa.toFixed(3)}
                   </div>
                 </div>
+                {arrResult.numericAnalysis && (
+                  <>
+                    <div className="rounded-lg border border-border-subtle bg-surface-chrome p-2.5">
+                      <div className="text-[10px] text-ink-muted">
+                        {t("metrology.statArrGrayZone")}
+                      </div>
+                      <div className="mt-1 font-mono text-sm font-semibold text-ink-primary">
+                        {arrResult.numericAnalysis.grayZonePctTol !== null
+                          ? `${arrResult.numericAnalysis.grayZonePctTol.toFixed(1)}%`
+                          : "—"}
+                      </div>
+                    </div>
+                    <div className="rounded-lg border border-border-subtle bg-surface-chrome p-2.5">
+                      <div className="text-[10px] text-ink-muted">
+                        {t("metrology.statArrBoundaryGap")}
+                      </div>
+                      <div className="mt-1 font-mono text-sm font-semibold text-ink-primary">
+                        {arrResult.numericAnalysis.boundaryGapPctTol !== null
+                          ? `${arrResult.numericAnalysis.boundaryGapPctTol.toFixed(1)}%`
+                          : "—"}
+                      </div>
+                    </div>
+                    <div className="rounded-lg border border-border-subtle bg-surface-chrome p-2.5">
+                      <div className="text-[10px] text-ink-muted">
+                        {t("metrology.statArrAnalyticGrr")}
+                      </div>
+                      <div className="mt-1 font-mono text-sm font-semibold text-ink-primary">
+                        {arrResult.numericAnalysis.analyticGrrPctTol !== null
+                          ? `${arrResult.numericAnalysis.analyticGrrPctTol.toFixed(1)}%`
+                          : "—"}
+                      </div>
+                    </div>
+                  </>
+                )}
               </div>
 
-              <ChartCard
-                title={t("metrology.chartArrAgreementTitle")}
-                subtitle="blue=Within · green=vs Standard"
+              <div
+                className={`grid grid-cols-1 gap-3 ${
+                  arrResult.numericAnalysis &&
+                  arrResult.numericAnalysis.limits.length > 0
+                    ? "lg:grid-cols-2"
+                    : ""
+                }`}
               >
-                <ArrAgreementChart
-                  res={arrResult}
-                  thresholdPct={arrStudy.settings.passThresholdPct}
-                  t={t}
-                />
-              </ChartCard>
+                <ChartCard
+                  title={t("metrology.chartArrAgreementTitle")}
+                  subtitle="blue=Within · green=vs Standard"
+                >
+                  <ArrAgreementChart
+                    res={arrResult}
+                    thresholdPct={arrStudy.settings.passThresholdPct}
+                    t={t}
+                  />
+                </ChartCard>
+                {arrResult.numericAnalysis?.limits.map((lim) => (
+                  <ChartCard
+                    key={lim.side}
+                    title={`${t("metrology.chartArrDetectionTitle")} (${lim.side.toUpperCase()})`}
+                    subtitle={
+                      lim.probitStatus === "fitted" &&
+                      lim.bias !== null &&
+                      lim.analyticGrrPctTol !== null
+                        ? `Bias=${lim.bias.toFixed(4)} · 6σ/Tol=${lim.analyticGrrPctTol.toFixed(1)}%`
+                        : lim.grayZonePctTol !== null
+                          ? `GrayZone=${lim.grayZonePctTol.toFixed(1)}% Tol · ${lim.probitStatus === "step_separation" ? "Step" : "No transition"}`
+                          : `Spec=${lim.specLimit}`
+                    }
+                  >
+                    <ArrDetectionCurveChart limit={lim} />
+                  </ChartCard>
+                ))}
+              </div>
 
               {/* Part-by-Part Agreement Matrix */}
               <div className="rounded-lg border border-border-subtle bg-surface-chrome p-3">
                 <div className="mb-2 text-xs font-semibold text-ink-primary">
                   {t("metrology.arrPartMatrixTitle")}
                 </div>
-                <div className="relative max-h-72 overflow-auto">
-                  <table className="w-full border-separate border-spacing-0 text-xs">
+                <div className="relative">
+                  <div className="pointer-events-none absolute -top-px right-0 left-0 z-20 h-[3px] bg-surface-chrome" />
+                  <div className="max-h-72 overflow-auto">
+                    <table className="w-full border-separate border-spacing-0 text-xs">
                     <thead>
                       <tr>
                         <th className="sticky top-0 z-10 border-b border-border-subtle bg-surface-chrome px-2 py-1.5 text-left font-mono text-[10px] text-ink-secondary">
                           {t("metrology.colPart")}
                         </th>
+                        {arrResult.numericAnalysis && (
+                          <th className="sticky top-0 z-10 border-b border-border-subtle bg-surface-chrome px-2 py-1.5 text-right font-mono text-[10px] text-ink-secondary">
+                            Ref
+                          </th>
+                        )}
                         <th className="sticky top-0 z-10 border-b border-border-subtle bg-surface-chrome px-2 py-1.5 text-center font-mono text-[10px] text-ink-secondary">
                           Std
                         </th>
@@ -1006,6 +1261,11 @@ export function MetrologyAnalyzeView({
                           <td className="border-b border-border-subtle px-2 py-1 font-mono text-ink-primary">
                             {row.part}
                           </td>
+                          {arrResult.numericAnalysis && (
+                            <td className="border-b border-border-subtle px-2 py-1 text-right font-mono text-ink-secondary tabular-nums">
+                              {row.numericRef !== null ? row.numericRef : "—"}
+                            </td>
+                          )}
                           <td className="border-b border-border-subtle px-2 py-1 text-center font-mono">
                             <span
                               className={
@@ -1050,6 +1310,7 @@ export function MetrologyAnalyzeView({
                       ))}
                     </tbody>
                   </table>
+                  </div>
                 </div>
               </div>
             </div>
