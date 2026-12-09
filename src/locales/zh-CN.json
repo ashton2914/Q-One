@@ -1242,5 +1242,8 @@
   "metrology.arrDiagWideSpread": "样本差异较大：高一致率可能源于公差边界附近缺少临近样本，建议补充边界样。",
   "metrology.arrDiagWeakCapability": "检具检出能力不足：灰区较宽、解析 %GRR 偏高 (>30% Tol) 或一致率未达标。",
   "metrology.arrDiagInsufficientNumeric": "数值参考样本不足：请输入跨越公差边界（含 OK 与 NG）的参考数值。",
-  "metrology.chartArrDetectionTitle": "检出概率曲线"
+  "metrology.chartArrDetectionTitle": "检出概率曲线",
+  "metrology.refPointNotFound": "未找到可引用的点位 “@{name}”。",
+  "metrology.refPointSameFigure": "点位 “{name}” 位于当前视图中，请引用其他视图的点位。",
+  "metrology.refPointNoMatch": "其他视图或图纸中无匹配点位。"
 }

@@ -50,6 +50,10 @@ export interface MetrologyPoint {
   x: number;
   /** Normalized [0..1] Y coordinate within the figure content */
   y: number;
+  /** Optional ID of an existing non-reference MetrologyPoint in another figure of the same dimension entry */
+  refPointId?: string;
+  /** Optional ID of a drawing POINT annotation (Dimension.id) */
+  refDrawingPointId?: string;
 }
 
 export type MetrologyLineConstructionKind =

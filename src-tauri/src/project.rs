@@ -438,6 +438,10 @@ pub struct MetrologyPoint {
     pub name: String,
     pub x: f64,
     pub y: f64,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub ref_point_id: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub ref_drawing_point_id: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
@@ -2134,6 +2138,8 @@ mod tests {
                         name: "P1".to_string(),
                         x: 0.42,
                         y: 0.31,
+                        ref_point_id: None,
+                        ref_drawing_point_id: None,
                     }],
                     lines: vec![MetrologyAuxLine {
                         id: "ln-1".to_string(),
@@ -2333,5 +2339,48 @@ mod tests {
         let serialized = serde_json::to_string(&parsed).unwrap();
         assert!(serialized.contains("\"dim-1\":true"));
         assert!(serialized.contains("\"dim-1\":false"));
+    }
+
+    #[test]
+    fn metrology_point_reference_fields_round_trip_and_back_compat() {
+        let legacy_json = r#"{"id":"pt-1","name":"P1","x":0.25,"y":0.75}"#;
+        let legacy: MetrologyPoint = serde_json::from_str(legacy_json).unwrap();
+        assert_eq!(legacy.ref_point_id, None);
+        assert_eq!(legacy.ref_drawing_point_id, None);
+        let legacy_ser = serde_json::to_string(&legacy).unwrap();
+        assert!(!legacy_ser.contains("refPointId"));
+        assert!(!legacy_ser.contains("refDrawingPointId"));
+
+        let ref_mtd = MetrologyPoint {
+            id: "pt-2".to_string(),
+            name: "P1".to_string(),
+            x: 0.5,
+            y: 0.5,
+            ref_point_id: Some("pt-1".to_string()),
+            ref_drawing_point_id: None,
+        };
+        let ref_mtd_json = serde_json::to_string(&ref_mtd).unwrap();
+        assert!(ref_mtd_json.contains("\"refPointId\":\"pt-1\""));
+        assert!(!ref_mtd_json.contains("refDrawingPointId"));
+        assert_eq!(
+            serde_json::from_str::<MetrologyPoint>(&ref_mtd_json).unwrap(),
+            ref_mtd
+        );
+
+        let ref_drw = MetrologyPoint {
+            id: "pt-3".to_string(),
+            name: "Y1".to_string(),
+            x: 0.1,
+            y: 0.9,
+            ref_point_id: None,
+            ref_drawing_point_id: Some("dim-pt-1".to_string()),
+        };
+        let ref_drw_json = serde_json::to_string(&ref_drw).unwrap();
+        assert!(ref_drw_json.contains("\"refDrawingPointId\":\"dim-pt-1\""));
+        assert!(!ref_drw_json.contains("refPointId"));
+        assert_eq!(
+            serde_json::from_str::<MetrologyPoint>(&ref_drw_json).unwrap(),
+            ref_drw
+        );
     }
 }
