@@ -18,10 +18,9 @@ import {
 } from "../lib/cpkDistribution";
 import { getAnnotationKind } from "../lib/annotations";
 import {
-  DEFAULT_PDF_DISPLAY_SETTINGS,
   buildPdfCanvasFilter,
   configureLineWeightContext,
-  type PdfDisplaySettings,
+  getPdfDisplayCanvasRenderKey,
 } from "../lib/pdfDisplay";
 import {
   computeWheelPanDelta,
@@ -30,8 +29,9 @@ import {
   resolvePreviewKeyAction,
   type ViewerPanKey,
 } from "../lib/viewerState";
-import { getDrawingBytes, loadAppSettings } from "../lib/tauriApi";
+import { getDrawingBytes } from "../lib/tauriApi";
 import { useI18n } from "../contexts/I18nContext";
+import { usePdfDisplay } from "../contexts/PdfDisplayContext";
 import { Button, EmptyState, IconButton } from "./ui";
 
 if (!GlobalWorkerOptions.workerSrc) {
@@ -67,9 +67,7 @@ export function MeasurementDimensionPdfPreview({
   const viewportRef = useRef<HTMLDivElement>(null);
   const canvasRef = useRef<HTMLCanvasElement>(null);
 
-  const [displaySettings, setDisplaySettings] = useState<PdfDisplaySettings>(
-    DEFAULT_PDF_DISPLAY_SETTINGS,
-  );
+  const { displaySettings } = usePdfDisplay();
   const [viewportSize, setViewportSize] = useState<{
     width: number;
     height: number;
@@ -226,18 +224,6 @@ export function MeasurementDimensionPdfPreview({
   }, [activeTarget, firstMarker, noteMarkers, pointMarkers, primaryBoxMarkers]);
 
   useEffect(() => {
-    let cancelled = false;
-    void loadAppSettings().then((loaded) => {
-      if (!cancelled) {
-        setDisplaySettings(loaded.pdfDisplay);
-      }
-    });
-    return () => {
-      cancelled = true;
-    };
-  }, []);
-
-  useEffect(() => {
     const el = viewportRef.current;
     if (!el) return;
     const update = () => {
@@ -290,7 +276,7 @@ export function MeasurementDimensionPdfPreview({
       return;
     }
 
-    const renderKey = `${drawingId}::${activePage}::${JSON.stringify(displaySettings)}`;
+    const renderKey = `${drawingId}::${activePage}::${getPdfDisplayCanvasRenderKey(displaySettings)}`;
     if (renderedPageKeyRef.current === renderKey && pageSize !== null) {
       return;
     }
@@ -364,7 +350,16 @@ export function MeasurementDimensionPdfPreview({
       cancelled = true;
       renderTask?.cancel();
     };
-  }, [active, activePage, displaySettings, drawingId, getOrLoadPdfDoc, pageSize]);
+  }, [
+    active,
+    activePage,
+    displaySettings.lineWeightMode,
+    displaySettings.customLineWidth,
+    displaySettings.highContrast,
+    drawingId,
+    getOrLoadPdfDoc,
+    pageSize,
+  ]);
 
   const baseScale = useMemo(() => {
     if (

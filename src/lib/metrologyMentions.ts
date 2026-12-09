@@ -129,6 +129,7 @@ export function buildMetrologyMentionCandidates(params: {
   entry: MetrologyDimensionEntry | null;
   scopedDimensions: readonly Dimension[];
   drawingPoints?: readonly Dimension[];
+  drawingNotes?: readonly Dimension[];
   pointGroups?: readonly PointGroup[];
 }): MetrologyMentionCandidate[] {
   const mtd: MetrologyMentionCandidate[] = [];
@@ -202,7 +203,35 @@ export function buildMetrologyMentionCandidates(params: {
     });
   }
 
-  return [...mtd, ...annot, ...drawingPointCandidates, ...pointGroupCandidates];
+  const scopedDimIds = new Set(params.scopedDimensions.map((d) => d.id));
+  const drawingNoteCandidates: MetrologyMentionCandidate[] = [];
+  for (const nt of params.drawingNotes ?? []) {
+    if (scopedDimIds.has(nt.id)) continue;
+    const token = buildAnnotToken(nt);
+    const kind = getAnnotationKind(nt).toUpperCase();
+    const spec = nt.notes.trim() || nt.name.trim();
+    const label = nt.name.trim()
+      ? `#${nt.balloonNumber} ${nt.name.trim()}`
+      : `#${nt.balloonNumber}`;
+    drawingNoteCandidates.push({
+      group: "annot",
+      token,
+      label,
+      subtitle: [kind, spec].filter(Boolean).join(" · "),
+      searchText: `${token} #${nt.balloonNumber} ${nt.name} ${nt.notes}`.toLowerCase(),
+      annotTargetKind: "dimension",
+      dimensionId: nt.id,
+      balloonNumber: nt.balloonNumber,
+    });
+  }
+
+  return [
+    ...mtd,
+    ...annot,
+    ...drawingNoteCandidates,
+    ...drawingPointCandidates,
+    ...pointGroupCandidates,
+  ];
 }
 
 export function filterMetrologyMentionCandidates(
@@ -267,6 +296,157 @@ export function applyMentionInsertion(
     nextCursor: before.length + inserted.length,
   };
 }
+
+export type MetrologyClickedFigureElement =
+  | {
+      kind: "mtdPoint";
+      pointId: string;
+      figureId: string;
+      refPointId?: string;
+      refDrawingPointId?: string;
+    }
+  | {
+      kind: "mtdElement";
+      elementKind: "line" | "circle" | "ellipse";
+      elementId: string;
+      figureId: string;
+    }
+  | {
+      kind: "drawingPoint";
+      dimensionId: string;
+    }
+  | {
+      kind: "annotElement";
+      dimensionId: string;
+    };
+
+export type MetrologyClickedPoint = MetrologyClickedFigureElement;
+
+export function applyDirectMentionInsertion(
+  text: string,
+  selection: { start: number; end: number },
+  token: string,
+): { nextText: string; nextCursor: number; insertAt: number } {
+  const rawStart = Math.max(0, Math.min(text.length, selection.start));
+  const rawEnd = Math.max(rawStart, Math.min(text.length, selection.end));
+
+  if (rawStart === rawEnd) {
+    const active = detectActiveMentionQuery(text, rawStart);
+    if (active) {
+      const before = text.slice(0, active.start);
+      const after = text.slice(active.end);
+      const needsTrailingSpace = after.length === 0 || !/^\s/.test(after);
+      const inserted = needsTrailingSpace ? `${token} ` : token;
+      return {
+        nextText: `${before}${inserted}${after}`,
+        nextCursor: before.length + inserted.length,
+        insertAt: active.start,
+      };
+    }
+  }
+
+  const before = text.slice(0, rawStart);
+  const after = text.slice(rawEnd);
+  const needsLeadingSpace = before.length > 0 && !/\s$/.test(before);
+  const needsTrailingSpace = after.length === 0 || !/^\s/.test(after);
+  const prefix = needsLeadingSpace ? " " : "";
+  const suffix = needsTrailingSpace ? " " : "";
+  const insertAt = before.length + prefix.length;
+  const inserted = `${prefix}${token}${suffix}`;
+  return {
+    nextText: `${before}${inserted}${after}`,
+    nextCursor: before.length + inserted.length,
+    insertAt,
+  };
+}
+
+export function insertStepMentionInOrder(
+  prev: readonly MetrologyStepMention[],
+  sourceText: string,
+  rangeStart: number,
+  mentionRecord: MetrologyStepMention,
+): MetrologyStepMention[] {
+  const beforeText = sourceText.slice(0, rangeStart);
+  const tokenKey = mentionRecord.token.toLowerCase();
+  const regex = /(^|\s)(@[^\s.,;:!?()[\]{}"']+)/g;
+  let priorSameTokens = 0;
+  let match: RegExpExecArray | null;
+  while ((match = regex.exec(beforeText)) !== null) {
+    if (match[2].toLowerCase() === tokenKey) priorSameTokens += 1;
+  }
+  let seen = 0;
+  let insertAt = prev.length;
+  for (let i = 0; i < prev.length; i += 1) {
+    if (prev[i].token.toLowerCase() === tokenKey) {
+      if (seen === priorSameTokens) {
+        insertAt = i;
+        break;
+      }
+      seen += 1;
+    }
+  }
+  const next = [...prev];
+  next.splice(insertAt, 0, mentionRecord);
+  return next;
+}
+
+export function resolveFigureElementClickMentionCandidate(
+  clicked: MetrologyClickedFigureElement,
+  candidates: readonly MetrologyMentionCandidate[],
+): MetrologyMentionCandidate | null {
+  if (clicked.kind === "drawingPoint") {
+    return (
+      candidates.find(
+        (c) =>
+          c.group === "annot" &&
+          c.annotTargetKind === "point" &&
+          c.dimensionId === clicked.dimensionId,
+      ) ?? null
+    );
+  }
+  if (clicked.kind === "annotElement") {
+    return (
+      candidates.find(
+        (c) =>
+          c.group === "annot" &&
+          c.annotTargetKind !== "pointGroup" &&
+          c.dimensionId === clicked.dimensionId,
+      ) ?? null
+    );
+  }
+  if (clicked.kind === "mtdElement") {
+    return (
+      candidates.find(
+        (c) =>
+          c.group === "mtd" &&
+          c.elementKind === clicked.elementKind &&
+          c.elementId === clicked.elementId,
+      ) ?? null
+    );
+  }
+  if (clicked.refDrawingPointId) {
+    return (
+      candidates.find(
+        (c) =>
+          c.group === "annot" &&
+          c.annotTargetKind === "point" &&
+          c.dimensionId === clicked.refDrawingPointId,
+      ) ?? null
+    );
+  }
+  const targetPointId = clicked.refPointId ?? clicked.pointId;
+  return (
+    candidates.find(
+      (c) =>
+        c.group === "mtd" &&
+        c.elementKind === "point" &&
+        c.elementId === targetPointId,
+    ) ?? null
+  );
+}
+
+export const resolvePointClickMentionCandidate =
+  resolveFigureElementClickMentionCandidate;
 
 export function candidateToStepMention(
   candidate: MetrologyMentionCandidate,

@@ -3,6 +3,11 @@ import { getDocument, type PDFDocumentProxy } from "pdfjs-dist";
 import { ChevronLeft, FileText } from "lucide-react";
 import type { DrawingAnnotsetMode, PageGridConfig } from "../types/project";
 import { useI18n } from "../contexts/I18nContext";
+import { usePdfDisplay } from "../contexts/PdfDisplayContext";
+import {
+  buildPdfCanvasFilter,
+  configureLineWeightContext,
+} from "../lib/pdfDisplay";
 import { AnnotsetModeMenu } from "./AnnotsetModeMenu";
 import { EmptyState } from "./ui/EmptyState";
 
@@ -38,6 +43,7 @@ export function PagesSidebar({
   onBackToDrawings,
 }: PagesSidebarProps) {
   const { t } = useI18n();
+  const { displaySettings } = usePdfDisplay();
   const [thumbnails, setThumbnails] = useState<Record<number, string>>({});
   const [rendering, setRendering] = useState(false);
   const itemRefs = useRef<Map<number, HTMLButtonElement>>(new Map());
@@ -76,6 +82,7 @@ export function PagesSidebar({
           if (ctx) {
             ctx.fillStyle = "#ffffff";
             ctx.fillRect(0, 0, canvas.width, canvas.height);
+            configureLineWeightContext(ctx, displaySettings, 1);
             await page.render({ canvasContext: ctx, viewport, canvas }).promise;
             if (cancelled) return;
             const dataUrl = canvas.toDataURL("image/jpeg", 0.78);
@@ -102,7 +109,14 @@ export function PagesSidebar({
         void pdfDoc.destroy();
       }
     };
-  }, [isActive, pdfBytes, drawingId]);
+  }, [
+    isActive,
+    pdfBytes,
+    drawingId,
+    displaySettings.lineWeightMode,
+    displaySettings.customLineWidth,
+    displaySettings.highContrast,
+  ]);
 
   // Keep active page thumbnail visible when scrolling in the viewer
   useEffect(() => {
@@ -190,6 +204,7 @@ export function PagesSidebar({
                         src={thumbUrl}
                         alt={`Page ${page}`}
                         draggable={false}
+                        style={{ filter: buildPdfCanvasFilter(displaySettings) }}
                         className="max-h-[210px] w-full rounded-sm object-contain shadow-sm"
                       />
                     ) : (

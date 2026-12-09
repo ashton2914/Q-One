@@ -23,6 +23,7 @@ import {
   nextMetrologyFigureTitle,
 } from "../lib/metrology";
 import { confirmAction } from "../lib/confirm";
+import type { MetrologyClickedFigureElement } from "../lib/metrologyMentions";
 import { useI18n } from "../contexts/I18nContext";
 import { MetrologyFigureCanvas } from "./MetrologyFigureCanvas";
 import { Button, EmptyState, IconButton } from "./ui";
@@ -53,6 +54,8 @@ export interface MetrologyFigureQuadrantProps {
   onChangeFigures: (next: MetrologyFigure[]) => void;
   onImportImageFile: (file: File) => Promise<string | null>;
   onNotify?: (kind: "info" | "error", text: string) => void;
+  pickPointActive?: boolean;
+  onPickPoint?: (clicked: MetrologyClickedFigureElement) => void;
 }
 
 export function MetrologyFigureQuadrant({
@@ -73,6 +76,8 @@ export function MetrologyFigureQuadrant({
   onChangeFigures,
   onImportImageFile,
   onNotify,
+  pickPointActive = false,
+  onPickPoint,
 }: MetrologyFigureQuadrantProps) {
   const { t } = useI18n();
   const fileInputRef = useRef<HTMLInputElement>(null);
@@ -278,6 +283,11 @@ export function MetrologyFigureQuadrant({
                 ) : (
                   <button
                     type="button"
+                    onMouseDown={(e) => {
+                      if (pickPointActive && e.button === 0) {
+                        e.preventDefault();
+                      }
+                    }}
                     onClick={() => setActiveFigureId(fig.id)}
                     onDoubleClick={() => {
                       if (readOnly) return;
@@ -356,6 +366,8 @@ export function MetrologyFigureQuadrant({
               void handleImportImage(file);
             }}
             onNotify={onNotify}
+            pickPointActive={pickPointActive}
+            onPickPoint={onPickPoint}
           />
         ) : (
           <div className="flex h-full items-center justify-center p-4">
