@@ -94,6 +94,16 @@ export function MetrologyFigureQuadrant({
   const [renamingId, setRenamingId] = useState<string | null>(null);
   const [renameValue, setRenameValue] = useState("");
   const lastHighlightKeyRef = useRef<number | null>(null);
+  const firstEffectiveFigureId = effectiveFigures[0]?.id ?? null;
+
+  useEffect(() => {
+    setRenamingId(null);
+    setRenameValue("");
+    lastHighlightKeyRef.current = null;
+    setActiveFigureId(firstEffectiveFigureId);
+    // Reset only when switching dimensions; keep user's active tab on figure edits
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [dimension?.id]);
 
   useEffect(() => {
     if (effectiveFigures.length === 0) {
