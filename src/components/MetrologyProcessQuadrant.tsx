@@ -11,6 +11,7 @@ import {
   Wrench,
 } from "lucide-react";
 import type {
+  MetrologyConstraintState,
   MetrologyGageSpec,
   MetrologyLabSpec,
   MetrologyOutputType,
@@ -18,7 +19,7 @@ import type {
   MetrologyStepMention,
 } from "../types/project";
 import {
-  GAGE_TYPE_PRESETS,
+  METROLOGY_CONSTRAINT_STATES,
   addMetrologyStep,
   moveMetrologyStep,
   removeMetrologyStep,
@@ -99,9 +100,10 @@ export function MetrologyProcessQuadrant(props: MetrologyProcessQuadrantProps) {
     MetrologyStepMention[]
   >([]);
 
-  const [presetMenuPos, setPresetMenuPos] = useState<{
+  const [constraintMenuPos, setConstraintMenuPos] = useState<{
     x: number;
     y: number;
+    width: number;
   } | null>(null);
 
   const [mentionPopup, setMentionPopup] = useState<{
@@ -138,10 +140,10 @@ export function MetrologyProcessQuadrant(props: MetrologyProcessQuadrantProps) {
   );
 
   useEffect(() => {
-    if (!presetMenuPos) return;
-    const onPointerDown = () => setPresetMenuPos(null);
+    if (!constraintMenuPos) return;
+    const onPointerDown = () => setConstraintMenuPos(null);
     const onKeyDown = (e: KeyboardEvent) => {
-      if (e.key === "Escape") setPresetMenuPos(null);
+      if (e.key === "Escape") setConstraintMenuPos(null);
     };
     window.addEventListener("pointerdown", onPointerDown);
     window.addEventListener("keydown", onKeyDown);
@@ -149,7 +151,7 @@ export function MetrologyProcessQuadrant(props: MetrologyProcessQuadrantProps) {
       window.removeEventListener("pointerdown", onPointerDown);
       window.removeEventListener("keydown", onKeyDown);
     };
-  }, [presetMenuPos]);
+  }, [constraintMenuPos]);
 
   useEffect(() => {
     if (!mentionPopup) return;
@@ -344,6 +346,38 @@ export function MetrologyProcessQuadrant(props: MetrologyProcessQuadrantProps) {
     }
   };
 
+  const constraintStateLabel = (state: MetrologyConstraintState): string => {
+    switch (state) {
+      case "free":
+        return t("metrology.constraintFree");
+      case "restrict":
+        return t("metrology.constraintRestrict");
+      case "constraint":
+        return t("metrology.constraintConstraint");
+    }
+  };
+
+  const handleSetConstraintState = (next: MetrologyConstraintState | undefined) => {
+    if (props.mode === "lab") {
+      const rest = { ...props.value };
+      if (next) {
+        rest.constraintState = next;
+      } else {
+        delete rest.constraintState;
+      }
+      props.onChange(rest);
+    } else {
+      const rest = { ...props.value };
+      if (next) {
+        rest.constraintState = next;
+      } else {
+        delete rest.constraintState;
+      }
+      props.onChange(rest);
+    }
+    setConstraintMenuPos(null);
+  };
+
   return (
     <section className="flex min-h-0 flex-col bg-surface-chrome">
       {/* Quadrant Header */}
@@ -398,7 +432,7 @@ export function MetrologyProcessQuadrant(props: MetrologyProcessQuadrantProps) {
       </div>
 
       {/* Metadata Fields */}
-      <div className="grid shrink-0 grid-cols-2 gap-2.5 border-b border-border-subtle px-3 py-2.5">
+      <div className="grid shrink-0 grid-cols-3 gap-2.5 border-b border-border-subtle px-3 py-2.5">
         {props.mode === "lab" ? (
           <>
             <label className="flex flex-col gap-1">
@@ -455,69 +489,101 @@ export function MetrologyProcessQuadrant(props: MetrologyProcessQuadrantProps) {
                 }
               />
             </label>
-            <div className="flex flex-col gap-1">
+            <label className="flex flex-col gap-1">
               <span className="text-[11px] text-ink-muted">
-                {t("metrology.gageType")}
+                {t("metrology.inspectionFrequency")}
               </span>
-              <div className="flex items-center gap-1">
-                <Input
-                  surface="on-chrome"
-                  disabled={props.readOnly}
-                  value={props.value.gageType}
-                  placeholder={t("metrology.gageTypePlaceholder")}
-                  onChange={(e) =>
-                    props.onChange({
-                      ...props.value,
-                      gageType: e.target.value,
-                    })
-                  }
-                />
-                {!props.readOnly && (
-                  <IconButton
-                    variant="subtle"
-                    size="sm"
-                    aria-label={t("metrology.gageTypePresets")}
-                    title={t("metrology.gageTypePresets")}
-                    onClick={(e) => {
-                      e.stopPropagation();
-                      if (presetMenuPos) {
-                        setPresetMenuPos(null);
-                        return;
-                      }
-                      const rect = e.currentTarget.getBoundingClientRect();
-                      setPresetMenuPos({ x: rect.left, y: rect.bottom + 4 });
-                    }}
-                    className="shrink-0 border border-border-control"
-                  >
-                    <ChevronDown className="h-3.5 w-3.5" />
-                </IconButton>
-                )}
-                {!props.readOnly && presetMenuPos && (
-                  <FloatingMenu
-                    x={presetMenuPos.x}
-                    y={presetMenuPos.y}
-                    onPointerDown={(e) => e.stopPropagation()}
-                    className="w-44 rounded-md border border-border-control bg-surface-chrome py-1 shadow-2xl"
-                  >
-                    {GAGE_TYPE_PRESETS.map((preset) => (
-                      <button
-                        key={preset}
-                        type="button"
-                        onClick={() => {
-                          props.onChange({ ...props.value, gageType: preset });
-                          setPresetMenuPos(null);
-                        }}
-                        className="flex w-full items-center px-2.5 py-1.5 text-left text-xs text-ink-secondary hover:bg-surface-raised hover:text-ink-primary"
-                      >
-                        {preset}
-                      </button>
-                    ))}
-                  </FloatingMenu>
-                )}
-              </div>
-            </div>
+              <Input
+                surface="on-chrome"
+                disabled={props.readOnly}
+                value={props.value.inspectionFrequency ?? ""}
+                placeholder={t("metrology.inspectionFrequencyPlaceholder")}
+                onChange={(e) =>
+                  props.onChange({
+                    ...props.value,
+                    inspectionFrequency: e.target.value,
+                  })
+                }
+              />
+            </label>
           </>
         )}
+        <div className="flex flex-col gap-1">
+          <span className="text-[11px] text-ink-muted">
+            {t("metrology.constraintState")}
+          </span>
+          <button
+            type="button"
+            disabled={props.readOnly}
+            aria-haspopup="menu"
+            aria-expanded={Boolean(constraintMenuPos)}
+            onClick={(e) => {
+              e.stopPropagation();
+              if (constraintMenuPos) {
+                setConstraintMenuPos(null);
+                return;
+              }
+              const rect = e.currentTarget.getBoundingClientRect();
+              setConstraintMenuPos({
+                x: rect.left,
+                y: rect.bottom + 4,
+                width: rect.width,
+              });
+            }}
+            className="flex w-full items-center justify-between gap-1 rounded border border-border-control bg-surface-canvas px-2 py-1 text-left text-xs focus:border-border-focus focus:outline-none disabled:cursor-not-allowed disabled:opacity-60"
+          >
+            <span
+              className={
+                props.value.constraintState
+                  ? "truncate text-ink-primary"
+                  : "truncate text-ink-disabled"
+              }
+            >
+              {props.value.constraintState
+                ? constraintStateLabel(props.value.constraintState)
+                : t("metrology.constraintStatePlaceholder")}
+            </span>
+            <ChevronDown className="h-3.5 w-3.5 shrink-0 text-ink-muted" />
+          </button>
+          {!props.readOnly && constraintMenuPos && (
+            <FloatingMenu
+              x={constraintMenuPos.x}
+              y={constraintMenuPos.y}
+              onPointerDown={(e) => e.stopPropagation()}
+              className="w-40 rounded-md border border-border-control bg-surface-chrome py-1 shadow-2xl"
+            >
+              {METROLOGY_CONSTRAINT_STATES.map((state) => {
+                const active = props.value.constraintState === state;
+                return (
+                  <button
+                    key={state}
+                    type="button"
+                    onClick={() => handleSetConstraintState(state)}
+                    className={`flex w-full items-center px-2.5 py-1.5 text-left text-xs transition-colors ${
+                      active
+                        ? "bg-blue-950/50 text-blue-300"
+                        : "text-ink-secondary hover:bg-surface-raised hover:text-ink-primary"
+                    }`}
+                  >
+                    {constraintStateLabel(state)}
+                  </button>
+                );
+              })}
+              {props.value.constraintState && (
+                <>
+                  <div className="my-1 border-t border-border-subtle" />
+                  <button
+                    type="button"
+                    onClick={() => handleSetConstraintState(undefined)}
+                    className="flex w-full items-center px-2.5 py-1.5 text-left text-xs text-ink-muted hover:bg-surface-raised hover:text-ink-primary"
+                  >
+                    {t("metrology.constraintStateClear")}
+                  </button>
+                </>
+              )}
+            </FloatingMenu>
+          )}
+        </div>
       </div>
 
       {/* Measurement Steps List */}

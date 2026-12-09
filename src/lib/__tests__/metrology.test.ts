@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 import type { Dimension } from "../../types/project";
 import { SCOPE_UNASSIGNED_PAGE } from "../measurementScope";
 import {
-  GAGE_TYPE_PRESETS,
+  METROLOGY_CONSTRAINT_STATES,
   addDimensionsToMetrologyDesign,
   addMetrologyStep,
   buildPointReferenceCandidates,
@@ -222,11 +222,13 @@ describe("metrology domain helpers", () => {
       lab: {
         equipmentName: "CMM",
         fixtureName: "Nest-1",
+        constraintState: "restrict",
         steps: [{ id: "s1", text: "Probe top" }],
       },
       gage: {
         gageName: "Calipers",
-        gageType: "Caliper",
+        inspectionFrequency: "5 pcs / shift",
+        constraintState: "free",
         steps: [{ id: "g1", text: "Measure outer" }],
       },
       labFigures: [pdfFig],
@@ -271,7 +273,10 @@ describe("metrology domain helpers", () => {
 
     const migratedEntry = rebound.entries["dim-b1"];
     expect(migratedEntry.lab.equipmentName).toBe("CMM");
+    expect(migratedEntry.lab.constraintState).toBe("restrict");
     expect(migratedEntry.gage.gageName).toBe("Calipers");
+    expect(migratedEntry.gage.inspectionFrequency).toBe("5 pcs / shift");
+    expect(migratedEntry.gage.constraintState).toBe("free");
 
     // PDF figure migrated per Option A: targetDrawingId, page clamped to 3, view & P1/L1 preserved, unlocked + needsReview
     const migratedPdf = migratedEntry.labFigures[0];
@@ -300,7 +305,7 @@ describe("metrology domain helpers", () => {
 
     const refs = collectReferencedAssetIds([source, rebound]);
     expect(Array.from(refs)).toEqual(["asset-99"]);
-    expect(GAGE_TYPE_PRESETS.length).toBeGreaterThan(0);
+    expect(METROLOGY_CONSTRAINT_STATES).toEqual(["free", "restrict", "constraint"]);
     expect(getOrCreateMetrologyDimensionEntry(rebound, "missing").dimensionId).toBe(
       "missing",
     );
@@ -537,6 +542,61 @@ describe("metrology domain helpers", () => {
       boundDrawingId: "drw-1",
     });
     expect(defaulted[0].title).toBe("Figure1");
+  });
+
+  it("handles constraintState and inspectionFrequency in empty entries, status, and duplicate", () => {
+    const empty = createEmptyMetrologyDimensionEntry("dim-empty");
+    expect(empty.lab.constraintState).toBeUndefined();
+    expect(empty.gage.inspectionFrequency).toBe("");
+    expect(empty.gage.constraintState).toBeUndefined();
+    expect(getMetrologyEntryStatus(empty)).toEqual({
+      hasLab: false,
+      hasGage: false,
+      figureCount: 0,
+      needsReviewCount: 0,
+    });
+
+    const labConstraintOnly = {
+      ...createEmptyMetrologyDimensionEntry("dim-lab"),
+      lab: { equipmentName: "", fixtureName: "", constraintState: "constraint" as const, steps: [] },
+    };
+    expect(getMetrologyEntryStatus(labConstraintOnly).hasLab).toBe(true);
+
+    const gageFreqOnly = {
+      ...createEmptyMetrologyDimensionEntry("dim-freq"),
+      gage: { gageName: "", inspectionFrequency: "100%", steps: [] },
+    };
+    expect(getMetrologyEntryStatus(gageFreqOnly).hasGage).toBe(true);
+
+    const gageConstraintOnly = {
+      ...createEmptyMetrologyDimensionEntry("dim-gconst"),
+      gage: { gageName: "", constraintState: "free" as const, steps: [] },
+    };
+    expect(getMetrologyEntryStatus(gageConstraintOnly).hasGage).toBe(true);
+
+    let source = createMetrologyDesign({
+      partId: "part-1",
+      name: "D1",
+      drawingId: "drw-1",
+      annotsetId: "as-1",
+      existingDesigns: [],
+      idFactory: () => "d-src",
+      timestamp: "2026-12-09T00:00:00Z",
+    });
+    source = updateMetrologyDimensionEntry(source, "dim-1", (entry) => ({
+      ...entry,
+      lab: { ...entry.lab, constraintState: "restrict" },
+      gage: { ...entry.gage, inspectionFrequency: "5 pcs / shift", constraintState: "constraint" },
+    }));
+    const dup = duplicateMetrologyDesign({
+      source,
+      existingDesigns: [source],
+      idFactory: (p) => `${p}-dup`,
+      timestamp: "2026-12-09T01:00:00Z",
+    });
+    expect(dup.entries["dim-1"].lab.constraintState).toBe("restrict");
+    expect(dup.entries["dim-1"].gage.inspectionFrequency).toBe("5 pcs / shift");
+    expect(dup.entries["dim-1"].gage.constraintState).toBe("constraint");
   });
 
   it("supports cross-view @point references, live display name resolution, and cloning ID remap", () => {

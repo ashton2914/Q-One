@@ -11,6 +11,8 @@ export type MetrologySubModule = "design" | "verify" | "analyze";
 
 export type MetrologyOutputType = "variable" | "attribute";
 
+export type MetrologyConstraintState = "free" | "restrict" | "constraint";
+
 export type MetrologyChannel = "lab" | "gage";
 
 export interface ProjectAssetEntry {
@@ -130,13 +132,16 @@ export interface MetrologyLabSpec {
   equipmentName: string;
   fixtureName: string;
   outputType?: MetrologyOutputType;
+  constraintState?: MetrologyConstraintState;
   steps: MetrologyStep[];
 }
 
 export interface MetrologyGageSpec {
   gageName: string;
-  gageType: string;
+  gageType?: string;
+  inspectionFrequency?: string;
   outputType?: MetrologyOutputType;
+  constraintState?: MetrologyConstraintState;
   steps: MetrologyStep[];
 }
 
