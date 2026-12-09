@@ -7,11 +7,10 @@ import {
   getGdtRules,
   sanitizeGdtSpec,
 } from "./annotations";
-import { getAnnotationPage } from "./dimensions";
+import { getAnnotationPage, validateDimensionId } from "./dimensions";
 import { evaluateFormulaInput } from "./mathEval";
 import {
   addPointsToGroup,
-  hasPointIdCollisionOnPage,
   rebindSamePageLinkedPoints,
   removePointsFromGroups,
 } from "./pointGroups";
@@ -1175,6 +1174,7 @@ export interface ApplyEditsResult {
   updatedPointGroups: PointGroup[];
   changedCount: number;
   skippedDuplicatePointIds: string[];
+  skippedDuplicateIds: string[];
 }
 
 /**
@@ -1195,6 +1195,7 @@ export function applyTableCellEdits(
   const indexById = new Map(working.map((d, i) => [d.id, i]));
   let changedCount = 0;
   const skippedDuplicatePointIds: string[] = [];
+  const skippedDuplicateIds: string[] = [];
 
   for (const edit of edits) {
     const rowDim = visibleCategoryRows[edit.row];
@@ -1252,26 +1253,42 @@ export function applyTableCellEdits(
     };
     const next = col.applyValue(current, edit.value, ctx);
 
-    // Enforce same-page Point ID uniqueness
-    if (
-      col.key === "name" &&
-      getAnnotationKind(next) === "point" &&
+    // Enforce annotation ID uniqueness (page-scoped for point/note; drawing-scoped for others)
+    const nextKind = getAnnotationKind(next);
+    if (col.key === "name") {
+      if (!next.name.trim()) {
+        continue;
+      }
+      const idErr = validateDimensionId(next.name, next.id, working, nextKind);
+      if (idErr) {
+        const trimmedName = next.name.trim();
+        skippedDuplicateIds.push(trimmedName);
+        if (nextKind === "point") {
+          skippedDuplicatePointIds.push(trimmedName);
+        }
+        continue;
+      }
+    } else if (
+      col.key === "page" &&
+      (nextKind === "point" || nextKind === "note") &&
       next.name.trim()
     ) {
-      const page = getAnnotationPage(next);
-      if (page !== null) {
-        const otherNamesOnPage = working
-          .filter(
-            (d) =>
-              d.id !== next.id &&
-              getAnnotationKind(d) === "point" &&
-              getAnnotationPage(d) === page,
-          )
-          .map((d) => d.name);
-        if (hasPointIdCollisionOnPage(next.name, otherNamesOnPage)) {
-          skippedDuplicatePointIds.push(next.name.trim());
-          continue;
+      const candidateWorking = working.map((d, idx) =>
+        idx === fullIdx ? next : d,
+      );
+      const idErr = validateDimensionId(
+        next.name,
+        next.id,
+        candidateWorking,
+        nextKind,
+      );
+      if (idErr) {
+        const trimmedName = next.name.trim();
+        skippedDuplicateIds.push(trimmedName);
+        if (nextKind === "point") {
+          skippedDuplicatePointIds.push(trimmedName);
         }
+        continue;
       }
     }
 
@@ -1287,5 +1304,6 @@ export function applyTableCellEdits(
     updatedPointGroups: workingGroups,
     changedCount,
     skippedDuplicatePointIds,
+    skippedDuplicateIds,
   };
 }

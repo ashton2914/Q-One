@@ -375,7 +375,13 @@ export const AnnotationsWorkspace = memo(function AnnotationsWorkspace({
         pointGroups,
         activeDrawing?.pageCount,
       );
-      if (result.skippedDuplicatePointIds.length > 0) {
+      if (result.skippedDuplicateIds.length > 0) {
+        const uniq = [...new Set(result.skippedDuplicateIds)].join(", ");
+        onNotify(
+          "error",
+          t("annotations.duplicateIdSkipped", { ids: uniq }),
+        );
+      } else if (result.skippedDuplicatePointIds.length > 0) {
         const uniq = [...new Set(result.skippedDuplicatePointIds)].join(", ");
         onNotify(
           "error",

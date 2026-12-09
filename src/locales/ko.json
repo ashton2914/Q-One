@@ -281,6 +281,7 @@
   "annotations.kindPoint": "점",
   "annotations.kindDatum": "데이터움",
   "annotations.duplicatePointIdSkipped": "동일 페이지의 중복 점 ID 건너뜀: {ids}",
+  "annotations.duplicateIdSkipped": "중복된 주석 ID 건너뜀: {ids}",
   "annotations.noDrawingActiveTitle": "활성 도면 없음",
   "annotations.noDrawingActiveDescription": "여기서 주석을 검토하고 편집하려면 프로젝트 또는 도면 모듈에서 PDF 도면을 선택하거나 첨부하세요.",
   "annotations.goToProject": "프로젝트로 이동",

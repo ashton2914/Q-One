@@ -281,6 +281,7 @@
   "annotations.kindPoint": "Punkt",
   "annotations.kindDatum": "Bezug (Datum)",
   "annotations.duplicatePointIdSkipped": "Doppelte Punkt-ID auf derselben Seite übersprungen: {ids}",
+  "annotations.duplicateIdSkipped": "Doppelte Annotations-ID übersprungen: {ids}",
   "annotations.noDrawingActiveTitle": "Keine Zeichnung aktiv",
   "annotations.noDrawingActiveDescription": "Wählen Sie eine PDF-Zeichnung im Projekt- oder Zeichnungsmodul aus oder hängen Sie eine an, um deren Anmerkungen hier zu prüfen und zu bearbeiten.",
   "annotations.goToProject": "Zum Projekt",

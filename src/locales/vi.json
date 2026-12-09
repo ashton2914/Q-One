@@ -281,6 +281,7 @@
   "annotations.kindPoint": "Điểm",
   "annotations.kindDatum": "Chuẩn (Datum)",
   "annotations.duplicatePointIdSkipped": "Bỏ qua ID điểm trùng lặp trên cùng trang: {ids}",
+  "annotations.duplicateIdSkipped": "Bỏ qua ID chú thích trùng lặp: {ids}",
   "annotations.noDrawingActiveTitle": "Không có bản vẽ hoạt động",
   "annotations.noDrawingActiveDescription": "Chọn hoặc đính kèm bản vẽ PDF trong mô-đun Dự án hoặc Bản vẽ để kiểm tra và chỉnh sửa chú thích của nó tại đây.",
   "annotations.goToProject": "Đi tới Dự án",

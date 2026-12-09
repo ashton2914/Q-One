@@ -281,6 +281,7 @@
   "annotations.kindPoint": "Punto",
   "annotations.kindDatum": "Datum",
   "annotations.duplicatePointIdSkipped": "ID de punto duplicado en la misma página omitido: {ids}",
+  "annotations.duplicateIdSkipped": "ID de anotación duplicado omitido: {ids}",
   "annotations.noDrawingActiveTitle": "Ningún plano activo",
   "annotations.noDrawingActiveDescription": "Selecciona o adjunta un plano PDF en el módulo Proyecto o Plano para inspeccionar y editar sus anotaciones aquí.",
   "annotations.goToProject": "Ir a Proyecto",

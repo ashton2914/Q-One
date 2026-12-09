@@ -281,6 +281,7 @@
   "annotations.kindPoint": "ポイント",
   "annotations.kindDatum": "データム",
   "annotations.duplicatePointIdSkipped": "同一ページ上の重複するポイントIDがスキップされました: {ids}",
+  "annotations.duplicateIdSkipped": "重複する注記IDがスキップされました: {ids}",
   "annotations.noDrawingActiveTitle": "アクティブな図面がありません",
   "annotations.noDrawingActiveDescription": "プロジェクトまたは図面モジュールでPDF図面を選択または添付し、ここで注記の検査と編集を行います。",
   "annotations.goToProject": "プロジェクトへ移動",

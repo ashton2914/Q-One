@@ -281,6 +281,7 @@
   "annotations.kindPoint": "Point",
   "annotations.kindDatum": "Référence (Datum)",
   "annotations.duplicatePointIdSkipped": "ID de point en double sur la même page ignoré : {ids}",
+  "annotations.duplicateIdSkipped": "ID d’annotation en double ignoré : {ids}",
   "annotations.noDrawingActiveTitle": "Aucun dessin actif",
   "annotations.noDrawingActiveDescription": "Sélectionnez ou attachez un dessin PDF dans le module Projet ou Dessin pour inspecter et modifier ses annotations ici.",
   "annotations.goToProject": "Aller au projet",
