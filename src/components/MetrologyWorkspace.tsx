@@ -847,7 +847,7 @@ export const MetrologyWorkspace = memo(function MetrologyWorkspace({
       ) : (
         <div className="flex min-h-0 flex-1">
           {/* Two-Level Sliding Sidebar (Drawing-style) */}
-          <aside className="relative flex w-[340px] shrink-0 flex-col overflow-hidden border-r border-border-subtle bg-surface-chrome">
+          <aside className="relative flex w-[340px] shrink-0 flex-col overflow-clip border-r border-border-subtle bg-surface-chrome">
             {(() => {
               const isLevel2 =
                 sidebarLevel === "detail" && Boolean(activeDesign);
@@ -860,6 +860,7 @@ export const MetrologyWorkspace = memo(function MetrologyWorkspace({
                   {/* Level 2 (left slot): Design / Verify / Analyze */}
                   <div
                     aria-hidden={!isLevel2}
+                    inert={!isLevel2}
                     className={`flex h-full min-h-0 w-1/2 shrink-0 flex-col ${
                       isLevel2 ? "" : "pointer-events-none"
                     }`}
@@ -1145,6 +1146,7 @@ export const MetrologyWorkspace = memo(function MetrologyWorkspace({
                   {/* Level 1 (right slot): Metrology Designs List (aligned with DrawingListSidebar) */}
                   <div
                     aria-hidden={isLevel2}
+                    inert={isLevel2}
                     className={`flex h-full min-h-0 w-1/2 shrink-0 flex-col ${
                       isLevel2 ? "pointer-events-none" : ""
                     }`}
@@ -1222,15 +1224,8 @@ export const MetrologyWorkspace = memo(function MetrologyWorkspace({
                                         : "border-border-subtle bg-surface-canvas/60 text-ink-secondary hover:border-border-control hover:bg-surface-raised/60"
                                     }`}
                                   >
-                                    <button
-                                      type="button"
-                                      onClick={() => {
-                                        onSelectDesign(design.id);
-                                        setSidebarLevel("detail");
-                                      }}
-                                      className="flex min-w-0 flex-1 flex-col items-start text-left"
-                                    >
-                                      {isRenaming ? (
+                                    {isRenaming ? (
+                                      <div className="flex min-w-0 flex-1 flex-col items-start text-left">
                                         <input
                                           autoFocus
                                           value={renameValue}
@@ -1250,7 +1245,13 @@ export const MetrologyWorkspace = memo(function MetrologyWorkspace({
                                           onKeyDown={(e) => {
                                             if (e.nativeEvent.isComposing)
                                               return;
+                                            if (e.key === " ") {
+                                              e.stopPropagation();
+                                              return;
+                                            }
                                             if (e.key === "Enter") {
+                                              e.preventDefault();
+                                              e.stopPropagation();
                                               if (renameValue.trim()) {
                                                 onRenameDesign(
                                                   design.id,
@@ -1260,12 +1261,34 @@ export const MetrologyWorkspace = memo(function MetrologyWorkspace({
                                               setRenamingDesignId(null);
                                             }
                                             if (e.key === "Escape") {
+                                              e.preventDefault();
+                                              e.stopPropagation();
                                               setRenamingDesignId(null);
                                             }
                                           }}
                                           className="w-full rounded border border-border-focus bg-surface-canvas px-1 py-0.5 text-xs text-ink-primary outline-none"
                                         />
-                                      ) : (
+                                        <div className="mt-1 flex w-full items-center justify-between gap-2 font-mono text-[10px] text-ink-subtle">
+                                          <span className="truncate">
+                                            {meta
+                                              ? `${meta.drawing.version?.trim() || meta.drawing.filename} / ${meta.annotset.name}`
+                                              : design.annotsetId}
+                                          </span>
+                                          <span className="shrink-0">
+                                            {dimCount}
+                                          </span>
+                                        </div>
+                                      </div>
+                                    ) : (
+                                      <button
+                                        type="button"
+                                        onClick={() => {
+                                          setRenamingDesignId(null);
+                                          onSelectDesign(design.id);
+                                          setSidebarLevel("detail");
+                                        }}
+                                        className="flex min-w-0 flex-1 flex-col items-start text-left"
+                                      >
                                         <span className="flex w-full items-center gap-1.5 truncate font-medium">
                                           <DraftingCompass
                                             className={`h-3.5 w-3.5 shrink-0 ${
@@ -1281,18 +1304,18 @@ export const MetrologyWorkspace = memo(function MetrologyWorkspace({
                                             {design.name}
                                           </span>
                                         </span>
-                                      )}
-                                      <div className="mt-1 flex w-full items-center justify-between gap-2 font-mono text-[10px] text-ink-subtle">
-                                        <span className="truncate">
-                                          {meta
-                                            ? `${meta.drawing.version?.trim() || meta.drawing.filename} / ${meta.annotset.name}`
-                                            : design.annotsetId}
-                                        </span>
-                                        <span className="shrink-0">
-                                          {dimCount}
-                                        </span>
-                                      </div>
-                                    </button>
+                                        <div className="mt-1 flex w-full items-center justify-between gap-2 font-mono text-[10px] text-ink-subtle">
+                                          <span className="truncate">
+                                            {meta
+                                              ? `${meta.drawing.version?.trim() || meta.drawing.filename} / ${meta.annotset.name}`
+                                              : design.annotsetId}
+                                          </span>
+                                          <span className="shrink-0">
+                                            {dimCount}
+                                          </span>
+                                        </div>
+                                      </button>
+                                    )}
                                   </div>
                                 </li>
                               );
