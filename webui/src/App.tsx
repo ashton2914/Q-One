@@ -143,6 +143,10 @@ export function App() {
       setOldPw("");
       setNewPw("");
       setConfirmPw("");
+      sessionStorage.removeItem(TOKEN_STORAGE_KEY);
+      client.authToken = null;
+      setUser(null);
+      void refreshBootstrap();
     } finally {
       setPwBusy(false);
     }
@@ -293,7 +297,17 @@ export function App() {
 
         <main className="flex-1 overflow-y-auto p-6">
           {activeTab === "status" && <StatusView client={client} />}
-          {activeTab === "sessions" && <SessionsView client={client} />}
+          {activeTab === "sessions" && (
+            <SessionsView
+              client={client}
+              onCurrentSessionKilled={() => {
+                sessionStorage.removeItem(TOKEN_STORAGE_KEY);
+                client.authToken = null;
+                setUser(null);
+                void refreshBootstrap();
+              }}
+            />
+          )}
           {activeTab === "projects" && (
             <ProjectsView
               client={client}

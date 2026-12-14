@@ -104,6 +104,30 @@ impl E2eeTestClient {
         let status = parsed["status"].as_u64().unwrap() as u16;
         (status, parsed)
     }
+
+    async fn call_http_status(&mut self, method: &str, params: Value) -> reqwest::StatusCode {
+        let seq = self.c2s_seq;
+        self.c2s_seq += 1;
+        let inner = json!({
+            "method": method,
+            "authToken": self.auth_token,
+            "params": params,
+        });
+        let env = seal_envelope(
+            &self.keys.c2s_rpc,
+            &self.session_id,
+            seq,
+            serde_json::to_vec(&inner).unwrap().as_slice(),
+        )
+        .unwrap();
+        self.http
+            .post(format!("{}/api/v1/rpc", self.base_url))
+            .json(&env)
+            .send()
+            .await
+            .unwrap()
+            .status()
+    }
 }
 
 #[tokio::test]
@@ -772,9 +796,18 @@ async fn security_and_concurrency_hardening_tests() {
         .await;
     assert_eq!(st, 200);
 
-    // Old bob token must be invalidated (401)
+    // Old bob E2EE session must be killed immediately (HTTP 401)
+    assert_eq!(
+        bob_client.call_http_status("auth.me", json!({})).await,
+        reqwest::StatusCode::UNAUTHORIZED,
+        "old E2EE sessions must be killed on promoteToAdmin"
+    );
+    // Reconnecting with the old token must also be rejected (RPC 401)
+    let old_bob_token = bob_client.auth_token.clone();
+    let (mut bob_client, _) = E2eeTestClient::connect(&base_url, Some(&fp)).await;
+    bob_client.auth_token = old_bob_token;
     let (st, _) = bob_client.call("auth.me", json!({})).await;
-    assert_eq!(st, 401, "old sessions must be revoked on promoteToAdmin");
+    assert_eq!(st, 401, "old auth tokens must be revoked on promoteToAdmin");
 
     // Logging in with temp password sets mustChangePassword and blocks non-auth RPCs until changed
     let (_, bob_temp_login) = bob_client
@@ -908,6 +941,62 @@ async fn embedded_webui_and_admin_project_rpcs_lifecycle() {
         .call("admin.setUserStatus", json!({ "userId": dave_id, "isApproved": true }))
         .await;
     assert_eq!(st, 200);
+
+    // 3b. Manual session kill & auto-kill on user modification
+    let (mut dave_client, _) = E2eeTestClient::connect(&base_url, Some(&fp)).await;
+    let (st, dave_login) = dave_client
+        .call("auth.login", json!({ "username": "dave", "password": "dave-pw" }))
+        .await;
+    assert_eq!(st, 200);
+    let dave_tok_1 = dave_login["result"]["token"].as_str().unwrap().to_string();
+    dave_client.auth_token = Some(dave_tok_1.clone());
+
+    let (st, sess_list) = admin_client.call("server.sessions", json!({})).await;
+    assert_eq!(st, 200);
+    let dave_sess_id = sess_list["result"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|s| s["username"] == "dave")
+        .expect("dave session should be listed")["sessionId"]
+        .as_str()
+        .unwrap()
+        .to_string();
+
+    let (st, kill_res) = admin_client
+        .call("server.killSession", json!({ "sessionId": dave_sess_id }))
+        .await;
+    assert_eq!(st, 200);
+    assert_eq!(kill_res["result"]["killedSelf"], false);
+    assert_eq!(
+        dave_client.call_http_status("auth.me", json!({})).await,
+        reqwest::StatusCode::UNAUTHORIZED
+    );
+
+    let (mut dave_client_2, _) = E2eeTestClient::connect(&base_url, Some(&fp)).await;
+    dave_client_2.auth_token = Some(dave_tok_1);
+    let (st, _) = dave_client_2.call("auth.me", json!({})).await;
+    assert_eq!(st, 401, "killed session auth token must be revoked");
+
+    let (st, dave_login_2) = dave_client_2
+        .call("auth.login", json!({ "username": "dave", "password": "dave-pw" }))
+        .await;
+    assert_eq!(st, 200);
+    let dave_tok_2 = dave_login_2["result"]["token"].as_str().unwrap().to_string();
+    dave_client_2.auth_token = Some(dave_tok_2.clone());
+
+    let (st, _) = admin_client
+        .call("admin.setUserStatus", json!({ "userId": dave_id, "isActive": true }))
+        .await;
+    assert_eq!(st, 200);
+    assert_eq!(
+        dave_client_2.call_http_status("auth.me", json!({})).await,
+        reqwest::StatusCode::UNAUTHORIZED
+    );
+    let (mut dave_client_3, _) = E2eeTestClient::connect(&base_url, Some(&fp)).await;
+    dave_client_3.auth_token = Some(dave_tok_2);
+    let (st, _) = dave_client_3.call("auth.me", json!({})).await;
+    assert_eq!(st, 401, "user modification must revoke all user tokens");
 
     let (st, _) = admin_client
         .call("admin.promoteUser", json!({ "userId": dave_id, "tempPassword": "dave-temp" }))

@@ -1,8 +1,8 @@
 import { useEffect, useRef, useState } from "react";
-import { Globe, Monitor, RefreshCw, Terminal, UserCheck, UserX } from "lucide-react";
+import { Globe, Monitor, PowerOff, RefreshCw, Terminal, UserCheck, UserX } from "lucide-react";
 import { E2eeRpcClient } from "../lib/e2eeClient";
 import type { ActiveSessionInfo } from "../lib/types";
-import { Badge, Button, Switch } from "./ui";
+import { Badge, Button, Modal, Switch } from "./ui";
 
 function formatTimestamp(iso?: string | null): string {
   if (!iso) return "—";
@@ -31,11 +31,19 @@ function ClientTypeBadge({ clientType }: { clientType: string }) {
   return <Badge tone="amber">{clientType}</Badge>;
 }
 
-export function SessionsView({ client }: { client: E2eeRpcClient }) {
+export function SessionsView({
+  client,
+  onCurrentSessionKilled,
+}: {
+  client: E2eeRpcClient;
+  onCurrentSessionKilled: () => void;
+}) {
   const [sessions, setSessions] = useState<ActiveSessionInfo[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [autoRefresh, setAutoRefresh] = useState(true);
+  const [confirmTarget, setConfirmTarget] = useState<ActiveSessionInfo | null>(null);
+  const [killingId, setKillingId] = useState<string | null>(null);
   const inFlightRef = useRef(false);
 
   async function loadSessions() {
@@ -68,6 +76,32 @@ export function SessionsView({ client }: { client: E2eeRpcClient }) {
     }, 1000);
     return () => window.clearInterval(timer);
   }, [autoRefresh]);
+
+  async function handleKillConfirmed() {
+    if (!confirmTarget) return;
+    const target = confirmTarget;
+    setKillingId(target.sessionId);
+    setError(null);
+    try {
+      const res = await client.call<{ ok: boolean; killedSelf?: boolean }>("server.killSession", {
+        sessionId: target.sessionId,
+      });
+      if (res.status !== 200) {
+        setError(res.error ?? "Failed to kill session.");
+        return;
+      }
+      setConfirmTarget(null);
+      if (target.isCurrent || res.result?.killedSelf) {
+        onCurrentSessionKilled();
+        return;
+      }
+      await loadSessions();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Failed to kill session.");
+    } finally {
+      setKillingId(null);
+    }
+  }
 
   return (
     <div className="space-y-5 max-w-4xl">
@@ -141,6 +175,14 @@ export function SessionsView({ client }: { client: E2eeRpcClient }) {
                       <UserX className="h-3 w-3 text-ink-subtle" /> Unauthenticated
                     </Badge>
                   )}
+                  <Button
+                    type="button"
+                    variant="danger"
+                    disabled={killingId === s.sessionId}
+                    onClick={() => setConfirmTarget(s)}
+                  >
+                    <PowerOff className="h-3 w-3" /> Kill
+                  </Button>
                 </div>
               </div>
 
@@ -164,6 +206,64 @@ export function SessionsView({ client }: { client: E2eeRpcClient }) {
           ))}
         </div>
       )}
+
+      <Modal
+        open={confirmTarget !== null}
+        onClose={() => {
+          if (!killingId) setConfirmTarget(null);
+        }}
+        title="Kill Session"
+      >
+        {confirmTarget && (
+          <div className="space-y-4">
+            <p className="text-xs text-ink-secondary">
+              Terminate the{" "}
+              <span className="font-medium text-ink-primary">{confirmTarget.clientType}</span>{" "}
+              session{" "}
+              <span className="font-mono text-ink-primary">
+                {confirmTarget.sessionId.slice(0, 8)}
+              </span>
+              {confirmTarget.username ? (
+                <>
+                  {" "}
+                  for <span className="font-mono text-ink-primary">@{confirmTarget.username}</span>
+                </>
+              ) : null}
+              {confirmTarget.remoteAddr ? (
+                <>
+                  {" "}
+                  from <span className="font-mono text-ink-primary">{confirmTarget.remoteAddr}</span>
+                </>
+              ) : null}
+              ?
+            </p>
+            {confirmTarget.isCurrent && (
+              <div className="rounded-md border border-accent-warning/40 bg-accent-warning/10 px-3 py-2 text-xs text-accent-warning">
+                This is your current browser session. Killing it will sign you out immediately.
+              </div>
+            )}
+            <div className="flex justify-end gap-2">
+              <Button
+                type="button"
+                variant="secondary"
+                disabled={killingId !== null}
+                onClick={() => setConfirmTarget(null)}
+              >
+                Cancel
+              </Button>
+              <Button
+                type="button"
+                variant="danger"
+                disabled={killingId !== null}
+                onClick={() => void handleKillConfirmed()}
+              >
+                <PowerOff className="h-3.5 w-3.5" />
+                {killingId ? "Killing..." : "Kill Session"}
+              </Button>
+            </div>
+          </div>
+        )}
+      </Modal>
     </div>
   );
 }

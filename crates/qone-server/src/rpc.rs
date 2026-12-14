@@ -64,6 +64,7 @@ pub struct E2eeSession {
     pub display_name: Option<String>,
     pub is_server_admin: bool,
     pub logged_in_at_utc: Option<String>,
+    pub auth_token: Option<String>,
 }
 
 impl E2eeSession {
@@ -239,7 +240,12 @@ fn extract_client_info(
     (remote_addr, user_agent, client_type, os, browser)
 }
 
-async fn record_session_user(state: &ServerState, session_id: &str, user: &AuthenticatedUser) {
+async fn record_session_user(
+    state: &ServerState,
+    session_id: &str,
+    user: &AuthenticatedUser,
+    auth_token: Option<&str>,
+) {
     let mut sessions = state.sessions.write().await;
     if let Some(sess) = sessions.get_mut(session_id) {
         let changed = sess.user_id.as_deref() != Some(user.user_id.as_str());
@@ -247,6 +253,9 @@ async fn record_session_user(state: &ServerState, session_id: &str, user: &Authe
         sess.username = Some(user.username.clone());
         sess.display_name = Some(user.display_name.clone());
         sess.is_server_admin = user.is_server_admin;
+        if let Some(tok) = auth_token {
+            sess.auth_token = Some(tok.to_string());
+        }
         if changed || sess.logged_in_at_utc.is_none() {
             sess.logged_in_at_utc = Some(Utc::now().to_rfc3339());
         }
@@ -261,7 +270,19 @@ async fn clear_session_user(state: &ServerState, session_id: &str) {
         sess.display_name = None;
         sess.is_server_admin = false;
         sess.logged_in_at_utc = None;
+        sess.auth_token = None;
     }
+}
+
+async fn kill_all_user_sessions(state: &ServerState, target_user_id: &str) {
+    if let Ok(conn) = state.db.conn.lock() {
+        let _ = conn.execute(
+            "DELETE FROM sessions WHERE user_id = ?1",
+            rusqlite::params![target_user_id],
+        );
+    }
+    let mut sessions = state.sessions.write().await;
+    sessions.retain(|_, s| s.user_id.as_deref() != Some(target_user_id));
 }
 
 pub async fn handshake_handler(
@@ -312,6 +333,7 @@ pub async fn handshake_handler(
             display_name: None,
             is_server_admin: false,
             logged_in_at_utc: None,
+            auth_token: None,
         },
     );
     Ok(Json(resp))
@@ -405,7 +427,7 @@ async fn dispatch_rpc(
             let password = req.params["password"].as_str().unwrap_or("");
             match authenticate_user(&state.db, &state.keychain, username, password) {
                 Ok(login) => {
-                    record_session_user(&state, session_id, &login.user).await;
+                    record_session_user(&state, session_id, &login.user, Some(&login.token)).await;
                     RpcInnerResponse::ok(serde_json::to_value(login).unwrap())
                 }
                 Err(e) => RpcInnerResponse::err(401, e),
@@ -445,7 +467,7 @@ async fn dispatch_rpc(
                     Err(e) => RpcInnerResponse::err(500, e),
                 };
             }
-            record_session_user(&state, session_id, &user).await;
+            record_session_user(&state, session_id, &user, Some(token)).await;
             dispatch_authed_rpc(state, session_id, &user, &req.method, req.params).await
         }
     }
@@ -471,7 +493,10 @@ async fn dispatch_authed_rpc(
             let old_pw = params["oldPassword"].as_str().unwrap_or("");
             let new_pw = params["newPassword"].as_str().unwrap_or("");
             match complete_password_change(&state.db, &state.keychain, user, old_pw, new_pw) {
-                Ok(_) => RpcInnerResponse::ok(serde_json::json!({ "ok": true })),
+                Ok(_) => {
+                    kill_all_user_sessions(&state, &user.user_id).await;
+                    RpcInnerResponse::ok(serde_json::json!({ "ok": true }))
+                }
                 Err(e) => RpcInnerResponse::err(400, e),
             }
         }
@@ -503,7 +528,10 @@ async fn dispatch_authed_rpc(
             let target_id = params["userId"].as_str().unwrap_or("");
             let temp_pw = params["tempPassword"].as_str().unwrap_or("");
             match promote_user_with_temp_password(&state.db, &state.keychain, target_id, temp_pw) {
-                Ok(_) => RpcInnerResponse::ok(serde_json::json!({ "ok": true })),
+                Ok(_) => {
+                    kill_all_user_sessions(&state, target_id).await;
+                    RpcInnerResponse::ok(serde_json::json!({ "ok": true }))
+                }
                 Err(e) => RpcInnerResponse::err(400, e),
             }
         }
@@ -556,7 +584,10 @@ async fn dispatch_authed_rpc(
             let is_active = params.get("isActive").and_then(|v| v.as_bool());
             let is_approved = params.get("isApproved").and_then(|v| v.as_bool());
             match set_user_status(&state.db, target_id, is_active, is_approved) {
-                Ok(_) => RpcInnerResponse::ok(serde_json::json!({ "ok": true })),
+                Ok(_) => {
+                    kill_all_user_sessions(&state, target_id).await;
+                    RpcInnerResponse::ok(serde_json::json!({ "ok": true }))
+                }
                 Err(e) => RpcInnerResponse::err(400, e),
             }
         }
@@ -567,7 +598,10 @@ async fn dispatch_authed_rpc(
             let target_id = params["userId"].as_str().unwrap_or("");
             let temp_pw = params["tempPassword"].as_str().unwrap_or("");
             match reset_user_password(&state.db, &state.keychain, target_id, temp_pw) {
-                Ok(_) => RpcInnerResponse::ok(serde_json::json!({ "ok": true })),
+                Ok(_) => {
+                    kill_all_user_sessions(&state, target_id).await;
+                    RpcInnerResponse::ok(serde_json::json!({ "ok": true }))
+                }
                 Err(e) => RpcInnerResponse::err(400, e),
             }
         }
@@ -577,7 +611,10 @@ async fn dispatch_authed_rpc(
             }
             let target_id = params["userId"].as_str().unwrap_or("");
             match demote_admin(&state.db, target_id) {
-                Ok(_) => RpcInnerResponse::ok(serde_json::json!({ "ok": true })),
+                Ok(_) => {
+                    kill_all_user_sessions(&state, target_id).await;
+                    RpcInnerResponse::ok(serde_json::json!({ "ok": true }))
+                }
                 Err(e) => RpcInnerResponse::err(400, e),
             }
         }
@@ -587,7 +624,10 @@ async fn dispatch_authed_rpc(
             }
             let target_id = params["userId"].as_str().unwrap_or("");
             match delete_user(&state.db, target_id) {
-                Ok(_) => RpcInnerResponse::ok(serde_json::json!({ "ok": true })),
+                Ok(_) => {
+                    kill_all_user_sessions(&state, target_id).await;
+                    RpcInnerResponse::ok(serde_json::json!({ "ok": true }))
+                }
                 Err(e) => RpcInnerResponse::err(400, e),
             }
         }
@@ -996,6 +1036,32 @@ async fn dispatch_authed_rpc(
                 })
                 .collect();
             RpcInnerResponse::ok(serde_json::Value::Array(payload))
+        }
+        "server.killSession" => {
+            let target_id = params["sessionId"].as_str().unwrap_or("");
+            if target_id.is_empty() {
+                return RpcInnerResponse::err(400, "Missing sessionId.");
+            }
+            let removed_token = {
+                let mut sessions = state.sessions.write().await;
+                let Some(target) = sessions.get(target_id) else {
+                    return RpcInnerResponse::err(404, "Session not found.");
+                };
+                let allowed = user.is_server_admin
+                    || target.user_id.as_deref() == Some(user.user_id.as_str())
+                    || target_id == session_id;
+                if !allowed {
+                    return RpcInnerResponse::err(403, "Forbidden: cannot kill another user's session.");
+                }
+                sessions.remove(target_id).and_then(|s| s.auth_token)
+            };
+            if let Some(tok) = removed_token {
+                let _ = logout_session(&state.db, &tok);
+            }
+            RpcInnerResponse::ok(serde_json::json!({
+                "ok": true,
+                "killedSelf": target_id == session_id,
+            }))
         }
         _ => RpcInnerResponse::err(404, format!("Unknown RPC method '{method}'")),
     }
