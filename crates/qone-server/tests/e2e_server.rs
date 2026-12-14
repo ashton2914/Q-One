@@ -1260,18 +1260,23 @@ async fn supply_chain_teams_roles_and_part_subtree_isolation_e2e() {
     assert_eq!(st, 200);
     let part_admin_id = u_part["result"]["userId"].as_str().unwrap().to_string();
 
-    // Create Team with Drawing Admin + Viewer
+    // Create nested Team hierarchy: Vendor A -> Vendor A Drawing (no roles on teams)
     let (st, team_res) = admin
         .call("admin.teams.create", json!({ "name": "Vendor A", "description": "Sub-assembly supplier" }))
         .await;
     assert_eq!(st, 200);
     let team_id = team_res["result"]["id"].as_str().unwrap().to_string();
+    let (st, sub_team_res) = admin
+        .call("admin.teams.create", json!({ "name": "Vendor A Drawing", "description": "Drawing sub-team", "parentId": team_id }))
+        .await;
+    assert_eq!(st, 200);
+    let sub_team_id = sub_team_res["result"]["id"].as_str().unwrap().to_string();
     let (st, _) = admin
-        .call("admin.teams.setMember", json!({ "teamId": team_id, "userId": draw_id, "roleId": "role_drawing_admin" }))
+        .call("admin.teams.setMember", json!({ "teamId": sub_team_id, "userId": draw_id }))
         .await;
     assert_eq!(st, 200);
     let (st, _) = admin
-        .call("admin.teams.setMember", json!({ "teamId": team_id, "userId": view_id, "roleId": "role_viewer" }))
+        .call("admin.teams.setMember", json!({ "teamId": team_id, "userId": view_id }))
         .await;
     assert_eq!(st, 200);
 
@@ -1316,13 +1321,22 @@ async fn supply_chain_teams_roles_and_part_subtree_isolation_e2e() {
         assert_eq!(st, 200);
     }
 
-    // Grant Vendor A team access to `sub` (subtree), and v_part as Part Admin on `sub` (subtree)
+    // Grant Vendor A team Part Access to `sub`, Vendor A Drawing sub-team to Drawing Admin on `sub`,
+    // and v_part to Part Access + Part Admin on `sub`
     let (st, _) = admin
-        .call("project.partAcls.set", json!({ "projectId": pid, "partId": "sub", "principalType": "team", "principalId": team_id, "scope": "subtree" }))
+        .call("project.partGroups.addMember", json!({ "projectId": pid, "partId": "sub", "groupKey": "access", "principalType": "team", "principalId": team_id }))
         .await;
     assert_eq!(st, 200);
     let (st, _) = admin
-        .call("project.partAcls.set", json!({ "projectId": pid, "partId": "sub", "principalType": "user", "principalId": part_admin_id, "roleId": "role_part_admin", "scope": "subtree" }))
+        .call("project.partGroups.addMember", json!({ "projectId": pid, "partId": "sub", "groupKey": "drawing_admin", "principalType": "team", "principalId": sub_team_id }))
+        .await;
+    assert_eq!(st, 200);
+    let (st, _) = admin
+        .call("project.partGroups.addMember", json!({ "projectId": pid, "partId": "sub", "groupKey": "access", "principalType": "user", "principalId": part_admin_id }))
+        .await;
+    assert_eq!(st, 200);
+    let (st, _) = admin
+        .call("project.partGroups.addMember", json!({ "projectId": pid, "partId": "sub", "groupKey": "part_admin", "principalType": "user", "principalId": part_admin_id }))
         .await;
     assert_eq!(st, 200);
 

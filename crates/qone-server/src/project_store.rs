@@ -1848,14 +1848,28 @@ pub fn list_projects(
              FROM projects p
              ORDER BY p.updated_at DESC"
         } else {
-            "SELECT DISTINCT p.id, p.name, p.created_at, p.updated_at,
+            "WITH RECURSIVE effective_teams(team_id) AS (
+                SELECT team_id FROM team_members WHERE user_id = ?1
+                UNION
+                SELECT t.parent_id FROM teams t
+                JOIN effective_teams et ON t.id = et.team_id
+                WHERE t.parent_id IS NOT NULL
+             )
+             SELECT DISTINCT p.id, p.name, p.created_at, p.updated_at,
                     (SELECT COUNT(*) FROM project_members pm2 WHERE pm2.project_id = p.id) AS member_count,
                     COALESCE((SELECT pm.is_project_admin FROM project_members pm WHERE pm.project_id = p.id AND pm.user_id = ?1), 0) AS is_pa
              FROM projects p
              LEFT JOIN project_members pm ON pm.project_id = p.id AND pm.user_id = ?1
              WHERE pm.user_id IS NOT NULL
-                OR EXISTS (SELECT 1 FROM part_acls a WHERE a.project_id = p.id AND a.principal_type = 'user' AND a.principal_id = ?1)
-                OR EXISTS (SELECT 1 FROM part_acls a JOIN team_members tm ON tm.team_id = a.principal_id WHERE a.project_id = p.id AND a.principal_type = 'team' AND tm.user_id = ?1)
+                OR EXISTS (
+                    SELECT 1 FROM part_group_members pgm
+                    WHERE pgm.project_id = p.id AND pgm.group_key = 'access' AND pgm.principal_type = 'user' AND pgm.principal_id = ?1
+                )
+                OR EXISTS (
+                    SELECT 1 FROM part_group_members pgm
+                    WHERE pgm.project_id = p.id AND pgm.group_key = 'access' AND pgm.principal_type = 'team'
+                      AND pgm.principal_id IN (SELECT team_id FROM effective_teams)
+                )
              ORDER BY p.updated_at DESC"
         };
         let mut stmt = conn.prepare(sql).map_err(|e| e.to_string())?;

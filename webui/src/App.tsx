@@ -1,11 +1,10 @@
 import { useEffect, useMemo, useState, type FormEvent } from "react";
-import { Activity, FolderKanban, KeyRound, LogOut, MonitorSmartphone, Settings, Shield, ShieldCheck, Users, UsersRound } from "lucide-react";
+import { Activity, FolderKanban, KeyRound, LogOut, MonitorSmartphone, Settings, ShieldCheck, Users, UsersRound } from "lucide-react";
 import { E2eeRpcClient } from "./lib/e2eeClient";
 import type { AuthenticatedUser, ServerInfo } from "./lib/types";
 import { AuthScreen, ForcedPasswordChangeView, UnlockServerView } from "./components/AuthViews";
 import { ProjectsView } from "./components/ProjectsView";
 import { QOneLogo } from "./components/QOneLogo";
-import { RolesView } from "./components/RolesView";
 import { SessionsView } from "./components/SessionsView";
 import { SettingsView } from "./components/SettingsView";
 import { StatusView } from "./components/StatusView";
@@ -52,9 +51,9 @@ function clearAuthToken() {
   localStorage.removeItem(LOCAL_SESSION_KEY);
 }
 
-type NavTab = "status" | "sessions" | "projects" | "users" | "teams" | "roles" | "settings";
+type NavTab = "status" | "sessions" | "projects" | "users" | "teams" | "settings";
 
-const VALID_TABS: NavTab[] = ["status", "sessions", "projects", "users", "teams", "roles", "settings"];
+const VALID_TABS: NavTab[] = ["status", "sessions", "projects", "users", "teams", "settings"];
 
 function parseHashTab(): NavTab {
   const raw = window.location.hash.replace(/^#\/?/, "").split("?")[0] as NavTab;
@@ -89,7 +88,7 @@ export function App() {
     if (!user) return;
     if (
       !user.isServerAdmin &&
-      (activeTab === "users" || activeTab === "teams" || activeTab === "roles" || activeTab === "settings")
+      (activeTab === "users" || activeTab === "teams" || activeTab === "settings")
     ) {
       navigateTab("status");
       return;
@@ -340,17 +339,6 @@ export function App() {
               </button>
               <button
                 type="button"
-                onClick={() => navigateTab("roles")}
-                className={`flex w-full items-center gap-2 rounded-md px-3 py-2 text-xs font-medium cursor-pointer ${
-                  activeTab === "roles"
-                    ? "bg-surface-raised text-ink-primary"
-                    : "text-ink-muted hover:bg-surface-canvas hover:text-ink-primary"
-                }`}
-              >
-                <Shield className="h-4 w-4" /> Roles
-              </button>
-              <button
-                type="button"
                 onClick={() => navigateTab("settings")}
                 className={`flex w-full items-center gap-2 rounded-md px-3 py-2 text-xs font-medium cursor-pointer ${
                   activeTab === "settings"
@@ -389,7 +377,6 @@ export function App() {
             <UsersView client={client} currentUser={user} />
           )}
           {activeTab === "teams" && user.isServerAdmin && <TeamsView client={client} />}
-          {activeTab === "roles" && user.isServerAdmin && <RolesView client={client} />}
           {activeTab === "settings" && user.isServerAdmin && (
             <SettingsView client={client} serverInfo={serverInfo} onRefresh={refreshBootstrap} />
           )}

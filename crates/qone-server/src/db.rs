@@ -164,13 +164,14 @@ impl Db {
                 id TEXT PRIMARY KEY,
                 name TEXT NOT NULL UNIQUE,
                 description TEXT NOT NULL DEFAULT '',
+                parent_id TEXT REFERENCES teams(id) ON DELETE SET NULL,
                 created_at TEXT NOT NULL
             );
 
             CREATE TABLE IF NOT EXISTS team_members (
                 team_id TEXT NOT NULL REFERENCES teams(id) ON DELETE CASCADE,
                 user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
-                role_id TEXT NOT NULL REFERENCES role_presets(id),
+                role_id TEXT NOT NULL DEFAULT 'role_viewer' REFERENCES role_presets(id),
                 PRIMARY KEY (team_id, user_id)
             );
 
@@ -184,9 +185,31 @@ impl Db {
                 scope TEXT NOT NULL DEFAULT 'subtree',
                 UNIQUE(project_id, part_id, principal_type, principal_id)
             );
+
+            CREATE TABLE IF NOT EXISTS part_group_settings (
+                project_id TEXT NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
+                part_id TEXT NOT NULL,
+                group_key TEXT NOT NULL,
+                include_downstream INTEGER NOT NULL DEFAULT 1,
+                PRIMARY KEY (project_id, part_id, group_key)
+            );
+
+            CREATE TABLE IF NOT EXISTS part_group_members (
+                id TEXT PRIMARY KEY,
+                project_id TEXT NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
+                part_id TEXT NOT NULL,
+                group_key TEXT NOT NULL,
+                principal_type TEXT NOT NULL,
+                principal_id TEXT NOT NULL,
+                UNIQUE(project_id, part_id, group_key, principal_type, principal_id)
+            );
             "#,
         )
         .map_err(|e| format!("Failed to run SQLite migrations: {e}"))?;
+        let _ = conn.execute(
+            "ALTER TABLE teams ADD COLUMN parent_id TEXT REFERENCES teams(id) ON DELETE SET NULL",
+            [],
+        );
         Ok(())
     }
 }

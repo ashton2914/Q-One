@@ -99,11 +99,7 @@ export interface BackupConfig {
   retainCount: number;
 }
 
-export interface RolePreset {
-  id: string;
-  name: string;
-  description: string;
-  isBuiltin: boolean;
+export interface PartCapabilities {
   canManageParts: boolean;
   canManageDrawings: boolean;
   canManageAnnotsets: boolean;
@@ -113,42 +109,43 @@ export interface RolePreset {
   canView: boolean;
 }
 
-export interface EffectivePartCaps {
-  canManageParts: boolean;
-  canManageDrawings: boolean;
-  canManageAnnotsets: boolean;
-  canManageMetrology: boolean;
-  canManageMeasurements: boolean;
-  canEditContents: boolean;
-  canView: boolean;
-}
+export type EffectivePartCaps = PartCapabilities;
 
 export interface TeamMemberEntry {
   userId: string;
   username: string;
   displayName: string;
-  roleId: string;
-  roleName: string;
 }
 
 export interface TeamSummary {
   id: string;
   name: string;
   description: string;
+  parentId: string | null;
   createdAt: string;
   members: TeamMemberEntry[];
 }
 
-export interface PartAclEntry {
+export type PartGroupKey =
+  | "access"
+  | "part_admin"
+  | "drawing_admin"
+  | "annotset_admin"
+  | "metrology_admin"
+  | "measurement_admin";
+
+export interface PartGroupMemberEntry {
   id: string;
-  projectId: string;
-  partId: string;
-  principalType: "user" | "team";
+  principalType: "team" | "user";
   principalId: string;
-  principalLabel: string;
-  roleId?: string | null;
-  roleName?: string | null;
-  scope: "self" | "subtree";
+  principalName: string;
+  principalSubtitle?: string | null;
+}
+
+export interface PartGroupState {
+  groupKey: PartGroupKey;
+  includeDownstream: boolean;
+  members: PartGroupMemberEntry[];
 }
 
 export interface PartTreePart {
