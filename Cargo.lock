@@ -2936,6 +2936,7 @@ dependencies = [
  "tempfile",
  "tokio",
  "tokio-tungstenite 0.26.2",
+ "tower-http",
  "uuid",
  "x25519-dalek",
 ]

@@ -820,6 +820,24 @@ async fn embedded_webui_and_admin_project_rpcs_lifecycle() {
     let api_404 = http.get(format!("{base_url}/api/v1/unknown")).send().await.unwrap();
     assert_eq!(api_404.status(), reqwest::StatusCode::NOT_FOUND);
 
+    // 1b. CORS preflight for Desktop origins (tauri://localhost, http://localhost:...)
+    let cors_preflight = http
+        .request(reqwest::Method::OPTIONS, format!("{base_url}/api/v1/handshake"))
+        .header("Origin", "tauri://localhost")
+        .header("Access-Control-Request-Method", "POST")
+        .header("Access-Control-Request-Headers", "content-type")
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(cors_preflight.status(), reqwest::StatusCode::OK);
+    assert_eq!(
+        cors_preflight
+            .headers()
+            .get("access-control-allow-origin")
+            .and_then(|v| v.to_str().ok()),
+        Some("*")
+    );
+
     // 2. E2EE unlock + server.info includes registrationPolicy, listenHost, listenPort
     let (mut admin_client, _) = E2eeTestClient::connect(&base_url, Some(&fp)).await;
     let (st, _) = admin_client
