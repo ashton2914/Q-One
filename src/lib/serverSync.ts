@@ -153,6 +153,19 @@ export function diffDirtyUnits(
   return dirty;
 }
 
+export function diffDeletedUnits(
+  prevUnits: Record<string, unknown>,
+  nextUnits: Record<string, unknown>,
+): string[] {
+  const deleted: string[] = [];
+  for (const key of Object.keys(prevUnits)) {
+    if (key !== "part_tree" && !(key in nextUnits)) {
+      deleted.push(key);
+    }
+  }
+  return deleted;
+}
+
 export function assembleProjectFromUnits(
   outline: ServerProjectOutline,
   envelopes: ServerUnitEnvelope[],
@@ -223,6 +236,51 @@ export function applyRemoteUnitUpdate(
   unitKey: string,
   payload: unknown,
 ): ProjectData {
+  if (payload === null) {
+    if (unitKey.startsWith("drawing:")) {
+      const id = unitKey.slice("drawing:".length);
+      return {
+        ...project,
+        drawings: project.drawings.filter((d) => d.id !== id),
+        dimensions: project.dimensions.filter((d) => d.drawingId !== id),
+        pointGroups: (project.pointGroups ?? []).filter((g) => g.drawingId !== id),
+      };
+    }
+    if (unitKey.startsWith("annotset:")) {
+      const id = unitKey.slice("annotset:".length);
+      return {
+        ...project,
+        drawings: project.drawings.map((d) => ({
+          ...d,
+          annotsets: (d.annotsets ?? []).filter((a) => a.id !== id),
+        })),
+        dimensions: project.dimensions.filter((d) => d.annotsetId !== id),
+        pointGroups: (project.pointGroups ?? []).filter((g) => g.annotsetId !== id),
+      };
+    }
+    if (unitKey.startsWith("mtd:")) {
+      const id = unitKey.slice("mtd:".length);
+      return {
+        ...project,
+        metrologyDesigns: (project.metrologyDesigns ?? []).filter((m) => m.id !== id),
+      };
+    }
+    if (unitKey.startsWith("measurement:")) {
+      const id = unitKey.slice("measurement:".length);
+      return {
+        ...project,
+        measurements: (project.measurements ?? []).filter((m) => m.id !== id),
+      };
+    }
+    if (unitKey.startsWith("asset:")) {
+      const id = unitKey.slice("asset:".length);
+      return {
+        ...project,
+        assets: (project.assets ?? []).filter((a) => a.id !== id),
+      };
+    }
+    return project;
+  }
   if (unitKey === "part_tree") {
     return {
       ...project,

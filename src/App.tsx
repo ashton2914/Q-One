@@ -55,6 +55,7 @@ import { fromBase64 } from "./lib/serverClient";
 import {
   applyRemoteUnitUpdate,
   assembleProjectFromUnits,
+  diffDeletedUnits,
   diffDirtyUnits,
   extractUnitsFromProject,
   type ServerConflictPayload,
@@ -1781,7 +1782,8 @@ export default function App() {
     try {
       const nextUnits = extractUnitsFromProject(project);
       const dirtyKeys = diffDirtyUnits(lastSyncedUnitsRef.current, nextUnits);
-      if (dirtyKeys.length === 0) {
+      const deletedKeys = diffDeletedUnits(lastSyncedUnitsRef.current, nextUnits);
+      if (dirtyKeys.length === 0 && deletedKeys.length === 0) {
         setIsDirty(false);
         return;
       }
@@ -1806,6 +1808,32 @@ export default function App() {
           setStatus({
             kind: "error",
             text: res.error ?? `Failed to sync ${unitKey}`,
+          });
+          return;
+        }
+      }
+
+      for (const unitKey of deletedKeys) {
+        const baseVersion = remoteUnitVersionsRef.current[unitKey] ?? 0;
+        const res = await remoteSession.client.call<{ ok: boolean; version?: number }>(
+          "project.deleteUnit",
+          {
+            projectId: remoteSession.projectSummary.id,
+            unitKey,
+            baseVersion,
+          },
+        );
+        if (res.status === 200) {
+          delete remoteUnitVersionsRef.current[unitKey];
+          delete lastSyncedUnitsRef.current[unitKey];
+          setRemoteConflict((prev) => (prev?.unitKey === unitKey ? null : prev));
+        } else if (res.status === 409 && res.result) {
+          setRemoteConflict(res.result as unknown as ServerConflictPayload);
+          return;
+        } else {
+          setStatus({
+            kind: "error",
+            text: res.error ?? `Failed to delete ${unitKey}`,
           });
           return;
         }
@@ -1901,8 +1929,13 @@ export default function App() {
 
       ctx.client.connectWs(outline.id, (ev) => {
         if (ev.type === "unitUpdated" && ev.project_id === outline.id) {
-          remoteUnitVersionsRef.current[ev.unit_key] = ev.new_version;
-          lastSyncedUnitsRef.current[ev.unit_key] = ev.unit_data;
+          if (ev.unit_data === null) {
+            delete remoteUnitVersionsRef.current[ev.unit_key];
+            delete lastSyncedUnitsRef.current[ev.unit_key];
+          } else {
+            remoteUnitVersionsRef.current[ev.unit_key] = ev.new_version;
+            lastSyncedUnitsRef.current[ev.unit_key] = ev.unit_data;
+          }
           applyingRemoteRef.current = true;
           setProject((prev) =>
             prev ? applyRemoteUnitUpdate(prev, ev.unit_key, ev.unit_data) : prev,
@@ -5078,7 +5111,7 @@ export default function App() {
       } else if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "s") {
         if (project) {
           e.preventDefault();
-          void persistProject(false);
+          handleSave();
         }
       } else if (
         !e.metaKey &&
@@ -5221,6 +5254,7 @@ export default function App() {
     handleAddDimension,
     handleStartEditing,
     handleCancelEditing,
+    handleSave,
     persistProject,
   ]);
 

@@ -16,6 +16,7 @@ import {
 import {
   applyRemoteUnitUpdate,
   assembleProjectFromUnits,
+  diffDeletedUnits,
   diffDirtyUnits,
   extractUnitsFromProject,
 } from "../serverSync";
@@ -175,5 +176,26 @@ describe("serverClient & serverSync", () => {
 
     const remoteApplied = applyRemoteUnitUpdate(assembled, "annotset:ann-1", unitsB["annotset:ann-1"]);
     expect(remoteApplied.drawings[0].annotsets?.[0].name).toBe("Edited");
+
+    const withMeas: ProjectData = {
+      ...remoteApplied,
+      measurements: [
+        {
+          id: "m-1",
+          partId: "part-1",
+          drawingId: "drw-1",
+          annotsetId: "ann-1",
+          name: "Batch 1",
+          type: "cpk",
+          createdAt: "2026-12-14T00:00:00Z",
+          attributeColumns: [],
+          rows: [],
+        },
+      ],
+    };
+    const unitsWithMeas = extractUnitsFromProject(withMeas);
+    expect(diffDeletedUnits(unitsWithMeas, unitsA)).toEqual(["measurement:m-1"]);
+    const afterDelete = applyRemoteUnitUpdate(withMeas, "measurement:m-1", null);
+    expect(afterDelete.measurements).toEqual([]);
   });
 });

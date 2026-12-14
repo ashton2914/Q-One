@@ -14,7 +14,7 @@ use crate::keychain::{
     unlock_with_admin_password, KeychainState,
 };
 use crate::project_store::{
-    commit_unit, create_empty_project, delete_project, disable_encrypted_mode,
+    commit_unit, create_empty_project, delete_project, delete_unit, disable_encrypted_mode,
     enable_encrypted_mode, export_qone_project, get_audit_logs, get_blob, get_project_outline,
     get_unit, import_qone_project, list_project_members, list_projects, put_blob,
     remove_project_member, rename_project, set_part_drawing_admin, set_project_member,
@@ -991,6 +991,49 @@ async fn dispatch_authed_rpc(
                         )
                         .await;
                     RpcInnerResponse::ok(serde_json::to_value(env).unwrap())
+                }
+                Err(CommitError::Conflict(c)) => RpcInnerResponse {
+                    status: 409,
+                    result: Some(serde_json::to_value(c).unwrap()),
+                    error: Some("Version conflict".to_string()),
+                },
+                Err(CommitError::Forbidden(msg)) => RpcInnerResponse::err(403, msg),
+                Err(CommitError::Other(msg)) => RpcInnerResponse::err(400, msg),
+            }
+        }
+        "project.deleteUnit" => {
+            let project_id = params["projectId"].as_str().unwrap_or("");
+            let unit_key = params["unitKey"].as_str().unwrap_or("");
+            let base_version = params["baseVersion"].as_u64().unwrap_or(0);
+            match delete_unit(
+                &state.db,
+                &state.keychain,
+                &state.project_locks,
+                project_id,
+                unit_key,
+                base_version,
+                user,
+            )
+            .await
+            {
+                Ok(new_version) => {
+                    state
+                        .ws_hub
+                        .broadcast(
+                            project_id,
+                            &WsServerEvent::UnitUpdated {
+                                project_id: project_id.to_string(),
+                                unit_key: unit_key.to_string(),
+                                new_version,
+                                unit_data: serde_json::Value::Null,
+                                actor: user.username.clone(),
+                            },
+                        )
+                        .await;
+                    RpcInnerResponse::ok(serde_json::json!({
+                        "ok": true,
+                        "version": new_version,
+                    }))
                 }
                 Err(CommitError::Conflict(c)) => RpcInnerResponse {
                     status: 409,

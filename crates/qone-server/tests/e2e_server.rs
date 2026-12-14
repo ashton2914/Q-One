@@ -1026,6 +1026,41 @@ async fn embedded_webui_and_admin_project_rpcs_lifecycle() {
     assert_eq!(st, 200);
     assert_eq!(rename_res["result"]["name"], "Renamed WebUI Project");
 
+    // Commit and delete a measurement unit via project.deleteUnit
+    let (st, m_commit) = admin_client
+        .call(
+            "project.commitUnit",
+            json!({
+                "projectId": pid,
+                "unitKey": "measurement:m-del",
+                "baseVersion": 0,
+                "payload": { "id": "m-del", "name": "To Delete", "createdAt": "2026-12-14T00:00:00Z", "rows": [] },
+                "summary": "Create measurement"
+            }),
+        )
+        .await;
+    assert_eq!(st, 200);
+    let m_ver = m_commit["result"]["version"].as_u64().unwrap();
+    let (st, _) = admin_client
+        .call(
+            "project.deleteUnit",
+            json!({ "projectId": pid, "unitKey": "measurement:m-del", "baseVersion": m_ver }),
+        )
+        .await;
+    assert_eq!(st, 200);
+    let (st, out_after_del) = admin_client
+        .call("project.outline", json!({ "projectId": pid }))
+        .await;
+    assert_eq!(st, 200);
+    assert!(
+        !out_after_del["result"]["units"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|u| u["unitKey"] == "measurement:m-del"),
+        "deleted unit must be removed from project.outline"
+    );
+
     // Test chunked .qone import using exported bytes split into 2 chunks
     let (st, exp_res) = admin_client
         .call("project.exportQone", json!({ "projectId": pid }))

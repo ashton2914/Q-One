@@ -1099,6 +1099,139 @@ pub async fn commit_unit(
     })
 }
 
+pub async fn delete_unit(
+    db: &Db,
+    keychain: &KeychainState,
+    locks: &ProjectLocks,
+    project_id: &str,
+    unit_key: &str,
+    base_version: u64,
+    actor: &AuthenticatedUser,
+) -> Result<u64, CommitError> {
+    let kind = SyncUnitKind::parse(unit_key)
+        .ok_or_else(|| CommitError::Other(format!("Invalid unit key '{unit_key}'")))?;
+    if matches!(kind, SyncUnitKind::PartTree) {
+        return Err(CommitError::Forbidden("Cannot delete part_tree unit.".to_string()));
+    }
+    let _mode_guard = locks.mode_read().await;
+    let project_mutex = locks.get(project_id);
+    let _guard = project_mutex.lock().await;
+
+    let existing: Option<(u64, String, String, Vec<u8>, bool)> = {
+        let conn = db.conn.lock().map_err(|_| CommitError::Other("DB lock poisoned".into()))?;
+        conn.query_row(
+            "SELECT version, updated_at, updated_by, payload_json, is_smk_encrypted
+             FROM project_units WHERE project_id = ?1 AND unit_key = ?2",
+            params![project_id, unit_key],
+            |r| {
+                Ok((
+                    r.get::<_, i64>(0)? as u64,
+                    r.get(1)?,
+                    r.get(2)?,
+                    r.get(3)?,
+                    r.get::<_, i64>(4)? != 0,
+                ))
+            },
+        )
+        .optional()
+        .map_err(|e| CommitError::Other(e.to_string()))?
+    };
+
+    let Some((current_version, updated_at, updated_by, blob, is_enc)) = existing else {
+        return Ok(base_version);
+    };
+
+    let snap = decode_unit_payload(keychain, &blob, is_enc).map_err(CommitError::Other)?;
+    let is_locked = match &kind {
+        SyncUnitKind::Annotset(_) => snap
+            .get("annotset")
+            .and_then(|a| a.get("locked"))
+            .and_then(|v| v.as_bool())
+            .unwrap_or(false),
+        SyncUnitKind::Mtd(_) => snap
+            .get("locked")
+            .and_then(|v| v.as_bool())
+            .unwrap_or(false),
+        _ => false,
+    };
+
+    let authoritative_part_id: Option<String> = match &kind {
+        SyncUnitKind::Drawing(drw_id) => {
+            find_part_id_for_drawing(db, keychain, project_id, drw_id).map_err(CommitError::Other)?
+        }
+        _ => None,
+    };
+
+    let action = match &kind {
+        SyncUnitKind::Drawing(_) => ProjectAction::EditDrawingFiles,
+        SyncUnitKind::Asset(_) => ProjectAction::EditUnitContents,
+        _ => ProjectAction::ManageUnitLifecycleAndAcl,
+    };
+
+    let resource_pair = kind.resource_id().map(|rid| (kind.resource_kind(), rid));
+    let ctx = load_permission_context(
+        db,
+        project_id,
+        &actor.user_id,
+        authoritative_part_id.as_deref(),
+        resource_pair,
+        is_locked,
+    )
+    .map_err(CommitError::Other)?;
+    authorize(&ctx, action).map_err(|e| CommitError::Forbidden(e.to_string()))?;
+
+    if base_version > 0 && current_version != base_version {
+        return Err(CommitError::Conflict(ConflictPayload {
+            unit_key: unit_key.to_string(),
+            current_version,
+            updated_by: Some(updated_by),
+            updated_at: Some(updated_at),
+            latest_snapshot: snap,
+        }));
+    }
+
+    let new_version = current_version + 1;
+    let now = Utc::now().to_rfc3339();
+    let mut conn = db
+        .conn
+        .lock()
+        .map_err(|_| CommitError::Other("DB lock poisoned".into()))?;
+    let tx = conn.transaction().map_err(|e| CommitError::Other(e.to_string()))?;
+    tx.execute(
+        "DELETE FROM project_units WHERE project_id = ?1 AND unit_key = ?2",
+        params![project_id, unit_key],
+    )
+    .map_err(|e| CommitError::Other(e.to_string()))?;
+
+    if let Some(rid) = kind.resource_id() {
+        let _ = tx.execute(
+            "DELETE FROM resource_acls WHERE project_id = ?1 AND resource_kind = ?2 AND resource_id = ?3",
+            params![project_id, kind.resource_kind(), rid],
+        );
+    }
+
+    tx.execute(
+        "UPDATE projects SET updated_at = ?1 WHERE id = ?2",
+        params![now, project_id],
+    )
+    .map_err(|e| CommitError::Other(e.to_string()))?;
+
+    append_audit_log(
+        &tx,
+        project_id,
+        actor,
+        kind.resource_kind(),
+        kind.resource_id().unwrap_or(unit_key),
+        unit_key,
+        "delete",
+        &format!("Deleted {unit_key}"),
+    )
+    .map_err(CommitError::Other)?;
+
+    tx.commit().map_err(|e| CommitError::Other(e.to_string()))?;
+    Ok(new_version)
+}
+
 pub fn set_project_member(
     db: &Db,
     project_id: &str,
