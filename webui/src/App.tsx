@@ -138,7 +138,14 @@ export function App() {
       <UnlockServerView
         client={client}
         fingerprint={serverInfo.fingerprint}
-        onUnlocked={refreshBootstrap}
+        onUnlocked={async (token, loggedUser) => {
+          if (token && loggedUser) {
+            await handleLoggedIn(token, loggedUser);
+            setServerInfo((prev) => (prev ? { ...prev, serverLocked: false } : prev));
+          } else {
+            await refreshBootstrap();
+          }
+        }}
       />
     );
   }

@@ -147,7 +147,7 @@ export function ServerConnectModal({
 
   async function handleUnlock(e: FormEvent) {
     e.preventDefault();
-    if (!client) return;
+    if (!client || !activeConn) return;
     setBusy(true);
     setError(null);
     try {
@@ -159,6 +159,27 @@ export function ServerConnectModal({
       const infoRes = await client.call<ServerInfo>("server.info");
       if (infoRes.status === 200 && infoRes.result) {
         setServerInfo(infoRes.result);
+      }
+      const loginRes = await client.call<{ token: string; user: ServerUser }>("auth.login", {
+        username,
+        password,
+      });
+      if (loginRes.status === 200 && loginRes.result) {
+        client.authToken = loginRes.result.token;
+        setUser(loginRes.result.user);
+        const updatedConn: SavedServerConnection = {
+          ...activeConn,
+          lastUsername: loginRes.result.user.username,
+        };
+        const nextList = savedServers.map((s) => (s.id === updatedConn.id ? updatedConn : s));
+        await onSaveServers(nextList);
+        setActiveConn(updatedConn);
+        if (loginRes.result.user.mustChangePassword) {
+          setStep("changePw");
+          return;
+        }
+        await loadProjects(client);
+        return;
       }
       setStep("auth");
     } finally {

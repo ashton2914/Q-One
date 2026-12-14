@@ -12,7 +12,7 @@ export function UnlockServerView({
 }: {
   client: E2eeRpcClient;
   fingerprint: string;
-  onUnlocked: () => Promise<void>;
+  onUnlocked: (token?: string, user?: AuthenticatedUser) => Promise<void>;
 }) {
   const [username, setUsername] = useState("");
   const [password, setPassword] = useState("");
@@ -29,7 +29,15 @@ export function UnlockServerView({
         setError(res.error ?? "Unlock failed.");
         return;
       }
-      await onUnlocked();
+      const loginRes = await client.call<{ token: string; user: AuthenticatedUser }>("auth.login", {
+        username,
+        password,
+      });
+      if (loginRes.status === 200 && loginRes.result) {
+        await onUnlocked(loginRes.result.token, loginRes.result.user);
+      } else {
+        await onUnlocked();
+      }
     } catch (err) {
       setError(err instanceof Error ? err.message : "Unlock failed.");
     } finally {
