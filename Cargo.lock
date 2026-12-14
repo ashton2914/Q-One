@@ -3011,6 +3011,7 @@ dependencies = [
  "tower-http",
  "uuid",
  "x25519-dalek",
+ "zip",
 ]
 
 [[package]]
