@@ -1309,5 +1309,8 @@
   "server.signedInAs": "Sesión iniciada como",
   "server.switchAccount": "Cambiar cuenta",
   "server.noSavedServers": "Aún no hay servidores Q-One guardados.",
-  "server.projectsHeading": "Proyectos"
+  "server.projectsHeading": "Proyectos",
+  "server.confirmDeleteServer": "¿Eliminar el servidor Q-One \"{label}\"? Esto eliminará la conexión guardada y cerrará la sesión en este dispositivo.",
+  "server.confirmSwitchAccount": "¿Cerrar sesión de @{username} y cambiar de cuenta en \"{label}\"?",
+  "server.confirmDisconnect": "¿Desconectarse de \"{label}\" y cerrar el proyecto remoto?"
 }

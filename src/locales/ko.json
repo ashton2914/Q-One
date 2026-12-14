@@ -1309,5 +1309,8 @@
   "server.signedInAs": "로그인된 계정",
   "server.switchAccount": "계정 전환",
   "server.noSavedServers": "저장된 Q-One Server가 아직 없습니다.",
-  "server.projectsHeading": "프로젝트"
+  "server.projectsHeading": "프로젝트",
+  "server.confirmDeleteServer": "Q-One Server \"{label}\"을(를) 삭제하시겠습니까? 저장된 연결이 제거되고 이 기기에서 로그아웃됩니다.",
+  "server.confirmSwitchAccount": "@{username}에서 로그아웃하고 \"{label}\"의 계정을 전환하시겠습니까?",
+  "server.confirmDisconnect": "\"{label}\"과의 연결을 끊고 원격 프로젝트를 닫으시겠습니까?"
 }

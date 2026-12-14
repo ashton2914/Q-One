@@ -1309,5 +1309,8 @@
   "server.signedInAs": "Signed in as",
   "server.switchAccount": "Switch Account",
   "server.noSavedServers": "No Q-One Servers saved yet.",
-  "server.projectsHeading": "Projects"
+  "server.projectsHeading": "Projects",
+  "server.confirmDeleteServer": "Delete Q-One Server \"{label}\"? This removes the saved connection and signs out on this device.",
+  "server.confirmSwitchAccount": "Sign out of @{username} and switch account on \"{label}\"?",
+  "server.confirmDisconnect": "Disconnect from \"{label}\" and close the remote project?"
 }

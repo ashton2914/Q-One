@@ -1309,5 +1309,8 @@
   "server.signedInAs": "ログイン中のアカウント",
   "server.switchAccount": "アカウントを切り替え",
   "server.noSavedServers": "保存された Q-One Server はまだありません。",
-  "server.projectsHeading": "プロジェクト"
+  "server.projectsHeading": "プロジェクト",
+  "server.confirmDeleteServer": "Q-One Server「{label}」を削除しますか？保存された接続が削除され、この端末からサインアウトします。",
+  "server.confirmSwitchAccount": "@{username} からサインアウトして「{label}」のアカウントを切り替えますか？",
+  "server.confirmDisconnect": "「{label}」から切断してリモートプロジェクトを閉じますか？"
 }

@@ -1309,5 +1309,8 @@
   "server.signedInAs": "Angemeldet als",
   "server.switchAccount": "Konto wechseln",
   "server.noSavedServers": "Noch keine Q-One Server gespeichert.",
-  "server.projectsHeading": "Projekte"
+  "server.projectsHeading": "Projekte",
+  "server.confirmDeleteServer": "Q-One Server \"{label}\" löschen? Die gespeicherte Verbindung wird entfernt und Sie werden auf diesem Gerät abgemeldet.",
+  "server.confirmSwitchAccount": "Von @{username} abmelden und Konto auf \"{label}\" wechseln?",
+  "server.confirmDisconnect": "Verbindung zu \"{label}\" trennen und das Remote-Projekt schließen?"
 }

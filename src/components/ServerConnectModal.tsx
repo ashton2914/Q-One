@@ -16,6 +16,7 @@ import {
   UserPlus,
 } from "lucide-react";
 import { useI18n } from "../contexts/I18nContext";
+import { confirmAction } from "../lib/confirm";
 import { QOneServerClient } from "../lib/serverClient";
 import type { ServerInfo, ServerProjectSummary, ServerUser } from "../lib/serverSync";
 import {
@@ -330,6 +331,14 @@ export function ServerConnectModal({
 
   async function handleSwitchAccount() {
     if (!client || !activeConn) return;
+    const confirmed = await confirmAction(
+      t("server.confirmSwitchAccount", {
+        username: user?.username ?? "",
+        label: activeConn.label,
+      }),
+      { title: t("server.switchAccount"), kind: "warning" },
+    );
+    if (!confirmed) return;
     setError(null);
     try {
       if (client.authToken) {
@@ -520,8 +529,13 @@ export function ServerConnectModal({
                           type="button"
                           variant="ghost"
                           size="sm"
-                          onClick={(e) => {
+                          onClick={async (e) => {
                             e.stopPropagation();
+                            const confirmed = await confirmAction(
+                              t("server.confirmDeleteServer", { label: s.label }),
+                              { title: t("common.delete"), kind: "warning" },
+                            );
+                            if (!confirmed) return;
                             sessionCache.delete(s.id);
                             void deleteServerSessionToken(s.id).catch(() => undefined);
                             void onSaveServers(savedServers.filter((x) => x.id !== s.id));

@@ -1309,5 +1309,8 @@
   "server.signedInAs": "Connecté en tant que",
   "server.switchAccount": "Changer de compte",
   "server.noSavedServers": "Aucun Q-One Server enregistré.",
-  "server.projectsHeading": "Projets"
+  "server.projectsHeading": "Projets",
+  "server.confirmDeleteServer": "Supprimer le serveur Q-One « {label} » ? La connexion enregistrée sera supprimée et vous serez déconnecté sur cet appareil.",
+  "server.confirmSwitchAccount": "Se déconnecter de @{username} et changer de compte sur « {label} » ?",
+  "server.confirmDisconnect": "Se déconnecter de « {label} » et fermer le projet distant ?"
 }

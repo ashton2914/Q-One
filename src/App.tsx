@@ -6296,7 +6296,16 @@ export default function App() {
               type="button"
               variant="ghost"
               size="sm"
-              onClick={() => void handleCloseProject()}
+              onClick={async () => {
+                const confirmed = await confirmAction(
+                  t("server.confirmDisconnect", {
+                    label: remoteSession.connection.label,
+                  }),
+                  { title: t("server.disconnect"), kind: "warning" },
+                );
+                if (!confirmed) return;
+                void handleCloseProject();
+              }}
             >
               {t("server.disconnect")}
             </Button>

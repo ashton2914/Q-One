@@ -1309,5 +1309,8 @@
   "server.signedInAs": "Đang đăng nhập với",
   "server.switchAccount": "Chuyển tài khoản",
   "server.noSavedServers": "Chưa có Q-One Server nào được lưu.",
-  "server.projectsHeading": "Dự án"
+  "server.projectsHeading": "Dự án",
+  "server.confirmDeleteServer": "Xóa Q-One Server \"{label}\"? Thao tác này sẽ xóa kết nối đã lưu và đăng xuất trên thiết bị này.",
+  "server.confirmSwitchAccount": "Đăng xuất khỏi @{username} và chuyển tài khoản trên \"{label}\"?",
+  "server.confirmDisconnect": "Ngắt kết nối khỏi \"{label}\" và đóng dự án từ xa?"
 }

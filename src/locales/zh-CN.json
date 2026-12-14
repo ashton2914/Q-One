@@ -1309,5 +1309,8 @@
   "server.signedInAs": "当前登录账户",
   "server.switchAccount": "切换账户",
   "server.noSavedServers": "尚未添加任何 Q-One Server。",
-  "server.projectsHeading": "已有项目"
+  "server.projectsHeading": "已有项目",
+  "server.confirmDeleteServer": "确定删除 Q-One Server“{label}”吗？此操作将移除已保存的连接并在本机退出登录。",
+  "server.confirmSwitchAccount": "确定退出 @{username} 并在“{label}”上切换账户吗？",
+  "server.confirmDisconnect": "确定断开与“{label}”的连接并关闭当前远程项目吗？"
 }

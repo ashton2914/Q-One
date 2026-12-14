@@ -1309,5 +1309,8 @@
   "server.signedInAs": "目前登入帳號",
   "server.switchAccount": "切換帳號",
   "server.noSavedServers": "尚未新增任何 Q-One Server。",
-  "server.projectsHeading": "已有專案"
+  "server.projectsHeading": "已有專案",
+  "server.confirmDeleteServer": "確定刪除 Q-One Server「{label}」嗎？此操作將移除已儲存的連線並在本機登出。",
+  "server.confirmSwitchAccount": "確定登出 @{username} 並在「{label}」上切換帳號嗎？",
+  "server.confirmDisconnect": "確定中斷與「{label}」的連線並關閉目前遠端專案嗎？"
 }
