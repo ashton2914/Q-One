@@ -12,10 +12,24 @@ pub struct ServerConfig {
     pub data_dir: PathBuf,
     #[serde(default = "default_registration_policy")]
     pub registration_policy: String,
+    #[serde(default)]
+    pub auto_backup_enabled: bool,
+    #[serde(default = "default_auto_backup_interval_hours")]
+    pub auto_backup_interval_hours: u32,
+    #[serde(default = "default_auto_backup_retain_count")]
+    pub auto_backup_retain_count: u32,
 }
 
 fn default_registration_policy() -> String {
     "admin_only".to_string()
+}
+
+fn default_auto_backup_interval_hours() -> u32 {
+    24
+}
+
+fn default_auto_backup_retain_count() -> u32 {
+    7
 }
 
 impl ServerConfig {
@@ -25,6 +39,9 @@ impl ServerConfig {
             port: 7480,
             data_dir: data_dir.to_path_buf(),
             registration_policy: default_registration_policy(),
+            auto_backup_enabled: false,
+            auto_backup_interval_hours: default_auto_backup_interval_hours(),
+            auto_backup_retain_count: default_auto_backup_retain_count(),
         }
     }
 }

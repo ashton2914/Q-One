@@ -1085,6 +1085,82 @@ async fn embedded_webui_and_admin_project_rpcs_lifecycle() {
         .await;
     assert_eq!(st, 200);
 
+    // 4b. Backup & Restore lifecycle
+    let (st, bcfg_res) = admin_client
+        .call("admin.backup.updateConfig", json!({ "enabled": true, "intervalHours": 12, "retainCount": 5 }))
+        .await;
+    assert_eq!(st, 200);
+    assert_eq!(bcfg_res["result"]["enabled"], true);
+    assert_eq!(bcfg_res["result"]["intervalHours"], 12);
+
+    let (st, created_bk) = admin_client.call("admin.backup.create", json!({})).await;
+    assert_eq!(st, 200);
+    let bk_id = created_bk["result"]["id"].as_str().unwrap().to_string();
+
+    let (st, bk_list) = admin_client.call("admin.backup.list", json!({})).await;
+    assert_eq!(st, 200);
+    assert!(!bk_list["result"]["backups"].as_array().unwrap().is_empty());
+
+    // Download backup in chunks
+    let mut downloaded_bk = Vec::new();
+    let mut offset = 0u64;
+    loop {
+        let (st, chunk_res) = admin_client
+            .call("admin.backup.downloadChunk", json!({ "id": bk_id, "offset": offset, "length": 16384 }))
+            .await;
+        assert_eq!(st, 200);
+        let chunk_bytes = B64.decode(chunk_res["result"]["chunkBase64"].as_str().unwrap()).unwrap();
+        offset += chunk_bytes.len() as u64;
+        downloaded_bk.extend_from_slice(&chunk_bytes);
+        if chunk_res["result"]["done"] == true {
+            break;
+        }
+    }
+    assert!(!downloaded_bk.is_empty());
+
+    // Delete project, then restore from backup and verify project returns
+    let (st, _) = admin_client
+        .call("project.delete", json!({ "projectId": pid }))
+        .await;
+    assert_eq!(st, 200);
+    let (st, plist_after_del) = admin_client.call("project.list", json!({})).await;
+    assert_eq!(st, 200);
+    assert_eq!(plist_after_del["result"].as_array().unwrap().len(), 0);
+
+    // Upload downloaded backup back as a new uploaded backup & restore from it
+    let (st, up_init) = admin_client.call("admin.backup.uploadInit", json!({})).await;
+    assert_eq!(st, 200);
+    let up_id = up_init["result"]["uploadId"].as_str().unwrap().to_string();
+    let bk_mid = downloaded_bk.len() / 2;
+    let (st, _) = admin_client
+        .call("admin.backup.uploadChunk", json!({ "uploadId": up_id, "chunkBase64": B64.encode(&downloaded_bk[..bk_mid]) }))
+        .await;
+    assert_eq!(st, 200);
+    let (st, _) = admin_client
+        .call("admin.backup.uploadChunk", json!({ "uploadId": up_id, "chunkBase64": B64.encode(&downloaded_bk[bk_mid..]) }))
+        .await;
+    assert_eq!(st, 200);
+    let (st, up_fin) = admin_client
+        .call("admin.backup.uploadFinish", json!({ "uploadId": up_id }))
+        .await;
+    assert_eq!(st, 200);
+    let uploaded_bk_id = up_fin["result"]["id"].as_str().unwrap().to_string();
+
+    let (st, rest_res) = admin_client
+        .call("admin.backup.restore", json!({ "id": uploaded_bk_id }))
+        .await;
+    assert_eq!(st, 200);
+    assert!(rest_res["result"]["preRestoreBackup"]["id"].as_str().is_some());
+
+    let (st, plist_after_restore) = admin_client.call("project.list", json!({})).await;
+    assert_eq!(st, 200);
+    assert_eq!(plist_after_restore["result"].as_array().unwrap().len(), 1);
+
+    let (st, _) = admin_client
+        .call("admin.backup.delete", json!({ "id": uploaded_bk_id }))
+        .await;
+    assert_eq!(st, 200);
+
     let (st, _) = admin_client
         .call("project.delete", json!({ "projectId": pid }))
         .await;

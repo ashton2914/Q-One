@@ -371,6 +371,10 @@ export default function App() {
   const remoteUnitVersionsRef = useRef<Record<string, number>>({});
   const lastSyncedUnitsRef = useRef<Record<string, unknown>>({});
   const applyingRemoteRef = useRef(false);
+  const localAutoSaveInFlightRef = useRef(false);
+  const localAutoSavePendingRef = useRef(false);
+  const remoteSyncInFlightRef = useRef(false);
+  const remoteSyncPendingRef = useRef(false);
   const [isPasswordSubmitting, setIsPasswordSubmitting] = useState(false);
   const [appSettings, setAppSettings] = useState<AppSettings>({
     pdfDisplay: { ...DEFAULT_PDF_DISPLAY_SETTINGS },
@@ -1703,9 +1707,10 @@ export default function App() {
     ],
   );
 
-  // Debounced auto-save when enabled in Preferences (only for already-saved .qone projects)
+  // Instant per-step auto-save for local .qone projects when enabled in Preferences
   useEffect(() => {
     if (
+      remoteSession ||
       !appSettings.autoSaveEnabled ||
       !isDirty ||
       !project ||
@@ -1713,14 +1718,24 @@ export default function App() {
     ) {
       return;
     }
-    const delayMs = Math.max(1000, appSettings.autoSaveDelaySeconds * 1000);
     const timer = window.setTimeout(() => {
-      void persistProject(false, true);
-    }, delayMs);
+      if (localAutoSaveInFlightRef.current) {
+        localAutoSavePendingRef.current = true;
+        return;
+      }
+      localAutoSaveInFlightRef.current = true;
+      void persistProject(false, true).finally(() => {
+        localAutoSaveInFlightRef.current = false;
+        if (localAutoSavePendingRef.current) {
+          localAutoSavePendingRef.current = false;
+          void persistProject(false, true);
+        }
+      });
+    }, 250);
     return () => window.clearTimeout(timer);
   }, [
+    remoteSession,
     appSettings.autoSaveEnabled,
-    appSettings.autoSaveDelaySeconds,
     isDirty,
     project,
     projectFilePath,
@@ -1758,42 +1773,59 @@ export default function App() {
 
   const commitRemoteDirtyUnits = useCallback(async () => {
     if (!remoteSession || !project || applyingRemoteRef.current) return;
-    const nextUnits = extractUnitsFromProject(project);
-    const dirtyKeys = diffDirtyUnits(lastSyncedUnitsRef.current, nextUnits);
-    if (dirtyKeys.length === 0) return;
-
-    for (const unitKey of dirtyKeys) {
-      const baseVersion = remoteUnitVersionsRef.current[unitKey] ?? 0;
-      const res = await remoteSession.client.call<ServerUnitEnvelope>("project.commitUnit", {
-        projectId: remoteSession.projectSummary.id,
-        unitKey,
-        baseVersion,
-        payload: nextUnits[unitKey],
-        summary: `Updated ${unitKey}`,
-      });
-      if (res.status === 200 && res.result) {
-        remoteUnitVersionsRef.current[unitKey] = res.result.version;
-        lastSyncedUnitsRef.current[unitKey] = nextUnits[unitKey];
-        setRemoteConflict((prev) => (prev?.unitKey === unitKey ? null : prev));
-      } else if (res.status === 409 && res.result) {
-        setRemoteConflict(res.result as unknown as ServerConflictPayload);
-        return;
-      } else {
-        setStatus({
-          kind: "error",
-          text: res.error ?? `Failed to sync ${unitKey}`,
-        });
+    if (remoteSyncInFlightRef.current) {
+      remoteSyncPendingRef.current = true;
+      return;
+    }
+    remoteSyncInFlightRef.current = true;
+    try {
+      const nextUnits = extractUnitsFromProject(project);
+      const dirtyKeys = diffDirtyUnits(lastSyncedUnitsRef.current, nextUnits);
+      if (dirtyKeys.length === 0) {
+        setIsDirty(false);
         return;
       }
+
+      for (const unitKey of dirtyKeys) {
+        const baseVersion = remoteUnitVersionsRef.current[unitKey] ?? 0;
+        const res = await remoteSession.client.call<ServerUnitEnvelope>("project.commitUnit", {
+          projectId: remoteSession.projectSummary.id,
+          unitKey,
+          baseVersion,
+          payload: nextUnits[unitKey],
+          summary: `Updated ${unitKey}`,
+        });
+        if (res.status === 200 && res.result) {
+          remoteUnitVersionsRef.current[unitKey] = res.result.version;
+          lastSyncedUnitsRef.current[unitKey] = nextUnits[unitKey];
+          setRemoteConflict((prev) => (prev?.unitKey === unitKey ? null : prev));
+        } else if (res.status === 409 && res.result) {
+          setRemoteConflict(res.result as unknown as ServerConflictPayload);
+          return;
+        } else {
+          setStatus({
+            kind: "error",
+            text: res.error ?? `Failed to sync ${unitKey}`,
+          });
+          return;
+        }
+      }
+      setIsDirty(false);
+    } finally {
+      remoteSyncInFlightRef.current = false;
+      if (remoteSyncPendingRef.current) {
+        remoteSyncPendingRef.current = false;
+        void commitRemoteDirtyUnits();
+      }
     }
-    setIsDirty(false);
   }, [remoteSession, project]);
 
+  // Always auto-save every step when connected to Q-One Server
   useEffect(() => {
     if (!remoteSession || !project || applyingRemoteRef.current) return;
     const timer = window.setTimeout(() => {
       void commitRemoteDirtyUnits();
-    }, 1500);
+    }, 200);
     return () => window.clearTimeout(timer);
   }, [remoteSession, project, commitRemoteDirtyUnits]);
 
@@ -1899,10 +1931,11 @@ export default function App() {
   const handleSave = useCallback(() => {
     if (remoteSession) {
       void commitRemoteDirtyUnits();
+      showStatus("info", t("server.autoSaveActiveNotice"));
       return;
     }
     void persistProject(false);
-  }, [remoteSession, commitRemoteDirtyUnits, persistProject]);
+  }, [remoteSession, commitRemoteDirtyUnits, persistProject, showStatus, t]);
 
   const handleSaveAs = useCallback(() => {
     void persistProject(true);

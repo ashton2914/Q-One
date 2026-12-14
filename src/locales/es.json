@@ -1312,5 +1312,6 @@
   "server.projectsHeading": "Proyectos",
   "server.confirmDeleteServer": "¿Eliminar el servidor Q-One \"{label}\"? Esto eliminará la conexión guardada y cerrará la sesión en este dispositivo.",
   "server.confirmSwitchAccount": "¿Cerrar sesión de @{username} y cambiar de cuenta en \"{label}\"?",
-  "server.confirmDisconnect": "¿Desconectarse de \"{label}\" y cerrar el proyecto remoto?"
+  "server.confirmDisconnect": "¿Desconectarse de \"{label}\" y cerrar el proyecto remoto?",
+  "server.autoSaveActiveNotice": "El guardado automático está activado — los cambios se guardan automáticamente en el servidor."
 }

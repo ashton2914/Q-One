@@ -205,6 +205,55 @@ fn main() {
 
             let rt = tokio::runtime::Runtime::new().expect("tokio runtime failed");
             rt.block_on(async move {
+                let scheduler_state = Arc::clone(&state);
+                tokio::spawn(async move {
+                    let mut interval = tokio::time::interval(std::time::Duration::from_secs(60));
+                    interval.tick().await;
+                    loop {
+                        interval.tick().await;
+                        let (enabled, interval_hours, retain_count, data_dir) = {
+                            let cfg = scheduler_state.config.read().await;
+                            (
+                                cfg.auto_backup_enabled,
+                                cfg.auto_backup_interval_hours,
+                                cfg.auto_backup_retain_count,
+                                cfg.data_dir.clone(),
+                            )
+                        };
+                        if !enabled {
+                            continue;
+                        }
+                        let should_run = match qone_server::backup::list_backups(&data_dir) {
+                            Ok(list) => {
+                                let last_auto = list.into_iter().find(|b| b.trigger == "auto");
+                                match last_auto {
+                                    None => true,
+                                    Some(b) => chrono::DateTime::parse_from_rfc3339(&b.created_at)
+                                        .map(|dt| {
+                                            chrono::Utc::now().signed_duration_since(dt.with_timezone(&chrono::Utc))
+                                                >= chrono::Duration::hours(i64::from(interval_hours))
+                                        })
+                                        .unwrap_or(true),
+                                }
+                            }
+                            Err(_) => false,
+                        };
+                        if should_run {
+                            if let Err(e) = qone_server::backup::create_backup(
+                                &scheduler_state.db,
+                                &scheduler_state.project_locks,
+                                &data_dir,
+                                "auto",
+                                Some(retain_count),
+                            )
+                            .await
+                            {
+                                eprintln!("Scheduled auto-backup failed: {e}");
+                            }
+                        }
+                    }
+                });
+
                 let listener = tokio::net::TcpListener::bind(&addr)
                     .await
                     .expect("bind failed");

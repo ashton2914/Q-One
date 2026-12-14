@@ -83,6 +83,20 @@ export interface ActiveSessionInfo {
   loggedInAt?: string | null;
 }
 
+export interface BackupEntry {
+  id: string;
+  filename: string;
+  sizeBytes: number;
+  createdAt: string;
+  trigger: string;
+}
+
+export interface BackupConfig {
+  enabled: boolean;
+  intervalHours: number;
+  retainCount: number;
+}
+
 export function formatBytes(bytes: number): string {
   if (bytes <= 0) return "0 B";
   const units = ["B", "KiB", "MiB", "GiB", "TiB"];

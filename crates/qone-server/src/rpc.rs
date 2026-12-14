@@ -3,7 +3,11 @@ use crate::auth::{
     list_users, logout_session, register_user, reset_user_password, set_user_status,
     verify_session_token, AuthenticatedUser,
 };
-use crate::config::{default_config_path, save_config, ServerConfig};
+use crate::backup::{
+    backups_dir, create_backup, delete_backup, finalize_uploaded_backup, list_backups,
+    restore_backup, validate_backup_id,
+};
+use crate::config::{default_config_path, load_or_init_config, save_config, ServerConfig};
 use crate::db::Db;
 use crate::keychain::{
     is_encrypted_mode, promote_user_with_temp_password, reveal_project_key,
@@ -99,6 +103,7 @@ pub struct ServerState {
     sys: std::sync::Mutex<System>,
     sessions: RwLock<HashMap<String, E2eeSession>>,
     pending_imports: RwLock<HashMap<String, PendingImport>>,
+    pending_backup_uploads: RwLock<HashMap<String, PendingImport>>,
 }
 
 impl ServerState {
@@ -126,6 +131,7 @@ impl ServerState {
             sys: std::sync::Mutex::new(sys),
             sessions: RwLock::new(HashMap::new()),
             pending_imports: RwLock::new(HashMap::new()),
+            pending_backup_uploads: RwLock::new(HashMap::new()),
         }
     }
 
@@ -1067,6 +1073,240 @@ async fn dispatch_authed_rpc(
                 params![policy],
             );
             RpcInnerResponse::ok(serde_json::json!({ "registrationPolicy": policy }))
+        }
+        "admin.backup.list" => {
+            if !user.is_server_admin {
+                return RpcInnerResponse::err(403, "Server Admin required.");
+            }
+            let backups = match list_backups(&data_dir) {
+                Ok(b) => b,
+                Err(e) => return RpcInnerResponse::err(500, e),
+            };
+            let cfg = state.config.read().await;
+            RpcInnerResponse::ok(serde_json::json!({
+                "backups": backups,
+                "config": {
+                    "enabled": cfg.auto_backup_enabled,
+                    "intervalHours": cfg.auto_backup_interval_hours,
+                    "retainCount": cfg.auto_backup_retain_count,
+                }
+            }))
+        }
+        "admin.backup.create" => {
+            if !user.is_server_admin {
+                return RpcInnerResponse::err(403, "Server Admin required.");
+            }
+            match create_backup(&state.db, &state.project_locks, &data_dir, "manual", None).await {
+                Ok(entry) => RpcInnerResponse::ok(serde_json::to_value(entry).unwrap()),
+                Err(e) => RpcInnerResponse::err(500, e),
+            }
+        }
+        "admin.backup.downloadChunk" => {
+            if !user.is_server_admin {
+                return RpcInnerResponse::err(403, "Server Admin required.");
+            }
+            let id = params["id"].as_str().unwrap_or("");
+            let clean_id = match validate_backup_id(id) {
+                Ok(c) => c,
+                Err(e) => return RpcInnerResponse::err(400, e),
+            };
+            let path = backups_dir(&data_dir).join(clean_id);
+            if !path.is_file() {
+                return RpcInnerResponse::err(404, "Backup file not found.");
+            }
+            let offset = params["offset"].as_u64().unwrap_or(0);
+            let length = params["length"].as_u64().unwrap_or(4 * 1024 * 1024).min(4 * 1024 * 1024);
+            let total_bytes = match std::fs::metadata(&path) {
+                Ok(m) => m.len(),
+                Err(e) => return RpcInnerResponse::err(500, e.to_string()),
+            };
+            if offset >= total_bytes {
+                return RpcInnerResponse::ok(serde_json::json!({
+                    "chunkBase64": "",
+                    "totalBytes": total_bytes,
+                    "done": true,
+                }));
+            }
+            use std::io::{Read, Seek, SeekFrom};
+            let mut f = match std::fs::File::open(&path) {
+                Ok(f) => f,
+                Err(e) => return RpcInnerResponse::err(500, e.to_string()),
+            };
+            if let Err(e) = f.seek(SeekFrom::Start(offset)) {
+                return RpcInnerResponse::err(500, e.to_string());
+            }
+            let to_read = (total_bytes - offset).min(length) as usize;
+            let mut buf = vec![0u8; to_read];
+            if let Err(e) = f.read_exact(&mut buf) {
+                return RpcInnerResponse::err(500, e.to_string());
+            }
+            let done = offset + (to_read as u64) >= total_bytes;
+            RpcInnerResponse::ok(serde_json::json!({
+                "chunkBase64": B64.encode(buf),
+                "totalBytes": total_bytes,
+                "done": done,
+            }))
+        }
+        "admin.backup.uploadInit" => {
+            if !user.is_server_admin {
+                return RpcInnerResponse::err(403, "Server Admin required.");
+            }
+            let dir = backups_dir(&data_dir);
+            if let Err(e) = std::fs::create_dir_all(&dir) {
+                return RpcInnerResponse::err(500, e.to_string());
+            }
+            let now = Instant::now();
+            let mut stale = Vec::new();
+            {
+                let mut uploads = state.pending_backup_uploads.write().await;
+                uploads.retain(|_, p| {
+                    if now.duration_since(p.created_at) > Duration::from_secs(3600) {
+                        stale.push(p.temp_path.clone());
+                        false
+                    } else {
+                        true
+                    }
+                });
+            }
+            for p in stale {
+                let _ = std::fs::remove_file(p);
+            }
+            let upload_id = Uuid::new_v4().to_string();
+            let temp_path = dir.join(format!("upload-{upload_id}.backup.part"));
+            if let Err(e) = std::fs::File::create(&temp_path) {
+                return RpcInnerResponse::err(500, format!("Failed to create temp backup file: {e}"));
+            }
+            state.pending_backup_uploads.write().await.insert(
+                upload_id.clone(),
+                PendingImport {
+                    temp_path,
+                    user_id: user.user_id.clone(),
+                    created_at: now,
+                    total_bytes: 0,
+                },
+            );
+            RpcInnerResponse::ok(serde_json::json!({ "uploadId": upload_id }))
+        }
+        "admin.backup.uploadChunk" => {
+            if !user.is_server_admin {
+                return RpcInnerResponse::err(403, "Server Admin required.");
+            }
+            let upload_id = params["uploadId"].as_str().unwrap_or("");
+            let b64 = params["chunkBase64"].as_str().unwrap_or("");
+            let Ok(bytes) = B64.decode(b64) else {
+                return RpcInnerResponse::err(400, "Invalid base64 chunk.");
+            };
+            let mut uploads = state.pending_backup_uploads.write().await;
+            let Some(pending) = uploads.get_mut(upload_id) else {
+                return RpcInnerResponse::err(404, "Backup upload session not found or expired.");
+            };
+            if pending.user_id != user.user_id {
+                return RpcInnerResponse::err(403, "Forbidden: upload belongs to another user.");
+            }
+            let mut file = match std::fs::OpenOptions::new().append(true).open(&pending.temp_path) {
+                Ok(f) => f,
+                Err(e) => return RpcInnerResponse::err(500, e.to_string()),
+            };
+            if let Err(e) = std::io::Write::write_all(&mut file, &bytes) {
+                return RpcInnerResponse::err(500, e.to_string());
+            }
+            pending.total_bytes = pending.total_bytes.saturating_add(bytes.len() as u64);
+            RpcInnerResponse::ok(serde_json::json!({ "receivedBytes": pending.total_bytes }))
+        }
+        "admin.backup.uploadFinish" => {
+            if !user.is_server_admin {
+                return RpcInnerResponse::err(403, "Server Admin required.");
+            }
+            let upload_id = params["uploadId"].as_str().unwrap_or("");
+            let pending = {
+                let mut uploads = state.pending_backup_uploads.write().await;
+                let Some(existing) = uploads.get(upload_id) else {
+                    return RpcInnerResponse::err(404, "Backup upload session not found or expired.");
+                };
+                if existing.user_id != user.user_id {
+                    return RpcInnerResponse::err(403, "Forbidden: upload belongs to another user.");
+                }
+                uploads.remove(upload_id).unwrap()
+            };
+            let res = finalize_uploaded_backup(&pending.temp_path, &data_dir);
+            if res.is_err() {
+                let _ = std::fs::remove_file(&pending.temp_path);
+            }
+            match res {
+                Ok(entry) => RpcInnerResponse::ok(serde_json::to_value(entry).unwrap()),
+                Err(e) => RpcInnerResponse::err(400, e),
+            }
+        }
+        "admin.backup.uploadAbort" => {
+            if !user.is_server_admin {
+                return RpcInnerResponse::err(403, "Server Admin required.");
+            }
+            let upload_id = params["uploadId"].as_str().unwrap_or("");
+            let removed = {
+                let mut uploads = state.pending_backup_uploads.write().await;
+                if uploads.get(upload_id).is_some_and(|p| p.user_id == user.user_id) {
+                    uploads.remove(upload_id)
+                } else {
+                    None
+                }
+            };
+            if let Some(p) = removed {
+                let _ = std::fs::remove_file(&p.temp_path);
+            }
+            RpcInnerResponse::ok(serde_json::json!({ "ok": true }))
+        }
+        "admin.backup.restore" => {
+            if !user.is_server_admin {
+                return RpcInnerResponse::err(403, "Server Admin required.");
+            }
+            let id = params["id"].as_str().unwrap_or("");
+            match restore_backup(&state.db, &state.project_locks, &data_dir, id).await {
+                Ok(pre_restore) => {
+                    let cfg_path = default_config_path(&data_dir);
+                    if cfg_path.is_file() {
+                        if let Ok(reloaded) = load_or_init_config(&cfg_path, &data_dir) {
+                            *state.config.write().await = reloaded;
+                        }
+                    }
+                    state.sessions.write().await.retain(|sid, _| sid == session_id);
+                    RpcInnerResponse::ok(serde_json::json!({
+                        "ok": true,
+                        "preRestoreBackup": pre_restore,
+                    }))
+                }
+                Err(e) => RpcInnerResponse::err(400, e),
+            }
+        }
+        "admin.backup.delete" => {
+            if !user.is_server_admin {
+                return RpcInnerResponse::err(403, "Server Admin required.");
+            }
+            let id = params["id"].as_str().unwrap_or("");
+            match delete_backup(&data_dir, id) {
+                Ok(_) => RpcInnerResponse::ok(serde_json::json!({ "ok": true })),
+                Err(e) => RpcInnerResponse::err(400, e),
+            }
+        }
+        "admin.backup.updateConfig" => {
+            if !user.is_server_admin {
+                return RpcInnerResponse::err(403, "Server Admin required.");
+            }
+            let enabled = params["enabled"].as_bool().unwrap_or(false);
+            let interval_hours = params["intervalHours"].as_u64().unwrap_or(24).clamp(1, 720) as u32;
+            let retain_count = params["retainCount"].as_u64().unwrap_or(7).clamp(1, 100) as u32;
+            let mut cfg = state.config.write().await;
+            cfg.auto_backup_enabled = enabled;
+            cfg.auto_backup_interval_hours = interval_hours;
+            cfg.auto_backup_retain_count = retain_count;
+            let cfg_path = default_config_path(&cfg.data_dir);
+            if let Err(e) = save_config(&cfg_path, &cfg) {
+                return RpcInnerResponse::err(500, e);
+            }
+            RpcInnerResponse::ok(serde_json::json!({
+                "enabled": cfg.auto_backup_enabled,
+                "intervalHours": cfg.auto_backup_interval_hours,
+                "retainCount": cfg.auto_backup_retain_count,
+            }))
         }
         "admin.updateNetworkConfig" => {
             if !user.is_server_admin {
