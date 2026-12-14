@@ -510,6 +510,7 @@ pub fn export_qone_project(
 
     let mut parts: Vec<Part> = Vec::new();
     let mut drawings_map: HashMap<String, DrawingEntry> = HashMap::new();
+    let mut pending_annotsets: Vec<AnnotsetUnitPayload> = Vec::new();
     let mut dimensions: Vec<Dimension> = Vec::new();
     let mut point_groups: Vec<PointGroup> = Vec::new();
     let mut metrology_designs: Vec<MetrologyDesign> = Vec::new();
@@ -529,11 +530,7 @@ pub fn export_qone_project(
             Some(SyncUnitKind::Annotset(_)) => {
                 let payload: AnnotsetUnitPayload =
                     serde_json::from_value(val).map_err(|e| e.to_string())?;
-                if let Some(drw) = drawings_map.get_mut(&payload.drawing_id) {
-                    drw.annotsets.push(payload.annotset);
-                }
-                dimensions.extend(payload.dimensions);
-                point_groups.extend(payload.point_groups);
+                pending_annotsets.push(payload);
             }
             Some(SyncUnitKind::Mtd(_)) => {
                 metrology_designs.push(serde_json::from_value(val).map_err(|e| e.to_string())?);
@@ -546,6 +543,14 @@ pub fn export_qone_project(
             }
             None => {}
         }
+    }
+
+    for payload in pending_annotsets {
+        if let Some(drw) = drawings_map.get_mut(&payload.drawing_id) {
+            drw.annotsets.push(payload.annotset);
+        }
+        dimensions.extend(payload.dimensions);
+        point_groups.extend(payload.point_groups);
     }
 
     let project_data = ProjectData {

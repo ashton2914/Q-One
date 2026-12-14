@@ -1,0 +1,489 @@
+use crate::auth::{
+    authenticate_user, complete_password_change, create_user, register_user, verify_session_token,
+    AuthenticatedUser,
+};
+use crate::config::ServerConfig;
+use crate::db::Db;
+use crate::keychain::{
+    is_encrypted_mode, promote_user_with_temp_password, reveal_project_key,
+    unlock_with_admin_password, KeychainState,
+};
+use crate::project_store::{
+    commit_unit, create_empty_project, disable_encrypted_mode, enable_encrypted_mode,
+    export_qone_project, get_audit_logs, get_project_outline, get_unit, import_qone_project,
+    set_part_drawing_admin, set_project_member, set_resource_acl, CommitError, ProjectLocks,
+};
+use crate::ws::WsHub;
+use crate::SERVER_VERSION;
+use axum::extract::State;
+use axum::http::StatusCode;
+use axum::Json;
+use base64::engine::general_purpose::STANDARD as B64;
+use base64::Engine;
+use ed25519_dalek::SigningKey;
+use qone_core::permissions::{ProjectAction, ResourceRole};
+use qone_core::sync::WsServerEvent;
+use qone_core::transport::{
+    open_envelope, seal_envelope, server_complete_handshake, server_identity_fingerprint,
+    EncryptedRpcEnvelope, HandshakeRequest, HandshakeResponse, SessionKeys, PROTOCOL_VERSION,
+};
+use rusqlite::params;
+use serde::{Deserialize, Serialize};
+use std::collections::HashMap;
+use std::sync::Arc;
+use tempfile::NamedTempFile;
+use tokio::sync::RwLock;
+use uuid::Uuid;
+
+pub struct E2eeSession {
+    pub keys: SessionKeys,
+    pub min_c2s_seq: u64,
+    pub next_s2c_seq: u64,
+}
+
+pub struct ServerState {
+    pub config: RwLock<ServerConfig>,
+    pub identity_key: SigningKey,
+    pub fingerprint: String,
+    pub db: Db,
+    pub keychain: KeychainState,
+    pub project_locks: ProjectLocks,
+    pub ws_hub: WsHub,
+    sessions: RwLock<HashMap<String, E2eeSession>>,
+}
+
+impl ServerState {
+    pub fn new(config: ServerConfig, identity_key: SigningKey, db: Db) -> Self {
+        let fingerprint = server_identity_fingerprint(&identity_key.verifying_key().to_bytes());
+        Self {
+            config: RwLock::new(config),
+            identity_key,
+            fingerprint,
+            db,
+            keychain: KeychainState::default(),
+            project_locks: ProjectLocks::default(),
+            ws_hub: WsHub::default(),
+            sessions: RwLock::new(HashMap::new()),
+        }
+    }
+
+    pub async fn get_session_keys(&self, session_id: &str) -> Option<SessionKeys> {
+        let guard = self.sessions.read().await;
+        guard.get(session_id).map(|s| s.keys.clone())
+    }
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct RpcInnerRequest {
+    method: String,
+    #[serde(default)]
+    auth_token: Option<String>,
+    #[serde(default)]
+    params: serde_json::Value,
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct RpcInnerResponse {
+    status: u16,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    result: Option<serde_json::Value>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    error: Option<String>,
+}
+
+impl RpcInnerResponse {
+    fn ok(val: serde_json::Value) -> Self {
+        Self {
+            status: 200,
+            result: Some(val),
+            error: None,
+        }
+    }
+
+    fn err(status: u16, msg: impl Into<String>) -> Self {
+        Self {
+            status,
+            result: None,
+            error: Some(msg.into()),
+        }
+    }
+}
+
+pub async fn handshake_handler(
+    State(state): State<Arc<ServerState>>,
+    Json(req): Json<HandshakeRequest>,
+) -> Result<Json<HandshakeResponse>, (StatusCode, String)> {
+    let session_id = Uuid::new_v4().to_string();
+    let locked = !state.keychain.is_unlocked();
+    let (resp, keys) =
+        server_complete_handshake(&req, &state.identity_key, session_id.clone(), SERVER_VERSION, locked)
+            .map_err(|e| (StatusCode::BAD_REQUEST, e.to_string()))?;
+
+    let mut sessions = state.sessions.write().await;
+    sessions.insert(
+        session_id,
+        E2eeSession {
+            keys,
+            min_c2s_seq: 1,
+            next_s2c_seq: 1,
+        },
+    );
+    Ok(Json(resp))
+}
+
+pub async fn rpc_handler(
+    State(state): State<Arc<ServerState>>,
+    Json(env): Json<EncryptedRpcEnvelope>,
+) -> Result<Json<EncryptedRpcEnvelope>, (StatusCode, String)> {
+    let (c2s_key, s2c_key, s2c_seq, plain_bytes) = {
+        let mut sessions = state.sessions.write().await;
+        let sess = sessions
+            .get_mut(&env.session_id)
+            .ok_or_else(|| (StatusCode::UNAUTHORIZED, "Unknown E2EE session".to_string()))?;
+        let plain = open_envelope(&sess.keys.c2s_rpc, &env.session_id, sess.min_c2s_seq, &env)
+            .map_err(|e| (StatusCode::UNAUTHORIZED, e.to_string()))?;
+        sess.min_c2s_seq = env.seq + 1;
+        let s2c_seq = sess.next_s2c_seq;
+        sess.next_s2c_seq += 1;
+        (sess.keys.c2s_rpc, sess.keys.s2c_rpc, s2c_seq, plain)
+    };
+    let _ = c2s_key;
+
+    let req: RpcInnerRequest = serde_json::from_slice(&plain_bytes)
+        .map_err(|e| (StatusCode::BAD_REQUEST, format!("Invalid RPC JSON: {e}")))?;
+
+    let resp = dispatch_rpc(state, req).await;
+    let resp_bytes = serde_json::to_vec(&resp)
+        .map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))?;
+    let sealed = seal_envelope(&s2c_key, &env.session_id, s2c_seq, &resp_bytes)
+        .map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))?;
+    Ok(Json(sealed))
+}
+
+async fn dispatch_rpc(state: Arc<ServerState>, req: RpcInnerRequest) -> RpcInnerResponse {
+    match req.method.as_str() {
+        "admin.unlock" => {
+            let username = req.params["username"].as_str().unwrap_or("");
+            let password = req.params["password"].as_str().unwrap_or("");
+            match unlock_with_admin_password(&state.db, &state.keychain, username, password) {
+                Ok(_) => RpcInnerResponse::ok(serde_json::json!({ "unlocked": true })),
+                Err(e) => RpcInnerResponse::err(401, e),
+            }
+        }
+        "server.info" => {
+            let enc_mode = is_encrypted_mode(&state.db).unwrap_or(false);
+            RpcInnerResponse::ok(serde_json::json!({
+                "serverVersion": SERVER_VERSION,
+                "protocolVersion": PROTOCOL_VERSION,
+                "fingerprint": state.fingerprint,
+                "serverLocked": !state.keychain.is_unlocked(),
+                "encryptedMode": enc_mode,
+            }))
+        }
+        "auth.login" => {
+            if !state.keychain.is_unlocked() {
+                return RpcInnerResponse::err(503, "Server Master Key is locked.");
+            }
+            let username = req.params["username"].as_str().unwrap_or("");
+            let password = req.params["password"].as_str().unwrap_or("");
+            match authenticate_user(&state.db, &state.keychain, username, password) {
+                Ok(login) => RpcInnerResponse::ok(serde_json::to_value(login).unwrap()),
+                Err(e) => RpcInnerResponse::err(401, e),
+            }
+        }
+        "auth.register" => {
+            if !state.keychain.is_unlocked() {
+                return RpcInnerResponse::err(503, "Server Master Key is locked.");
+            }
+            let username = req.params["username"].as_str().unwrap_or("");
+            let display_name = req.params["displayName"].as_str().unwrap_or(username);
+            let password = req.params["password"].as_str().unwrap_or("");
+            match register_user(&state.db, &state.keychain, username, display_name, password) {
+                Ok((user_id, approved)) => {
+                    RpcInnerResponse::ok(serde_json::json!({ "userId": user_id, "approved": approved }))
+                }
+                Err(e) => RpcInnerResponse::err(400, e),
+            }
+        }
+        _ => {
+            if !state.keychain.is_unlocked() {
+                return RpcInnerResponse::err(503, "Server Master Key is locked.");
+            }
+            let Some(token) = req.auth_token.as_deref() else {
+                return RpcInnerResponse::err(401, "Missing authToken.");
+            };
+            let user = match verify_session_token(&state.db, &state.keychain, token) {
+                Ok(u) => u,
+                Err(e) => return RpcInnerResponse::err(401, e),
+            };
+            dispatch_authed_rpc(state, &user, &req.method, req.params).await
+        }
+    }
+}
+
+async fn dispatch_authed_rpc(
+    state: Arc<ServerState>,
+    user: &AuthenticatedUser,
+    method: &str,
+    params: serde_json::Value,
+) -> RpcInnerResponse {
+    let data_dir = state.config.read().await.data_dir.clone();
+    match method {
+        "auth.me" => RpcInnerResponse::ok(serde_json::to_value(user).unwrap()),
+        "auth.changePassword" => {
+            let old_pw = params["oldPassword"].as_str().unwrap_or("");
+            let new_pw = params["newPassword"].as_str().unwrap_or("");
+            match complete_password_change(&state.db, &state.keychain, user, old_pw, new_pw) {
+                Ok(_) => RpcInnerResponse::ok(serde_json::json!({ "ok": true })),
+                Err(e) => RpcInnerResponse::err(400, e),
+            }
+        }
+        "admin.createUser" => {
+            if !user.is_server_admin {
+                return RpcInnerResponse::err(403, "Server Admin required.");
+            }
+            let username = params["username"].as_str().unwrap_or("");
+            let display_name = params["displayName"].as_str().unwrap_or(username);
+            let email = params["email"].as_str();
+            let password = params["password"].as_str().unwrap_or("");
+            match create_user(
+                &state.db,
+                &state.keychain,
+                username,
+                display_name,
+                email,
+                password,
+                true,
+            ) {
+                Ok(id) => RpcInnerResponse::ok(serde_json::json!({ "userId": id })),
+                Err(e) => RpcInnerResponse::err(400, e),
+            }
+        }
+        "admin.promoteUser" => {
+            if !user.is_server_admin {
+                return RpcInnerResponse::err(403, "Server Admin required.");
+            }
+            let target_id = params["userId"].as_str().unwrap_or("");
+            let temp_pw = params["tempPassword"].as_str().unwrap_or("");
+            match promote_user_with_temp_password(&state.db, &state.keychain, target_id, temp_pw) {
+                Ok(_) => RpcInnerResponse::ok(serde_json::json!({ "ok": true })),
+                Err(e) => RpcInnerResponse::err(400, e),
+            }
+        }
+        "admin.enableEncryptedMode" => {
+            let mode_pw = params["modePassword"].as_str().unwrap_or("");
+            match enable_encrypted_mode(&state.db, &state.keychain, &data_dir, mode_pw, user) {
+                Ok(_) => RpcInnerResponse::ok(serde_json::json!({ "encryptedMode": true })),
+                Err(e) => RpcInnerResponse::err(400, e),
+            }
+        }
+        "admin.disableEncryptedMode" => {
+            let mode_pw = params["modePassword"].as_str().unwrap_or("");
+            match disable_encrypted_mode(&state.db, &state.keychain, &data_dir, mode_pw, user) {
+                Ok(_) => RpcInnerResponse::ok(serde_json::json!({ "encryptedMode": false })),
+                Err(e) => RpcInnerResponse::err(400, e),
+            }
+        }
+        "admin.revealProjectKey" => {
+            let project_id = params["projectId"].as_str().unwrap_or("");
+            match reveal_project_key(&state.db, &state.keychain, project_id, user.is_server_admin) {
+                Ok(key) => RpcInnerResponse::ok(serde_json::json!({ "qonePassword": key })),
+                Err(e) => RpcInnerResponse::err(403, e),
+            }
+        }
+        "project.create" => {
+            let name = params["name"].as_str().unwrap_or("Untitled Project");
+            match create_empty_project(&state.db, &state.keychain, &data_dir, name, user) {
+                Ok(pid) => RpcInnerResponse::ok(serde_json::json!({ "projectId": pid })),
+                Err(e) => RpcInnerResponse::err(400, e),
+            }
+        }
+        "project.importQone" => {
+            let b64 = params["qoneBytesBase64"].as_str().unwrap_or("");
+            let pw = params["password"].as_str();
+            let Ok(bytes) = B64.decode(b64) else {
+                return RpcInnerResponse::err(400, "Invalid base64 qone payload.");
+            };
+            let Ok(mut tmp) = NamedTempFile::new_in(&data_dir) else {
+                return RpcInnerResponse::err(500, "Failed to allocate temp file.");
+            };
+            if std::io::Write::write_all(tmp.as_file_mut(), &bytes).is_err() {
+                return RpcInnerResponse::err(500, "Failed to write temp .qone.");
+            }
+            match import_qone_project(&state.db, &state.keychain, &data_dir, tmp.path(), pw, user) {
+                Ok(pid) => RpcInnerResponse::ok(serde_json::json!({ "projectId": pid })),
+                Err(e) => RpcInnerResponse::err(400, e),
+            }
+        }
+        "project.exportQone" => {
+            let project_id = params["projectId"].as_str().unwrap_or("");
+            let export_pw = params["exportPassword"].as_str();
+            let Ok(tmp) = NamedTempFile::new_in(&data_dir) else {
+                return RpcInnerResponse::err(500, "Failed to allocate temp file.");
+            };
+            match export_qone_project(
+                &state.db,
+                &state.keychain,
+                &data_dir,
+                project_id,
+                user,
+                export_pw,
+                tmp.path(),
+            ) {
+                Ok(_) => match std::fs::read(tmp.path()) {
+                    Ok(bytes) => {
+                        RpcInnerResponse::ok(serde_json::json!({ "qoneBytesBase64": B64.encode(bytes) }))
+                    }
+                    Err(e) => RpcInnerResponse::err(500, e.to_string()),
+                },
+                Err(e) => RpcInnerResponse::err(400, e),
+            }
+        }
+        "project.outline" => {
+            let project_id = params["projectId"].as_str().unwrap_or("");
+            match get_project_outline(&state.db, project_id, user) {
+                Ok(outline) => RpcInnerResponse::ok(serde_json::to_value(outline).unwrap()),
+                Err(e) => RpcInnerResponse::err(403, e),
+            }
+        }
+        "project.getUnit" => {
+            let project_id = params["projectId"].as_str().unwrap_or("");
+            let unit_key = params["unitKey"].as_str().unwrap_or("");
+            match get_unit(&state.db, &state.keychain, project_id, unit_key, user) {
+                Ok(unit) => RpcInnerResponse::ok(serde_json::to_value(unit).unwrap()),
+                Err(e) => RpcInnerResponse::err(403, e),
+            }
+        }
+        "project.commitUnit" => {
+            let project_id = params["projectId"].as_str().unwrap_or("");
+            let unit_key = params["unitKey"].as_str().unwrap_or("");
+            let base_version = params["baseVersion"].as_u64().unwrap_or(0);
+            let part_id = params["partId"].as_str();
+            let summary = params["summary"].as_str().unwrap_or("Updated unit");
+            let action = match params["action"].as_str().unwrap_or("editUnitContents") {
+                "editPartTree" => ProjectAction::EditPartTree,
+                "editDrawingFiles" => ProjectAction::EditDrawingFiles,
+                "selectAnnotset" => ProjectAction::SelectAnnotset,
+                "createChildUnit" => ProjectAction::CreateChildUnit,
+                "manageUnitLifecycleAndAcl" => ProjectAction::ManageUnitLifecycleAndAcl,
+                _ => ProjectAction::EditUnitContents,
+            };
+            let payload = params["payload"].clone();
+            match commit_unit(
+                &state.db,
+                &state.keychain,
+                &state.project_locks,
+                project_id,
+                unit_key,
+                base_version,
+                part_id,
+                action,
+                payload,
+                summary,
+                user,
+            )
+            .await
+            {
+                Ok(env) => {
+                    state
+                        .ws_hub
+                        .broadcast(
+                            project_id,
+                            &WsServerEvent::UnitUpdated {
+                                project_id: project_id.to_string(),
+                                unit_key: env.unit_key.clone(),
+                                new_version: env.version,
+                                unit_data: env.payload.clone(),
+                                actor: user.username.clone(),
+                            },
+                        )
+                        .await;
+                    RpcInnerResponse::ok(serde_json::to_value(env).unwrap())
+                }
+                Err(CommitError::Conflict(c)) => RpcInnerResponse {
+                    status: 409,
+                    result: Some(serde_json::to_value(c).unwrap()),
+                    error: Some("Version conflict".to_string()),
+                },
+                Err(CommitError::Forbidden(msg)) => RpcInnerResponse::err(403, msg),
+                Err(CommitError::Other(msg)) => RpcInnerResponse::err(400, msg),
+            }
+        }
+        "project.setMember" => {
+            let project_id = params["projectId"].as_str().unwrap_or("");
+            let target_user_id = params["userId"].as_str().unwrap_or("");
+            let is_pa = params["isProjectAdmin"].as_bool().unwrap_or(false);
+            match set_project_member(&state.db, project_id, target_user_id, is_pa, user) {
+                Ok(_) => RpcInnerResponse::ok(serde_json::json!({ "ok": true })),
+                Err(e) => RpcInnerResponse::err(403, e),
+            }
+        }
+        "project.setDrawingAdmin" => {
+            let project_id = params["projectId"].as_str().unwrap_or("");
+            let part_id = params["partId"].as_str().unwrap_or("");
+            let target_user_id = params["userId"].as_str().unwrap_or("");
+            let grant = params["grant"].as_bool().unwrap_or(true);
+            match set_part_drawing_admin(
+                &state.db,
+                project_id,
+                part_id,
+                target_user_id,
+                grant,
+                user,
+            ) {
+                Ok(_) => RpcInnerResponse::ok(serde_json::json!({ "ok": true })),
+                Err(e) => RpcInnerResponse::err(403, e),
+            }
+        }
+        "project.setResourceAcl" => {
+            let project_id = params["projectId"].as_str().unwrap_or("");
+            let kind = params["resourceKind"].as_str().unwrap_or("");
+            let rid = params["resourceId"].as_str().unwrap_or("");
+            let target_user_id = params["userId"].as_str().unwrap_or("");
+            let role = params["role"].as_str().and_then(ResourceRole::parse);
+            match set_resource_acl(&state.db, project_id, kind, rid, target_user_id, role, user) {
+                Ok(_) => {
+                    state
+                        .ws_hub
+                        .broadcast(
+                            project_id,
+                            &WsServerEvent::AclUpdated {
+                                project_id: project_id.to_string(),
+                                resource_kind: kind.to_string(),
+                                resource_id: rid.to_string(),
+                            },
+                        )
+                        .await;
+                    RpcInnerResponse::ok(serde_json::json!({ "ok": true }))
+                }
+                Err(e) => RpcInnerResponse::err(403, e),
+            }
+        }
+        "project.auditLogs" => {
+            let project_id = params["projectId"].as_str().unwrap_or("");
+            let limit = params["limit"].as_u64().unwrap_or(100) as usize;
+            match get_audit_logs(&state.db, project_id, user, limit) {
+                Ok(logs) => RpcInnerResponse::ok(serde_json::to_value(logs).unwrap()),
+                Err(e) => RpcInnerResponse::err(403, e),
+            }
+        }
+        "admin.setRegistrationPolicy" => {
+            if !user.is_server_admin {
+                return RpcInnerResponse::err(403, "Server Admin required.");
+            }
+            let policy = params["policy"].as_str().unwrap_or("admin_only");
+            if !matches!(policy, "admin_only" | "approval_required" | "auto_approve") {
+                return RpcInnerResponse::err(400, "Invalid registration policy.");
+            }
+            let conn = state.db.conn.lock().unwrap();
+            let _ = conn.execute(
+                "UPDATE server_meta SET registration_policy = ?1 WHERE id = 1",
+                params![policy],
+            );
+            RpcInnerResponse::ok(serde_json::json!({ "registrationPolicy": policy }))
+        }
+        _ => RpcInnerResponse::err(404, format!("Unknown RPC method '{method}'")),
+    }
+}

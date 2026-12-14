@@ -1,4 +1,5 @@
 use clap::{Parser, Subcommand};
+use qone_server::build_router;
 use qone_server::config::{
     default_config_path, load_or_create_identity_key, load_or_init_config, save_config,
 };
@@ -7,7 +8,9 @@ use qone_server::keychain::{
     change_admin_password, create_admin, has_any_admin, list_admins, remove_admin,
     unlock_with_admin_password, KeychainState,
 };
+use qone_server::rpc::ServerState;
 use std::path::PathBuf;
+use std::sync::Arc;
 
 #[derive(Parser)]
 #[command(name = "q-one-server", version, about = "Q-One Collaboration Server")]
@@ -161,9 +164,53 @@ fn main() {
                 println!("Updated password for Server Admin '{username}'.");
             }
         },
-        Commands::Serve { .. } => {
-            eprintln!("Serve command will be wired in Task 6.");
-            std::process::exit(1);
+        Commands::Serve {
+            config,
+            data_dir,
+            unlock,
+        } => {
+            let cfg_path = config.unwrap_or_else(|| default_config_path(&data_dir));
+            let cfg = load_or_init_config(&cfg_path, &data_dir).expect("load config failed");
+            let (identity_key, fp) =
+                load_or_create_identity_key(&data_dir).expect("identity key failed");
+            let db = Db::open(&data_dir).expect("open db failed");
+            let state = Arc::new(ServerState::new(cfg.clone(), identity_key, db));
+
+            if let Ok(env_pw) = std::env::var("QONE_SERVER_ADMIN_PASSWORD") {
+                if let Some(first_admin) = list_admins(&state.db).ok().and_then(|v| v.into_iter().next()) {
+                    unlock_with_admin_password(&state.db, &state.keychain, &first_admin.username, &env_pw)
+                        .expect("QONE_SERVER_ADMIN_PASSWORD unlock failed");
+                }
+            } else if unlock {
+                let uname = prompt_line("Server Admin username: ");
+                let pw = rpassword::prompt_password("Server Admin password: ")
+                    .expect("read password failed");
+                unlock_with_admin_password(&state.db, &state.keychain, &uname, &pw)
+                    .expect("unlock failed");
+            }
+
+            let addr = format!("{}:{}", cfg.host, cfg.port);
+            println!("Q-One Server v{}", qone_server::SERVER_VERSION);
+            println!("Identity Fingerprint: {fp}");
+            println!("Listening on http://{addr}");
+            println!(
+                "Keychain state: {}",
+                if state.keychain.is_unlocked() {
+                    "Unlocked"
+                } else {
+                    "Locked (unlock via Web UI or RPC)"
+                }
+            );
+
+            let rt = tokio::runtime::Runtime::new().expect("tokio runtime failed");
+            rt.block_on(async move {
+                let listener = tokio::net::TcpListener::bind(&addr)
+                    .await
+                    .expect("bind failed");
+                axum::serve(listener, build_router(state))
+                    .await
+                    .expect("serve failed");
+            });
         }
     }
 }
