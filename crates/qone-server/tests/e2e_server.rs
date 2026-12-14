@@ -785,3 +785,136 @@ async fn security_and_concurrency_hardening_tests() {
         .await;
     assert_eq!(st, 403, "must_change_password must block project.create");
 }
+
+#[tokio::test]
+async fn embedded_webui_and_admin_project_rpcs_lifecycle() {
+    let dir = tempdir().unwrap();
+    let cfg = load_or_init_config(&dir.path().join("config.json"), dir.path()).unwrap();
+    let (id_key, fp) = load_or_create_identity_key(dir.path()).unwrap();
+    let db = Db::open(dir.path()).unwrap();
+    {
+        let init_kc = qone_server::keychain::KeychainState::default();
+        create_admin(&db, &init_kc, "root", "Root Admin", "root-pw").unwrap();
+    }
+    let state = Arc::new(ServerState::new(cfg, id_key, db));
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let addr = listener.local_addr().unwrap();
+    let base_url = format!("http://{addr}");
+    tokio::spawn(async move {
+        axum::serve(listener, build_router(state)).await.unwrap();
+    });
+
+    // 1. Embedded Web UI serves index.html on GET / and 404 on /api/v1/unknown
+    let http = reqwest::Client::new();
+    let root_resp = http.get(format!("{base_url}/")).send().await.unwrap();
+    assert_eq!(root_resp.status(), reqwest::StatusCode::OK);
+    let ct = root_resp
+        .headers()
+        .get(reqwest::header::CONTENT_TYPE)
+        .and_then(|v| v.to_str().ok())
+        .unwrap_or("");
+    assert!(ct.contains("text/html"), "expected text/html, got {ct}");
+    let body = root_resp.text().await.unwrap();
+    assert!(body.contains("Q-One Server"));
+
+    let api_404 = http.get(format!("{base_url}/api/v1/unknown")).send().await.unwrap();
+    assert_eq!(api_404.status(), reqwest::StatusCode::NOT_FOUND);
+
+    // 2. E2EE unlock + server.info includes registrationPolicy, listenHost, listenPort
+    let (mut admin_client, _) = E2eeTestClient::connect(&base_url, Some(&fp)).await;
+    let (st, _) = admin_client
+        .call("admin.unlock", json!({ "username": "root", "password": "root-pw" }))
+        .await;
+    assert_eq!(st, 200);
+
+    let (st, info_res) = admin_client.call("server.info", json!({})).await;
+    assert_eq!(st, 200);
+    assert_eq!(info_res["result"]["registrationPolicy"], "admin_only");
+    assert!(info_res["result"]["listenHost"].as_str().is_some());
+    assert!(info_res["result"]["listenPort"].as_u64().is_some());
+
+    let (st, login_res) = admin_client
+        .call("auth.login", json!({ "username": "root", "password": "root-pw" }))
+        .await;
+    assert_eq!(st, 200);
+    admin_client.auth_token = Some(login_res["result"]["token"].as_str().unwrap().to_string());
+
+    // 3. Create user, listUsers, setUserStatus, resetUserPassword, promote/demote, deleteUser
+    let (st, _) = admin_client
+        .call("admin.setRegistrationPolicy", json!({ "policy": "approval_required" }))
+        .await;
+    assert_eq!(st, 200);
+    let (st, reg_res) = admin_client
+        .call("auth.register", json!({ "username": "dave", "displayName": "Dave", "password": "dave-pw" }))
+        .await;
+    assert_eq!(st, 200);
+    let dave_id = reg_res["result"]["userId"].as_str().unwrap().to_string();
+    assert_eq!(reg_res["result"]["approved"], false);
+
+    let (st, list_res) = admin_client.call("admin.listUsers", json!({})).await;
+    assert_eq!(st, 200);
+    assert_eq!(list_res["result"].as_array().unwrap().len(), 2);
+
+    let (st, _) = admin_client
+        .call("admin.setUserStatus", json!({ "userId": dave_id, "isApproved": true }))
+        .await;
+    assert_eq!(st, 200);
+
+    let (st, _) = admin_client
+        .call("admin.promoteUser", json!({ "userId": dave_id, "tempPassword": "dave-temp" }))
+        .await;
+    assert_eq!(st, 200);
+
+    let (st, _) = admin_client
+        .call("admin.demoteAdmin", json!({ "userId": dave_id }))
+        .await;
+    assert_eq!(st, 200);
+
+    let (st, _) = admin_client
+        .call("admin.resetUserPassword", json!({ "userId": dave_id, "tempPassword": "dave-reset" }))
+        .await;
+    assert_eq!(st, 200);
+
+    // 4. Project list, listMembers, removeMember, delete + auth.logout
+    let (st, proj_res) = admin_client
+        .call("project.create", json!({ "name": "WebUI Project" }))
+        .await;
+    assert_eq!(st, 200);
+    let pid = proj_res["result"]["projectId"].as_str().unwrap().to_string();
+
+    let (st, _) = admin_client
+        .call("project.setMember", json!({ "projectId": pid, "userId": dave_id, "isProjectAdmin": false }))
+        .await;
+    assert_eq!(st, 200);
+
+    let (st, plist) = admin_client.call("project.list", json!({})).await;
+    assert_eq!(st, 200);
+    assert_eq!(plist["result"].as_array().unwrap().len(), 1);
+    assert_eq!(plist["result"][0]["memberCount"], 2);
+
+    let (st, members) = admin_client
+        .call("project.listMembers", json!({ "projectId": pid }))
+        .await;
+    assert_eq!(st, 200);
+    assert_eq!(members["result"].as_array().unwrap().len(), 2);
+
+    let (st, _) = admin_client
+        .call("project.removeMember", json!({ "projectId": pid, "userId": dave_id }))
+        .await;
+    assert_eq!(st, 200);
+
+    let (st, _) = admin_client
+        .call("project.delete", json!({ "projectId": pid }))
+        .await;
+    assert_eq!(st, 200);
+
+    let (st, _) = admin_client
+        .call("admin.deleteUser", json!({ "userId": dave_id }))
+        .await;
+    assert_eq!(st, 200);
+
+    let (st, _) = admin_client.call("auth.logout", json!({})).await;
+    assert_eq!(st, 200);
+    let (st, _) = admin_client.call("auth.me", json!({})).await;
+    assert_eq!(st, 401);
+}

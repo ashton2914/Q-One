@@ -1,7 +1,7 @@
 use crate::db::Db;
 use crate::keychain::{
     change_admin_password, hash_password, smk_decrypt, smk_encrypt, unlock_with_admin_password,
-    verify_password, KeychainState, UserProfile,
+    verify_password, wrap_smk_for_password, KeychainState, UserProfile,
 };
 use chrono::{Duration, Utc};
 use rusqlite::{params, OptionalExtension};
@@ -259,6 +259,220 @@ pub fn complete_password_change(
     Ok(())
 }
 
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct AdminUserSummary {
+    pub user_id: String,
+    pub username: String,
+    pub display_name: String,
+    pub email: Option<String>,
+    pub is_server_admin: bool,
+    pub is_active: bool,
+    pub is_approved: bool,
+    pub must_change_password: bool,
+    pub created_at: String,
+}
+
+pub fn logout_session(db: &Db, token: &str) -> Result<(), String> {
+    let conn = db.conn.lock().map_err(|_| "DB lock poisoned".to_string())?;
+    conn.execute("DELETE FROM sessions WHERE token = ?1", params![token])
+        .map_err(|e| e.to_string())?;
+    Ok(())
+}
+
+pub fn list_users(db: &Db, keychain: &KeychainState) -> Result<Vec<AdminUserSummary>, String> {
+    let smk = keychain.get_smk()?;
+    let conn = db.conn.lock().map_err(|_| "DB lock poisoned".to_string())?;
+    let mut stmt = conn
+        .prepare(
+            "SELECT id, username, is_server_admin, is_active, is_approved, must_change_password, encrypted_profile, created_at
+             FROM users ORDER BY created_at ASC",
+        )
+        .map_err(|e| e.to_string())?;
+    let rows = stmt
+        .query_map([], |r| {
+            Ok((
+                r.get::<_, String>(0)?,
+                r.get::<_, String>(1)?,
+                r.get::<_, i64>(2)? != 0,
+                r.get::<_, i64>(3)? != 0,
+                r.get::<_, i64>(4)? != 0,
+                r.get::<_, i64>(5)? != 0,
+                r.get::<_, Option<Vec<u8>>>(6)?,
+                r.get::<_, String>(7)?,
+            ))
+        })
+        .map_err(|e| e.to_string())?;
+    let mut out = Vec::new();
+    for r in rows {
+        let (user_id, username, is_server_admin, is_active, is_approved, must_change_password, enc_profile, created_at) =
+            r.map_err(|e| e.to_string())?;
+        let profile = enc_profile
+            .and_then(|blob| smk_decrypt(&smk, &blob).ok())
+            .and_then(|b| serde_json::from_slice::<UserProfile>(&b).ok());
+        let display_name = profile
+            .as_ref()
+            .map(|p| p.display_name.clone())
+            .filter(|s| !s.is_empty())
+            .unwrap_or_else(|| username.clone());
+        let email = profile.and_then(|p| p.email);
+        out.push(AdminUserSummary {
+            user_id,
+            username,
+            display_name,
+            email,
+            is_server_admin,
+            is_active,
+            is_approved,
+            must_change_password,
+            created_at,
+        });
+    }
+    Ok(out)
+}
+
+fn ensure_not_last_active_admin(conn: &rusqlite::Connection, target_user_id: &str) -> Result<(), String> {
+    let is_target_active_admin: Option<bool> = conn
+        .query_row(
+            "SELECT (is_server_admin != 0 AND is_active != 0 AND is_approved != 0) FROM users WHERE id = ?1",
+            params![target_user_id],
+            |r| r.get(0),
+        )
+        .optional()
+        .map_err(|e| e.to_string())?;
+    let Some(is_active_admin) = is_target_active_admin else {
+        return Err("User not found.".to_string());
+    };
+    if is_active_admin {
+        let active_admins: i64 = conn
+            .query_row(
+                "SELECT COUNT(*) FROM users WHERE is_server_admin = 1 AND is_active = 1 AND is_approved = 1",
+                [],
+                |r| r.get(0),
+            )
+            .map_err(|e| e.to_string())?;
+        if active_admins <= 1 {
+            return Err("Cannot disable, demote, or delete the last active Server Admin.".to_string());
+        }
+    }
+    Ok(())
+}
+
+pub fn set_user_status(
+    db: &Db,
+    user_id: &str,
+    is_active: Option<bool>,
+    is_approved: Option<bool>,
+) -> Result<(), String> {
+    let mut conn = db.conn.lock().map_err(|_| "DB lock poisoned".to_string())?;
+    let tx = conn.transaction().map_err(|e| e.to_string())?;
+    if is_active == Some(false) || is_approved == Some(false) {
+        ensure_not_last_active_admin(&tx, user_id)?;
+    }
+    if let Some(active) = is_active {
+        let n = tx
+            .execute(
+                "UPDATE users SET is_active = ?1 WHERE id = ?2",
+                params![if active { 1 } else { 0 }, user_id],
+            )
+            .map_err(|e| e.to_string())?;
+        if n == 0 {
+            return Err("User not found.".to_string());
+        }
+        if !active {
+            tx.execute("DELETE FROM sessions WHERE user_id = ?1", params![user_id])
+                .map_err(|e| e.to_string())?;
+        }
+    }
+    if let Some(approved) = is_approved {
+        let n = tx
+            .execute(
+                "UPDATE users SET is_approved = ?1 WHERE id = ?2",
+                params![if approved { 1 } else { 0 }, user_id],
+            )
+            .map_err(|e| e.to_string())?;
+        if n == 0 {
+            return Err("User not found.".to_string());
+        }
+        if !approved {
+            tx.execute("DELETE FROM sessions WHERE user_id = ?1", params![user_id])
+                .map_err(|e| e.to_string())?;
+        }
+    }
+    tx.commit().map_err(|e| e.to_string())?;
+    Ok(())
+}
+
+pub fn reset_user_password(
+    db: &Db,
+    keychain: &KeychainState,
+    user_id: &str,
+    temp_password: &str,
+) -> Result<(), String> {
+    if temp_password.trim().is_empty() {
+        return Err("Temporary password cannot be empty.".to_string());
+    }
+    let smk = keychain.get_smk()?;
+    let temp_hash = hash_password(temp_password)?;
+
+    let mut conn = db.conn.lock().map_err(|_| "DB lock poisoned".to_string())?;
+    let tx = conn.transaction().map_err(|e| e.to_string())?;
+    let is_admin: bool = tx
+        .query_row(
+            "SELECT is_server_admin != 0 FROM users WHERE id = ?1",
+            params![user_id],
+            |r| r.get(0),
+        )
+        .optional()
+        .map_err(|e| e.to_string())?
+        .ok_or_else(|| "User not found.".to_string())?;
+
+    tx.execute(
+        "UPDATE users SET password_hash = ?1, must_change_password = 1 WHERE id = ?2",
+        params![temp_hash, user_id],
+    )
+    .map_err(|e| e.to_string())?;
+
+    if is_admin {
+        let (salt, m, t, p, nonce, wrapped_smk) = wrap_smk_for_password(&smk, temp_password)?;
+        tx.execute(
+            "INSERT OR REPLACE INTO admin_key_wraps (user_id, salt, m_cost, t_cost, p_cost, nonce, wrapped_smk)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)",
+            params![user_id, salt, m, t, p, nonce, wrapped_smk],
+        )
+        .map_err(|e| e.to_string())?;
+    }
+    tx.execute("DELETE FROM sessions WHERE user_id = ?1", params![user_id])
+        .map_err(|e| e.to_string())?;
+    tx.commit().map_err(|e| e.to_string())?;
+    Ok(())
+}
+
+pub fn demote_admin(db: &Db, user_id: &str) -> Result<(), String> {
+    let mut conn = db.conn.lock().map_err(|_| "DB lock poisoned".to_string())?;
+    let tx = conn.transaction().map_err(|e| e.to_string())?;
+    ensure_not_last_active_admin(&tx, user_id)?;
+    tx.execute("DELETE FROM admin_key_wraps WHERE user_id = ?1", params![user_id])
+        .map_err(|e| e.to_string())?;
+    tx.execute(
+        "UPDATE users SET is_server_admin = 0 WHERE id = ?1",
+        params![user_id],
+    )
+    .map_err(|e| e.to_string())?;
+    tx.commit().map_err(|e| e.to_string())?;
+    Ok(())
+}
+
+pub fn delete_user(db: &Db, user_id: &str) -> Result<(), String> {
+    let mut conn = db.conn.lock().map_err(|_| "DB lock poisoned".to_string())?;
+    let tx = conn.transaction().map_err(|e| e.to_string())?;
+    ensure_not_last_active_admin(&tx, user_id)?;
+    tx.execute("DELETE FROM users WHERE id = ?1", params![user_id])
+        .map_err(|e| e.to_string())?;
+    tx.commit().map_err(|e| e.to_string())?;
+    Ok(())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -278,5 +492,17 @@ mod tests {
         assert_eq!(login.user.display_name, "Alice A");
         let verified = verify_session_token(&db, &kc, &login.token).unwrap();
         assert_eq!(verified.username, "alice");
+
+        let users = list_users(&db, &kc).unwrap();
+        assert_eq!(users.len(), 2);
+        let alice_id = users.iter().find(|u| u.username == "alice").unwrap().user_id.clone();
+
+        reset_user_password(&db, &kc, &alice_id, "temp-alice").unwrap();
+        assert!(verify_session_token(&db, &kc, &login.token).is_err());
+
+        let login2 = authenticate_user(&db, &kc, "alice", "temp-alice").unwrap();
+        assert!(login2.user.must_change_password);
+        logout_session(&db, &login2.token).unwrap();
+        assert!(verify_session_token(&db, &kc, &login2.token).is_err());
     }
 }

@@ -4,6 +4,7 @@ pub mod db;
 pub mod keychain;
 pub mod project_store;
 pub mod rpc;
+pub mod webui;
 pub mod ws;
 
 use axum::extract::DefaultBodyLimit;
@@ -20,6 +21,7 @@ pub fn build_router(state: Arc<ServerState>) -> Router {
         .route("/api/v1/handshake", post(handshake_handler))
         .route("/api/v1/rpc", post(rpc_handler))
         .route("/api/v1/ws", get(ws_handler))
+        .fallback(webui::webui_fallback)
         .layer(DefaultBodyLimit::max(64 * 1024 * 1024))
         .with_state(state)
 }

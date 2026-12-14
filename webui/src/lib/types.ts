@@ -1,0 +1,58 @@
+export type RegistrationPolicy = "admin_only" | "approval_required" | "auto_approve";
+
+export interface ServerInfo {
+  serverVersion: string;
+  protocolVersion: number;
+  fingerprint: string;
+  serverLocked: boolean;
+  encryptedMode: boolean;
+  registrationPolicy: RegistrationPolicy;
+  listenHost: string;
+  listenPort: number;
+}
+
+export interface AuthenticatedUser {
+  userId: string;
+  username: string;
+  displayName: string;
+  isServerAdmin: boolean;
+  mustChangePassword: boolean;
+}
+
+export interface AdminUserSummary {
+  userId: string;
+  username: string;
+  displayName: string;
+  email?: string | null;
+  isServerAdmin: boolean;
+  isActive: boolean;
+  isApproved: boolean;
+  mustChangePassword: boolean;
+  createdAt: string;
+}
+
+export interface ProjectListEntry {
+  id: string;
+  name: string;
+  createdAt: string;
+  updatedAt: string;
+  memberCount: number;
+  blobBytes: number;
+  encryptedMode: boolean;
+  isProjectAdmin: boolean;
+}
+
+export interface ProjectMemberEntry {
+  userId: string;
+  username: string;
+  displayName: string;
+  isProjectAdmin: boolean;
+}
+
+export function formatBytes(bytes: number): string {
+  if (bytes <= 0) return "0 B";
+  const units = ["B", "KiB", "MiB", "GiB", "TiB"];
+  const idx = Math.min(Math.floor(Math.log(bytes) / Math.log(1024)), units.length - 1);
+  const val = bytes / Math.pow(1024, idx);
+  return `${val.toFixed(idx === 0 ? 0 : 1)} ${units[idx]}`;
+}
