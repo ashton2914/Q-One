@@ -15,6 +15,7 @@ pub struct AppState {
     pub drawings: Arc<Mutex<HashMap<String, Vec<u8>>>>,
     pub assets: Arc<Mutex<HashMap<String, Vec<u8>>>>,
     pub active_lock: Mutex<Option<ActiveProjectLock>>,
+    pub active_password: Mutex<Option<String>>,
 }
 
 impl AppState {
@@ -41,6 +42,7 @@ pub struct OpenedProjectPayload {
     pub project: ProjectData,
     pub active_drawing_id: Option<String>,
     pub pdf_bytes: Option<Vec<u8>>,
+    pub is_encrypted: bool,
 }
 
 
@@ -202,13 +204,11 @@ pub fn release_project_lock(state: tauri::State<'_, AppState>) -> Result<(), Str
     Ok(())
 }
 
-#[tauri::command]
-pub fn save_project(
-    path: String,
+pub fn save_project_inner(
+    target_path: &Path,
     project: ProjectData,
-    state: tauri::State<'_, AppState>,
+    state: &AppState,
 ) -> Result<(), String> {
-    let target_path = Path::new(&path);
     let target_canon = canonical_project_path(target_path);
 
     let snapshot = {
@@ -222,6 +222,14 @@ pub fn save_project(
     let assets_snapshot = {
         let guard = state
             .assets
+            .lock()
+            .map_err(|_| "Internal state lock poisoned.".to_string())?;
+        guard.clone()
+    };
+
+    let active_password = {
+        let guard = state
+            .active_password
             .lock()
             .map_err(|_| "Internal state lock poisoned.".to_string())?;
         guard.clone()
@@ -241,13 +249,25 @@ pub fn save_project(
         if let Some(ref existing) = *lock_guard {
             existing.verify_ownership()?;
         }
-        write_qone_atomic_with_assets(target_path, &project, &snapshot, &assets_snapshot)?;
+        write_qone_atomic_with_password(
+            target_path,
+            &project,
+            &snapshot,
+            &assets_snapshot,
+            active_password.as_deref(),
+        )?;
         Ok(())
     } else {
         // First Save of a new project or Save As to a different file:
         // acquire lock on target first so we never overwrite a project open elsewhere.
         let new_lock = acquire_project_lock(target_path, false)?;
-        write_qone_atomic_with_assets(target_path, &project, &snapshot, &assets_snapshot)?;
+        write_qone_atomic_with_password(
+            target_path,
+            &project,
+            &snapshot,
+            &assets_snapshot,
+            active_password.as_deref(),
+        )?;
         // Swap to the new lock (dropping and cleaning up the previous project's lock).
         *lock_guard = Some(new_lock);
         Ok(())
@@ -255,14 +275,31 @@ pub fn save_project(
 }
 
 #[tauri::command]
-pub fn open_project(
+pub fn save_project(
     path: String,
-    force_unlock: Option<bool>,
+    project: ProjectData,
     state: tauri::State<'_, AppState>,
+) -> Result<(), String> {
+    save_project_inner(Path::new(&path), project, &state)
+}
+
+fn format_qone_open_error(err: QoneOpenError) -> String {
+    match err {
+        QoneOpenError::PasswordRequired => format!("QONE_PASSWORD_REQUIRED: {err}"),
+        QoneOpenError::WrongPassword => format!("QONE_WRONG_PASSWORD: {err}"),
+        QoneOpenError::Other(msg) => msg,
+    }
+}
+
+pub fn open_project_inner(
+    target_path: &Path,
+    force_unlock: Option<bool>,
+    password: Option<String>,
+    state: &AppState,
 ) -> Result<OpenedProjectPayload, String> {
-    let target_path = Path::new(&path);
     let target_canon = canonical_project_path(target_path);
     let force = force_unlock.unwrap_or(false);
+    let normalized_pw = password.filter(|pw| !pw.trim().is_empty());
 
     let mut lock_guard = state
         .active_lock
@@ -280,11 +317,26 @@ pub fn open_project(
         Some(acquire_project_lock(target_path, force)?)
     };
 
+    let format = inspect_qone_file(target_path)?;
+    let is_encrypted = matches!(
+        format,
+        qone_core::crypto::QoneContainerFormat::Encrypted(_)
+    );
+
     let (project, drawings_map, assets_map, needs_migration) =
-        read_qone_with_migration_and_assets(target_path)?;
+        read_qone_with_password(target_path, normalized_pw.as_deref())
+            .map_err(format_qone_open_error)?;
+
+    let effective_password = if is_encrypted { normalized_pw } else { None };
     if needs_migration {
-        // Best-effort auto-migration of legacy annotationRevision* keys on open
-        let _ = write_qone_atomic_with_assets(target_path, &project, &drawings_map, &assets_map);
+        // Best-effort auto-migration of legacy keys on open, preserving encryption.
+        let _ = write_qone_atomic_with_password(
+            target_path,
+            &project,
+            &drawings_map,
+            &assets_map,
+            effective_password.as_deref(),
+        );
     }
     let active_drawing_id = project.drawings.first().map(|d| d.id.clone());
     let pdf_bytes = active_drawing_id
@@ -307,6 +359,14 @@ pub fn open_project(
         *guard = assets_map;
     }
 
+    {
+        let mut guard = state
+            .active_password
+            .lock()
+            .map_err(|_| "Internal state lock poisoned.".to_string())?;
+        *guard = effective_password;
+    }
+
     if let Some(new_lock) = acquired_new_lock {
         *lock_guard = Some(new_lock);
     }
@@ -315,7 +375,84 @@ pub fn open_project(
         project,
         active_drawing_id,
         pdf_bytes,
+        is_encrypted,
     })
+}
+
+#[tauri::command]
+pub fn open_project(
+    path: String,
+    force_unlock: Option<bool>,
+    password: Option<String>,
+    state: tauri::State<'_, AppState>,
+) -> Result<OpenedProjectPayload, String> {
+    open_project_inner(Path::new(&path), force_unlock, password, &state)
+}
+
+pub fn set_project_password_inner(
+    path: Option<&Path>,
+    current_password: Option<&str>,
+    new_password: Option<&str>,
+    state: &AppState,
+) -> Result<bool, String> {
+    let normalized_new = match new_password {
+        Some(pw) if pw.trim().is_empty() => {
+            return Err("Project password cannot be empty.".to_string());
+        }
+        Some(pw) => Some(pw.to_string()),
+        None => None,
+    };
+
+    let mut pw_guard = state
+        .active_password
+        .lock()
+        .map_err(|_| "Internal state lock poisoned.".to_string())?;
+
+    if let Some(ref existing) = *pw_guard {
+        if current_password != Some(existing.as_str()) {
+            return Err("QONE_WRONG_PASSWORD: Incorrect current project password.".to_string());
+        }
+    }
+
+    if let Some(target_path) = path {
+        if target_path.exists() {
+            rekey_qone_file(target_path, pw_guard.as_deref(), normalized_new.as_deref())
+                .map_err(format_qone_open_error)?;
+        }
+    }
+
+    let is_encrypted = normalized_new.is_some();
+    *pw_guard = normalized_new;
+    Ok(is_encrypted)
+}
+
+#[tauri::command]
+pub fn set_project_password(
+    path: Option<String>,
+    current_password: Option<String>,
+    new_password: Option<String>,
+    state: tauri::State<'_, AppState>,
+) -> Result<bool, String> {
+    set_project_password_inner(
+        path.as_deref().map(Path::new),
+        current_password.as_deref(),
+        new_password.as_deref(),
+        &state,
+    )
+}
+
+pub fn clear_project_password_inner(state: &AppState) -> Result<(), String> {
+    let mut guard = state
+        .active_password
+        .lock()
+        .map_err(|_| "Internal state lock poisoned.".to_string())?;
+    *guard = None;
+    Ok(())
+}
+
+#[tauri::command]
+pub fn clear_project_password(state: tauri::State<'_, AppState>) -> Result<(), String> {
+    clear_project_password_inner(&state)
 }
 
 #[cfg(test)]
@@ -1432,6 +1569,102 @@ mod tests {
         assert_eq!(
             serde_json::from_str::<MetrologyPoint>(&ref_drw_json).unwrap(),
             ref_drw
+        );
+    }
+
+    #[test]
+    fn save_preserves_encryption_when_active_password_is_set() {
+        let dir = tempdir().unwrap();
+        let path = dir.path().join("encrypted.qone");
+        let (project, drawings_map) = sample_multi_drawing_project();
+        let state = AppState::default();
+        *state.drawings.lock().unwrap() = drawings_map;
+        *state.active_password.lock().unwrap() = Some("secret-pw".to_string());
+
+        save_project_inner(&path, project, &state).unwrap();
+        assert!(matches!(
+            inspect_qone_file(&path).unwrap(),
+            qone_core::crypto::QoneContainerFormat::Encrypted(_)
+        ));
+        let opened = open_project_inner(&path, None, Some("secret-pw".to_string()), &state).unwrap();
+        assert!(opened.is_encrypted);
+    }
+
+    #[test]
+    fn open_project_auto_migration_preserves_encryption() {
+        let dir = tempdir().unwrap();
+        let path = dir.path().join("legacy-enc.qone");
+        let (mut project, drawings_map) = sample_multi_drawing_project();
+        project.dimensions.push(Dimension {
+            id: "d-req".to_string(),
+            drawing_id: Some("drw-1".to_string()),
+            annotset_id: Some("rev-1".to_string()),
+            page: Some(1),
+            kind: "non_dimensional".to_string(),
+            balloon_number: 1,
+            dimension_type: String::new(),
+            name: "Note".to_string(),
+            quantity: 1,
+            nominal: String::new(),
+            upper_tol: String::new(),
+            lower_tol: String::new(),
+            unit: String::new(),
+            notes: String::new(),
+            requirement_input_mode: None,
+            gdt: None,
+            point: None,
+            linked_point_ids: vec![],
+            linked_point_sets: vec![],
+            linked_note_ids: vec![],
+            marker: None,
+        });
+        write_qone_atomic_with_password(
+            &path,
+            &project,
+            &drawings_map,
+            &HashMap::new(),
+            Some("mig-pw"),
+        )
+        .unwrap();
+
+        let state = AppState::default();
+        let opened = open_project_inner(&path, None, Some("mig-pw".to_string()), &state).unwrap();
+        assert!(opened.is_encrypted);
+        assert_eq!(opened.project.dimensions.last().unwrap().kind, "requirement");
+        assert!(matches!(
+            inspect_qone_file(&path).unwrap(),
+            qone_core::crypto::QoneContainerFormat::Encrypted(_)
+        ));
+    }
+
+    #[test]
+    fn set_project_password_validates_current_and_rekeys_file() {
+        let dir = tempdir().unwrap();
+        let path = dir.path().join("rekey.qone");
+        let (project, drawings_map) = sample_multi_drawing_project();
+        let state = AppState::default();
+        *state.drawings.lock().unwrap() = drawings_map;
+        save_project_inner(&path, project, &state).unwrap();
+
+        let err_empty = set_project_password_inner(Some(&path), None, Some("   "), &state).unwrap_err();
+        assert!(!err_empty.is_empty());
+
+        let is_enc = set_project_password_inner(Some(&path), None, Some("pw-a"), &state).unwrap();
+        assert!(is_enc);
+
+        let wrong_cur =
+            set_project_password_inner(Some(&path), Some("wrong"), Some("pw-b"), &state).unwrap_err();
+        assert!(wrong_cur.contains("QONE_WRONG_PASSWORD"));
+
+        let still_enc =
+            set_project_password_inner(Some(&path), Some("pw-a"), Some("pw-b"), &state).unwrap();
+        assert!(still_enc);
+
+        let removed = set_project_password_inner(Some(&path), Some("pw-b"), None, &state).unwrap();
+        assert!(!removed);
+        assert_eq!(
+            inspect_qone_file(&path).unwrap(),
+            qone_core::crypto::QoneContainerFormat::PlainZip
         );
     }
 }
