@@ -92,9 +92,9 @@ Q-One/
 
 `.qone` file encryption is completely independent of transport encryption and server storage. Both Q-One Desktop and Q-One Server use `qone_core::archive` to read and write encrypted `.qone` files.
 
-### Binary Container Format (`QONEENC1`)
+### Binary Container Format (`QONEENC1` — 64 KiB Chunked Seekable AEAD)
 When unencrypted, a `.qone` file is a standard ZIP archive starting with `PK\x03\x04`.
-When encrypted, the file has the following binary layout:
+When encrypted, the file uses a fixed-chunk seekable AEAD container designed for `O(chunk_size)` memory and instant random-access opening even on 10+ GB projects:
 
 | Offset | Size | Field | Description |
 |---|---|---|---|
@@ -104,12 +104,18 @@ When encrypted, the file has the following binary layout:
 | `10` | `4` bytes | `argon2_m_cost` | `u32` LE (default `65536` = 64 MiB) |
 | `14` | `4` bytes | `argon2_t_cost` | `u32` LE (default `3` iterations) |
 | `18` | `4` bytes | `argon2_p_cost` | `u32` LE (default `1` lane) |
-| `22` | `16` bytes | `salt` | CSPRNG 128-bit salt |
-| `38` | `24` bytes | `nonce` | CSPRNG 192-bit nonce for XChaCha20-Poly1305 |
-| `62` | `N` bytes | `ciphertext` | XChaCha20-Poly1305 AEAD ciphertext + 16-byte Poly1305 tag of the raw `.qone` ZIP bytes |
+| `22` | `4` bytes | `chunk_size` | `u32` LE (default `65536` = 64 KiB, bounds `[4096..=16_777_216]`) |
+| `26` | `8` bytes | `plaintext_len` | `u64` LE total unencrypted `.qone` ZIP byte length |
+| `34` | `16` bytes | `salt` | CSPRNG 128-bit salt |
+| `50` | `16` bytes | `nonce_prefix` | CSPRNG 128-bit per-file nonce prefix |
+| `66` | `...` | `chunks` | `N = max(1, ceil(plaintext_len / chunk_size))` chunks, each `XChaCha20-Poly1305` ciphertext + 16-byte Poly1305 tag |
 
-- **AAD Binding**: Bytes `[0..62]` (the entire header) are passed as Associated Authenticated Data (AAD) to XChaCha20-Poly1305 so any header tampering fails authentication.
-- **Cipher Choice**: `XChaCha20-Poly1305` + `Argon2id` (via `chacha20poly1305` and `argon2` Rust crates) — pure Rust, constant-time, 192-bit random nonce avoids nonce-reuse risks across re-encrypts, and works identically across all platforms without hardware AES assumptions.
+- **Per-Chunk Nonce & AAD Binding**: For chunk `i` (`0..N`):
+  - `nonce = nonce_prefix (16B) || i_le (8B)` (24-byte `XNonce`, preventing cross-chunk and cross-file reuse).
+  - `AAD = header[0..66] || i_le (8B) || is_final (1B: 0x01 if i == N - 1 else 0x00)` — binds header integrity, chunk ordering (blocks chunk-swapping), and final-chunk boundary (blocks truncation).
+- **O(1) Truncation Check**: Exact encrypted file length is `66 + plaintext_len + N * 16`.
+- **Random-Access Streaming**: `EncryptedSeekableReader<R: Read + Seek>` derives the key once, verifies chunk `0` eagerly on open (`WrongPassword`), and implements `Read + Seek` over the decrypted ZIP stream using `O(chunk_size)` memory—so `ZipArchive` reads only the ZIP Central Directory and `project.json` without decrypting gigabytes of untouched PDFs. Streaming writes and streaming rekey (`rekey_qone_file`) operate in `O(chunk_size)` RAM without decompressing or buffering the full file.
+- **Cipher Choice**: `XChaCha20-Poly1305` + `Argon2id` (`chacha20poly1305` + `argon2` crates) — pure Rust, constant-time, cross-platform without hardware AES assumptions.
 
 ### Operations in `qone-core`
 - `inspect_qone_header(bytes_or_path) -> QoneFileFormat`: Returns `PlainZip` (`PK\x03\x04`) or `Encrypted { header }` (`QONEENC1`) or `Invalid`.
@@ -127,10 +133,13 @@ Default data directory (`--data-dir` or `config.json`, defaulting to OS app-data
 <data_dir>/
 ├── config.json              # Listen host, port, data_dir, log level
 ├── server_identity.key      # Ed25519 transport identity private key (0600, outside SMK so E2EE works while locked)
-├── server.db                # SQLite database (users, sessions, ACLs, audit logs, keychain)
+├── server.db                # SQLite database (users, sessions, ACLs, audit logs, keychain, hot project units)
 └── projects/
-    └── <project_id>.qone    # Native .qone files (plain ZIP or QONEENC1 depending on Encrypted Mode)
+    └── <project_id>/
+        └── blobs/           # Write-once PDFs & image assets (plain or QONEENC1 chunk-encrypted in Encrypted Mode)
 ```
+
+*Large-Scale Decomposed Storage*: To support 100+ parts, thousands of CPK/MTD reports, and 10+ GB of drawings without write amplification, Q-One Server stores hot collaboration units (`part_tree`, `annotset:<id>`, `mtd:<id>`, `measurement:<id>`) as indexed rows in SQLite (`project_units`, SMK-encrypted in Encrypted Mode) and immutable PDFs/assets as individual files in `blobs/` (chunk-encrypted in Encrypted Mode). Standard `.qone` files are streamed on demand during export/download in `O(64 KiB)` RAM.
 
 ### Server Master Key (SMK) & Admin Keychain
 1. **Initialization & First Admin**: When the first Server Admin is created (via `q-one-server admin add`), the server generates:
@@ -260,10 +269,10 @@ A `.qone` project is decomposed into addressable collaboration units for synchro
 2. Server acquires an in-memory per-project async mutex:
    - Verifies user authentication + RBAC/ACL for `(unitKey, action)`.
    - Checks `current_version == baseVersion`. If mismatched, returns `409 Conflict` with `{ currentVersion, latestUnitSnapshot, updatedBy, updatedAt }`.
-   - Applies the mutation to the in-memory/loaded `ProjectData`, increments `version = baseVersion + 1`, stamps `updatedBy` and `updatedAt` (RFC 3339 UTC).
-   - Writes the updated `.qone` archive atomically to `projects/<project_id>.qone` (re-encrypting with `project_keys` password if Encrypted Mode is on).
+   - Applies the mutation to the unit row in SQLite (`project_units`, SMK-encrypted if Encrypted Mode is on) in `O(single unit)` time—never rewriting untouched gigabytes of drawings/assets—increments `version = baseVersion + 1`, and stamps `updatedBy` and `updatedAt` (RFC 3339 UTC).
    - Appends an `audit_logs` record in SQLite.
    - Broadcasts `UnitUpdated { projectId, unitKey, newVersion, unitData, actor }` over WebSocket to all other connected sessions on that project.
+   - **Desktop Lazy Loading**: When opening a server-hosted project, Q-One Desktop fetches the lightweight project outline (`part_tree` + unit metadata summaries) first, and loads individual `annotset`, `mtd`, `measurement` payloads and PDF/asset blobs on demand with local LRU caching.
 3. **Commit Cadence & Conflict UX in Desktop (Builder Call)**:
    - Q-One Desktop batches edits per unit with a **debounced auto-commit (1.5s idle)** plus **explicit `Save` (`⌘S`)** to call `CommitUnit` (rather than committing on every keystroke/drag tick), preserving responsive local undo/redo and avoiding excessive ZIP re-encryptions.
    - When `409 Conflict` occurs, Q-One Desktop highlights a non-destructive conflict banner allowing the user to **Reload Server Version** or **Save My Changes as a Copy** (for Annotset/MTD/Meas.) so work is never silently lost.

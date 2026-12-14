@@ -1,12 +1,12 @@
 use crate::crypto::{
-    decrypt_qone_payload, encrypt_qone_payload, inspect_qone_bytes, validate_qone_enc_header,
-    QoneContainerFormat, QoneCryptoError, QONE_ENC_MIN_FILE_LEN,
+    encrypt_qone_stream, expected_encrypted_len, inspect_qone_bytes, validate_qone_enc_header,
+    EncryptedSeekableReader, QoneContainerFormat, QoneCryptoError,
 };
 use crate::model::{ProjectData, CURRENT_SCHEMA_VERSION};
 use std::collections::HashMap;
 use std::fmt;
-use std::fs::{self, File};
-use std::io::{Cursor, Read, Seek, Write};
+use std::fs::File;
+use std::io::{self, Read, Seek, SeekFrom, Write};
 use std::path::Path;
 use tempfile::NamedTempFile;
 use zip::write::SimpleFileOptions;
@@ -224,13 +224,32 @@ pub fn write_qone_atomic_with_password(
         .map_err(|e| format!("Failed to create temporary project file: {}", e))?;
 
     if let Some(pw) = password {
-        let mut zip_buf = Cursor::new(Vec::new());
-        write_zip_to_writer(&mut zip_buf, project, drawings_map, assets_map)?;
-        let encrypted = encrypt_qone_payload(zip_buf.get_ref(), pw).map_err(|e| e.to_string())?;
-        temp_file
+        if pw.trim().is_empty() {
+            return Err(QoneCryptoError::EmptyPassword.to_string());
+        }
+        let mut zip_temp = NamedTempFile::new_in(parent)
+            .map_err(|e| format!("Failed to create temporary ZIP buffer: {}", e))?;
+        write_zip_to_writer(zip_temp.as_file_mut(), project, drawings_map, assets_map)?;
+        zip_temp
             .as_file_mut()
-            .write_all(&encrypted)
-            .map_err(|e| format!("Failed to write encrypted project file: {}", e))?;
+            .flush()
+            .map_err(|e| format!("Failed to flush temporary ZIP buffer: {}", e))?;
+        let plaintext_len = zip_temp
+            .as_file()
+            .metadata()
+            .map_err(|e| format!("Failed to stat temporary ZIP buffer: {}", e))?
+            .len();
+        zip_temp
+            .as_file_mut()
+            .seek(SeekFrom::Start(0))
+            .map_err(|e| format!("Failed to rewind temporary ZIP buffer: {}", e))?;
+        encrypt_qone_stream(
+            zip_temp.as_file_mut(),
+            plaintext_len,
+            temp_file.as_file_mut(),
+            pw,
+        )
+        .map_err(|e| e.to_string())?;
     } else {
         write_zip_to_writer(temp_file.as_file_mut(), project, drawings_map, assets_map)?;
     }
@@ -417,7 +436,15 @@ pub fn read_qone_with_password(
         }
         QoneContainerFormat::Encrypted(header) => {
             validate_qone_enc_header(&header).map_err(QoneOpenError::from)?;
-            let meta_len = fs::metadata(path)
+            let file = File::open(path).map_err(|e| {
+                QoneOpenError::Other(format!(
+                    "Failed to open project file '{}': {}",
+                    path.display(),
+                    e
+                ))
+            })?;
+            let file_len = file
+                .metadata()
                 .map_err(|e| {
                     QoneOpenError::Other(format!(
                         "Failed to inspect project file '{}': {}",
@@ -426,19 +453,13 @@ pub fn read_qone_with_password(
                     ))
                 })?
                 .len();
-            if meta_len < QONE_ENC_MIN_FILE_LEN as u64 {
+            if expected_encrypted_len(&header) != Some(file_len) {
                 return Err(QoneOpenError::from(QoneCryptoError::InvalidFormat));
             }
             let pw = password.ok_or(QoneOpenError::PasswordRequired)?;
-            let raw = fs::read(path).map_err(|e| {
-                QoneOpenError::Other(format!(
-                    "Failed to read project file '{}': {}",
-                    path.display(),
-                    e
-                ))
-            })?;
-            let decrypted = decrypt_qone_payload(&raw, pw).map_err(QoneOpenError::from)?;
-            read_zip_archive(Cursor::new(decrypted)).map_err(QoneOpenError::Other)
+            let enc_reader =
+                EncryptedSeekableReader::open(file, file_len, pw).map_err(QoneOpenError::from)?;
+            read_zip_archive(enc_reader).map_err(QoneOpenError::Other)
         }
         QoneContainerFormat::Invalid => Err(QoneOpenError::Other(
             "Project file is not a valid .qone archive.".to_string(),
@@ -451,9 +472,107 @@ pub fn rekey_qone_file(
     old_password: Option<&str>,
     new_password: Option<&str>,
 ) -> Result<(), QoneOpenError> {
-    let (project, drawings_map, assets_map, _) = read_qone_with_password(path, old_password)?;
-    write_qone_atomic_with_password(path, &project, &drawings_map, &assets_map, new_password)
-        .map_err(QoneOpenError::Other)
+    if let Some(new_pw) = new_password {
+        if new_pw.trim().is_empty() {
+            return Err(QoneOpenError::from(QoneCryptoError::EmptyPassword));
+        }
+    }
+
+    let parent = path
+        .parent()
+        .filter(|p| !p.as_os_str().is_empty())
+        .unwrap_or_else(|| Path::new("."));
+    let mut temp_file = NamedTempFile::new_in(parent).map_err(|e| {
+        QoneOpenError::Other(format!("Failed to create temporary project file: {}", e))
+    })?;
+
+    match inspect_qone_file(path).map_err(QoneOpenError::Other)? {
+        QoneContainerFormat::PlainZip => {
+            let mut file = File::open(path).map_err(|e| {
+                QoneOpenError::Other(format!(
+                    "Failed to open project file '{}': {}",
+                    path.display(),
+                    e
+                ))
+            })?;
+            let plaintext_len = file
+                .metadata()
+                .map_err(|e| {
+                    QoneOpenError::Other(format!(
+                        "Failed to inspect project file '{}': {}",
+                        path.display(),
+                        e
+                    ))
+                })?
+                .len();
+            if let Some(new_pw) = new_password {
+                encrypt_qone_stream(&mut file, plaintext_len, temp_file.as_file_mut(), new_pw)
+                    .map_err(QoneOpenError::from)?;
+            } else {
+                io::copy(&mut file, temp_file.as_file_mut()).map_err(|e| {
+                    QoneOpenError::Other(format!("Failed to copy project file: {}", e))
+                })?;
+            }
+        }
+        QoneContainerFormat::Encrypted(header) => {
+            validate_qone_enc_header(&header).map_err(QoneOpenError::from)?;
+            let file = File::open(path).map_err(|e| {
+                QoneOpenError::Other(format!(
+                    "Failed to open project file '{}': {}",
+                    path.display(),
+                    e
+                ))
+            })?;
+            let file_len = file
+                .metadata()
+                .map_err(|e| {
+                    QoneOpenError::Other(format!(
+                        "Failed to inspect project file '{}': {}",
+                        path.display(),
+                        e
+                    ))
+                })?
+                .len();
+            if expected_encrypted_len(&header) != Some(file_len) {
+                return Err(QoneOpenError::from(QoneCryptoError::InvalidFormat));
+            }
+            let old_pw = old_password.ok_or(QoneOpenError::PasswordRequired)?;
+            let mut enc_reader = EncryptedSeekableReader::open(file, file_len, old_pw)
+                .map_err(QoneOpenError::from)?;
+            let plaintext_len = enc_reader.plaintext_len();
+            if let Some(new_pw) = new_password {
+                encrypt_qone_stream(
+                    &mut enc_reader,
+                    plaintext_len,
+                    temp_file.as_file_mut(),
+                    new_pw,
+                )
+                .map_err(QoneOpenError::from)?;
+            } else {
+                io::copy(&mut enc_reader, temp_file.as_file_mut()).map_err(|e| {
+                    QoneOpenError::Other(format!("Failed to decrypt project file: {}", e))
+                })?;
+            }
+        }
+        QoneContainerFormat::Invalid => {
+            return Err(QoneOpenError::Other(
+                "Project file is not a valid .qone archive.".to_string(),
+            ));
+        }
+    }
+
+    temp_file
+        .as_file()
+        .sync_all()
+        .map_err(|e| QoneOpenError::Other(format!("Failed to flush project file: {}", e)))?;
+    temp_file.persist(path).map_err(|e| {
+        QoneOpenError::Other(format!(
+            "Failed to save project file '{}': {}",
+            path.display(),
+            e.error
+        ))
+    })?;
+    Ok(())
 }
 
 pub fn read_qone(path: &Path) -> Result<(ProjectData, HashMap<String, Vec<u8>>), String> {
@@ -528,10 +647,10 @@ mod tests {
         let path = dir.path().join("bad-enc.qone");
         let (project, drawings, assets) = sample_project();
         write_qone_atomic_with_password(&path, &project, &drawings, &assets, Some("pw1")).unwrap();
-        let full = fs::read(&path).unwrap();
+        let full = std::fs::read(&path).unwrap();
 
-        // Header-only (62 bytes) must fail with Other, not PasswordRequired
-        fs::write(&path, &full[..crate::crypto::QONE_ENC_HEADER_LEN]).unwrap();
+        // Header-only (66 bytes) must fail with Other, not PasswordRequired
+        std::fs::write(&path, &full[..crate::crypto::QONE_ENC_HEADER_LEN]).unwrap();
         assert!(matches!(
             read_qone_with_password(&path, None),
             Err(QoneOpenError::Other(_))
@@ -540,10 +659,43 @@ mod tests {
         // Unsupported version 0x99 must fail with Other, not PasswordRequired
         let mut bad_ver = full;
         bad_ver[8] = 0x99;
-        fs::write(&path, &bad_ver).unwrap();
+        std::fs::write(&path, &bad_ver).unwrap();
         assert!(matches!(
             read_qone_with_password(&path, None),
             Err(QoneOpenError::Other(_))
         ));
+    }
+
+    #[test]
+    fn multi_chunk_encrypted_qone_roundtrip_and_streaming_rekey() {
+        let dir = tempdir().unwrap();
+        let path = dir.path().join("large-multi-chunk.qone");
+        let (mut project, mut drawings, assets) = sample_project();
+        let mut large_pdf = b"%PDF-1.7\n".to_vec();
+        large_pdf.resize(150_000, b'A'); // > 2 x 64 KiB chunks
+        project.drawings.push(crate::model::DrawingEntry {
+            id: "drw-big".to_string(),
+            version: "A".to_string(),
+            filename: "big.pdf".to_string(),
+            archive_path: "drawings/drw-big.pdf".to_string(),
+            page_count: 1,
+            annotsets: vec![],
+            latest_annotset_id: None,
+            created_by: None,
+            created_at: None,
+            updated_by: None,
+            updated_at: None,
+        });
+        drawings.insert("drw-big".to_string(), large_pdf.clone());
+
+        write_qone_atomic_with_password(&path, &project, &drawings, &assets, Some("pw1")).unwrap();
+        let (loaded, loaded_drawings, _, _) =
+            read_qone_with_password(&path, Some("pw1")).unwrap();
+        assert_eq!(loaded.drawings.len(), 1);
+        assert_eq!(loaded_drawings["drw-big"], large_pdf);
+
+        rekey_qone_file(&path, Some("pw1"), Some("pw2")).unwrap();
+        let (_, loaded_drawings2, _, _) = read_qone_with_password(&path, Some("pw2")).unwrap();
+        assert_eq!(loaded_drawings2["drw-big"], large_pdf);
     }
 }
