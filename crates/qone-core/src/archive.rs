@@ -1,6 +1,6 @@
 use crate::crypto::{
-    decrypt_qone_payload, encrypt_qone_payload, inspect_qone_bytes, QoneContainerFormat,
-    QoneCryptoError,
+    decrypt_qone_payload, encrypt_qone_payload, inspect_qone_bytes, validate_qone_enc_header,
+    QoneContainerFormat, QoneCryptoError, QONE_ENC_MIN_FILE_LEN,
 };
 use crate::model::{ProjectData, CURRENT_SCHEMA_VERSION};
 use std::collections::HashMap;
@@ -415,7 +415,20 @@ pub fn read_qone_with_password(
             })?;
             read_zip_archive(file).map_err(QoneOpenError::Other)
         }
-        QoneContainerFormat::Encrypted(_) => {
+        QoneContainerFormat::Encrypted(header) => {
+            validate_qone_enc_header(&header).map_err(QoneOpenError::from)?;
+            let meta_len = fs::metadata(path)
+                .map_err(|e| {
+                    QoneOpenError::Other(format!(
+                        "Failed to inspect project file '{}': {}",
+                        path.display(),
+                        e
+                    ))
+                })?
+                .len();
+            if meta_len < QONE_ENC_MIN_FILE_LEN as u64 {
+                return Err(QoneOpenError::from(QoneCryptoError::InvalidFormat));
+            }
             let pw = password.ok_or(QoneOpenError::PasswordRequired)?;
             let raw = fs::read(path).map_err(|e| {
                 QoneOpenError::Other(format!(
@@ -507,5 +520,30 @@ mod tests {
         assert_eq!(inspect_qone_file(&path).unwrap(), QoneContainerFormat::PlainZip);
         let (loaded3, _, _, _) = read_qone_with_password(&path, None).unwrap();
         assert_eq!(loaded3.project_id, "proj-enc");
+    }
+
+    #[test]
+    fn archive_read_rejects_truncated_or_unsupported_encrypted_header_before_prompting_password() {
+        let dir = tempdir().unwrap();
+        let path = dir.path().join("bad-enc.qone");
+        let (project, drawings, assets) = sample_project();
+        write_qone_atomic_with_password(&path, &project, &drawings, &assets, Some("pw1")).unwrap();
+        let full = fs::read(&path).unwrap();
+
+        // Header-only (62 bytes) must fail with Other, not PasswordRequired
+        fs::write(&path, &full[..crate::crypto::QONE_ENC_HEADER_LEN]).unwrap();
+        assert!(matches!(
+            read_qone_with_password(&path, None),
+            Err(QoneOpenError::Other(_))
+        ));
+
+        // Unsupported version 0x99 must fail with Other, not PasswordRequired
+        let mut bad_ver = full;
+        bad_ver[8] = 0x99;
+        fs::write(&path, &bad_ver).unwrap();
+        assert!(matches!(
+            read_qone_with_password(&path, None),
+            Err(QoneOpenError::Other(_))
+        ));
     }
 }

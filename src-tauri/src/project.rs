@@ -227,6 +227,11 @@ pub fn save_project_inner(
         guard.clone()
     };
 
+    let mut lock_guard = state
+        .active_lock
+        .lock()
+        .map_err(|_| "Internal state lock poisoned.".to_string())?;
+
     let active_password = {
         let guard = state
             .active_password
@@ -234,11 +239,6 @@ pub fn save_project_inner(
             .map_err(|_| "Internal state lock poisoned.".to_string())?;
         guard.clone()
     };
-
-    let mut lock_guard = state
-        .active_lock
-        .lock()
-        .map_err(|_| "Internal state lock poisoned.".to_string())?;
 
     let already_holds_target = lock_guard
         .as_ref()
@@ -402,6 +402,20 @@ pub fn set_project_password_inner(
         Some(pw) => Some(pw.to_string()),
         None => None,
     };
+
+    let lock_guard = state
+        .active_lock
+        .lock()
+        .map_err(|_| "Internal state lock poisoned.".to_string())?;
+
+    if let Some(target_path) = path {
+        let target_canon = canonical_project_path(target_path);
+        if let Some(ref existing) = *lock_guard {
+            if existing.project_path() == target_canon {
+                existing.verify_ownership()?;
+            }
+        }
+    }
 
     let mut pw_guard = state
         .active_password
@@ -1662,6 +1676,29 @@ mod tests {
 
         let removed = set_project_password_inner(Some(&path), Some("pw-b"), None, &state).unwrap();
         assert!(!removed);
+        assert_eq!(
+            inspect_qone_file(&path).unwrap(),
+            qone_core::crypto::QoneContainerFormat::PlainZip
+        );
+    }
+
+    #[test]
+    fn set_project_password_rejects_displaced_lock_holder() {
+        let dir = tempdir().unwrap();
+        let path = dir.path().join("displaced.qone");
+        let (project, drawings_map) = sample_multi_drawing_project();
+        let state = AppState::default();
+        *state.drawings.lock().unwrap() = drawings_map;
+        save_project_inner(&path, project, &state).unwrap();
+
+        // Another instance force-unlocks the file, displacing `state.active_lock`
+        let _other_lock = acquire_project_lock(&path, true).unwrap();
+
+        let err = set_project_password_inner(Some(&path), None, Some("new-pw"), &state).unwrap_err();
+        assert!(
+            err.contains("QONE_LOCK_LOST"),
+            "Expected QONE_LOCK_LOST, got: {err}"
+        );
         assert_eq!(
             inspect_qone_file(&path).unwrap(),
             qone_core::crypto::QoneContainerFormat::PlainZip

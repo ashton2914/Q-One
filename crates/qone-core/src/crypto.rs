@@ -9,6 +9,8 @@ pub const ZIP_MAGIC: &[u8; 4] = b"PK\x03\x04";
 pub const QONE_ENC_FORMAT_VERSION: u8 = 0x01;
 pub const QONE_ENC_KDF_ARGON2ID: u8 = 0x01;
 pub const QONE_ENC_HEADER_LEN: usize = 62;
+pub const QONE_ENC_TAG_LEN: usize = 16;
+pub const QONE_ENC_MIN_FILE_LEN: usize = QONE_ENC_HEADER_LEN + QONE_ENC_TAG_LEN;
 
 pub const DEFAULT_ARGON2_M_COST: u32 = 65_536;
 pub const DEFAULT_ARGON2_T_COST: u32 = 3;
@@ -161,22 +163,36 @@ pub fn encrypt_qone_payload_with_params(
     Ok(out)
 }
 
-pub fn decrypt_qone_payload(encrypted_bytes: &[u8], password: &str) -> Result<Vec<u8>, QoneCryptoError> {
-    if password.trim().is_empty() {
-        return Err(QoneCryptoError::WrongPassword);
-    }
-    let header = match inspect_qone_bytes(encrypted_bytes) {
-        QoneContainerFormat::Encrypted(h) => h,
-        _ => return Err(QoneCryptoError::InvalidFormat),
-    };
+pub fn validate_qone_enc_header(header: &QoneEncHeader) -> Result<(), QoneCryptoError> {
     if header.format_version != QONE_ENC_FORMAT_VERSION {
         return Err(QoneCryptoError::UnsupportedVersion(header.format_version));
     }
     if header.kdf_id != QONE_ENC_KDF_ARGON2ID {
         return Err(QoneCryptoError::UnsupportedKdf(header.kdf_id));
     }
-    if encrypted_bytes.len() <= QONE_ENC_HEADER_LEN {
+    if header.m_cost == 0
+        || header.m_cost > MAX_ARGON2_M_COST
+        || header.t_cost == 0
+        || header.t_cost > MAX_ARGON2_T_COST
+        || header.p_cost == 0
+        || header.p_cost > MAX_ARGON2_P_COST
+    {
         return Err(QoneCryptoError::InvalidFormat);
+    }
+    Ok(())
+}
+
+pub fn decrypt_qone_payload(encrypted_bytes: &[u8], password: &str) -> Result<Vec<u8>, QoneCryptoError> {
+    let header = match inspect_qone_bytes(encrypted_bytes) {
+        QoneContainerFormat::Encrypted(h) => h,
+        _ => return Err(QoneCryptoError::InvalidFormat),
+    };
+    validate_qone_enc_header(&header)?;
+    if encrypted_bytes.len() < QONE_ENC_MIN_FILE_LEN {
+        return Err(QoneCryptoError::InvalidFormat);
+    }
+    if password.trim().is_empty() {
+        return Err(QoneCryptoError::WrongPassword);
     }
 
     let key = derive_key(
@@ -264,6 +280,17 @@ mod tests {
         assert_eq!(
             decrypt_qone_payload(&encrypted[..30], "pw-one").unwrap_err(),
             QoneCryptoError::InvalidFormat
+        );
+        // 70 bytes = 62-byte header + 8 bytes (< 16-byte Poly1305 tag)
+        assert_eq!(
+            decrypt_qone_payload(&encrypted[..70], "").unwrap_err(),
+            QoneCryptoError::InvalidFormat
+        );
+        let mut bad_ver = encrypted.clone();
+        bad_ver[8] = 0x99;
+        assert_eq!(
+            decrypt_qone_payload(&bad_ver, "").unwrap_err(),
+            QoneCryptoError::UnsupportedVersion(0x99)
         );
     }
 

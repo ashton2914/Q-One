@@ -1419,6 +1419,7 @@ export default function App() {
         });
         return false;
       }
+      setPasswordModalState(null);
       const conflict = parseProjectLockConflict(err);
       if (conflict) {
         setPendingLockConflict(conflict);
