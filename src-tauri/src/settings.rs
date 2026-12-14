@@ -95,6 +95,8 @@ pub struct SavedServerConnection {
     pub url: String,
     pub pinned_fingerprint: Option<String>,
     pub last_username: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub auth_token: Option<String>,
 }
 
 impl Default for SavedServerConnection {
@@ -105,6 +107,7 @@ impl Default for SavedServerConnection {
             url: String::new(),
             pinned_fingerprint: None,
             last_username: None,
+            auth_token: None,
         }
     }
 }
@@ -350,6 +353,7 @@ mod tests {
             url: "http://192.168.1.50:8742".to_string(),
             pinned_fingerprint: Some("SHA256:abcd".to_string()),
             last_username: Some("alice".to_string()),
+            auth_token: Some("tok-xyz".to_string()),
         }];
         save_settings_to_path(&path, &custom).unwrap();
         let loaded = load_settings_from_path(&path).unwrap();

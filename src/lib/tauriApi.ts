@@ -35,6 +35,7 @@ export interface SavedServerConnection {
   url: string;
   pinnedFingerprint?: string | null;
   lastUsername?: string | null;
+  authToken?: string | null;
 }
 
 export interface AppSettings {
@@ -60,6 +61,7 @@ function normalizeSavedServers(value: unknown): SavedServerConnection[] {
       pinnedFingerprint:
         typeof item.pinnedFingerprint === "string" ? item.pinnedFingerprint : null,
       lastUsername: typeof item.lastUsername === "string" ? item.lastUsername : null,
+      authToken: typeof item.authToken === "string" ? item.authToken : null,
     }))
     .filter((item) => item.id && item.url);
 }

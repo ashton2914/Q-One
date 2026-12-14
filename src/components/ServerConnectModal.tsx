@@ -143,6 +143,25 @@ export function ServerConnectModal({
         setStep("unlock");
         return;
       }
+      if (conn.authToken) {
+        c.authToken = conn.authToken;
+        const meRes = await c.call<ServerUser>("auth.me");
+        if (meRes.status === 200 && meRes.result) {
+          sessionCache.set(conn.id, { client: c, serverInfo: infoRes.result, user: meRes.result });
+          setUser(meRes.result);
+          if (meRes.result.mustChangePassword) {
+            setStep("changePw");
+            return;
+          }
+          await loadProjects(c);
+          return;
+        }
+        // Saved token expired or revoked; clear it before prompting login
+        c.authToken = null;
+        const clearedConn: SavedServerConnection = { ...conn, authToken: null };
+        await onSaveServers(savedServers.map((s) => (s.id === clearedConn.id ? clearedConn : s)));
+        setActiveConn(clearedConn);
+      }
       setStep("auth");
     } catch (err) {
       setError(err instanceof Error ? err.message : String(err));
@@ -196,6 +215,7 @@ export function ServerConnectModal({
     const updatedConn: SavedServerConnection = {
       ...conn,
       lastUsername: loggedUser.username,
+      authToken: c.authToken ?? null,
     };
     const nextList = savedServers.map((s) => (s.id === updatedConn.id ? updatedConn : s));
     await onSaveServers(nextList);
@@ -295,6 +315,9 @@ export function ServerConnectModal({
     }
     client.authToken = null;
     sessionCache.delete(activeConn.id);
+    const clearedConn: SavedServerConnection = { ...activeConn, authToken: null };
+    await onSaveServers(savedServers.map((s) => (s.id === clearedConn.id ? clearedConn : s)));
+    setActiveConn(clearedConn);
     setUser(null);
     setProjects([]);
     setPassword("");
@@ -429,6 +452,7 @@ export function ServerConnectModal({
               <div className="max-h-72 space-y-2 overflow-y-auto">
                 {savedServers.map((s) => {
                   const cached = sessionCache.get(s.id);
+                  const savedUsername = cached?.user.username ?? (s.authToken ? s.lastUsername : null);
                   return (
                     <div
                       key={s.id}
@@ -451,9 +475,9 @@ export function ServerConnectModal({
                               <ShieldCheck className="h-3 w-3" /> TOFU
                             </Badge>
                           )}
-                          {cached && (
+                          {savedUsername && (
                             <Badge tone="accent">
-                              <UserCheck className="h-3 w-3" /> @{cached.user.username}
+                              <UserCheck className="h-3 w-3" /> @{savedUsername}
                             </Badge>
                           )}
                         </div>
