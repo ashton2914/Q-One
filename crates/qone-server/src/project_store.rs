@@ -1222,6 +1222,201 @@ pub fn get_audit_logs(
     Ok(out)
 }
 
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ProjectListEntry {
+    pub id: String,
+    pub name: String,
+    pub created_at: String,
+    pub updated_at: String,
+    pub member_count: u64,
+    pub blob_bytes: u64,
+    pub encrypted_mode: bool,
+    pub is_project_admin: bool,
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ProjectMemberEntry {
+    pub user_id: String,
+    pub username: String,
+    pub display_name: String,
+    pub is_project_admin: bool,
+}
+
+fn dir_files_bytes(dir: &Path) -> u64 {
+    let Ok(rd) = fs::read_dir(dir) else {
+        return 0;
+    };
+    let mut total = 0u64;
+    for entry in rd.flatten() {
+        if let Ok(meta) = entry.metadata() {
+            if meta.is_file() {
+                total = total.saturating_add(meta.len());
+            }
+        }
+    }
+    total
+}
+
+pub fn list_projects(
+    db: &Db,
+    data_dir: &Path,
+    actor: &AuthenticatedUser,
+) -> Result<Vec<ProjectListEntry>, String> {
+    let enc_mode = is_encrypted_mode(db)?;
+    let conn = db.conn.lock().map_err(|_| "DB lock poisoned".to_string())?;
+    let sql = if actor.is_server_admin {
+        "SELECT p.id, p.name, p.created_at, p.updated_at,
+                (SELECT COUNT(*) FROM project_members pm2 WHERE pm2.project_id = p.id) AS member_count,
+                COALESCE((SELECT pm.is_project_admin FROM project_members pm WHERE pm.project_id = p.id AND pm.user_id = ?1), 0) AS is_pa
+         FROM projects p
+         ORDER BY p.updated_at DESC"
+    } else {
+        "SELECT p.id, p.name, p.created_at, p.updated_at,
+                (SELECT COUNT(*) FROM project_members pm2 WHERE pm2.project_id = p.id) AS member_count,
+                pm.is_project_admin AS is_pa
+         FROM projects p
+         JOIN project_members pm ON pm.project_id = p.id AND pm.user_id = ?1
+         ORDER BY p.updated_at DESC"
+    };
+    let mut stmt = conn.prepare(sql).map_err(|e| e.to_string())?;
+    let rows = stmt
+        .query_map(params![actor.user_id], |r| {
+            Ok((
+                r.get::<_, String>(0)?,
+                r.get::<_, String>(1)?,
+                r.get::<_, String>(2)?,
+                r.get::<_, String>(3)?,
+                r.get::<_, i64>(4)? as u64,
+                r.get::<_, i64>(5)? != 0,
+            ))
+        })
+        .map_err(|e| e.to_string())?;
+    let mut out = Vec::new();
+    for r in rows {
+        let (id, name, created_at, updated_at, member_count, is_project_admin) =
+            r.map_err(|e| e.to_string())?;
+        let blob_bytes = dir_files_bytes(&project_blobs_dir(data_dir, &id));
+        out.push(ProjectListEntry {
+            id,
+            name,
+            created_at,
+            updated_at,
+            member_count,
+            blob_bytes,
+            encrypted_mode: enc_mode,
+            is_project_admin,
+        });
+    }
+    Ok(out)
+}
+
+pub fn list_project_members(
+    db: &Db,
+    keychain: &KeychainState,
+    project_id: &str,
+    actor: &AuthenticatedUser,
+) -> Result<Vec<ProjectMemberEntry>, String> {
+    if !actor.is_server_admin {
+        let ctx = load_permission_context(db, project_id, &actor.user_id, None, None, false)?;
+        authorize(&ctx, ProjectAction::ViewProject).map_err(|e| e.to_string())?;
+    }
+    let smk = keychain.get_smk()?;
+    let conn = db.conn.lock().map_err(|_| "DB lock poisoned".to_string())?;
+    let mut stmt = conn
+        .prepare(
+            "SELECT pm.user_id, u.username, u.encrypted_profile, pm.is_project_admin
+             FROM project_members pm
+             JOIN users u ON u.id = pm.user_id
+             WHERE pm.project_id = ?1
+             ORDER BY u.username ASC",
+        )
+        .map_err(|e| e.to_string())?;
+    let rows = stmt
+        .query_map(params![project_id], |r| {
+            Ok((
+                r.get::<_, String>(0)?,
+                r.get::<_, String>(1)?,
+                r.get::<_, Option<Vec<u8>>>(2)?,
+                r.get::<_, i64>(3)? != 0,
+            ))
+        })
+        .map_err(|e| e.to_string())?;
+    let mut out = Vec::new();
+    for r in rows {
+        let (user_id, username, enc_profile, is_project_admin) = r.map_err(|e| e.to_string())?;
+        let display_name = enc_profile
+            .and_then(|blob| smk_decrypt(&smk, &blob).ok())
+            .and_then(|b| serde_json::from_slice::<crate::keychain::UserProfile>(&b).ok())
+            .map(|p| p.display_name)
+            .filter(|s| !s.is_empty())
+            .unwrap_or_else(|| username.clone());
+        out.push(ProjectMemberEntry {
+            user_id,
+            username,
+            display_name,
+            is_project_admin,
+        });
+    }
+    Ok(out)
+}
+
+pub fn remove_project_member(
+    db: &Db,
+    project_id: &str,
+    target_user_id: &str,
+    actor: &AuthenticatedUser,
+) -> Result<(), String> {
+    let ctx = load_permission_context(db, project_id, &actor.user_id, None, None, false)?;
+    if !actor.is_server_admin {
+        authorize(&ctx, ProjectAction::EditPartTree).map_err(|e| e.to_string())?;
+    }
+    let mut conn = db.conn.lock().map_err(|_| "DB lock poisoned".to_string())?;
+    let tx = conn.transaction().map_err(|e| e.to_string())?;
+    tx.execute(
+        "DELETE FROM part_drawing_admins WHERE project_id = ?1 AND user_id = ?2",
+        params![project_id, target_user_id],
+    )
+    .map_err(|e| e.to_string())?;
+    tx.execute(
+        "DELETE FROM project_members WHERE project_id = ?1 AND user_id = ?2",
+        params![project_id, target_user_id],
+    )
+    .map_err(|e| e.to_string())?;
+    tx.commit().map_err(|e| e.to_string())?;
+    Ok(())
+}
+
+pub async fn delete_project(
+    db: &Db,
+    locks: &ProjectLocks,
+    data_dir: &Path,
+    project_id: &str,
+    actor: &AuthenticatedUser,
+) -> Result<(), String> {
+    if !actor.is_server_admin {
+        return Err("Forbidden: only Server Admins can delete projects.".to_string());
+    }
+    let _mode_guard = locks.mode_read().await;
+    let project_mutex = locks.get(project_id);
+    let _guard = project_mutex.lock().await;
+    {
+        let conn = db.conn.lock().map_err(|_| "DB lock poisoned".to_string())?;
+        let n = conn
+            .execute("DELETE FROM projects WHERE id = ?1", params![project_id])
+            .map_err(|e| e.to_string())?;
+        if n == 0 {
+            return Err("Project not found.".to_string());
+        }
+    }
+    let proj_dir = data_dir.join("projects").join(project_id);
+    if proj_dir.exists() {
+        fs::remove_dir_all(&proj_dir).map_err(|e| e.to_string())?;
+    }
+    Ok(())
+}
+
 pub async fn put_blob(
     db: &Db,
     keychain: &KeychainState,

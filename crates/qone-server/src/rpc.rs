@@ -1,6 +1,7 @@
 use crate::auth::{
-    authenticate_user, complete_password_change, create_user, register_user, verify_session_token,
-    AuthenticatedUser,
+    authenticate_user, complete_password_change, create_user, delete_user, demote_admin,
+    list_users, logout_session, register_user, reset_user_password, set_user_status,
+    verify_session_token, AuthenticatedUser,
 };
 use crate::config::ServerConfig;
 use crate::db::Db;
@@ -9,9 +10,10 @@ use crate::keychain::{
     unlock_with_admin_password, KeychainState,
 };
 use crate::project_store::{
-    commit_unit, create_empty_project, disable_encrypted_mode, enable_encrypted_mode,
-    export_qone_project, get_audit_logs, get_blob, get_project_outline, get_unit,
-    import_qone_project, put_blob, set_part_drawing_admin, set_project_member, set_resource_acl,
+    commit_unit, create_empty_project, delete_project, disable_encrypted_mode,
+    enable_encrypted_mode, export_qone_project, get_audit_logs, get_blob, get_project_outline,
+    get_unit, import_qone_project, list_project_members, list_projects, put_blob,
+    remove_project_member, set_part_drawing_admin, set_project_member, set_resource_acl,
     CommitError, ProjectLocks,
 };
 use crate::ws::WsHub;
@@ -219,12 +221,25 @@ async fn dispatch_rpc(state: Arc<ServerState>, req: RpcInnerRequest) -> RpcInner
         }
         "server.info" => {
             let enc_mode = is_encrypted_mode(&state.db).unwrap_or(false);
+            let reg_policy: String = {
+                let conn = state.db.conn.lock().unwrap();
+                conn.query_row(
+                    "SELECT registration_policy FROM server_meta WHERE id = 1",
+                    [],
+                    |r| r.get(0),
+                )
+                .unwrap_or_else(|_| "admin_only".to_string())
+            };
+            let cfg = state.config.read().await;
             RpcInnerResponse::ok(serde_json::json!({
                 "serverVersion": SERVER_VERSION,
                 "protocolVersion": PROTOCOL_VERSION,
                 "fingerprint": state.fingerprint,
                 "serverLocked": !state.keychain.is_unlocked(),
                 "encryptedMode": enc_mode,
+                "registrationPolicy": reg_policy,
+                "listenHost": cfg.host,
+                "listenPort": cfg.port,
             }))
         }
         "auth.login" => {
@@ -263,6 +278,12 @@ async fn dispatch_rpc(state: Arc<ServerState>, req: RpcInnerRequest) -> RpcInner
                 Ok(u) => u,
                 Err(e) => return RpcInnerResponse::err(401, e),
             };
+            if req.method == "auth.logout" {
+                return match logout_session(&state.db, token) {
+                    Ok(_) => RpcInnerResponse::ok(serde_json::json!({ "ok": true })),
+                    Err(e) => RpcInnerResponse::err(500, e),
+                };
+            }
             dispatch_authed_rpc(state, &user, &req.method, req.params).await
         }
     }
@@ -355,10 +376,88 @@ async fn dispatch_authed_rpc(
                 Err(e) => RpcInnerResponse::err(400, e),
             }
         }
+        "admin.listUsers" => {
+            if !user.is_server_admin {
+                return RpcInnerResponse::err(403, "Server Admin required.");
+            }
+            match list_users(&state.db, &state.keychain) {
+                Ok(users) => RpcInnerResponse::ok(serde_json::to_value(users).unwrap()),
+                Err(e) => RpcInnerResponse::err(400, e),
+            }
+        }
+        "admin.setUserStatus" => {
+            if !user.is_server_admin {
+                return RpcInnerResponse::err(403, "Server Admin required.");
+            }
+            let target_id = params["userId"].as_str().unwrap_or("");
+            let is_active = params.get("isActive").and_then(|v| v.as_bool());
+            let is_approved = params.get("isApproved").and_then(|v| v.as_bool());
+            match set_user_status(&state.db, target_id, is_active, is_approved) {
+                Ok(_) => RpcInnerResponse::ok(serde_json::json!({ "ok": true })),
+                Err(e) => RpcInnerResponse::err(400, e),
+            }
+        }
+        "admin.resetUserPassword" => {
+            if !user.is_server_admin {
+                return RpcInnerResponse::err(403, "Server Admin required.");
+            }
+            let target_id = params["userId"].as_str().unwrap_or("");
+            let temp_pw = params["tempPassword"].as_str().unwrap_or("");
+            match reset_user_password(&state.db, &state.keychain, target_id, temp_pw) {
+                Ok(_) => RpcInnerResponse::ok(serde_json::json!({ "ok": true })),
+                Err(e) => RpcInnerResponse::err(400, e),
+            }
+        }
+        "admin.demoteAdmin" => {
+            if !user.is_server_admin {
+                return RpcInnerResponse::err(403, "Server Admin required.");
+            }
+            let target_id = params["userId"].as_str().unwrap_or("");
+            match demote_admin(&state.db, target_id) {
+                Ok(_) => RpcInnerResponse::ok(serde_json::json!({ "ok": true })),
+                Err(e) => RpcInnerResponse::err(400, e),
+            }
+        }
+        "admin.deleteUser" => {
+            if !user.is_server_admin {
+                return RpcInnerResponse::err(403, "Server Admin required.");
+            }
+            let target_id = params["userId"].as_str().unwrap_or("");
+            match delete_user(&state.db, target_id) {
+                Ok(_) => RpcInnerResponse::ok(serde_json::json!({ "ok": true })),
+                Err(e) => RpcInnerResponse::err(400, e),
+            }
+        }
         "admin.revealProjectKey" => {
             let project_id = params["projectId"].as_str().unwrap_or("");
             match reveal_project_key(&state.db, &state.keychain, project_id, user.is_server_admin) {
                 Ok(key) => RpcInnerResponse::ok(serde_json::json!({ "qonePassword": key })),
+                Err(e) => RpcInnerResponse::err(403, e),
+            }
+        }
+        "project.list" => match list_projects(&state.db, &data_dir, user) {
+            Ok(list) => RpcInnerResponse::ok(serde_json::to_value(list).unwrap()),
+            Err(e) => RpcInnerResponse::err(400, e),
+        },
+        "project.listMembers" => {
+            let project_id = params["projectId"].as_str().unwrap_or("");
+            match list_project_members(&state.db, &state.keychain, project_id, user) {
+                Ok(members) => RpcInnerResponse::ok(serde_json::to_value(members).unwrap()),
+                Err(e) => RpcInnerResponse::err(403, e),
+            }
+        }
+        "project.removeMember" => {
+            let project_id = params["projectId"].as_str().unwrap_or("");
+            let target_user_id = params["userId"].as_str().unwrap_or("");
+            match remove_project_member(&state.db, project_id, target_user_id, user) {
+                Ok(_) => RpcInnerResponse::ok(serde_json::json!({ "ok": true })),
+                Err(e) => RpcInnerResponse::err(403, e),
+            }
+        }
+        "project.delete" => {
+            let project_id = params["projectId"].as_str().unwrap_or("");
+            match delete_project(&state.db, &state.project_locks, &data_dir, project_id, user).await {
+                Ok(_) => RpcInnerResponse::ok(serde_json::json!({ "ok": true })),
                 Err(e) => RpcInnerResponse::err(403, e),
             }
         }
