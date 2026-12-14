@@ -96,6 +96,8 @@ pub fn run() {
             project::clear_project_assets,
             project::save_project,
             project::open_project,
+            project::set_project_password,
+            project::clear_project_password,
             project::release_project_lock,
             settings::load_app_settings,
             settings::save_app_settings,

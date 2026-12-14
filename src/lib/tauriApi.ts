@@ -65,6 +65,7 @@ interface RawOpenedProjectPayload {
   project: ProjectData;
   activeDrawingId: string | null;
   pdfBytes: number[] | null;
+  isEncrypted?: boolean;
 }
 
 export async function pickPdfFile(
@@ -224,17 +225,35 @@ export async function saveProject(
 
 export async function openProject(
   path: string,
-  options?: { forceUnlock?: boolean },
+  options?: { forceUnlock?: boolean; password?: string },
 ): Promise<OpenedProjectPayload> {
   const raw = await invoke<RawOpenedProjectPayload>("open_project", {
     path,
     forceUnlock: options?.forceUnlock ?? false,
+    password: options?.password ?? null,
   });
   return {
     project: raw.project,
     activeDrawingId: raw.activeDrawingId,
     pdfBytes: raw.pdfBytes ? new Uint8Array(raw.pdfBytes) : null,
+    isEncrypted: Boolean(raw.isEncrypted),
   };
+}
+
+export async function setProjectPassword(params: {
+  path: string | null;
+  currentPassword?: string;
+  newPassword: string | null;
+}): Promise<boolean> {
+  return await invoke<boolean>("set_project_password", {
+    path: params.path,
+    currentPassword: params.currentPassword ?? null,
+    newPassword: params.newPassword,
+  });
+}
+
+export async function clearProjectPassword(): Promise<void> {
+  await invoke<void>("clear_project_password");
 }
 
 export async function releaseProjectLock(): Promise<void> {

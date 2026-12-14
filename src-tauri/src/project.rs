@@ -1,720 +1,21 @@
 use crate::project_lock::{
     acquire_project_lock, canonical_project_path, ActiveProjectLock,
 };
-use serde::{Deserialize, Serialize};
+pub use qone_core::archive::*;
+pub use qone_core::model::*;
+use serde::Serialize;
 use std::collections::HashMap;
-use std::fs::{self, File};
-use std::io::{Read, Write};
+use std::fs;
 use std::path::Path;
 use std::sync::{Arc, Mutex};
-use tempfile::NamedTempFile;
 use uuid::Uuid;
-use zip::write::SimpleFileOptions;
-use zip::{CompressionMethod, ZipArchive, ZipWriter};
-
-pub const CURRENT_SCHEMA_VERSION: u32 = 1;
-
-fn default_marker_width() -> f64 {
-    0.04
-}
-
-fn default_marker_height() -> f64 {
-    0.025
-}
-
-fn default_quantity() -> u32 {
-    1
-}
-
-fn default_annotation_kind() -> String {
-    "linear".to_string()
-}
-
-#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
-#[serde(rename_all = "camelCase")]
-pub struct GdtDatumRef {
-    #[serde(default)]
-    pub datum: String,
-    #[serde(default)]
-    pub material_condition: String,
-}
-
-#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
-#[serde(rename_all = "camelCase")]
-pub struct GdtSpec {
-    #[serde(default)]
-    pub symbol: String,
-    #[serde(default)]
-    pub diameter_zone: bool,
-    #[serde(default)]
-    pub tolerance: String,
-    #[serde(default)]
-    pub material_condition: String,
-    #[serde(default)]
-    pub datums: Vec<GdtDatumRef>,
-}
-
-#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
-#[serde(rename_all = "camelCase")]
-pub struct PointSpec {
-    #[serde(default)]
-    pub x: String,
-    #[serde(default)]
-    pub y: String,
-    #[serde(default)]
-    pub z: String,
-    #[serde(default)]
-    pub datums: Vec<String>,
-}
-
-#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
-#[serde(rename_all = "camelCase")]
-pub struct MarkerPosition {
-    pub drawing_id: String,
-    pub page: u32,
-    pub x: f64,
-    pub y: f64,
-    #[serde(default = "default_marker_width")]
-    pub width: f64,
-    #[serde(default = "default_marker_height")]
-    pub height: f64,
-}
-
-#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
-#[serde(rename_all = "camelCase")]
-pub struct LinkedPointSet {
-    pub id: String,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub name: Option<String>,
-    #[serde(default)]
-    pub point_ids: Vec<String>,
-}
-
-#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
-#[serde(rename_all = "camelCase")]
-pub struct Dimension {
-    pub id: String,
-    #[serde(default)]
-    pub drawing_id: Option<String>,
-    #[serde(default, alias = "annotationRevisionId")]
-    pub annotset_id: Option<String>,
-    #[serde(default)]
-    pub page: Option<u32>,
-    #[serde(default = "default_annotation_kind")]
-    pub kind: String,
-    #[serde(default)]
-    pub balloon_number: u32,
-    #[serde(default)]
-    pub dimension_type: String,
-    pub name: String,
-    #[serde(default = "default_quantity")]
-    pub quantity: u32,
-    pub nominal: String,
-    pub upper_tol: String,
-    pub lower_tol: String,
-    pub unit: String,
-    pub notes: String,
-    #[serde(default, alias = "nonDimInputMode", skip_serializing_if = "Option::is_none")]
-    pub requirement_input_mode: Option<String>,
-    #[serde(default)]
-    pub gdt: Option<GdtSpec>,
-    #[serde(default)]
-    pub point: Option<PointSpec>,
-    #[serde(default)]
-    pub linked_point_ids: Vec<String>,
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub linked_point_sets: Vec<LinkedPointSet>,
-    #[serde(default)]
-    pub linked_note_ids: Vec<String>,
-    pub marker: Option<MarkerPosition>,
-}
-
-#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
-#[serde(rename_all = "camelCase")]
-pub struct Part {
-    pub id: String,
-    pub parent_id: Option<String>,
-    pub name: String,
-    #[serde(default)]
-    pub part_number: String,
-    #[serde(default)]
-    pub revision: String,
-    #[serde(default)]
-    pub notes: String,
-    #[serde(default)]
-    pub drawing_ids: Vec<String>,
-    #[serde(default)]
-    pub latest_drawing_id: Option<String>,
-}
-
-#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
-#[serde(rename_all = "camelCase")]
-pub struct DimensionReviewEntry {
-    pub dimension_id: String,
-    pub status: String,
-    #[serde(default)]
-    pub diffs: Vec<String>,
-    #[serde(default)]
-    pub flagged_snapshot: Option<String>,
-}
-
-#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
-#[serde(rename_all = "camelCase")]
-pub struct PageGridBounds {
-    pub left: f64,
-    pub right: f64,
-    pub top: f64,
-    pub bottom: f64,
-}
-
-#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
-#[serde(rename_all = "camelCase")]
-pub struct PageGridConfig {
-    pub page: u32,
-    #[serde(default)]
-    pub x_lines: Vec<f64>,
-    #[serde(default)]
-    pub y_lines: Vec<f64>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub bounds: Option<PageGridBounds>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub row_direction: Option<String>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub col_direction: Option<String>,
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub row_labels: Vec<String>,
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub col_labels: Vec<String>,
-}
-
-#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
-#[serde(rename_all = "camelCase")]
-pub struct DiscussionMention {
-    pub token: String,
-    pub kind: String,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub page: Option<u32>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub zone: Option<String>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub dimension_id: Option<String>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub label: Option<String>,
-}
-
-#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
-#[serde(rename_all = "camelCase")]
-pub struct DiscussionComment {
-    pub id: String,
-    pub content: String,
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub mentions: Vec<DiscussionMention>,
-    pub created_at: String,
-}
-
-fn default_discussion_status() -> String {
-    "open".to_string()
-}
-
-#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
-#[serde(rename_all = "camelCase")]
-pub struct DiscussionThread {
-    pub id: String,
-    pub content: String,
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub mentions: Vec<DiscussionMention>,
-    #[serde(default = "default_discussion_status")]
-    pub status: String,
-    pub created_at: String,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub updated_at: Option<String>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub resolved_at: Option<String>,
-    #[serde(default)]
-    pub comments: Vec<DiscussionComment>,
-}
-
-#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
-#[serde(rename_all = "camelCase")]
-pub struct Annotset {
-    pub id: String,
-    pub name: String,
-    #[serde(default)]
-    pub created_at: String,
-    #[serde(default)]
-    pub updated_at: Option<String>,
-    #[serde(default, skip_serializing_if = "is_false")]
-    pub locked: bool,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub locked_at: Option<String>,
-    #[serde(default, skip_serializing_if = "HashMap::is_empty")]
-    pub review_results: HashMap<String, DimensionReviewEntry>,
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub page_grids: Vec<PageGridConfig>,
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub discussions: Vec<DiscussionThread>,
-}
-
-fn is_false(v: &bool) -> bool {
-    !*v
-}
-
-#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
-#[serde(rename_all = "camelCase")]
-pub struct DrawingEntry {
-    pub id: String,
-    #[serde(default)]
-    pub version: String,
-    pub filename: String,
-    pub archive_path: String,
-    pub page_count: u32,
-    #[serde(default, alias = "annotationRevisions")]
-    pub annotsets: Vec<Annotset>,
-    #[serde(default, alias = "latestAnnotationRevisionId")]
-    pub latest_annotset_id: Option<String>,
-}
-
-#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
-#[serde(rename_all = "camelCase")]
-pub struct PointGroupCalibration {
-    #[serde(default)]
-    pub x_zero: Option<f64>,
-    #[serde(default)]
-    pub y_zero: Option<f64>,
-    #[serde(default)]
-    pub anchor_x: Option<f64>,
-    #[serde(default)]
-    pub anchor_y: Option<f64>,
-    #[serde(default)]
-    pub anchor_val_x: String,
-    #[serde(default)]
-    pub anchor_val_y: String,
-}
-
-#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
-#[serde(rename_all = "camelCase")]
-pub struct PointGroup {
-    pub id: String,
-    pub drawing_id: String,
-    #[serde(default, alias = "annotationRevisionId")]
-    pub annotset_id: Option<String>,
-    pub page: u32,
-    pub name: String,
-    #[serde(default)]
-    pub point_ids: Vec<String>,
-    #[serde(default)]
-    pub collapsed: bool,
-    #[serde(default)]
-    pub calibration: Option<PointGroupCalibration>,
-}
-
-#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
-#[serde(rename_all = "camelCase")]
-pub struct MeasurementAttributeColumn {
-    pub id: String,
-    pub name: String,
-}
-
-#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
-#[serde(rename_all = "camelCase")]
-pub struct MeasurementSampleRow {
-    pub id: String,
-    #[serde(default)]
-    pub attributes: HashMap<String, String>,
-    #[serde(default)]
-    pub values: HashMap<String, String>,
-}
-
-#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
-#[serde(rename_all = "camelCase")]
-pub struct MeasurementDataset {
-    pub id: String,
-    pub part_id: String,
-    pub drawing_id: String,
-    #[serde(alias = "annotationRevisionId")]
-    pub annotset_id: String,
-    #[serde(rename = "type")]
-    pub dataset_type: String,
-    pub name: String,
-    #[serde(default)]
-    pub created_at: String,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub updated_at: Option<String>,
-    #[serde(default)]
-    pub attribute_columns: Vec<MeasurementAttributeColumn>,
-    #[serde(default)]
-    pub rows: Vec<MeasurementSampleRow>,
-    #[serde(default, alias = "nonDimColumnModes", skip_serializing_if = "HashMap::is_empty")]
-    pub requirement_column_modes: HashMap<String, String>,
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub excluded_dimension_ids: Vec<String>,
-}
-
-#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Default)]
-#[serde(rename_all = "camelCase", default)]
-pub struct ProjectWorkspaceState {
-    pub active_module: Option<String>,
-    pub active_part_id: Option<String>,
-    pub active_drawing_id: Option<String>,
-    #[serde(alias = "activeAnnotationRevisionId")]
-    pub active_annotset_id: Option<String>,
-    pub drawing_sidebar_view: Option<String>,
-    #[serde(alias = "drawingReviewMode")]
-    pub drawing_annotset_mode: Option<String>,
-    pub drawing_sort_mode: Option<String>,
-    #[serde(default)]
-    pub expanded_drawing_ids: Vec<String>,
-    pub pdf_zoom: Option<f64>,
-    pub pdf_scroll_left: Option<f64>,
-    pub pdf_scroll_top: Option<f64>,
-    pub pdf_current_page: Option<u32>,
-    pub dimension_sidebar_scroll_top: Option<f64>,
-    pub project_canvas_zoom: Option<f64>,
-    pub project_canvas_scroll_left: Option<f64>,
-    pub project_canvas_scroll_top: Option<f64>,
-    pub annotations_mode: Option<String>,
-    pub annotations_category: Option<String>,
-    pub annotations_scroll_top: Option<f64>,
-    pub active_measurement_dataset_id: Option<String>,
-    pub measurement_kind_tab: Option<String>,
-    #[serde(default)]
-    pub measurement_scroll_left: Option<f64>,
-    #[serde(default)]
-    pub measurement_scroll_top: Option<f64>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub active_metrology_design_id: Option<String>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub active_metrology_sub_module: Option<String>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub active_metrology_dimension_id: Option<String>,
-}
-
-#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
-#[serde(rename_all = "camelCase")]
-pub struct ProjectAssetEntry {
-    pub id: String,
-    pub filename: String,
-    pub mime_type: String,
-    pub archive_path: String,
-}
-
-#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
-#[serde(rename_all = "camelCase")]
-pub struct MetrologyStepMention {
-    pub group: String,
-    pub token: String,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub element_kind: Option<String>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub element_id: Option<String>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub figure_id: Option<String>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub annot_target_kind: Option<String>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub dimension_id: Option<String>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub point_group_id: Option<String>,
-}
-
-#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
-#[serde(rename_all = "camelCase")]
-pub struct MetrologyStep {
-    pub id: String,
-    #[serde(default)]
-    pub text: String,
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub mentions: Vec<MetrologyStepMention>,
-}
-
-#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
-#[serde(rename_all = "camelCase")]
-pub struct MetrologyFigureView {
-    pub zoom_factor: f64,
-    pub pan_x: f64,
-    pub pan_y: f64,
-}
-
-#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
-#[serde(rename_all = "camelCase")]
-pub struct MetrologyPoint {
-    pub id: String,
-    pub name: String,
-    pub x: f64,
-    pub y: f64,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub ref_point_id: Option<String>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub ref_drawing_point_id: Option<String>,
-}
-
-#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
-#[serde(rename_all = "camelCase")]
-pub struct MetrologyAuxLine {
-    pub id: String,
-    pub name: String,
-    pub x1: f64,
-    pub y1: f64,
-    pub x2: f64,
-    pub y2: f64,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub construction_kind: Option<String>,
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub source_point_ids: Vec<String>,
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub source_line_ids: Vec<String>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub start_offset: Option<f64>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub end_offset: Option<f64>,
-}
-
-#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
-#[serde(rename_all = "camelCase")]
-pub struct MetrologyCircle {
-    pub id: String,
-    pub name: String,
-    pub cx: f64,
-    pub cy: f64,
-    pub rx: f64,
-    pub ry: f64,
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub source_point_ids: Vec<String>,
-}
-
-#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
-#[serde(rename_all = "camelCase")]
-pub struct MetrologyEllipse {
-    pub id: String,
-    pub name: String,
-    pub cx: f64,
-    pub cy: f64,
-    pub rx: f64,
-    pub ry: f64,
-    pub rotation_deg: f64,
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub source_point_ids: Vec<String>,
-}
-
-#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
-#[serde(rename_all = "camelCase")]
-pub struct MetrologyFigure {
-    pub id: String,
-    #[serde(default)]
-    pub title: String,
-    pub source_kind: String,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub drawing_id: Option<String>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub page: Option<u32>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub asset_id: Option<String>,
-    pub view: MetrologyFigureView,
-    #[serde(default)]
-    pub points: Vec<MetrologyPoint>,
-    #[serde(default)]
-    pub lines: Vec<MetrologyAuxLine>,
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub circles: Vec<MetrologyCircle>,
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub ellipses: Vec<MetrologyEllipse>,
-    #[serde(default)]
-    pub locked: bool,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub needs_review: Option<bool>,
-}
-
-#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Default)]
-#[serde(rename_all = "camelCase")]
-pub struct MetrologyLabSpec {
-    #[serde(default)]
-    pub equipment_name: String,
-    #[serde(default)]
-    pub fixture_name: String,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub output_type: Option<String>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub constraint_state: Option<String>,
-    #[serde(default)]
-    pub steps: Vec<MetrologyStep>,
-}
-
-#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Default)]
-#[serde(rename_all = "camelCase")]
-pub struct MetrologyGageSpec {
-    #[serde(default)]
-    pub gage_name: String,
-    #[serde(default, skip_serializing_if = "String::is_empty")]
-    pub gage_type: String,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub inspection_frequency: Option<String>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub output_type: Option<String>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub constraint_state: Option<String>,
-    #[serde(default)]
-    pub steps: Vec<MetrologyStep>,
-}
-
-#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
-#[serde(rename_all = "camelCase")]
-pub struct MetrologyGrrStudySettings {
-    pub parts: u32,
-    pub operators: u32,
-    pub trials: u32,
-    pub study_var_multiplier: f64,
-    pub pass_threshold_pct: f64,
-    pub marginal_threshold_pct: f64,
-}
-
-#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
-#[serde(rename_all = "camelCase")]
-pub struct MetrologyArrStudySettings {
-    pub parts: u32,
-    pub operators: u32,
-    pub trials: u32,
-    pub pass_threshold_pct: f64,
-    pub kappa_threshold: f64,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub max_miss_rate_pct: Option<f64>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub max_false_alarm_rate_pct: Option<f64>,
-}
-
-#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
-#[serde(untagged)]
-pub enum MetrologyCellValue {
-    Bool(bool),
-    Text(String),
-}
-
-#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
-#[serde(rename_all = "camelCase")]
-pub struct MetrologyVerifyRow {
-    pub id: String,
-    #[serde(default)]
-    pub part: String,
-    #[serde(default)]
-    pub operator: String,
-    #[serde(default)]
-    pub trial: String,
-    #[serde(default)]
-    pub values: HashMap<String, MetrologyCellValue>,
-}
-
-#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
-#[serde(rename_all = "camelCase")]
-pub struct MetrologyGrrStudy {
-    pub settings: MetrologyGrrStudySettings,
-    #[serde(default)]
-    pub rows: Vec<MetrologyVerifyRow>,
-}
-
-#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
-#[serde(rename_all = "camelCase")]
-pub struct MetrologyArrStudy {
-    pub settings: MetrologyArrStudySettings,
-    #[serde(default)]
-    pub standards: HashMap<String, HashMap<String, MetrologyCellValue>>,
-    #[serde(default)]
-    pub rows: Vec<MetrologyVerifyRow>,
-}
-
-#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Default)]
-#[serde(rename_all = "camelCase")]
-pub struct MetrologyVerifyChannelGrr {
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub lab: Option<MetrologyGrrStudy>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub gage: Option<MetrologyGrrStudy>,
-}
-
-#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Default)]
-#[serde(rename_all = "camelCase")]
-pub struct MetrologyVerifyChannelArr {
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub lab: Option<MetrologyArrStudy>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub gage: Option<MetrologyArrStudy>,
-}
-
-#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Default)]
-#[serde(rename_all = "camelCase")]
-pub struct MetrologyVerifyData {
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub grr: Option<MetrologyVerifyChannelGrr>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub arr: Option<MetrologyVerifyChannelArr>,
-}
-
-#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
-#[serde(rename_all = "camelCase")]
-pub struct MetrologyDimensionEntry {
-    pub dimension_id: String,
-    #[serde(default)]
-    pub lab: MetrologyLabSpec,
-    #[serde(default)]
-    pub gage: MetrologyGageSpec,
-    #[serde(default)]
-    pub lab_figures: Vec<MetrologyFigure>,
-    #[serde(default)]
-    pub gage_figures: Vec<MetrologyFigure>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub updated_at: Option<String>,
-}
-
-#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
-#[serde(rename_all = "camelCase")]
-pub struct MetrologyDesign {
-    pub id: String,
-    pub part_id: String,
-    pub drawing_id: String,
-    pub annotset_id: String,
-    pub name: String,
-    pub created_at: String,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub updated_at: Option<String>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub locked: Option<bool>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub locked_at: Option<String>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub included_dimension_ids: Option<Vec<String>>,
-    #[serde(default)]
-    pub entries: HashMap<String, MetrologyDimensionEntry>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub verify: Option<MetrologyVerifyData>,
-}
-
-#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
-#[serde(rename_all = "camelCase")]
-pub struct ProjectData {
-    pub schema_version: u32,
-    pub project_id: String,
-    pub name: String,
-    pub created_at: String,
-    pub updated_at: String,
-    #[serde(default)]
-    pub parts: Vec<Part>,
-    pub drawings: Vec<DrawingEntry>,
-    pub dimensions: Vec<Dimension>,
-    #[serde(default)]
-    pub point_groups: Vec<PointGroup>,
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub measurements: Vec<MeasurementDataset>,
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub assets: Vec<ProjectAssetEntry>,
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub metrology_designs: Vec<MetrologyDesign>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub workspace_state: Option<ProjectWorkspaceState>,
-}
 
 #[derive(Default)]
 pub struct AppState {
     pub drawings: Arc<Mutex<HashMap<String, Vec<u8>>>>,
     pub assets: Arc<Mutex<HashMap<String, Vec<u8>>>>,
     pub active_lock: Mutex<Option<ActiveProjectLock>>,
+    pub active_password: Mutex<Option<String>>,
 }
 
 impl AppState {
@@ -741,314 +42,9 @@ pub struct OpenedProjectPayload {
     pub project: ProjectData,
     pub active_drawing_id: Option<String>,
     pub pdf_bytes: Option<Vec<u8>>,
+    pub is_encrypted: bool,
 }
 
-pub fn validate_pdf_bytes(bytes: &[u8]) -> Result<(), String> {
-    if bytes.len() < 5 || !bytes.starts_with(b"%PDF-") {
-        return Err(
-            "Selected file is not a valid PDF document (missing %PDF- header).".to_string(),
-        );
-    }
-    Ok(())
-}
-
-fn validate_archive_path(archive_path: &str) -> Result<(), String> {
-    if !archive_path.starts_with("drawings/")
-        || archive_path.contains("..")
-        || archive_path.contains('\\')
-        || archive_path.len() <= "drawings/".len()
-    {
-        return Err(format!("Invalid drawing archive path: '{}'", archive_path));
-    }
-    Ok(())
-}
-
-fn validate_asset_archive_path(archive_path: &str) -> Result<(), String> {
-    if !archive_path.starts_with("assets/")
-        || archive_path.contains("..")
-        || archive_path.contains('\\')
-        || archive_path.len() <= "assets/".len()
-    {
-        return Err(format!("Invalid asset archive path: '{}'", archive_path));
-    }
-    Ok(())
-}
-
-fn asset_extension_for_mime(mime_type: &str, filename: &str) -> Result<&'static str, String> {
-    match mime_type.trim().to_ascii_lowercase().as_str() {
-        "image/png" => Ok("png"),
-        "image/jpeg" | "image/jpg" => Ok("jpg"),
-        "image/webp" => Ok("webp"),
-        "image/gif" => Ok("gif"),
-        _ => {
-            let lower = filename.trim().to_ascii_lowercase();
-            if lower.ends_with(".png") {
-                Ok("png")
-            } else if lower.ends_with(".jpg") || lower.ends_with(".jpeg") {
-                Ok("jpg")
-            } else if lower.ends_with(".webp") {
-                Ok("webp")
-            } else if lower.ends_with(".gif") {
-                Ok("gif")
-            } else {
-                Err(format!("Unsupported image asset MIME type: '{}'", mime_type))
-            }
-        }
-    }
-}
-
-pub fn write_qone_atomic(
-    path: &Path,
-    project: &ProjectData,
-    drawings_map: &HashMap<String, Vec<u8>>,
-) -> Result<(), String> {
-    let empty_assets = HashMap::new();
-    write_qone_atomic_with_assets(path, project, drawings_map, &empty_assets)
-}
-
-pub fn write_qone_atomic_with_assets(
-    path: &Path,
-    project: &ProjectData,
-    drawings_map: &HashMap<String, Vec<u8>>,
-    assets_map: &HashMap<String, Vec<u8>>,
-) -> Result<(), String> {
-    if project.schema_version != CURRENT_SCHEMA_VERSION {
-        return Err(format!(
-            "Unsupported project schema version: {}",
-            project.schema_version
-        ));
-    }
-
-    for drawing in &project.drawings {
-        validate_archive_path(&drawing.archive_path)?;
-        let bytes = drawings_map.get(&drawing.id).ok_or_else(|| {
-            format!(
-                "Missing cached PDF bytes for drawing '{}' ({}).",
-                drawing.filename, drawing.id
-            )
-        })?;
-        validate_pdf_bytes(bytes)?;
-    }
-
-    for asset in &project.assets {
-        validate_asset_archive_path(&asset.archive_path)?;
-        let bytes = assets_map.get(&asset.id).ok_or_else(|| {
-            format!(
-                "Missing cached image bytes for asset '{}' ({}).",
-                asset.filename, asset.id
-            )
-        })?;
-        if bytes.is_empty() {
-            return Err(format!(
-                "Asset '{}' ({}) is empty.",
-                asset.filename, asset.id
-            ));
-        }
-    }
-
-    let parent = path
-        .parent()
-        .filter(|p| !p.as_os_str().is_empty())
-        .unwrap_or_else(|| Path::new("."));
-
-    let mut temp_file = NamedTempFile::new_in(parent)
-        .map_err(|e| format!("Failed to create temporary project file: {}", e))?;
-
-    {
-        let mut zip_writer = ZipWriter::new(temp_file.as_file_mut());
-
-        let json_bytes = serde_json::to_vec_pretty(project)
-            .map_err(|e| format!("Failed to serialize project metadata: {}", e))?;
-        zip_writer
-            .start_file(
-                "project.json",
-                SimpleFileOptions::default().compression_method(CompressionMethod::Deflated),
-            )
-            .map_err(|e| format!("Failed to start project.json entry: {}", e))?;
-        zip_writer
-            .write_all(&json_bytes)
-            .map_err(|e| format!("Failed to write project.json: {}", e))?;
-
-        for drawing in &project.drawings {
-            let bytes = &drawings_map[&drawing.id];
-            zip_writer
-                .start_file(
-                    &drawing.archive_path,
-                    SimpleFileOptions::default().compression_method(CompressionMethod::Stored),
-                )
-                .map_err(|e| format!("Failed to start drawing PDF entry: {}", e))?;
-            zip_writer
-                .write_all(bytes)
-                .map_err(|e| format!("Failed to write drawing PDF bytes: {}", e))?;
-        }
-
-        for asset in &project.assets {
-            let bytes = &assets_map[&asset.id];
-            zip_writer
-                .start_file(
-                    &asset.archive_path,
-                    SimpleFileOptions::default().compression_method(CompressionMethod::Stored),
-                )
-                .map_err(|e| format!("Failed to start asset entry: {}", e))?;
-            zip_writer
-                .write_all(bytes)
-                .map_err(|e| format!("Failed to write asset bytes: {}", e))?;
-        }
-
-        zip_writer
-            .finish()
-            .map_err(|e| format!("Failed to finalize .qone archive: {}", e))?;
-    }
-
-    temp_file
-        .as_file()
-        .sync_all()
-        .map_err(|e| format!("Failed to flush project file to disk: {}", e))?;
-
-    temp_file.persist(path).map_err(|e| {
-        format!(
-            "Failed to save project file '{}': {}",
-            path.display(),
-            e.error
-        )
-    })?;
-
-    Ok(())
-}
-
-const LEGACY_ANNOTSET_JSON_KEYS: [&str; 5] = [
-    "annotationRevisions",
-    "latestAnnotationRevisionId",
-    "annotationRevisionId",
-    "activeAnnotationRevisionId",
-    "drawingReviewMode",
-];
-
-fn json_value_has_legacy_annotset_keys(val: &serde_json::Value) -> bool {
-    match val {
-        serde_json::Value::Object(map) => {
-            for key in LEGACY_ANNOTSET_JSON_KEYS {
-                if map.contains_key(key) {
-                    return true;
-                }
-            }
-            map.values().any(json_value_has_legacy_annotset_keys)
-        }
-        serde_json::Value::Array(arr) => arr.iter().any(json_value_has_legacy_annotset_keys),
-        _ => false,
-    }
-}
-
-pub fn migrate_legacy_project_data(project: &mut ProjectData) -> bool {
-    let mut migrated = false;
-    for dim in &mut project.dimensions {
-        if dim.kind == "non_dimensional" {
-            dim.kind = "requirement".to_string();
-            migrated = true;
-        }
-    }
-    if let Some(ws) = project.workspace_state.as_mut() {
-        if ws.annotations_category.as_deref() == Some("non_dimensional") {
-            ws.annotations_category = Some("requirement".to_string());
-            migrated = true;
-        }
-        if ws.measurement_kind_tab.as_deref() == Some("non_dimensional") {
-            ws.measurement_kind_tab = Some("requirement".to_string());
-            migrated = true;
-        }
-    }
-    migrated
-}
-
-pub fn read_qone_with_migration(
-    path: &Path,
-) -> Result<(ProjectData, HashMap<String, Vec<u8>>, bool), String> {
-    let (project, drawings_map, _assets_map, needs_migration) =
-        read_qone_with_migration_and_assets(path)?;
-    Ok((project, drawings_map, needs_migration))
-}
-
-pub fn read_qone_with_migration_and_assets(
-    path: &Path,
-) -> Result<
-    (
-        ProjectData,
-        HashMap<String, Vec<u8>>,
-        HashMap<String, Vec<u8>>,
-        bool,
-    ),
-    String,
-> {
-    let file = File::open(path)
-        .map_err(|e| format!("Failed to open project file '{}': {}", path.display(), e))?;
-    let mut archive = ZipArchive::new(file)
-        .map_err(|e| format!("Project file is not a valid .qone archive: {}", e))?;
-
-    let (mut project, mut needs_migration): (ProjectData, bool) = {
-        let mut json_entry = archive
-            .by_name("project.json")
-            .map_err(|_| "Archive is missing project.json.".to_string())?;
-        let mut json_text = String::new();
-        json_entry
-            .read_to_string(&mut json_text)
-            .map_err(|e| format!("Failed to read project.json: {}", e))?;
-        let raw_value: serde_json::Value = serde_json::from_str(&json_text)
-            .map_err(|e| format!("Invalid project.json format: {}", e))?;
-        let needs_migration = json_value_has_legacy_annotset_keys(&raw_value);
-        let project: ProjectData = serde_json::from_value(raw_value)
-            .map_err(|e| format!("Invalid project.json format: {}", e))?;
-        (project, needs_migration)
-    };
-
-    if project.schema_version != CURRENT_SCHEMA_VERSION {
-        return Err(format!(
-            "Unsupported .qone schema version {} (expected {}).",
-            project.schema_version, CURRENT_SCHEMA_VERSION
-        ));
-    }
-
-    if migrate_legacy_project_data(&mut project) {
-        needs_migration = true;
-    }
-
-    let mut drawings_map = HashMap::with_capacity(project.drawings.len());
-    for drawing in &project.drawings {
-        validate_archive_path(&drawing.archive_path)?;
-        let mut pdf_bytes = Vec::new();
-        {
-            let mut pdf_entry = archive.by_name(&drawing.archive_path).map_err(|_| {
-                format!("Archive is missing drawing '{}'.", drawing.archive_path)
-            })?;
-            pdf_entry
-                .read_to_end(&mut pdf_bytes)
-                .map_err(|e| format!("Failed to read drawing PDF: {}", e))?;
-        }
-        validate_pdf_bytes(&pdf_bytes)?;
-        drawings_map.insert(drawing.id.clone(), pdf_bytes);
-    }
-
-    let mut assets_map = HashMap::with_capacity(project.assets.len());
-    for asset in &project.assets {
-        validate_asset_archive_path(&asset.archive_path)?;
-        let mut bytes = Vec::new();
-        {
-            let mut asset_entry = archive.by_name(&asset.archive_path).map_err(|_| {
-                format!("Archive is missing asset '{}'.", asset.archive_path)
-            })?;
-            asset_entry
-                .read_to_end(&mut bytes)
-                .map_err(|e| format!("Failed to read asset '{}': {}", asset.archive_path, e))?;
-        }
-        assets_map.insert(asset.id.clone(), bytes);
-    }
-
-    Ok((project, drawings_map, assets_map, needs_migration))
-}
-
-pub fn read_qone(path: &Path) -> Result<(ProjectData, HashMap<String, Vec<u8>>), String> {
-    let (project, drawings_map, _) = read_qone_with_migration(path)?;
-    Ok((project, drawings_map))
-}
 
 #[tauri::command]
 pub fn import_pdf(
@@ -1208,13 +204,11 @@ pub fn release_project_lock(state: tauri::State<'_, AppState>) -> Result<(), Str
     Ok(())
 }
 
-#[tauri::command]
-pub fn save_project(
-    path: String,
+pub fn save_project_inner(
+    target_path: &Path,
     project: ProjectData,
-    state: tauri::State<'_, AppState>,
+    state: &AppState,
 ) -> Result<(), String> {
-    let target_path = Path::new(&path);
     let target_canon = canonical_project_path(target_path);
 
     let snapshot = {
@@ -1238,6 +232,14 @@ pub fn save_project(
         .lock()
         .map_err(|_| "Internal state lock poisoned.".to_string())?;
 
+    let active_password = {
+        let guard = state
+            .active_password
+            .lock()
+            .map_err(|_| "Internal state lock poisoned.".to_string())?;
+        guard.clone()
+    };
+
     let already_holds_target = lock_guard
         .as_ref()
         .map(|lock| lock.project_path() == target_canon)
@@ -1247,13 +249,25 @@ pub fn save_project(
         if let Some(ref existing) = *lock_guard {
             existing.verify_ownership()?;
         }
-        write_qone_atomic_with_assets(target_path, &project, &snapshot, &assets_snapshot)?;
+        write_qone_atomic_with_password(
+            target_path,
+            &project,
+            &snapshot,
+            &assets_snapshot,
+            active_password.as_deref(),
+        )?;
         Ok(())
     } else {
         // First Save of a new project or Save As to a different file:
         // acquire lock on target first so we never overwrite a project open elsewhere.
         let new_lock = acquire_project_lock(target_path, false)?;
-        write_qone_atomic_with_assets(target_path, &project, &snapshot, &assets_snapshot)?;
+        write_qone_atomic_with_password(
+            target_path,
+            &project,
+            &snapshot,
+            &assets_snapshot,
+            active_password.as_deref(),
+        )?;
         // Swap to the new lock (dropping and cleaning up the previous project's lock).
         *lock_guard = Some(new_lock);
         Ok(())
@@ -1261,14 +275,31 @@ pub fn save_project(
 }
 
 #[tauri::command]
-pub fn open_project(
+pub fn save_project(
     path: String,
-    force_unlock: Option<bool>,
+    project: ProjectData,
     state: tauri::State<'_, AppState>,
+) -> Result<(), String> {
+    save_project_inner(Path::new(&path), project, &state)
+}
+
+fn format_qone_open_error(err: QoneOpenError) -> String {
+    match err {
+        QoneOpenError::PasswordRequired => format!("QONE_PASSWORD_REQUIRED: {err}"),
+        QoneOpenError::WrongPassword => format!("QONE_WRONG_PASSWORD: {err}"),
+        QoneOpenError::Other(msg) => msg,
+    }
+}
+
+pub fn open_project_inner(
+    target_path: &Path,
+    force_unlock: Option<bool>,
+    password: Option<String>,
+    state: &AppState,
 ) -> Result<OpenedProjectPayload, String> {
-    let target_path = Path::new(&path);
     let target_canon = canonical_project_path(target_path);
     let force = force_unlock.unwrap_or(false);
+    let normalized_pw = password.filter(|pw| !pw.trim().is_empty());
 
     let mut lock_guard = state
         .active_lock
@@ -1286,11 +317,26 @@ pub fn open_project(
         Some(acquire_project_lock(target_path, force)?)
     };
 
+    let format = inspect_qone_file(target_path)?;
+    let is_encrypted = matches!(
+        format,
+        qone_core::crypto::QoneContainerFormat::Encrypted(_)
+    );
+
     let (project, drawings_map, assets_map, needs_migration) =
-        read_qone_with_migration_and_assets(target_path)?;
+        read_qone_with_password(target_path, normalized_pw.as_deref())
+            .map_err(format_qone_open_error)?;
+
+    let effective_password = if is_encrypted { normalized_pw } else { None };
     if needs_migration {
-        // Best-effort auto-migration of legacy annotationRevision* keys on open
-        let _ = write_qone_atomic_with_assets(target_path, &project, &drawings_map, &assets_map);
+        // Best-effort auto-migration of legacy keys on open, preserving encryption.
+        let _ = write_qone_atomic_with_password(
+            target_path,
+            &project,
+            &drawings_map,
+            &assets_map,
+            effective_password.as_deref(),
+        );
     }
     let active_drawing_id = project.drawings.first().map(|d| d.id.clone());
     let pdf_bytes = active_drawing_id
@@ -1313,6 +359,14 @@ pub fn open_project(
         *guard = assets_map;
     }
 
+    {
+        let mut guard = state
+            .active_password
+            .lock()
+            .map_err(|_| "Internal state lock poisoned.".to_string())?;
+        *guard = effective_password;
+    }
+
     if let Some(new_lock) = acquired_new_lock {
         *lock_guard = Some(new_lock);
     }
@@ -1321,7 +375,98 @@ pub fn open_project(
         project,
         active_drawing_id,
         pdf_bytes,
+        is_encrypted,
     })
+}
+
+#[tauri::command]
+pub fn open_project(
+    path: String,
+    force_unlock: Option<bool>,
+    password: Option<String>,
+    state: tauri::State<'_, AppState>,
+) -> Result<OpenedProjectPayload, String> {
+    open_project_inner(Path::new(&path), force_unlock, password, &state)
+}
+
+pub fn set_project_password_inner(
+    path: Option<&Path>,
+    current_password: Option<&str>,
+    new_password: Option<&str>,
+    state: &AppState,
+) -> Result<bool, String> {
+    let normalized_new = match new_password {
+        Some(pw) if pw.trim().is_empty() => {
+            return Err("Project password cannot be empty.".to_string());
+        }
+        Some(pw) => Some(pw.to_string()),
+        None => None,
+    };
+
+    let lock_guard = state
+        .active_lock
+        .lock()
+        .map_err(|_| "Internal state lock poisoned.".to_string())?;
+
+    if let Some(target_path) = path {
+        let target_canon = canonical_project_path(target_path);
+        if let Some(ref existing) = *lock_guard {
+            if existing.project_path() == target_canon {
+                existing.verify_ownership()?;
+            }
+        }
+    }
+
+    let mut pw_guard = state
+        .active_password
+        .lock()
+        .map_err(|_| "Internal state lock poisoned.".to_string())?;
+
+    if let Some(ref existing) = *pw_guard {
+        if current_password != Some(existing.as_str()) {
+            return Err("QONE_WRONG_PASSWORD: Incorrect current project password.".to_string());
+        }
+    }
+
+    if let Some(target_path) = path {
+        if target_path.exists() {
+            rekey_qone_file(target_path, pw_guard.as_deref(), normalized_new.as_deref())
+                .map_err(format_qone_open_error)?;
+        }
+    }
+
+    let is_encrypted = normalized_new.is_some();
+    *pw_guard = normalized_new;
+    Ok(is_encrypted)
+}
+
+#[tauri::command]
+pub fn set_project_password(
+    path: Option<String>,
+    current_password: Option<String>,
+    new_password: Option<String>,
+    state: tauri::State<'_, AppState>,
+) -> Result<bool, String> {
+    set_project_password_inner(
+        path.as_deref().map(Path::new),
+        current_password.as_deref(),
+        new_password.as_deref(),
+        &state,
+    )
+}
+
+pub fn clear_project_password_inner(state: &AppState) -> Result<(), String> {
+    let mut guard = state
+        .active_password
+        .lock()
+        .map_err(|_| "Internal state lock poisoned.".to_string())?;
+    *guard = None;
+    Ok(())
+}
+
+#[tauri::command]
+pub fn clear_project_password(state: tauri::State<'_, AppState>) -> Result<(), String> {
+    clear_project_password_inner(&state)
 }
 
 #[cfg(test)]
@@ -1358,6 +503,10 @@ mod tests {
                     notes: String::new(),
                     drawing_ids: vec!["drw-1".to_string()],
                     latest_drawing_id: Some("drw-1".to_string()),
+                    created_by: None,
+                    created_at: None,
+                    updated_by: None,
+                    updated_at: None,
                 },
                 Part {
                     id: "part-2".to_string(),
@@ -1368,6 +517,10 @@ mod tests {
                     notes: "CNC machined".to_string(),
                     drawing_ids: vec!["drw-2".to_string()],
                     latest_drawing_id: None,
+                    created_by: None,
+                    created_at: None,
+                    updated_by: None,
+                    updated_at: None,
                 },
             ],
             drawings: vec![
@@ -1383,6 +536,8 @@ mod tests {
                             name: "Rev 1".to_string(),
                             created_at: "2026-11-28T00:00:00Z".to_string(),
                             updated_at: Some("2026-11-28T00:30:00Z".to_string()),
+                            created_by: None,
+                            updated_by: None,
                             locked: true,
                             locked_at: Some("2026-11-28T00:45:00Z".to_string()),
                             review_results: HashMap::from([(
@@ -1437,6 +592,8 @@ mod tests {
                             name: "Disputed Copy".to_string(),
                             created_at: "2026-11-28T01:00:00Z".to_string(),
                             updated_at: None,
+                            created_by: None,
+                            updated_by: None,
                             locked: false,
                             locked_at: None,
                             review_results: HashMap::new(),
@@ -1445,6 +602,10 @@ mod tests {
                         },
                     ],
                     latest_annotset_id: Some("rev-drw-1-1".to_string()),
+                    created_by: None,
+                    created_at: None,
+                    updated_by: None,
+                    updated_at: None,
                 },
                 DrawingEntry {
                     id: "drw-2".to_string(),
@@ -1454,6 +615,10 @@ mod tests {
                     page_count: 4,
                     annotsets: vec![],
                     latest_annotset_id: None,
+                    created_by: None,
+                    created_at: None,
+                    updated_by: None,
+                    updated_at: None,
                 },
             ],
             dimensions: vec![
@@ -1582,6 +747,8 @@ mod tests {
                 name: "FAI-01".to_string(),
                 created_at: "2026-12-01T00:00:00Z".to_string(),
                 updated_at: Some("2026-12-01T00:10:00Z".to_string()),
+                created_by: None,
+                updated_by: None,
                 attribute_columns: vec![
                     MeasurementAttributeColumn {
                         id: "attr-sn".to_string(),
@@ -1638,6 +805,10 @@ mod tests {
                 notes: String::new(),
                 drawing_ids: vec![],
                 latest_drawing_id: None,
+                created_by: None,
+                created_at: None,
+                updated_by: None,
+                updated_at: None,
             }],
             drawings: vec![],
             dimensions: vec![],
@@ -2234,6 +1405,8 @@ mod tests {
             name: "MTD-Rev1".to_string(),
             created_at: "2026-12-07T06:00:00Z".to_string(),
             updated_at: Some("2026-12-07T06:00:00Z".to_string()),
+            created_by: None,
+            updated_by: None,
             locked: Some(true),
             locked_at: Some("2026-12-07T06:05:00Z".to_string()),
             included_dimension_ids: Some(vec!["dim-1".to_string()]),
@@ -2300,6 +1473,8 @@ mod tests {
             name: "MTD-Empty".to_string(),
             created_at: "2026-12-07T06:00:00Z".to_string(),
             updated_at: None,
+            created_by: None,
+            updated_by: None,
             locked: None,
             locked_at: None,
             included_dimension_ids: Some(Vec::new()),
@@ -2408,6 +1583,125 @@ mod tests {
         assert_eq!(
             serde_json::from_str::<MetrologyPoint>(&ref_drw_json).unwrap(),
             ref_drw
+        );
+    }
+
+    #[test]
+    fn save_preserves_encryption_when_active_password_is_set() {
+        let dir = tempdir().unwrap();
+        let path = dir.path().join("encrypted.qone");
+        let (project, drawings_map) = sample_multi_drawing_project();
+        let state = AppState::default();
+        *state.drawings.lock().unwrap() = drawings_map;
+        *state.active_password.lock().unwrap() = Some("secret-pw".to_string());
+
+        save_project_inner(&path, project, &state).unwrap();
+        assert!(matches!(
+            inspect_qone_file(&path).unwrap(),
+            qone_core::crypto::QoneContainerFormat::Encrypted(_)
+        ));
+        let opened = open_project_inner(&path, None, Some("secret-pw".to_string()), &state).unwrap();
+        assert!(opened.is_encrypted);
+    }
+
+    #[test]
+    fn open_project_auto_migration_preserves_encryption() {
+        let dir = tempdir().unwrap();
+        let path = dir.path().join("legacy-enc.qone");
+        let (mut project, drawings_map) = sample_multi_drawing_project();
+        project.dimensions.push(Dimension {
+            id: "d-req".to_string(),
+            drawing_id: Some("drw-1".to_string()),
+            annotset_id: Some("rev-1".to_string()),
+            page: Some(1),
+            kind: "non_dimensional".to_string(),
+            balloon_number: 1,
+            dimension_type: String::new(),
+            name: "Note".to_string(),
+            quantity: 1,
+            nominal: String::new(),
+            upper_tol: String::new(),
+            lower_tol: String::new(),
+            unit: String::new(),
+            notes: String::new(),
+            requirement_input_mode: None,
+            gdt: None,
+            point: None,
+            linked_point_ids: vec![],
+            linked_point_sets: vec![],
+            linked_note_ids: vec![],
+            marker: None,
+        });
+        write_qone_atomic_with_password(
+            &path,
+            &project,
+            &drawings_map,
+            &HashMap::new(),
+            Some("mig-pw"),
+        )
+        .unwrap();
+
+        let state = AppState::default();
+        let opened = open_project_inner(&path, None, Some("mig-pw".to_string()), &state).unwrap();
+        assert!(opened.is_encrypted);
+        assert_eq!(opened.project.dimensions.last().unwrap().kind, "requirement");
+        assert!(matches!(
+            inspect_qone_file(&path).unwrap(),
+            qone_core::crypto::QoneContainerFormat::Encrypted(_)
+        ));
+    }
+
+    #[test]
+    fn set_project_password_validates_current_and_rekeys_file() {
+        let dir = tempdir().unwrap();
+        let path = dir.path().join("rekey.qone");
+        let (project, drawings_map) = sample_multi_drawing_project();
+        let state = AppState::default();
+        *state.drawings.lock().unwrap() = drawings_map;
+        save_project_inner(&path, project, &state).unwrap();
+
+        let err_empty = set_project_password_inner(Some(&path), None, Some("   "), &state).unwrap_err();
+        assert!(!err_empty.is_empty());
+
+        let is_enc = set_project_password_inner(Some(&path), None, Some("pw-a"), &state).unwrap();
+        assert!(is_enc);
+
+        let wrong_cur =
+            set_project_password_inner(Some(&path), Some("wrong"), Some("pw-b"), &state).unwrap_err();
+        assert!(wrong_cur.contains("QONE_WRONG_PASSWORD"));
+
+        let still_enc =
+            set_project_password_inner(Some(&path), Some("pw-a"), Some("pw-b"), &state).unwrap();
+        assert!(still_enc);
+
+        let removed = set_project_password_inner(Some(&path), Some("pw-b"), None, &state).unwrap();
+        assert!(!removed);
+        assert_eq!(
+            inspect_qone_file(&path).unwrap(),
+            qone_core::crypto::QoneContainerFormat::PlainZip
+        );
+    }
+
+    #[test]
+    fn set_project_password_rejects_displaced_lock_holder() {
+        let dir = tempdir().unwrap();
+        let path = dir.path().join("displaced.qone");
+        let (project, drawings_map) = sample_multi_drawing_project();
+        let state = AppState::default();
+        *state.drawings.lock().unwrap() = drawings_map;
+        save_project_inner(&path, project, &state).unwrap();
+
+        // Another instance force-unlocks the file, displacing `state.active_lock`
+        let _other_lock = acquire_project_lock(&path, true).unwrap();
+
+        let err = set_project_password_inner(Some(&path), None, Some("new-pw"), &state).unwrap_err();
+        assert!(
+            err.contains("QONE_LOCK_LOST"),
+            "Expected QONE_LOCK_LOST, got: {err}"
+        );
+        assert_eq!(
+            inspect_qone_file(&path).unwrap(),
+            qone_core::crypto::QoneContainerFormat::PlainZip
         );
     }
 }

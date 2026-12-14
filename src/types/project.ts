@@ -222,6 +222,8 @@ export interface MetrologyDesign {
   name: string;
   createdAt: string;
   updatedAt?: string;
+  createdBy?: string;
+  updatedBy?: string;
   /** Locking Design freezes specs/figures and unlocks Verify & Analyze */
   locked?: boolean;
   lockedAt?: string;
@@ -257,6 +259,8 @@ export interface MeasurementDataset {
   name: string;
   createdAt: string;
   updatedAt?: string;
+  createdBy?: string;
+  updatedBy?: string;
   attributeColumns: MeasurementAttributeColumn[];
   rows: MeasurementSampleRow[];
   /** Per-dimension input mode overrides for requirement columns (defaults to "numeric") */
@@ -367,6 +371,10 @@ export interface Part {
   notes: string;
   drawingIds: string[];
   latestDrawingId?: string | null;
+  createdBy?: string;
+  createdAt?: string;
+  updatedBy?: string;
+  updatedAt?: string;
 }
 
 export type DimensionReviewStatus =
@@ -452,6 +460,8 @@ export interface Annotset {
   name: string;
   createdAt: string;
   updatedAt?: string;
+  createdBy?: string;
+  updatedBy?: string;
   /** Once locked, the annotset becomes an immutable read-only snapshot anchored by measurement datasets. */
   locked?: boolean;
   lockedAt?: string;
@@ -471,6 +481,10 @@ export interface DrawingEntry {
   pageCount: number;
   annotsets?: Annotset[];
   latestAnnotsetId?: string | null;
+  createdBy?: string;
+  createdAt?: string;
+  updatedBy?: string;
+  updatedAt?: string;
 }
 
 export interface PointGroupCalibration {
@@ -557,4 +571,5 @@ export interface OpenedProjectPayload {
   project: ProjectData;
   activeDrawingId: string | null;
   pdfBytes: Uint8Array | null;
+  isEncrypted?: boolean;
 }

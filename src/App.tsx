@@ -33,6 +33,11 @@ import { AnnotsetCompareView } from "./components/AnnotsetCompareView";
 import { ProjectWorkspace } from "./components/ProjectWorkspace";
 import { PreferencesModal } from "./components/PreferencesModal";
 import { ProjectLockModal } from "./components/ProjectLockModal";
+import {
+  ProjectPasswordModal,
+  type ProjectPasswordModalState,
+} from "./components/ProjectPasswordModal";
+import { parseQonePasswordError } from "./lib/projectSecurity";
 import { I18nProvider } from "./contexts/I18nContext";
 import {
   PdfDisplayProvider,
@@ -181,6 +186,7 @@ import {
   applyMcpSettings,
   applyUiZoom,
   clearDrawings,
+  clearProjectPassword,
   completeMcpRenderRequest,
   getDrawingBytes,
   getMcpStatus,
@@ -196,6 +202,7 @@ import {
   importProjectAssetBytes,
   saveAppSettings,
   saveProject,
+  setProjectPassword,
   syncMcpProjectState,
   takeStartupProjectPath,
   type AppSettings,
@@ -319,6 +326,10 @@ export default function App() {
   const [pendingLockConflict, setPendingLockConflict] =
     useState<ProjectLockConflict | null>(null);
   const [isForceUnlocking, setIsForceUnlocking] = useState(false);
+  const [isProjectEncrypted, setIsProjectEncrypted] = useState(false);
+  const [passwordModalState, setPasswordModalState] =
+    useState<ProjectPasswordModalState | null>(null);
+  const [isPasswordSubmitting, setIsPasswordSubmitting] = useState(false);
   const [appSettings, setAppSettings] = useState<AppSettings>({
     pdfDisplay: { ...DEFAULT_PDF_DISPLAY_SETTINGS },
     drawingSortMode: "custom",
@@ -1104,6 +1115,7 @@ export default function App() {
     if (!(await confirmDiscardIfDirty())) return;
     try {
       await clearDrawings();
+      await clearProjectPassword();
       await releaseProjectLock();
     } catch {
       // Ignore outside Tauri runtime
@@ -1112,6 +1124,7 @@ export default function App() {
     drawingLoadSeqRef.current += 1;
     setProject(fresh);
     setProjectFilePath(null);
+    setIsProjectEncrypted(false);
     setSelectedPartId(null);
     setActivePartId(null);
     setDrawingSidebarView("drawings");
@@ -1131,9 +1144,14 @@ export default function App() {
   }, [confirmDiscardIfDirty, showStatus, t]);
 
   const openProjectFromPath = useCallback(
-    async (path: string, options?: { forceUnlock?: boolean }) => {
+    async (
+      path: string,
+      options?: { forceUnlock?: boolean; password?: string },
+    ): Promise<boolean> => {
       try {
         const opened = await openProject(path, options);
+        setIsProjectEncrypted(Boolean(opened.isEncrypted));
+        setPasswordModalState(null);
       const normalized = normalizeLoadedProject(opened.project);
       const ws = normalized.workspaceState ?? null;
 
@@ -1388,13 +1406,27 @@ export default function App() {
       }
 
       showStatus("info", t("app.statusOpenedProject", { name: normalized.name }));
+      return true;
     } catch (err) {
+      const pwErr = parseQonePasswordError(err);
+      if (pwErr === "password_required" || pwErr === "wrong_password") {
+        setPasswordModalState({
+          mode: "unlock",
+          path,
+          forceUnlock: options?.forceUnlock,
+          errorMessage:
+            pwErr === "wrong_password" ? t("security.wrongPassword") : null,
+        });
+        return false;
+      }
+      setPasswordModalState(null);
       const conflict = parseProjectLockConflict(err);
       if (conflict) {
         setPendingLockConflict(conflict);
-        return;
+        return false;
       }
       showStatus("error", err instanceof Error ? err.message : String(err));
+      return false;
     }
     },
     [appSettings.drawingSortMode, showStatus, t],
@@ -1694,6 +1726,7 @@ export default function App() {
     if (!(await confirmDiscardIfDirty())) return;
     try {
       await clearDrawings();
+      await clearProjectPassword();
       await releaseProjectLock();
     } catch {
       // ignore outside Tauri
@@ -1701,6 +1734,7 @@ export default function App() {
     drawingLoadSeqRef.current += 1;
     setProject(null);
     setProjectFilePath(null);
+    setIsProjectEncrypted(false);
     setSelectedPartId(null);
     setActivePartId(null);
     setDrawingSidebarView("drawings");
@@ -6004,11 +6038,13 @@ export default function App() {
           activeDrawing ? (activeAnnotset?.name ?? "Annotset 1") : null
         }
         isDirty={isDirty}
+        isEncrypted={isProjectEncrypted}
         hasProject={project !== null}
         onNewProject={() => void handleNewProject()}
         onOpenProject={() => void handleOpenProject()}
         onSave={handleSave}
         onSaveAs={handleSaveAs}
+        onProjectPassword={() => setPasswordModalState({ mode: "manage" })}
         onCloseProject={() => void handleCloseProject()}
         onOpenPreferences={() => setPreferencesOpen(true)}
         onOpenAbout={() => setAboutModalMode("about")}
@@ -6738,6 +6774,67 @@ export default function App() {
         busy={isForceUnlocking}
         onCancel={() => setPendingLockConflict(null)}
         onForceUnlock={() => void handleForceUnlockOpen()}
+      />
+
+      <ProjectPasswordModal
+        state={passwordModalState}
+        isEncrypted={isProjectEncrypted}
+        isSubmitting={isPasswordSubmitting}
+        onClose={() => setPasswordModalState(null)}
+        onUnlockSubmit={async (password) => {
+          if (passwordModalState?.mode !== "unlock") return;
+          setIsPasswordSubmitting(true);
+          try {
+            await openProjectFromPath(passwordModalState.path, {
+              forceUnlock: passwordModalState.forceUnlock,
+              password,
+            });
+          } finally {
+            setIsPasswordSubmitting(false);
+          }
+        }}
+        onSetOrChangePassword={async ({ currentPassword, newPassword }) => {
+          setIsPasswordSubmitting(true);
+          try {
+            const encrypted = await setProjectPassword({
+              path: projectFilePath,
+              currentPassword,
+              newPassword,
+            });
+            setIsProjectEncrypted(encrypted);
+            setPasswordModalState(null);
+            return null;
+          } catch (err) {
+            return parseQonePasswordError(err) === "wrong_password"
+              ? t("security.wrongPassword")
+              : err instanceof Error
+                ? err.message
+                : String(err);
+          } finally {
+            setIsPasswordSubmitting(false);
+          }
+        }}
+        onRemovePassword={async (currentPassword) => {
+          setIsPasswordSubmitting(true);
+          try {
+            const encrypted = await setProjectPassword({
+              path: projectFilePath,
+              currentPassword,
+              newPassword: null,
+            });
+            setIsProjectEncrypted(encrypted);
+            setPasswordModalState(null);
+            return null;
+          } catch (err) {
+            return parseQonePasswordError(err) === "wrong_password"
+              ? t("security.wrongPassword")
+              : err instanceof Error
+                ? err.message
+                : String(err);
+          } finally {
+            setIsPasswordSubmitting(false);
+          }
+        }}
       />
         </div>
       </PdfDisplayProvider>
