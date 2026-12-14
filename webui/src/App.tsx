@@ -1,25 +1,98 @@
 import { useEffect, useMemo, useState, type FormEvent } from "react";
-import { FolderKanban, KeyRound, LogOut, Settings, ShieldCheck, Users } from "lucide-react";
+import { Activity, FolderKanban, KeyRound, LogOut, MonitorSmartphone, Settings, ShieldCheck, Users } from "lucide-react";
 import { E2eeRpcClient } from "./lib/e2eeClient";
 import type { AuthenticatedUser, ServerInfo } from "./lib/types";
 import { AuthScreen, ForcedPasswordChangeView, UnlockServerView } from "./components/AuthViews";
 import { ProjectsView } from "./components/ProjectsView";
 import { QOneLogo } from "./components/QOneLogo";
+import { SessionsView } from "./components/SessionsView";
 import { SettingsView } from "./components/SettingsView";
+import { StatusView } from "./components/StatusView";
 import { Badge, Button, Input, Modal } from "./components/ui";
 import { UsersView } from "./components/UsersView";
 
-const TOKEN_STORAGE_KEY = "qone_server_auth_token";
+const SESSION_TOKEN_KEY = "qone_server_auth_token";
+const LOCAL_SESSION_KEY = "qone_server_auth_session";
+const REMEMBER_TTL_MS = 7 * 24 * 60 * 60 * 1000;
 
-type NavTab = "projects" | "users" | "settings";
+function loadSavedToken(): string | null {
+  const tabTok = sessionStorage.getItem(SESSION_TOKEN_KEY);
+  if (tabTok) return tabTok;
+  const raw = localStorage.getItem(LOCAL_SESSION_KEY);
+  if (!raw) return null;
+  try {
+    const parsed = JSON.parse(raw) as { token?: string; expiresAt?: number };
+    if (parsed.token && typeof parsed.expiresAt === "number" && parsed.expiresAt > Date.now()) {
+      return parsed.token;
+    }
+  } catch {
+    // ignore malformed storage entry
+  }
+  localStorage.removeItem(LOCAL_SESSION_KEY);
+  return null;
+}
+
+function saveAuthToken(token: string, remember: boolean) {
+  if (remember) {
+    localStorage.setItem(
+      LOCAL_SESSION_KEY,
+      JSON.stringify({ token, expiresAt: Date.now() + REMEMBER_TTL_MS }),
+    );
+    sessionStorage.removeItem(SESSION_TOKEN_KEY);
+  } else {
+    sessionStorage.setItem(SESSION_TOKEN_KEY, token);
+    localStorage.removeItem(LOCAL_SESSION_KEY);
+  }
+}
+
+function clearAuthToken() {
+  sessionStorage.removeItem(SESSION_TOKEN_KEY);
+  localStorage.removeItem(LOCAL_SESSION_KEY);
+}
+
+type NavTab = "status" | "sessions" | "projects" | "users" | "settings";
+
+const VALID_TABS: NavTab[] = ["status", "sessions", "projects", "users", "settings"];
+
+function parseHashTab(): NavTab {
+  const raw = window.location.hash.replace(/^#\/?/, "").split("?")[0] as NavTab;
+  return VALID_TABS.includes(raw) ? raw : "status";
+}
 
 export function App() {
-  const client = useMemo(() => new E2eeRpcClient(""), []);
+  const client = useMemo(() => new E2eeRpcClient("", "qone_server_e2ee_session"), []);
   const [booting, setBooting] = useState(true);
   const [bootError, setBootError] = useState<string | null>(null);
   const [serverInfo, setServerInfo] = useState<ServerInfo | null>(null);
   const [user, setUser] = useState<AuthenticatedUser | null>(null);
-  const [activeTab, setActiveTab] = useState<NavTab>("projects");
+  const [activeTab, setActiveTab] = useState<NavTab>(() => parseHashTab());
+
+  function navigateTab(tab: NavTab) {
+    setActiveTab(tab);
+    const nextHash = `#/${tab}`;
+    if (window.location.hash !== nextHash) {
+      window.location.hash = nextHash;
+    }
+  }
+
+  useEffect(() => {
+    const onHashChange = () => {
+      setActiveTab(parseHashTab());
+    };
+    window.addEventListener("hashchange", onHashChange);
+    return () => window.removeEventListener("hashchange", onHashChange);
+  }, []);
+
+  useEffect(() => {
+    if (!user) return;
+    if (!user.isServerAdmin && (activeTab === "users" || activeTab === "settings")) {
+      navigateTab("status");
+      return;
+    }
+    if (!window.location.hash || !window.location.hash.startsWith("#/")) {
+      window.location.hash = `#/${activeTab}`;
+    }
+  }, [user, activeTab]);
 
   const [changePwOpen, setChangePwOpen] = useState(false);
   const [oldPw, setOldPw] = useState("");
@@ -31,7 +104,7 @@ export function App() {
   async function refreshBootstrap() {
     setBootError(null);
     try {
-      await client.connect();
+      await client.ensureConnected();
       const infoRes = await client.call<ServerInfo>("server.info");
       if (infoRes.status !== 200 || !infoRes.result) {
         throw new Error(infoRes.error ?? "Failed to fetch server info.");
@@ -43,7 +116,7 @@ export function App() {
         return;
       }
 
-      const savedToken = sessionStorage.getItem(TOKEN_STORAGE_KEY);
+      const savedToken = loadSavedToken();
       if (savedToken) {
         client.authToken = savedToken;
         const meRes = await client.call<AuthenticatedUser>("auth.me");
@@ -51,7 +124,7 @@ export function App() {
           setUser(meRes.result);
           return;
         }
-        sessionStorage.removeItem(TOKEN_STORAGE_KEY);
+        clearAuthToken();
         client.authToken = null;
       }
       setUser(null);
@@ -66,11 +139,15 @@ export function App() {
     void refreshBootstrap();
   }, []);
 
-  async function handleLoggedIn(token: string, loggedUser: AuthenticatedUser) {
-    sessionStorage.setItem(TOKEN_STORAGE_KEY, token);
+  async function handleLoggedIn(
+    token: string,
+    loggedUser: AuthenticatedUser,
+    remember = true,
+  ) {
+    saveAuthToken(token, remember);
     client.authToken = token;
     setUser(loggedUser);
-    setActiveTab("projects");
+    navigateTab(parseHashTab());
   }
 
   async function handleSignOut() {
@@ -81,7 +158,7 @@ export function App() {
     } catch {
       // ignore network error on sign-out
     }
-    sessionStorage.removeItem(TOKEN_STORAGE_KEY);
+    clearAuthToken();
     client.authToken = null;
     setUser(null);
   }
@@ -107,6 +184,11 @@ export function App() {
       setOldPw("");
       setNewPw("");
       setConfirmPw("");
+      clearAuthToken();
+      client.authToken = null;
+      client.clearSession();
+      setUser(null);
+      void refreshBootstrap();
     } finally {
       setPwBusy(false);
     }
@@ -138,7 +220,14 @@ export function App() {
       <UnlockServerView
         client={client}
         fingerprint={serverInfo.fingerprint}
-        onUnlocked={refreshBootstrap}
+        onUnlocked={async (token, loggedUser, remember) => {
+          if (token && loggedUser) {
+            await handleLoggedIn(token, loggedUser, remember);
+            setServerInfo((prev) => (prev ? { ...prev, serverLocked: false } : prev));
+          } else {
+            await refreshBootstrap();
+          }
+        }}
       />
     );
   }
@@ -189,7 +278,29 @@ export function App() {
         <aside className="w-52 shrink-0 border-r border-border-subtle bg-surface-chrome p-3 space-y-1">
           <button
             type="button"
-            onClick={() => setActiveTab("projects")}
+            onClick={() => navigateTab("status")}
+            className={`flex w-full items-center gap-2 rounded-md px-3 py-2 text-xs font-medium cursor-pointer ${
+              activeTab === "status"
+                ? "bg-surface-raised text-ink-primary"
+                : "text-ink-muted hover:bg-surface-canvas hover:text-ink-primary"
+            }`}
+          >
+            <Activity className="h-4 w-4" /> Status
+          </button>
+          <button
+            type="button"
+            onClick={() => navigateTab("sessions")}
+            className={`flex w-full items-center gap-2 rounded-md px-3 py-2 text-xs font-medium cursor-pointer ${
+              activeTab === "sessions"
+                ? "bg-surface-raised text-ink-primary"
+                : "text-ink-muted hover:bg-surface-canvas hover:text-ink-primary"
+            }`}
+          >
+            <MonitorSmartphone className="h-4 w-4" /> Sessions
+          </button>
+          <button
+            type="button"
+            onClick={() => navigateTab("projects")}
             className={`flex w-full items-center gap-2 rounded-md px-3 py-2 text-xs font-medium cursor-pointer ${
               activeTab === "projects"
                 ? "bg-surface-raised text-ink-primary"
@@ -202,7 +313,7 @@ export function App() {
             <>
               <button
                 type="button"
-                onClick={() => setActiveTab("users")}
+                onClick={() => navigateTab("users")}
                 className={`flex w-full items-center gap-2 rounded-md px-3 py-2 text-xs font-medium cursor-pointer ${
                   activeTab === "users"
                     ? "bg-surface-raised text-ink-primary"
@@ -213,7 +324,7 @@ export function App() {
               </button>
               <button
                 type="button"
-                onClick={() => setActiveTab("settings")}
+                onClick={() => navigateTab("settings")}
                 className={`flex w-full items-center gap-2 rounded-md px-3 py-2 text-xs font-medium cursor-pointer ${
                   activeTab === "settings"
                     ? "bg-surface-raised text-ink-primary"
@@ -227,6 +338,19 @@ export function App() {
         </aside>
 
         <main className="flex-1 overflow-y-auto p-6">
+          {activeTab === "status" && <StatusView client={client} />}
+          {activeTab === "sessions" && (
+            <SessionsView
+              client={client}
+              onCurrentSessionKilled={() => {
+                clearAuthToken();
+                client.authToken = null;
+                client.clearSession();
+                setUser(null);
+                void refreshBootstrap();
+              }}
+            />
+          )}
           {activeTab === "projects" && (
             <ProjectsView
               client={client}

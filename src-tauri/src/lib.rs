@@ -6,6 +6,7 @@ pub mod mcp;
 pub mod project;
 pub mod project_lock;
 pub mod releases;
+pub mod server_auth;
 pub mod settings;
 
 pub const WINDOW_TITLE_ENV: &str = "QONE_WINDOW_TITLE";
@@ -101,6 +102,9 @@ pub fn run() {
             project::release_project_lock,
             settings::load_app_settings,
             settings::save_app_settings,
+            server_auth::save_server_session_token,
+            server_auth::load_server_session_token,
+            server_auth::delete_server_session_token,
             set_ui_zoom,
             mcp::sync_mcp_project_state,
             mcp::get_mcp_status,

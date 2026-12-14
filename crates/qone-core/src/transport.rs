@@ -21,6 +21,8 @@ pub struct HandshakeRequest {
     pub client_nonce: String,
     pub client_version: String,
     pub protocol_version: u32,
+    #[serde(default)]
+    pub client_type: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -339,6 +341,7 @@ mod tests {
             client_nonce: B64.encode(client_nonce),
             client_version: "0.2.0-beta.2".to_string(),
             protocol_version: PROTOCOL_VERSION,
+            client_type: None,
         };
         let (resp, server_keys) =
             server_complete_handshake(&req, &server_sk, "sess-1".to_string(), "0.1.0", false)

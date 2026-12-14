@@ -119,9 +119,98 @@ jobs:
           path: release-artifacts/*
           if-no-files-found: error
 
+  build-server:
+    name: Build Server (${{ matrix.target }})
+    needs: validate
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - target: x86_64-unknown-linux-gnu
+            os: ubuntu-latest
+            ext: tar.gz
+          - target: aarch64-unknown-linux-gnu
+            os: ubuntu-24.04-arm
+            ext: tar.gz
+          - target: aarch64-apple-darwin
+            os: macos-latest
+            ext: tar.gz
+          - target: x86_64-pc-windows-msvc
+            os: windows-latest
+            ext: zip
+    runs-on: ${{ matrix.os }}
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Check earlier release for unchanged q-one-server binary
+        id: reuse
+        shell: bash
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          SERVER_VERSION=$(grep -m1 '^version = ' crates/qone-server/Cargo.toml | cut -d'"' -f2)
+          ASSET_NAME="q-one-server-v${SERVER_VERSION}-${{ matrix.target }}.${{ matrix.ext }}"
+          echo "asset_name=$ASSET_NAME" >> "$GITHUB_OUTPUT"
+          mkdir -p server-artifacts
+          REUSED="false"
+          for rel in $(gh release list --limit 20 --json tagName -q '.[].tagName'); do
+            if gh release download "$rel" --pattern "$ASSET_NAME" --dir server-artifacts 2>/dev/null; then
+              REUSED="true"
+              break
+            fi
+          done
+          echo "reused=$REUSED" >> "$GITHUB_OUTPUT"
+
+      - name: Setup Node.js
+        if: steps.reuse.outputs.reused != 'true'
+        uses: actions/setup-node@v4
+        with:
+          node-version: 20
+
+      - name: Build embedded Web UI
+        if: steps.reuse.outputs.reused != 'true'
+        run: |
+          npm --prefix webui ci
+          npm --prefix webui run build
+
+      - name: Setup Rust toolchain
+        if: steps.reuse.outputs.reused != 'true'
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: ${{ matrix.target }}
+
+      - name: Rust cache
+        if: steps.reuse.outputs.reused != 'true'
+        uses: swatinem/rust-cache@v2
+
+      - name: Build q-one-server (${{ matrix.target }})
+        if: steps.reuse.outputs.reused != 'true'
+        run: cargo build --release --bin q-one-server --target ${{ matrix.target }}
+
+      - name: Package q-one-server artifact
+        if: steps.reuse.outputs.reused != 'true'
+        shell: bash
+        run: |
+          mkdir -p server-artifacts
+          ASSET_NAME="${{ steps.reuse.outputs.asset_name }}"
+          BIN_DIR="target/${{ matrix.target }}/release"
+          if [ "${{ matrix.ext }}" = "zip" ]; then
+            7z a "server-artifacts/${ASSET_NAME}" "./${BIN_DIR}/q-one-server.exe"
+          else
+            tar -czf "server-artifacts/${ASSET_NAME}" -C "${BIN_DIR}" q-one-server
+          fi
+
+      - name: Upload server artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: q-one-server-${{ matrix.target }}
+          path: server-artifacts/*
+          if-no-files-found: error
+
   publish:
     name: Publish GitHub Release
-    needs: [validate, build]
+    needs: [validate, build, build-server]
     runs-on: ubuntu-latest
     steps:
       - name: Download all build artifacts

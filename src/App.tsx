@@ -4,11 +4,16 @@ import { listen } from "@tauri-apps/api/event";
 import { getCurrentWebview } from "@tauri-apps/api/webview";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import {
+  Download,
   FilePlus2,
   FileWarning,
   FolderOpen,
   FolderPlus,
+  History,
   Network,
+  Server,
+  ShieldCheck,
+  Users,
   X,
 } from "lucide-react";
 import { AboutModal, type AboutModalMode } from "./components/AboutModal";
@@ -37,6 +42,32 @@ import {
   ProjectPasswordModal,
   type ProjectPasswordModalState,
 } from "./components/ProjectPasswordModal";
+import {
+  ServerConnectModal,
+  type ConnectedServerContext,
+} from "./components/ServerConnectModal";
+import {
+  AuditHistoryModal,
+  RemoteExportModal,
+  SharePermissionsModal,
+} from "./components/ServerCollabModals";
+import { fromBase64 } from "./lib/serverClient";
+import {
+  applyRemoteUnitUpdate,
+  assembleProjectFromUnits,
+  diffDeletedUnits,
+  diffDirtyUnits,
+  extractUnitsFromProject,
+  type ServerConflictPayload,
+  type ServerPresenceEntry,
+  type ServerProjectOutline,
+  type ServerUnitEnvelope,
+} from "./lib/serverSync";
+import {
+  clearRemoteCachedBlobs,
+  setRemoteCachedAssetBytes,
+  setRemoteCachedDrawingBytes,
+} from "./lib/tauriApi";
 import { parseQonePasswordError } from "./lib/projectSecurity";
 import { I18nProvider } from "./contexts/I18nContext";
 import {
@@ -50,7 +81,7 @@ import {
 } from "./lib/i18n";
 import { QOneLogo } from "./components/QOneLogo";
 import { WelcomeBlueprintBackdrop } from "./components/WelcomeBlueprintBackdrop";
-import { Button, EmptyState } from "./components/ui";
+import { Badge, Button, EmptyState } from "./components/ui";
 import { confirmAction } from "./lib/confirm";
 import {
   createDimension,
@@ -329,6 +360,22 @@ export default function App() {
   const [isProjectEncrypted, setIsProjectEncrypted] = useState(false);
   const [passwordModalState, setPasswordModalState] =
     useState<ProjectPasswordModalState | null>(null);
+  const [serverConnectOpen, setServerConnectOpen] = useState(false);
+  const [remoteSession, setRemoteSession] =
+    useState<ConnectedServerContext | null>(null);
+  const [remotePresence, setRemotePresence] = useState<ServerPresenceEntry[]>([]);
+  const [remoteConflict, setRemoteConflict] =
+    useState<ServerConflictPayload | null>(null);
+  const [historyOpen, setHistoryOpen] = useState(false);
+  const [shareOpen, setShareOpen] = useState(false);
+  const [remoteExportOpen, setRemoteExportOpen] = useState(false);
+  const remoteUnitVersionsRef = useRef<Record<string, number>>({});
+  const lastSyncedUnitsRef = useRef<Record<string, unknown>>({});
+  const applyingRemoteRef = useRef(false);
+  const localAutoSaveInFlightRef = useRef(false);
+  const localAutoSavePendingRef = useRef(false);
+  const remoteSyncInFlightRef = useRef(false);
+  const remoteSyncPendingRef = useRef(false);
   const [isPasswordSubmitting, setIsPasswordSubmitting] = useState(false);
   const [appSettings, setAppSettings] = useState<AppSettings>({
     pdfDisplay: { ...DEFAULT_PDF_DISPLAY_SETTINGS },
@@ -339,6 +386,7 @@ export default function App() {
     language: DEFAULT_LANGUAGE_PREFERENCE,
     uiZoom: DEFAULT_UI_ZOOM,
     mcp: { ...DEFAULT_MCP_SETTINGS },
+    savedServers: [],
   });
   const activeLocale = useMemo(
     () => resolveLocale(appSettings.language),
@@ -1660,9 +1708,10 @@ export default function App() {
     ],
   );
 
-  // Debounced auto-save when enabled in Preferences (only for already-saved .qone projects)
+  // Instant per-step auto-save for local .qone projects when enabled in Preferences
   useEffect(() => {
     if (
+      remoteSession ||
       !appSettings.autoSaveEnabled ||
       !isDirty ||
       !project ||
@@ -1670,14 +1719,24 @@ export default function App() {
     ) {
       return;
     }
-    const delayMs = Math.max(1000, appSettings.autoSaveDelaySeconds * 1000);
     const timer = window.setTimeout(() => {
-      void persistProject(false, true);
-    }, delayMs);
+      if (localAutoSaveInFlightRef.current) {
+        localAutoSavePendingRef.current = true;
+        return;
+      }
+      localAutoSaveInFlightRef.current = true;
+      void persistProject(false, true).finally(() => {
+        localAutoSaveInFlightRef.current = false;
+        if (localAutoSavePendingRef.current) {
+          localAutoSavePendingRef.current = false;
+          void persistProject(false, true);
+        }
+      });
+    }, 250);
     return () => window.clearTimeout(timer);
   }, [
+    remoteSession,
     appSettings.autoSaveEnabled,
-    appSettings.autoSaveDelaySeconds,
     isDirty,
     project,
     projectFilePath,
@@ -1713,9 +1772,203 @@ export default function App() {
     };
   }, []);
 
+  const commitRemoteDirtyUnits = useCallback(async () => {
+    if (!remoteSession || !project || applyingRemoteRef.current) return;
+    if (remoteSyncInFlightRef.current) {
+      remoteSyncPendingRef.current = true;
+      return;
+    }
+    remoteSyncInFlightRef.current = true;
+    try {
+      const nextUnits = extractUnitsFromProject(project);
+      const dirtyKeys = diffDirtyUnits(lastSyncedUnitsRef.current, nextUnits);
+      const deletedKeys = diffDeletedUnits(lastSyncedUnitsRef.current, nextUnits);
+      if (dirtyKeys.length === 0 && deletedKeys.length === 0) {
+        setIsDirty(false);
+        return;
+      }
+
+      for (const unitKey of dirtyKeys) {
+        const baseVersion = remoteUnitVersionsRef.current[unitKey] ?? 0;
+        const res = await remoteSession.client.call<ServerUnitEnvelope>("project.commitUnit", {
+          projectId: remoteSession.projectSummary.id,
+          unitKey,
+          baseVersion,
+          payload: nextUnits[unitKey],
+          summary: `Updated ${unitKey}`,
+        });
+        if (res.status === 200 && res.result) {
+          remoteUnitVersionsRef.current[unitKey] = res.result.version;
+          lastSyncedUnitsRef.current[unitKey] = nextUnits[unitKey];
+          setRemoteConflict((prev) => (prev?.unitKey === unitKey ? null : prev));
+        } else if (res.status === 409 && res.result) {
+          setRemoteConflict(res.result as unknown as ServerConflictPayload);
+          return;
+        } else {
+          setStatus({
+            kind: "error",
+            text: res.error ?? `Failed to sync ${unitKey}`,
+          });
+          return;
+        }
+      }
+
+      for (const unitKey of deletedKeys) {
+        const baseVersion = remoteUnitVersionsRef.current[unitKey] ?? 0;
+        const res = await remoteSession.client.call<{ ok: boolean; version?: number }>(
+          "project.deleteUnit",
+          {
+            projectId: remoteSession.projectSummary.id,
+            unitKey,
+            baseVersion,
+          },
+        );
+        if (res.status === 200) {
+          delete remoteUnitVersionsRef.current[unitKey];
+          delete lastSyncedUnitsRef.current[unitKey];
+          setRemoteConflict((prev) => (prev?.unitKey === unitKey ? null : prev));
+        } else if (res.status === 409 && res.result) {
+          setRemoteConflict(res.result as unknown as ServerConflictPayload);
+          return;
+        } else {
+          setStatus({
+            kind: "error",
+            text: res.error ?? `Failed to delete ${unitKey}`,
+          });
+          return;
+        }
+      }
+      setIsDirty(false);
+    } finally {
+      remoteSyncInFlightRef.current = false;
+      if (remoteSyncPendingRef.current) {
+        remoteSyncPendingRef.current = false;
+        void commitRemoteDirtyUnits();
+      }
+    }
+  }, [remoteSession, project]);
+
+  // Always auto-save every step when connected to Q-One Server
+  useEffect(() => {
+    if (!remoteSession || !project || applyingRemoteRef.current) return;
+    const timer = window.setTimeout(() => {
+      void commitRemoteDirtyUnits();
+    }, 200);
+    return () => window.clearTimeout(timer);
+  }, [remoteSession, project, commitRemoteDirtyUnits]);
+
+  const handleOpenRemoteProject = useCallback(
+    async (ctx: ConnectedServerContext) => {
+      const outlineRes = await ctx.client.call<ServerProjectOutline>("project.outline", {
+        projectId: ctx.projectSummary.id,
+      });
+      if (outlineRes.status !== 200 || !outlineRes.result) {
+        throw new Error(outlineRes.error ?? "Failed to load remote project outline.");
+      }
+      const outline = outlineRes.result;
+      const envelopes: ServerUnitEnvelope[] = [];
+      for (const u of outline.units) {
+        const uRes = await ctx.client.call<ServerUnitEnvelope>("project.getUnit", {
+          projectId: outline.id,
+          unitKey: u.unitKey,
+        });
+        if (uRes.status === 200 && uRes.result) {
+          envelopes.push(uRes.result);
+        }
+      }
+
+      const { project: assembled, versions } = assembleProjectFromUnits(outline, envelopes);
+      clearRemoteCachedBlobs();
+      let initialPdf: Uint8Array | null = null;
+      for (const drw of assembled.drawings) {
+        try {
+          const bRes = await ctx.client.call<{ bytesBase64: string }>("project.getBlob", {
+            projectId: outline.id,
+            archivePath: drw.archivePath,
+          });
+          if (bRes.status === 200 && bRes.result) {
+            const bytes = fromBase64(bRes.result.bytesBase64);
+            setRemoteCachedDrawingBytes(drw.id, bytes);
+            if (!initialPdf) initialPdf = bytes;
+          }
+        } catch {
+          // Blob may not exist yet for empty drawings
+        }
+      }
+      for (const ast of assembled.assets ?? []) {
+        try {
+          const bRes = await ctx.client.call<{ bytesBase64: string }>("project.getBlob", {
+            projectId: outline.id,
+            archivePath: ast.archivePath,
+          });
+          if (bRes.status === 200 && bRes.result) {
+            setRemoteCachedAssetBytes(ast.id, fromBase64(bRes.result.bytesBase64));
+          }
+        } catch {
+          // Ignore missing asset blob
+        }
+      }
+
+      remoteUnitVersionsRef.current = versions;
+      lastSyncedUnitsRef.current = extractUnitsFromProject(assembled);
+      setRemoteConflict(null);
+      setRemotePresence([]);
+      setRemoteSession(ctx);
+      setProject(assembled);
+      setProjectFilePath(null);
+      setIsProjectEncrypted(ctx.serverInfo.encryptedMode);
+      setSelectedPartId(assembled.parts[0]?.id ?? null);
+      setActivePartId(assembled.parts[0]?.id ?? null);
+      const firstDrw = assembled.drawings[0] ?? null;
+      setActiveDrawingId(firstDrw?.id ?? null);
+      setActiveAnnotsetId(
+        firstDrw?.latestAnnotsetId ?? firstDrw?.annotsets?.[0]?.id ?? null,
+      );
+      setPdfBytes(initialPdf);
+      setIsDirty(false);
+
+      ctx.client.connectWs(outline.id, (ev) => {
+        if (ev.type === "unitUpdated" && ev.project_id === outline.id) {
+          if (ev.unit_data === null) {
+            delete remoteUnitVersionsRef.current[ev.unit_key];
+            delete lastSyncedUnitsRef.current[ev.unit_key];
+          } else {
+            remoteUnitVersionsRef.current[ev.unit_key] = ev.new_version;
+            lastSyncedUnitsRef.current[ev.unit_key] = ev.unit_data;
+          }
+          applyingRemoteRef.current = true;
+          setProject((prev) =>
+            prev ? applyRemoteUnitUpdate(prev, ev.unit_key, ev.unit_data) : prev,
+          );
+          window.setTimeout(() => {
+            applyingRemoteRef.current = false;
+          }, 0);
+        } else if (ev.type === "presence" && ev.project_id === outline.id) {
+          setRemotePresence((prev) => {
+            const others = prev.filter((p) => p.userId !== ev.user_id);
+            return [
+              ...others,
+              {
+                userId: ev.user_id,
+                username: ev.username,
+                activeUnitKey: ev.active_unit_key,
+              },
+            ];
+          });
+        }
+      });
+    },
+    [],
+  );
+
   const handleSave = useCallback(() => {
+    if (remoteSession) {
+      void commitRemoteDirtyUnits();
+      showStatus("info", t("server.autoSaveActiveNotice"));
+      return;
+    }
     void persistProject(false);
-  }, [persistProject]);
+  }, [remoteSession, commitRemoteDirtyUnits, persistProject, showStatus, t]);
 
   const handleSaveAs = useCallback(() => {
     void persistProject(true);
@@ -1731,6 +1984,11 @@ export default function App() {
     } catch {
       // ignore outside Tauri
     }
+    remoteSession?.client.disconnectWs();
+    clearRemoteCachedBlobs();
+    setRemoteSession(null);
+    setRemotePresence([]);
+    setRemoteConflict(null);
     drawingLoadSeqRef.current += 1;
     setProject(null);
     setProjectFilePath(null);
@@ -4853,7 +5111,7 @@ export default function App() {
       } else if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "s") {
         if (project) {
           e.preventDefault();
-          void persistProject(false);
+          handleSave();
         }
       } else if (
         !e.metaKey &&
@@ -4996,6 +5254,7 @@ export default function App() {
     handleAddDimension,
     handleStartEditing,
     handleCancelEditing,
+    handleSave,
     persistProject,
   ]);
 
@@ -6042,6 +6301,7 @@ export default function App() {
         hasProject={project !== null}
         onNewProject={() => void handleNewProject()}
         onOpenProject={() => void handleOpenProject()}
+        onConnectServer={() => setServerConnectOpen(true)}
         onSave={handleSave}
         onSaveAs={handleSaveAs}
         onProjectPassword={() => setPasswordModalState({ mode: "manage" })}
@@ -6050,6 +6310,112 @@ export default function App() {
         onOpenAbout={() => setAboutModalMode("about")}
         onCheckUpdates={() => setAboutModalMode("update")}
       />
+
+      {remoteSession && (
+        <div className="flex h-8 shrink-0 items-center justify-between border-b border-border-subtle bg-surface-chrome px-3 text-xs">
+          <div className="flex items-center gap-2">
+            <Server className="h-3.5 w-3.5 text-ink-secondary" />
+            <span className="font-medium text-ink-primary">
+              {remoteSession.connection.label}
+            </span>
+            <Badge tone="active">
+              <ShieldCheck className="h-3 w-3" /> E2EE
+            </Badge>
+            <span className="font-mono text-[11px] text-ink-muted">
+              @{remoteSession.user.username}
+            </span>
+            {remotePresence.length > 0 && (
+              <div className="flex items-center gap-1 pl-2">
+                {remotePresence.map((p) => (
+                  <Badge key={p.userId} tone="accent">
+                    {p.username}
+                  </Badge>
+                ))}
+              </div>
+            )}
+          </div>
+          <div className="flex items-center gap-1.5">
+            <Button
+              type="button"
+              variant="ghost"
+              size="sm"
+              onClick={() => setHistoryOpen(true)}
+            >
+              <History className="h-3.5 w-3.5" /> History
+            </Button>
+            <Button
+              type="button"
+              variant="ghost"
+              size="sm"
+              onClick={() => setShareOpen(true)}
+            >
+              <Users className="h-3.5 w-3.5" /> Share
+            </Button>
+            <Button
+              type="button"
+              variant="ghost"
+              size="sm"
+              onClick={() => setRemoteExportOpen(true)}
+            >
+              <Download className="h-3.5 w-3.5" /> .qone
+            </Button>
+            <Button
+              type="button"
+              variant="ghost"
+              size="sm"
+              onClick={async () => {
+                const confirmed = await confirmAction(
+                  t("server.confirmDisconnect", {
+                    label: remoteSession.connection.label,
+                  }),
+                  { title: t("server.disconnect"), kind: "warning" },
+                );
+                if (!confirmed) return;
+                void handleCloseProject();
+              }}
+            >
+              {t("server.disconnect")}
+            </Button>
+          </div>
+        </div>
+      )}
+
+      {remoteConflict && remoteSession && (
+        <div className="flex items-center justify-between border-b border-accent-warning/40 bg-accent-warning/10 px-4 py-1.5 text-xs text-accent-warning">
+          <span>
+            {t("server.conflictBanner").replace("{unitKey}", remoteConflict.unitKey)}
+          </span>
+          <div className="flex items-center gap-2">
+            <Button
+              type="button"
+              variant="secondary"
+              size="sm"
+              onClick={() => {
+                remoteUnitVersionsRef.current[remoteConflict.unitKey] =
+                  remoteConflict.currentVersion;
+                lastSyncedUnitsRef.current[remoteConflict.unitKey] =
+                  remoteConflict.latestSnapshot;
+                applyingRemoteRef.current = true;
+                setProject((prev) =>
+                  prev
+                    ? applyRemoteUnitUpdate(
+                        prev,
+                        remoteConflict.unitKey,
+                        remoteConflict.latestSnapshot,
+                      )
+                    : prev,
+                );
+                window.setTimeout(() => {
+                  applyingRemoteRef.current = false;
+                }, 0);
+                setRemoteConflict(null);
+              }}
+            >
+              {t("server.reloadLatest")}
+            </Button>
+          </div>
+        </div>
+      )}
 
       {status && (
         <div
@@ -6115,6 +6481,14 @@ export default function App() {
                   >
                     <FolderOpen className="h-4 w-4 text-accent-warning" />
                     {t("app.openProjectFile")}
+                  </Button>
+                  <Button
+                    variant="secondary"
+                    size="md"
+                    onClick={() => setServerConnectOpen(true)}
+                  >
+                    <Server className="h-4 w-4 text-accent-active" />
+                    {t("menu.connectServer")}
                   </Button>
                 </>
               }
@@ -6835,6 +7209,45 @@ export default function App() {
             setIsPasswordSubmitting(false);
           }
         }}
+      />
+
+      <ServerConnectModal
+        open={serverConnectOpen}
+        savedServers={appSettings.savedServers}
+        onSaveServers={async (next) => {
+          setAppSettings((prev) => ({ ...prev, savedServers: next }));
+          await saveAppSettings({ savedServers: next });
+        }}
+        onOpenRemoteProject={handleOpenRemoteProject}
+        onClose={() => setServerConnectOpen(false)}
+      />
+
+      <AuditHistoryModal
+        open={historyOpen}
+        client={remoteSession?.client ?? null}
+        projectId={remoteSession?.projectSummary.id ?? null}
+        onClose={() => setHistoryOpen(false)}
+      />
+
+      <SharePermissionsModal
+        open={shareOpen}
+        client={remoteSession?.client ?? null}
+        projectId={remoteSession?.projectSummary.id ?? null}
+        canManageProjectMembers={
+          Boolean(remoteSession?.user.isServerAdmin || remoteSession?.projectSummary.isProjectAdmin)
+        }
+        onClose={() => setShareOpen(false)}
+      />
+
+      <RemoteExportModal
+        open={remoteExportOpen}
+        client={remoteSession?.client ?? null}
+        projectId={remoteSession?.projectSummary.id ?? null}
+        projectName={remoteSession?.projectSummary.name ?? "project"}
+        requirePassword={
+          Boolean(remoteSession?.serverInfo.encryptedMode && !remoteSession?.user.isServerAdmin)
+        }
+        onClose={() => setRemoteExportOpen(false)}
       />
         </div>
       </PdfDisplayProvider>

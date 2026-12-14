@@ -25,3 +25,4 @@ tempfile = "3"
 axum = "0.8"
 reqwest = { version = "0.13", default-features = false, features = ["native-tls", "json", "system-proxy"] }
 tokio = { version = "1", features = ["net", "rt-multi-thread", "sync", "macros", "io-util", "time"] }
+keyring = { version = "3", features = ["apple-native", "windows-native", "sync-secret-service"] }

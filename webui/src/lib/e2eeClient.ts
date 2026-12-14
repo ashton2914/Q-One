@@ -11,6 +11,7 @@ export interface HandshakeRequest {
   clientNonce: string;
   clientVersion: string;
   protocolVersion: number;
+  clientType?: string;
 }
 
 export interface HandshakeResponse {
@@ -226,66 +227,172 @@ export function openEnvelope(
 
 export class E2eeRpcClient {
   private baseUrl: string;
+  private storageKey?: string;
   private sessionId = "";
   private keys: SessionKeys | null = null;
   private c2sSeq = 1;
   private minS2cSeq = 1;
+  private connectPromise: Promise<HandshakeResponse> | null = null;
+  private rpcQueue: Promise<unknown> = Promise.resolve();
   public fingerprint = "";
   public serverLocked = false;
   public authToken: string | null = null;
 
-  constructor(baseUrl = "") {
+  constructor(baseUrl = "", storageKey?: string) {
     this.baseUrl = baseUrl.replace(/\/$/, "");
+    this.storageKey = storageKey;
+  }
+
+  private persistSession() {
+    if (!this.storageKey || typeof sessionStorage === "undefined" || !this.keys || !this.sessionId) {
+      return;
+    }
+    try {
+      sessionStorage.setItem(
+        this.storageKey,
+        JSON.stringify({
+          sessionId: this.sessionId,
+          fingerprint: this.fingerprint,
+          c2sSeq: this.c2sSeq,
+          minS2cSeq: this.minS2cSeq,
+          keys: {
+            c2sRpc: toBase64(this.keys.c2sRpc),
+            s2cRpc: toBase64(this.keys.s2cRpc),
+            c2sWs: toBase64(this.keys.c2sWs),
+            s2cWs: toBase64(this.keys.s2cWs),
+          },
+        }),
+      );
+    } catch {
+      // ignore storage quota errors
+    }
+  }
+
+  private restoreSession(): boolean {
+    if (!this.storageKey || typeof sessionStorage === "undefined") return false;
+    const raw = sessionStorage.getItem(this.storageKey);
+    if (!raw) return false;
+    try {
+      const parsed = JSON.parse(raw) as {
+        sessionId?: string;
+        fingerprint?: string;
+        c2sSeq?: number;
+        minS2cSeq?: number;
+        keys?: { c2sRpc?: string; s2cRpc?: string; c2sWs?: string; s2cWs?: string };
+      };
+      if (
+        !parsed.sessionId ||
+        typeof parsed.c2sSeq !== "number" ||
+        typeof parsed.minS2cSeq !== "number" ||
+        !parsed.keys?.c2sRpc ||
+        !parsed.keys?.s2cRpc ||
+        !parsed.keys?.c2sWs ||
+        !parsed.keys?.s2cWs
+      ) {
+        return false;
+      }
+      this.sessionId = parsed.sessionId;
+      this.fingerprint = parsed.fingerprint ?? "";
+      this.c2sSeq = parsed.c2sSeq;
+      this.minS2cSeq = parsed.minS2cSeq;
+      this.keys = {
+        c2sRpc: fromBase64(parsed.keys.c2sRpc),
+        s2cRpc: fromBase64(parsed.keys.s2cRpc),
+        c2sWs: fromBase64(parsed.keys.c2sWs),
+        s2cWs: fromBase64(parsed.keys.s2cWs),
+      };
+      return true;
+    } catch {
+      this.clearSession();
+      return false;
+    }
+  }
+
+  clearSession() {
+    this.sessionId = "";
+    this.keys = null;
+    this.c2sSeq = 1;
+    this.minS2cSeq = 1;
+    if (this.storageKey && typeof sessionStorage !== "undefined") {
+      sessionStorage.removeItem(this.storageKey);
+    }
+  }
+
+  async ensureConnected(): Promise<void> {
+    if (this.keys && this.sessionId) return;
+    if (this.restoreSession()) return;
+    await this.connect();
   }
 
   async connect(expectedFingerprint?: string): Promise<HandshakeResponse> {
-    const clientEphSk = x25519.utils.randomPrivateKey();
-    const clientEphPub = x25519.getPublicKey(clientEphSk);
-    const clientNonce = randomBytes(16);
-
-    const req: HandshakeRequest = {
-      clientEphemeralPub: toBase64(clientEphPub),
-      clientNonce: toBase64(clientNonce),
-      clientVersion: CLIENT_VERSION,
-      protocolVersion: PROTOCOL_VERSION,
-    };
-
-    const res = await fetch(`${this.baseUrl}/api/v1/handshake`, {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify(req),
-    });
-    if (!res.ok) {
-      throw new Error(`Handshake failed (${res.status}): ${await res.text()}`);
+    if (this.connectPromise) {
+      return this.connectPromise;
     }
-    const hs = (await res.json()) as HandshakeResponse;
-    const { keys, fingerprint } = verifyHandshake(
-      clientEphSk,
-      clientEphPub,
-      clientNonce,
-      hs,
-      expectedFingerprint,
-    );
-    this.sessionId = hs.sessionId;
-    this.keys = keys;
-    this.c2sSeq = 1;
-    this.minS2cSeq = 1;
-    this.fingerprint = fingerprint;
-    this.serverLocked = hs.serverLocked;
-    return hs;
+    this.connectPromise = (async () => {
+      const clientEphSk = x25519.utils.randomPrivateKey();
+      const clientEphPub = x25519.getPublicKey(clientEphSk);
+      const clientNonce = randomBytes(16);
+
+      const req: HandshakeRequest = {
+        clientEphemeralPub: toBase64(clientEphPub),
+        clientNonce: toBase64(clientNonce),
+        clientVersion: CLIENT_VERSION,
+        protocolVersion: PROTOCOL_VERSION,
+        clientType: "webui",
+      };
+
+      const res = await fetch(`${this.baseUrl}/api/v1/handshake`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(req),
+      });
+      if (!res.ok) {
+        throw new Error(`Handshake failed (${res.status}): ${await res.text()}`);
+      }
+      const hs = (await res.json()) as HandshakeResponse;
+      const { keys, fingerprint } = verifyHandshake(
+        clientEphSk,
+        clientEphPub,
+        clientNonce,
+        hs,
+        expectedFingerprint,
+      );
+      this.sessionId = hs.sessionId;
+      this.keys = keys;
+      this.c2sSeq = 1;
+      this.minS2cSeq = 1;
+      this.fingerprint = fingerprint;
+      this.serverLocked = hs.serverLocked;
+      this.persistSession();
+      return hs;
+    })();
+    try {
+      return await this.connectPromise;
+    } finally {
+      this.connectPromise = null;
+    }
   }
 
-  async call<T = unknown>(
+  call<T = unknown>(
     method: string,
     params: Record<string, unknown> = {},
     allowReconnect = true,
   ): Promise<RpcResponse<T>> {
-    if (!this.keys || !this.sessionId) {
-      await this.connect();
-    }
+    const task = this.rpcQueue.then(() => this.callSerialized<T>(method, params, allowReconnect));
+    this.rpcQueue = task.catch(() => undefined);
+    return task;
+  }
+
+  private async callSerialized<T = unknown>(
+    method: string,
+    params: Record<string, unknown> = {},
+    allowReconnect = true,
+  ): Promise<RpcResponse<T>> {
+    await this.ensureConnected();
     const keys = this.keys!;
     const seq = this.c2sSeq;
     this.c2sSeq += 1;
+    this.persistSession();
 
     const inner = {
       method,
@@ -305,8 +412,9 @@ export class E2eeRpcClient {
       body: JSON.stringify(env),
     });
     if (res.status === 401 && allowReconnect) {
+      this.clearSession();
       await this.connect();
-      return this.call<T>(method, params, false);
+      return this.callSerialized<T>(method, params, false);
     }
     if (!res.ok) {
       throw new Error(`RPC transport error (${res.status}): ${await res.text()}`);
@@ -315,6 +423,7 @@ export class E2eeRpcClient {
     const respEnv = (await res.json()) as EncryptedRpcEnvelope;
     const plain = openEnvelope(keys.s2cRpc, this.sessionId, this.minS2cSeq, respEnv);
     this.minS2cSeq = respEnv.seq + 1;
+    this.persistSession();
     return JSON.parse(textDecoder.decode(plain)) as RpcResponse<T>;
   }
 }

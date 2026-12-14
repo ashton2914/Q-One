@@ -43,6 +43,7 @@ impl E2eeTestClient {
             client_nonce: B64.encode(client_nonce),
             client_version: "0.2.0-beta.2".to_string(),
             protocol_version: PROTOCOL_VERSION,
+            client_type: None,
         };
         let resp: HandshakeResponse = http
             .post(format!("{base_url}/api/v1/handshake"))
@@ -102,6 +103,30 @@ impl E2eeTestClient {
         let parsed: Value = serde_json::from_slice(&plain).unwrap();
         let status = parsed["status"].as_u64().unwrap() as u16;
         (status, parsed)
+    }
+
+    async fn call_http_status(&mut self, method: &str, params: Value) -> reqwest::StatusCode {
+        let seq = self.c2s_seq;
+        self.c2s_seq += 1;
+        let inner = json!({
+            "method": method,
+            "authToken": self.auth_token,
+            "params": params,
+        });
+        let env = seal_envelope(
+            &self.keys.c2s_rpc,
+            &self.session_id,
+            seq,
+            serde_json::to_vec(&inner).unwrap().as_slice(),
+        )
+        .unwrap();
+        self.http
+            .post(format!("{}/api/v1/rpc", self.base_url))
+            .json(&env)
+            .send()
+            .await
+            .unwrap()
+            .status()
     }
 }
 
@@ -771,9 +796,18 @@ async fn security_and_concurrency_hardening_tests() {
         .await;
     assert_eq!(st, 200);
 
-    // Old bob token must be invalidated (401)
+    // Old bob E2EE session must be killed immediately (HTTP 401)
+    assert_eq!(
+        bob_client.call_http_status("auth.me", json!({})).await,
+        reqwest::StatusCode::UNAUTHORIZED,
+        "old E2EE sessions must be killed on promoteToAdmin"
+    );
+    // Reconnecting with the old token must also be rejected (RPC 401)
+    let old_bob_token = bob_client.auth_token.clone();
+    let (mut bob_client, _) = E2eeTestClient::connect(&base_url, Some(&fp)).await;
+    bob_client.auth_token = old_bob_token;
     let (st, _) = bob_client.call("auth.me", json!({})).await;
-    assert_eq!(st, 401, "old sessions must be revoked on promoteToAdmin");
+    assert_eq!(st, 401, "old auth tokens must be revoked on promoteToAdmin");
 
     // Logging in with temp password sets mustChangePassword and blocks non-auth RPCs until changed
     let (_, bob_temp_login) = bob_client
@@ -804,21 +838,49 @@ async fn embedded_webui_and_admin_project_rpcs_lifecycle() {
         axum::serve(listener, build_router(state)).await.unwrap();
     });
 
-    // 1. Embedded Web UI serves index.html on GET / and 404 on /api/v1/unknown
+    // 1. Embedded Web UI redirects / -> /web/, serves index.html on GET /web/, and 404 on /api/v1/unknown
     let http = reqwest::Client::new();
     let root_resp = http.get(format!("{base_url}/")).send().await.unwrap();
     assert_eq!(root_resp.status(), reqwest::StatusCode::OK);
-    let ct = root_resp
+    assert!(root_resp.url().path().starts_with("/web/"));
+
+    let web_resp = http.get(format!("{base_url}/web/")).send().await.unwrap();
+    assert_eq!(web_resp.status(), reqwest::StatusCode::OK);
+    let ct = web_resp
         .headers()
         .get(reqwest::header::CONTENT_TYPE)
         .and_then(|v| v.to_str().ok())
         .unwrap_or("");
     assert!(ct.contains("text/html"), "expected text/html, got {ct}");
-    let body = root_resp.text().await.unwrap();
+    let body = web_resp.text().await.unwrap();
     assert!(body.contains("Q-One Server"));
+    assert!(body.contains("/web/assets/"));
 
     let api_404 = http.get(format!("{base_url}/api/v1/unknown")).send().await.unwrap();
     assert_eq!(api_404.status(), reqwest::StatusCode::NOT_FOUND);
+
+    let health_resp = http.get(format!("{base_url}/api/v1/health")).send().await.unwrap();
+    assert_eq!(health_resp.status(), reqwest::StatusCode::OK);
+    let health_json: serde_json::Value = health_resp.json().await.unwrap();
+    assert_eq!(health_json["ok"], serde_json::json!(true));
+
+    // 1b. CORS preflight for Desktop origins (tauri://localhost, http://localhost:...)
+    let cors_preflight = http
+        .request(reqwest::Method::OPTIONS, format!("{base_url}/api/v1/handshake"))
+        .header("Origin", "tauri://localhost")
+        .header("Access-Control-Request-Method", "POST")
+        .header("Access-Control-Request-Headers", "content-type")
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(cors_preflight.status(), reqwest::StatusCode::OK);
+    assert_eq!(
+        cors_preflight
+            .headers()
+            .get("access-control-allow-origin")
+            .and_then(|v| v.to_str().ok()),
+        Some("*")
+    );
 
     // 2. E2EE unlock + server.info includes registrationPolicy, listenHost, listenPort
     let (mut admin_client, _) = E2eeTestClient::connect(&base_url, Some(&fp)).await;
@@ -838,6 +900,26 @@ async fn embedded_webui_and_admin_project_rpcs_lifecycle() {
         .await;
     assert_eq!(st, 200);
     admin_client.auth_token = Some(login_res["result"]["token"].as_str().unwrap().to_string());
+
+    let (st, status_res) = admin_client.call("server.status", json!({})).await;
+    assert_eq!(st, 200);
+    assert_eq!(status_res["result"]["running"], true);
+    assert!(status_res["result"]["memoryTotalBytes"].as_u64().unwrap_or(0) > 0);
+
+    let (st, sessions_res) = admin_client.call("server.sessions", json!({})).await;
+    assert_eq!(st, 200);
+    let sess_arr = sessions_res["result"].as_array().unwrap();
+    assert!(!sess_arr.is_empty());
+    let cur = sess_arr.iter().find(|s| s["isCurrent"] == true).expect("current session");
+    assert_eq!(cur["username"], "root");
+    assert_eq!(cur["authenticated"], true);
+
+    let (st, net_res) = admin_client
+        .call("admin.updateNetworkConfig", json!({ "host": "0.0.0.0", "port": 9000 }))
+        .await;
+    assert_eq!(st, 200);
+    assert_eq!(net_res["result"]["listenHost"], "0.0.0.0");
+    assert_eq!(net_res["result"]["listenPort"], 9000);
 
     // 3. Create user, listUsers, setUserStatus, resetUserPassword, promote/demote, deleteUser
     let (st, _) = admin_client
@@ -859,6 +941,62 @@ async fn embedded_webui_and_admin_project_rpcs_lifecycle() {
         .call("admin.setUserStatus", json!({ "userId": dave_id, "isApproved": true }))
         .await;
     assert_eq!(st, 200);
+
+    // 3b. Manual session kill & auto-kill on user modification
+    let (mut dave_client, _) = E2eeTestClient::connect(&base_url, Some(&fp)).await;
+    let (st, dave_login) = dave_client
+        .call("auth.login", json!({ "username": "dave", "password": "dave-pw" }))
+        .await;
+    assert_eq!(st, 200);
+    let dave_tok_1 = dave_login["result"]["token"].as_str().unwrap().to_string();
+    dave_client.auth_token = Some(dave_tok_1.clone());
+
+    let (st, sess_list) = admin_client.call("server.sessions", json!({})).await;
+    assert_eq!(st, 200);
+    let dave_sess_id = sess_list["result"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|s| s["username"] == "dave")
+        .expect("dave session should be listed")["sessionId"]
+        .as_str()
+        .unwrap()
+        .to_string();
+
+    let (st, kill_res) = admin_client
+        .call("server.killSession", json!({ "sessionId": dave_sess_id }))
+        .await;
+    assert_eq!(st, 200);
+    assert_eq!(kill_res["result"]["killedSelf"], false);
+    assert_eq!(
+        dave_client.call_http_status("auth.me", json!({})).await,
+        reqwest::StatusCode::UNAUTHORIZED
+    );
+
+    let (mut dave_client_2, _) = E2eeTestClient::connect(&base_url, Some(&fp)).await;
+    dave_client_2.auth_token = Some(dave_tok_1);
+    let (st, _) = dave_client_2.call("auth.me", json!({})).await;
+    assert_eq!(st, 401, "killed session auth token must be revoked");
+
+    let (st, dave_login_2) = dave_client_2
+        .call("auth.login", json!({ "username": "dave", "password": "dave-pw" }))
+        .await;
+    assert_eq!(st, 200);
+    let dave_tok_2 = dave_login_2["result"]["token"].as_str().unwrap().to_string();
+    dave_client_2.auth_token = Some(dave_tok_2.clone());
+
+    let (st, _) = admin_client
+        .call("admin.setUserStatus", json!({ "userId": dave_id, "isActive": true }))
+        .await;
+    assert_eq!(st, 200);
+    assert_eq!(
+        dave_client_2.call_http_status("auth.me", json!({})).await,
+        reqwest::StatusCode::UNAUTHORIZED
+    );
+    let (mut dave_client_3, _) = E2eeTestClient::connect(&base_url, Some(&fp)).await;
+    dave_client_3.auth_token = Some(dave_tok_2);
+    let (st, _) = dave_client_3.call("auth.me", json!({})).await;
+    assert_eq!(st, 401, "user modification must revoke all user tokens");
 
     let (st, _) = admin_client
         .call("admin.promoteUser", json!({ "userId": dave_id, "tempPassword": "dave-temp" }))
@@ -882,6 +1020,85 @@ async fn embedded_webui_and_admin_project_rpcs_lifecycle() {
     assert_eq!(st, 200);
     let pid = proj_res["result"]["projectId"].as_str().unwrap().to_string();
 
+    let (st, rename_res) = admin_client
+        .call("project.rename", json!({ "projectId": pid, "name": "Renamed WebUI Project" }))
+        .await;
+    assert_eq!(st, 200);
+    assert_eq!(rename_res["result"]["name"], "Renamed WebUI Project");
+
+    // Commit and delete a measurement unit via project.deleteUnit
+    let (st, m_commit) = admin_client
+        .call(
+            "project.commitUnit",
+            json!({
+                "projectId": pid,
+                "unitKey": "measurement:m-del",
+                "baseVersion": 0,
+                "payload": { "id": "m-del", "name": "To Delete", "createdAt": "2026-12-14T00:00:00Z", "rows": [] },
+                "summary": "Create measurement"
+            }),
+        )
+        .await;
+    assert_eq!(st, 200);
+    let m_ver = m_commit["result"]["version"].as_u64().unwrap();
+    let (st, _) = admin_client
+        .call(
+            "project.deleteUnit",
+            json!({ "projectId": pid, "unitKey": "measurement:m-del", "baseVersion": m_ver }),
+        )
+        .await;
+    assert_eq!(st, 200);
+    let (st, out_after_del) = admin_client
+        .call("project.outline", json!({ "projectId": pid }))
+        .await;
+    assert_eq!(st, 200);
+    assert!(
+        !out_after_del["result"]["units"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|u| u["unitKey"] == "measurement:m-del"),
+        "deleted unit must be removed from project.outline"
+    );
+
+    // Test chunked .qone import using exported bytes split into 2 chunks
+    let (st, exp_res) = admin_client
+        .call("project.exportQone", json!({ "projectId": pid }))
+        .await;
+    assert_eq!(st, 200);
+    let exported_bytes = B64
+        .decode(exp_res["result"]["qoneBytesBase64"].as_str().unwrap())
+        .unwrap();
+    let mid = exported_bytes.len() / 2;
+
+    let (st, init_res) = admin_client.call("project.importInit", json!({})).await;
+    assert_eq!(st, 200);
+    let upload_id = init_res["result"]["uploadId"].as_str().unwrap().to_string();
+
+    let (st, _) = admin_client
+        .call(
+            "project.importChunk",
+            json!({ "uploadId": upload_id, "chunkBase64": B64.encode(&exported_bytes[..mid]) }),
+        )
+        .await;
+    assert_eq!(st, 200);
+    let (st, _) = admin_client
+        .call(
+            "project.importChunk",
+            json!({ "uploadId": upload_id, "chunkBase64": B64.encode(&exported_bytes[mid..]) }),
+        )
+        .await;
+    assert_eq!(st, 200);
+    let (st, fin_res) = admin_client
+        .call("project.importFinish", json!({ "uploadId": upload_id }))
+        .await;
+    assert_eq!(st, 200);
+    let imported_pid = fin_res["result"]["projectId"].as_str().unwrap().to_string();
+    let (st, _) = admin_client
+        .call("project.delete", json!({ "projectId": imported_pid }))
+        .await;
+    assert_eq!(st, 200);
+
     let (st, _) = admin_client
         .call("project.setMember", json!({ "projectId": pid, "userId": dave_id, "isProjectAdmin": false }))
         .await;
@@ -900,6 +1117,82 @@ async fn embedded_webui_and_admin_project_rpcs_lifecycle() {
 
     let (st, _) = admin_client
         .call("project.removeMember", json!({ "projectId": pid, "userId": dave_id }))
+        .await;
+    assert_eq!(st, 200);
+
+    // 4b. Backup & Restore lifecycle
+    let (st, bcfg_res) = admin_client
+        .call("admin.backup.updateConfig", json!({ "enabled": true, "intervalHours": 12, "retainCount": 5 }))
+        .await;
+    assert_eq!(st, 200);
+    assert_eq!(bcfg_res["result"]["enabled"], true);
+    assert_eq!(bcfg_res["result"]["intervalHours"], 12);
+
+    let (st, created_bk) = admin_client.call("admin.backup.create", json!({})).await;
+    assert_eq!(st, 200);
+    let bk_id = created_bk["result"]["id"].as_str().unwrap().to_string();
+
+    let (st, bk_list) = admin_client.call("admin.backup.list", json!({})).await;
+    assert_eq!(st, 200);
+    assert!(!bk_list["result"]["backups"].as_array().unwrap().is_empty());
+
+    // Download backup in chunks
+    let mut downloaded_bk = Vec::new();
+    let mut offset = 0u64;
+    loop {
+        let (st, chunk_res) = admin_client
+            .call("admin.backup.downloadChunk", json!({ "id": bk_id, "offset": offset, "length": 16384 }))
+            .await;
+        assert_eq!(st, 200);
+        let chunk_bytes = B64.decode(chunk_res["result"]["chunkBase64"].as_str().unwrap()).unwrap();
+        offset += chunk_bytes.len() as u64;
+        downloaded_bk.extend_from_slice(&chunk_bytes);
+        if chunk_res["result"]["done"] == true {
+            break;
+        }
+    }
+    assert!(!downloaded_bk.is_empty());
+
+    // Delete project, then restore from backup and verify project returns
+    let (st, _) = admin_client
+        .call("project.delete", json!({ "projectId": pid }))
+        .await;
+    assert_eq!(st, 200);
+    let (st, plist_after_del) = admin_client.call("project.list", json!({})).await;
+    assert_eq!(st, 200);
+    assert_eq!(plist_after_del["result"].as_array().unwrap().len(), 0);
+
+    // Upload downloaded backup back as a new uploaded backup & restore from it
+    let (st, up_init) = admin_client.call("admin.backup.uploadInit", json!({})).await;
+    assert_eq!(st, 200);
+    let up_id = up_init["result"]["uploadId"].as_str().unwrap().to_string();
+    let bk_mid = downloaded_bk.len() / 2;
+    let (st, _) = admin_client
+        .call("admin.backup.uploadChunk", json!({ "uploadId": up_id, "chunkBase64": B64.encode(&downloaded_bk[..bk_mid]) }))
+        .await;
+    assert_eq!(st, 200);
+    let (st, _) = admin_client
+        .call("admin.backup.uploadChunk", json!({ "uploadId": up_id, "chunkBase64": B64.encode(&downloaded_bk[bk_mid..]) }))
+        .await;
+    assert_eq!(st, 200);
+    let (st, up_fin) = admin_client
+        .call("admin.backup.uploadFinish", json!({ "uploadId": up_id }))
+        .await;
+    assert_eq!(st, 200);
+    let uploaded_bk_id = up_fin["result"]["id"].as_str().unwrap().to_string();
+
+    let (st, rest_res) = admin_client
+        .call("admin.backup.restore", json!({ "id": uploaded_bk_id }))
+        .await;
+    assert_eq!(st, 200);
+    assert!(rest_res["result"]["preRestoreBackup"]["id"].as_str().is_some());
+
+    let (st, plist_after_restore) = admin_client.call("project.list", json!({})).await;
+    assert_eq!(st, 200);
+    assert_eq!(plist_after_restore["result"].as_array().unwrap().len(), 1);
+
+    let (st, _) = admin_client
+        .call("admin.backup.delete", json!({ "id": uploaded_bk_id }))
         .await;
     assert_eq!(st, 200);
 

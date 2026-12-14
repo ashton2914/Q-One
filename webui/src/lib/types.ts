@@ -49,6 +49,54 @@ export interface ProjectMemberEntry {
   isProjectAdmin: boolean;
 }
 
+export interface ServerStatus {
+  running: boolean;
+  uptimeSeconds: number;
+  serverVersion: string;
+  protocolVersion: number;
+  fingerprint: string;
+  listenHost: string;
+  listenPort: number;
+  encryptedMode: boolean;
+  cpuUsagePercent: number;
+  memoryUsedBytes: number;
+  memoryTotalBytes: number;
+  diskUsedBytes: number;
+  diskTotalBytes: number;
+  dataDirBytes: number;
+}
+
+export interface ActiveSessionInfo {
+  sessionId: string;
+  isCurrent: boolean;
+  clientType: string;
+  os: string;
+  browser: string;
+  userAgent?: string | null;
+  remoteAddr?: string | null;
+  authenticated: boolean;
+  username?: string | null;
+  displayName?: string | null;
+  isServerAdmin: boolean;
+  createdAt: string;
+  lastActiveAt: string;
+  loggedInAt?: string | null;
+}
+
+export interface BackupEntry {
+  id: string;
+  filename: string;
+  sizeBytes: number;
+  createdAt: string;
+  trigger: string;
+}
+
+export interface BackupConfig {
+  enabled: boolean;
+  intervalHours: number;
+  retainCount: number;
+}
+
 export function formatBytes(bytes: number): string {
   if (bytes <= 0) return "0 B";
   const units = ["B", "KiB", "MiB", "GiB", "TiB"];
