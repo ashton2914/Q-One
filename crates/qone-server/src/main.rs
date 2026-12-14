@@ -2,6 +2,11 @@ use clap::{Parser, Subcommand};
 use qone_server::config::{
     default_config_path, load_or_create_identity_key, load_or_init_config, save_config,
 };
+use qone_server::db::Db;
+use qone_server::keychain::{
+    change_admin_password, create_admin, has_any_admin, list_admins, remove_admin,
+    unlock_with_admin_password, KeychainState,
+};
 use std::path::PathBuf;
 
 #[derive(Parser)]
@@ -108,9 +113,66 @@ fn main() {
             save_config(&cfg_path, &cfg).expect("save config failed");
             println!("Updated Web UI listen address to {}:{}", cfg.host, cfg.port);
         }
-        Commands::Serve { .. } | Commands::Admin { .. } => {
-            eprintln!("Serve and Admin commands will be wired in Tasks 4-6.");
+        Commands::Admin { action } => match action {
+            AdminCommands::Add {
+                username,
+                display_name,
+                data_dir,
+            } => {
+                let db = Db::open(&data_dir).expect("open db failed");
+                let kc = KeychainState::default();
+                if has_any_admin(&db).expect("check admins failed") {
+                    let existing_admin = prompt_line("Existing Server Admin username: ");
+                    let existing_pw =
+                        rpassword::prompt_password("Existing Server Admin password: ")
+                            .expect("read password failed");
+                    unlock_with_admin_password(&db, &kc, &existing_admin, &existing_pw)
+                        .expect("unlock failed");
+                }
+                let pw = rpassword::prompt_password(format!("New password for {username}: "))
+                    .expect("read password failed");
+                let confirm = rpassword::prompt_password("Confirm password: ")
+                    .expect("read password failed");
+                assert!(pw == confirm, "Passwords do not match.");
+                let dname = display_name.unwrap_or_else(|| username.clone());
+                let id = create_admin(&db, &kc, &username, &dname, &pw).expect("create admin failed");
+                println!("Created Server Admin '{username}' ({id}).");
+            }
+            AdminCommands::List { data_dir } => {
+                let db = Db::open(&data_dir).expect("open db failed");
+                for admin in list_admins(&db).expect("list admins failed") {
+                    println!("{}  ({})  created {}", admin.username, admin.id, admin.created_at);
+                }
+            }
+            AdminCommands::Remove { username, data_dir } => {
+                let db = Db::open(&data_dir).expect("open db failed");
+                remove_admin(&db, &username).expect("remove admin failed");
+                println!("Removed Server Admin '{username}'.");
+            }
+            AdminCommands::Passwd { username, data_dir } => {
+                let db = Db::open(&data_dir).expect("open db failed");
+                let kc = KeychainState::default();
+                let old_pw = rpassword::prompt_password("Current password: ")
+                    .expect("read password failed");
+                let new_pw =
+                    rpassword::prompt_password("New password: ").expect("read password failed");
+                change_admin_password(&db, &kc, &username, &old_pw, &new_pw)
+                    .expect("change password failed");
+                println!("Updated password for Server Admin '{username}'.");
+            }
+        },
+        Commands::Serve { .. } => {
+            eprintln!("Serve command will be wired in Task 6.");
             std::process::exit(1);
         }
     }
+}
+
+fn prompt_line(prompt: &str) -> String {
+    use std::io::{self, Write};
+    print!("{prompt}");
+    io::stdout().flush().ok();
+    let mut line = String::new();
+    io::stdin().read_line(&mut line).expect("read line failed");
+    line.trim().to_string()
 }
