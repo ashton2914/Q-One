@@ -2,7 +2,7 @@
 
 - **Issue**: [#146](https://github.com/ashton2914/Q-One/issues/146)
 - **Date**: 2026-12-14
-- **Status**: Draft (Pending Approval)
+- **Status**: Approved
 - **Target Branch**: `dev` (via phased branches/PRs)
 
 ---
@@ -162,7 +162,7 @@ Default data directory (`--data-dir` or `config.json`, defaulting to OS app-data
 - **Transparent Access & Offline Export**:
   - When an authorized Project Admin or collaborator opens a project in Q-One Desktop, the server decrypts `project_keys.encrypted_qone_password` in memory using `SMK` and reads/patches the `.qone` file transparently—project members never need to know or carry the `.qone` password.
   - Only **Server Admins** can view/copy a project's `.qone` password via the Web UI (`Project Management -> Reveal Key`) if they need to hand someone an exported encrypted `.qone` file for offline opening.
-  - **Non-Admin Offline Export Policy (Pending User Confirmation; Default Proposal)**: When Encrypted Mode is active and a non-Server-Admin member exports/downloads a `.qone` for offline work, the client/Web UI prompts them to set a **user-chosen export password** and the server re-keys the exported copy with that password (so the exported file remains encrypted on disk and can be opened locally without exposing the server's `project_keys` password). *(Alternative: restrict export in Encrypted Mode to Project Admin / Server Admin only.)*
+  - **Non-Admin Offline Export Policy (Approved)**: When Encrypted Mode is active and a non-Server-Admin member exports/downloads a `.qone` for offline work, the client/Web UI prompts them to set a **user-chosen export password** and the server re-keys the exported copy with that password (so the exported file remains encrypted on disk and can be opened locally without exposing the server's `project_keys` password).
 - **Disabling Encrypted Mode**:
   1. Server Admin enters the **Mode Password** (verified against `mode_password_hash`).
   2. Server decrypts all managed `QONEENC1` files back to plain `.qone` ZIPs, removes `project_keys` entries, and sets `encrypted_mode_enabled = false`.
