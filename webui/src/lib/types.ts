@@ -40,6 +40,7 @@ export interface ProjectListEntry {
   blobBytes: number;
   encryptedMode: boolean;
   isProjectAdmin: boolean;
+  canManageParts: boolean;
 }
 
 export interface ProjectMemberEntry {
@@ -47,6 +48,7 @@ export interface ProjectMemberEntry {
   username: string;
   displayName: string;
   isProjectAdmin: boolean;
+  canManageParts: boolean;
 }
 
 export interface ServerStatus {
@@ -95,6 +97,69 @@ export interface BackupConfig {
   enabled: boolean;
   intervalHours: number;
   retainCount: number;
+}
+
+export interface RolePreset {
+  id: string;
+  name: string;
+  description: string;
+  isBuiltin: boolean;
+  canManageParts: boolean;
+  canManageDrawings: boolean;
+  canManageAnnotsets: boolean;
+  canManageMetrology: boolean;
+  canManageMeasurements: boolean;
+  canEditContents: boolean;
+  canView: boolean;
+}
+
+export interface EffectivePartCaps {
+  canManageParts: boolean;
+  canManageDrawings: boolean;
+  canManageAnnotsets: boolean;
+  canManageMetrology: boolean;
+  canManageMeasurements: boolean;
+  canEditContents: boolean;
+  canView: boolean;
+}
+
+export interface TeamMemberEntry {
+  userId: string;
+  username: string;
+  displayName: string;
+  roleId: string;
+  roleName: string;
+}
+
+export interface TeamSummary {
+  id: string;
+  name: string;
+  description: string;
+  createdAt: string;
+  members: TeamMemberEntry[];
+}
+
+export interface PartAclEntry {
+  id: string;
+  projectId: string;
+  partId: string;
+  principalType: "user" | "team";
+  principalId: string;
+  principalLabel: string;
+  roleId?: string | null;
+  roleName?: string | null;
+  scope: "self" | "subtree";
+}
+
+export interface PartTreePart {
+  id: string;
+  parentId: string | null;
+  name: string;
+  partNumber: string;
+  revision: string;
+  notes: string;
+  drawingIds: string[];
+  latestDrawingId?: string | null;
 }
 
 export function formatBytes(bytes: number): string {

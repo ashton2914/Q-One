@@ -8,10 +8,12 @@ import {
   Key,
   Lock,
   Pencil,
+  Shield,
   Trash2,
   Users,
 } from "lucide-react";
 import { E2eeRpcClient, fromBase64, toBase64 } from "../lib/e2eeClient";
+import { ProjectPartTreeView } from "./ProjectPartTreeView";
 import {
   formatBytes,
   type AdminUserSummary,
@@ -62,6 +64,7 @@ export function ProjectsView({
   const [addIsAdmin, setAddIsAdmin] = useState(false);
 
   const [deleteModal, setDeleteModal] = useState<ProjectListEntry | null>(null);
+  const [partTreeProject, setPartTreeProject] = useState<ProjectListEntry | null>(null);
 
   async function loadProjects() {
     setLoading(true);
@@ -301,6 +304,20 @@ export function ProjectsView({
     (u) => u.isActive && u.isApproved && !members.some((m) => m.userId === u.userId),
   );
 
+  if (partTreeProject) {
+    return (
+      <ProjectPartTreeView
+        client={client}
+        project={partTreeProject}
+        currentUser={currentUser}
+        onBack={() => {
+          setPartTreeProject(null);
+          void loadProjects();
+        }}
+      />
+    );
+  }
+
   return (
     <div className="space-y-4">
       <div className="flex flex-wrap items-center justify-between gap-3">
@@ -395,6 +412,16 @@ export function ProjectsView({
                   </td>
                   <td className="border-b border-border-subtle px-3 py-2.5 text-right">
                     <div className="inline-flex items-center gap-1">
+                      {(currentUser.isServerAdmin || p.isProjectAdmin || p.canManageParts) && (
+                        <Button
+                          type="button"
+                          variant="secondary"
+                          size="sm"
+                          onClick={() => setPartTreeProject(p)}
+                        >
+                          <Shield className="h-3 w-3" /> Part Tree
+                        </Button>
+                      )}
                       {(currentUser.isServerAdmin || p.isProjectAdmin) && (
                         <Button
                           type="button"
