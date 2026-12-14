@@ -178,6 +178,8 @@ export function SessionsView({
                   <Button
                     type="button"
                     variant="danger"
+                    size="sm"
+                    className="ml-1"
                     disabled={killingId === s.sessionId}
                     onClick={() => setConfirmTarget(s)}
                   >

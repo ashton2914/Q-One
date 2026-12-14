@@ -2,13 +2,18 @@ import { useEffect, type ButtonHTMLAttributes, type InputHTMLAttributes, type Re
 import { X } from "lucide-react";
 
 type ButtonVariant = "primary" | "secondary" | "ghost" | "danger";
+type ButtonSize = "sm" | "md";
 
 export function Button({
   variant = "secondary",
+  size = "md",
   className = "",
   children,
   ...props
-}: ButtonHTMLAttributes<HTMLButtonElement> & { variant?: ButtonVariant }) {
+}: ButtonHTMLAttributes<HTMLButtonElement> & {
+  variant?: ButtonVariant;
+  size?: ButtonSize;
+}) {
   const styles: Record<ButtonVariant, string> = {
     primary:
       "bg-ink-primary text-surface-chrome hover:bg-ink-secondary border border-transparent font-medium",
@@ -19,10 +24,14 @@ export function Button({
     danger:
       "bg-accent-danger/15 text-accent-danger hover:bg-accent-danger/25 border border-accent-danger/40",
   };
+  const sizes: Record<ButtonSize, string> = {
+    md: "rounded-md px-3 py-1.5 text-xs gap-1.5",
+    sm: "rounded px-2 py-0.5 text-[11px] gap-1",
+  };
   return (
     <button
       {...props}
-      className={`inline-flex items-center justify-center gap-1.5 rounded-md px-3 py-1.5 text-xs transition-colors disabled:opacity-40 disabled:pointer-events-none cursor-pointer ${styles[variant]} ${className}`}
+      className={`inline-flex items-center justify-center transition-colors disabled:opacity-40 disabled:pointer-events-none cursor-pointer ${sizes[size]} ${styles[variant]} ${className}`}
     >
       {children}
     </button>
