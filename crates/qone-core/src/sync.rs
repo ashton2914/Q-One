@@ -91,6 +91,7 @@ pub struct AuditLogEntry {
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(tag = "type", rename_all = "camelCase")]
 pub enum WsClientEvent {
+    Authenticate { token: String },
     SubscribeProject { project_id: String },
     PresenceUpdate { project_id: String, active_unit_key: Option<String> },
 }

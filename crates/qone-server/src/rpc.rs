@@ -10,8 +10,9 @@ use crate::keychain::{
 };
 use crate::project_store::{
     commit_unit, create_empty_project, disable_encrypted_mode, enable_encrypted_mode,
-    export_qone_project, get_audit_logs, get_project_outline, get_unit, import_qone_project,
-    set_part_drawing_admin, set_project_member, set_resource_acl, CommitError, ProjectLocks,
+    export_qone_project, get_audit_logs, get_blob, get_project_outline, get_unit,
+    import_qone_project, put_blob, set_part_drawing_admin, set_project_member, set_resource_acl,
+    CommitError, ProjectLocks,
 };
 use crate::ws::WsHub;
 use crate::SERVER_VERSION;
@@ -31,14 +32,28 @@ use rusqlite::params;
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
 use std::sync::Arc;
+use std::time::{Duration, Instant};
 use tempfile::NamedTempFile;
 use tokio::sync::RwLock;
 use uuid::Uuid;
+
+const E2EE_SESSION_IDLE_TTL: Duration = Duration::from_secs(3600);
+const E2EE_SESSION_MAX_TTL: Duration = Duration::from_secs(86400);
+const MAX_E2EE_SESSIONS: usize = 4096;
 
 pub struct E2eeSession {
     pub keys: SessionKeys,
     pub min_c2s_seq: u64,
     pub next_s2c_seq: u64,
+    pub created_at: Instant,
+    pub last_active: Instant,
+}
+
+impl E2eeSession {
+    fn is_expired(&self, now: Instant) -> bool {
+        now.duration_since(self.created_at) > E2EE_SESSION_MAX_TTL
+            || now.duration_since(self.last_active) > E2EE_SESSION_IDLE_TTL
+    }
 }
 
 pub struct ServerState {
@@ -68,8 +83,12 @@ impl ServerState {
     }
 
     pub async fn get_session_keys(&self, session_id: &str) -> Option<SessionKeys> {
+        let now = Instant::now();
         let guard = self.sessions.read().await;
-        guard.get(session_id).map(|s| s.keys.clone())
+        guard
+            .get(session_id)
+            .filter(|s| !s.is_expired(now))
+            .map(|s| s.keys.clone())
     }
 }
 
@@ -121,13 +140,26 @@ pub async fn handshake_handler(
         server_complete_handshake(&req, &state.identity_key, session_id.clone(), SERVER_VERSION, locked)
             .map_err(|e| (StatusCode::BAD_REQUEST, e.to_string()))?;
 
+    let now = Instant::now();
     let mut sessions = state.sessions.write().await;
+    sessions.retain(|_, s| !s.is_expired(now));
+    if sessions.len() >= MAX_E2EE_SESSIONS {
+        if let Some(oldest_id) = sessions
+            .iter()
+            .min_by_key(|(_, s)| s.last_active)
+            .map(|(id, _)| id.clone())
+        {
+            sessions.remove(&oldest_id);
+        }
+    }
     sessions.insert(
         session_id,
         E2eeSession {
             keys,
             min_c2s_seq: 1,
             next_s2c_seq: 1,
+            created_at: now,
+            last_active: now,
         },
     );
     Ok(Json(resp))
@@ -138,15 +170,28 @@ pub async fn rpc_handler(
     Json(env): Json<EncryptedRpcEnvelope>,
 ) -> Result<Json<EncryptedRpcEnvelope>, (StatusCode, String)> {
     let (c2s_key, s2c_key, s2c_seq, plain_bytes) = {
+        let now = Instant::now();
         let mut sessions = state.sessions.write().await;
         let sess = sessions
             .get_mut(&env.session_id)
             .ok_or_else(|| (StatusCode::UNAUTHORIZED, "Unknown E2EE session".to_string()))?;
+        if sess.is_expired(now) {
+            sessions.remove(&env.session_id);
+            return Err((StatusCode::UNAUTHORIZED, "E2EE session expired".to_string()));
+        }
         let plain = open_envelope(&sess.keys.c2s_rpc, &env.session_id, sess.min_c2s_seq, &env)
             .map_err(|e| (StatusCode::UNAUTHORIZED, e.to_string()))?;
-        sess.min_c2s_seq = env.seq + 1;
+        let next_min_c2s = env
+            .seq
+            .checked_add(1)
+            .ok_or_else(|| (StatusCode::UNAUTHORIZED, "Sequence space exhausted".to_string()))?;
         let s2c_seq = sess.next_s2c_seq;
-        sess.next_s2c_seq += 1;
+        let next_s2c = s2c_seq
+            .checked_add(1)
+            .ok_or_else(|| (StatusCode::UNAUTHORIZED, "Sequence space exhausted".to_string()))?;
+        sess.min_c2s_seq = next_min_c2s;
+        sess.next_s2c_seq = next_s2c;
+        sess.last_active = now;
         (sess.keys.c2s_rpc, sess.keys.s2c_rpc, s2c_seq, plain)
     };
     let _ = c2s_key;
@@ -229,6 +274,12 @@ async fn dispatch_authed_rpc(
     method: &str,
     params: serde_json::Value,
 ) -> RpcInnerResponse {
+    if user.must_change_password && !matches!(method, "auth.me" | "auth.changePassword") {
+        return RpcInnerResponse::err(
+            403,
+            "Password change required before accessing other RPCs.",
+        );
+    }
     let data_dir = state.config.read().await.data_dir.clone();
     match method {
         "auth.me" => RpcInnerResponse::ok(serde_json::to_value(user).unwrap()),
@@ -274,14 +325,32 @@ async fn dispatch_authed_rpc(
         }
         "admin.enableEncryptedMode" => {
             let mode_pw = params["modePassword"].as_str().unwrap_or("");
-            match enable_encrypted_mode(&state.db, &state.keychain, &data_dir, mode_pw, user) {
+            match enable_encrypted_mode(
+                &state.db,
+                &state.keychain,
+                &state.project_locks,
+                &data_dir,
+                mode_pw,
+                user,
+            )
+            .await
+            {
                 Ok(_) => RpcInnerResponse::ok(serde_json::json!({ "encryptedMode": true })),
                 Err(e) => RpcInnerResponse::err(400, e),
             }
         }
         "admin.disableEncryptedMode" => {
             let mode_pw = params["modePassword"].as_str().unwrap_or("");
-            match disable_encrypted_mode(&state.db, &state.keychain, &data_dir, mode_pw, user) {
+            match disable_encrypted_mode(
+                &state.db,
+                &state.keychain,
+                &state.project_locks,
+                &data_dir,
+                mode_pw,
+                user,
+            )
+            .await
+            {
                 Ok(_) => RpcInnerResponse::ok(serde_json::json!({ "encryptedMode": false })),
                 Err(e) => RpcInnerResponse::err(400, e),
             }
@@ -294,6 +363,9 @@ async fn dispatch_authed_rpc(
             }
         }
         "project.create" => {
+            if !user.is_server_admin {
+                return RpcInnerResponse::err(403, "Server Admin required.");
+            }
             let name = params["name"].as_str().unwrap_or("Untitled Project");
             match create_empty_project(&state.db, &state.keychain, &data_dir, name, user) {
                 Ok(pid) => RpcInnerResponse::ok(serde_json::json!({ "projectId": pid })),
@@ -301,6 +373,9 @@ async fn dispatch_authed_rpc(
             }
         }
         "project.importQone" => {
+            if !user.is_server_admin {
+                return RpcInnerResponse::err(403, "Server Admin required.");
+            }
             let b64 = params["qoneBytesBase64"].as_str().unwrap_or("");
             let pw = params["password"].as_str();
             let Ok(bytes) = B64.decode(b64) else {
@@ -312,7 +387,17 @@ async fn dispatch_authed_rpc(
             if std::io::Write::write_all(tmp.as_file_mut(), &bytes).is_err() {
                 return RpcInnerResponse::err(500, "Failed to write temp .qone.");
             }
-            match import_qone_project(&state.db, &state.keychain, &data_dir, tmp.path(), pw, user) {
+            match import_qone_project(
+                &state.db,
+                &state.keychain,
+                &state.project_locks,
+                &data_dir,
+                tmp.path(),
+                pw,
+                user,
+            )
+            .await
+            {
                 Ok(pid) => RpcInnerResponse::ok(serde_json::json!({ "projectId": pid })),
                 Err(e) => RpcInnerResponse::err(400, e),
             }
@@ -326,12 +411,15 @@ async fn dispatch_authed_rpc(
             match export_qone_project(
                 &state.db,
                 &state.keychain,
+                &state.project_locks,
                 &data_dir,
                 project_id,
                 user,
                 export_pw,
                 tmp.path(),
-            ) {
+            )
+            .await
+            {
                 Ok(_) => match std::fs::read(tmp.path()) {
                     Ok(bytes) => {
                         RpcInnerResponse::ok(serde_json::json!({ "qoneBytesBase64": B64.encode(bytes) }))
@@ -339,6 +427,51 @@ async fn dispatch_authed_rpc(
                     Err(e) => RpcInnerResponse::err(500, e.to_string()),
                 },
                 Err(e) => RpcInnerResponse::err(400, e),
+            }
+        }
+        "project.putBlob" => {
+            let project_id = params["projectId"].as_str().unwrap_or("");
+            let archive_path = params["archivePath"].as_str().unwrap_or("");
+            let b64 = params["bytesBase64"].as_str().unwrap_or("");
+            let Ok(bytes) = B64.decode(b64) else {
+                return RpcInnerResponse::err(400, "Invalid base64 blob payload.");
+            };
+            match put_blob(
+                &state.db,
+                &state.keychain,
+                &state.project_locks,
+                &data_dir,
+                project_id,
+                archive_path,
+                &bytes,
+                user,
+            )
+            .await
+            {
+                Ok(_) => RpcInnerResponse::ok(serde_json::json!({ "ok": true })),
+                Err(CommitError::Forbidden(msg)) => RpcInnerResponse::err(403, msg),
+                Err(CommitError::Conflict(_)) => RpcInnerResponse::err(409, "Conflict"),
+                Err(CommitError::Other(msg)) => RpcInnerResponse::err(400, msg),
+            }
+        }
+        "project.getBlob" => {
+            let project_id = params["projectId"].as_str().unwrap_or("");
+            let archive_path = params["archivePath"].as_str().unwrap_or("");
+            match get_blob(
+                &state.db,
+                &state.keychain,
+                &state.project_locks,
+                &data_dir,
+                project_id,
+                archive_path,
+                user,
+            )
+            .await
+            {
+                Ok(bytes) => RpcInnerResponse::ok(serde_json::json!({ "bytesBase64": B64.encode(bytes) })),
+                Err(CommitError::Forbidden(msg)) => RpcInnerResponse::err(403, msg),
+                Err(CommitError::Conflict(_)) => RpcInnerResponse::err(409, "Conflict"),
+                Err(CommitError::Other(msg)) => RpcInnerResponse::err(400, msg),
             }
         }
         "project.outline" => {

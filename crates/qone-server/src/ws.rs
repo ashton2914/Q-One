@@ -16,7 +16,6 @@ use uuid::Uuid;
 #[serde(rename_all = "camelCase")]
 pub struct WsQuery {
     pub session_id: String,
-    pub token: String,
 }
 
 #[derive(Default)]
@@ -31,14 +30,14 @@ impl WsHub {
         conn_id: String,
         s2c_ws_key: [u8; 32],
         tx: mpsc::UnboundedSender<Vec<u8>>,
+        s2c_seq: Arc<std::sync::atomic::AtomicU64>,
     ) {
         let mut guard = self.clients.write().await;
-        guard.entry(project_id.to_string()).or_default().push((
-            conn_id,
-            s2c_ws_key,
-            tx,
-            Arc::new(std::sync::atomic::AtomicU64::new(1)),
-        ));
+        let list = guard.entry(project_id.to_string()).or_default();
+        if list.iter().any(|(id, _, _, _)| id == &conn_id) {
+            return;
+        }
+        list.push((conn_id, s2c_ws_key, tx, s2c_seq));
     }
 
     pub async fn unsubscribe_all(&self, conn_id: &str) {
@@ -58,6 +57,9 @@ impl WsHub {
         };
         for (_, key, tx, seq_counter) in list {
             let seq = seq_counter.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+            if seq == u64::MAX {
+                continue;
+            }
             if let Ok(frame) = seal_ws_frame(key, seq, &payload) {
                 let _ = tx.send(frame);
             }
@@ -70,14 +72,10 @@ pub async fn ws_handler(
     Query(query): Query<WsQuery>,
     State(state): State<Arc<ServerState>>,
 ) -> impl IntoResponse {
-    let Ok(user) = crate::auth::verify_session_token(&state.db, &state.keychain, &query.token)
-    else {
-        return StatusCode::UNAUTHORIZED.into_response();
-    };
     let Some(keys) = state.get_session_keys(&query.session_id).await else {
         return StatusCode::UNAUTHORIZED.into_response();
     };
-    ws.on_upgrade(move |socket| handle_ws_socket(socket, state, keys.c2s_ws, keys.s2c_ws, user))
+    ws.on_upgrade(move |socket| handle_ws_socket(socket, state, keys.c2s_ws, keys.s2c_ws))
 }
 
 async fn handle_ws_socket(
@@ -85,9 +83,9 @@ async fn handle_ws_socket(
     state: Arc<ServerState>,
     c2s_ws_key: [u8; 32],
     s2c_ws_key: [u8; 32],
-    user: crate::auth::AuthenticatedUser,
 ) {
     let conn_id = Uuid::new_v4().to_string();
+    let s2c_seq = Arc::new(std::sync::atomic::AtomicU64::new(1));
     let (mut sender, mut receiver) = socket.split();
     let (tx, mut rx) = mpsc::unbounded_channel::<Vec<u8>>();
 
@@ -99,6 +97,7 @@ async fn handle_ws_socket(
         }
     });
 
+    let mut authed_user: Option<crate::auth::AuthenticatedUser> = None;
     let mut min_c2s_seq: u64 = 1;
     while let Some(Ok(msg)) = receiver.next().await {
         let Message::Binary(bytes) = msg else {
@@ -107,12 +106,29 @@ async fn handle_ws_socket(
         let Ok((seq, plain)) = open_ws_frame(&c2s_ws_key, min_c2s_seq, &bytes) else {
             break;
         };
-        min_c2s_seq = seq + 1;
+        let Some(next_seq) = seq.checked_add(1) else {
+            break;
+        };
+        min_c2s_seq = next_seq;
         let Ok(ev) = serde_json::from_slice::<WsClientEvent>(&plain) else {
             continue;
         };
         match ev {
+            WsClientEvent::Authenticate { token } => {
+                let Ok(user) =
+                    crate::auth::verify_session_token(&state.db, &state.keychain, &token)
+                else {
+                    break;
+                };
+                if user.must_change_password {
+                    break;
+                }
+                authed_user = Some(user);
+            }
             WsClientEvent::SubscribeProject { project_id } => {
+                let Some(ref user) = authed_user else {
+                    break;
+                };
                 if let Ok(ctx) = crate::project_store::load_permission_context(
                     &state.db,
                     &project_id,
@@ -124,7 +140,13 @@ async fn handle_ws_socket(
                     if ctx.is_member {
                         state
                             .ws_hub
-                            .subscribe(&project_id, conn_id.clone(), s2c_ws_key, tx.clone())
+                            .subscribe(
+                                &project_id,
+                                conn_id.clone(),
+                                s2c_ws_key,
+                                tx.clone(),
+                                s2c_seq.clone(),
+                            )
                             .await;
                     }
                 }
@@ -133,18 +155,32 @@ async fn handle_ws_socket(
                 project_id,
                 active_unit_key,
             } => {
-                state
-                    .ws_hub
-                    .broadcast(
-                        &project_id,
-                        &WsServerEvent::Presence {
-                            project_id: project_id.clone(),
-                            user_id: user.user_id.clone(),
-                            username: user.username.clone(),
-                            active_unit_key,
-                        },
-                    )
-                    .await;
+                let Some(ref user) = authed_user else {
+                    break;
+                };
+                if let Ok(ctx) = crate::project_store::load_permission_context(
+                    &state.db,
+                    &project_id,
+                    &user.user_id,
+                    None,
+                    None,
+                    false,
+                ) {
+                    if ctx.is_member {
+                        state
+                            .ws_hub
+                            .broadcast(
+                                &project_id,
+                                &WsServerEvent::Presence {
+                                    project_id: project_id.clone(),
+                                    user_id: user.user_id.clone(),
+                                    username: user.username.clone(),
+                                    active_unit_key,
+                                },
+                            )
+                            .await;
+                    }
+                }
             }
         }
     }

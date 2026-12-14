@@ -375,6 +375,8 @@ pub fn promote_user_with_temp_password(
         params![user_id, salt, m, t, p, nonce, wrapped_smk],
     )
     .map_err(|e| e.to_string())?;
+    tx.execute("DELETE FROM sessions WHERE user_id = ?1", params![user_id])
+        .map_err(|e| e.to_string())?;
     tx.commit().map_err(|e| e.to_string())?;
     Ok(())
 }

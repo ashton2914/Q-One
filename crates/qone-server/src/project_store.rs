@@ -6,7 +6,7 @@ use crate::keychain::{
 };
 use chrono::Utc;
 use qone_core::archive::{stream_assemble_qone_from_blobs, stream_extract_qone_to_blobs};
-use qone_core::crypto::{encrypt_qone_stream, EncryptedSeekableReader};
+use qone_core::crypto::{encrypt_qone_stream, EncryptedSeekableReader, QONE_ENC_MAGIC};
 use qone_core::model::{
     Annotset, Dimension, DrawingEntry, MeasurementDataset, MetrologyDesign, Part, PointGroup,
     ProjectAssetEntry, ProjectData, CURRENT_SCHEMA_VERSION,
@@ -17,25 +17,136 @@ use rusqlite::{params, OptionalExtension};
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
 use std::fs::{self, File};
-use std::io::{self, Read};
+use std::io::{self, Cursor, Read};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use tempfile::NamedTempFile;
-use tokio::sync::Mutex as AsyncMutex;
+use tokio::sync::{Mutex as AsyncMutex, RwLock as AsyncRwLock, RwLockReadGuard, RwLockWriteGuard};
 use uuid::Uuid;
 
 #[derive(Default)]
 pub struct ProjectLocks {
+    mode_lock: AsyncRwLock<()>,
     locks: std::sync::Mutex<HashMap<String, Arc<AsyncMutex<()>>>>,
 }
 
 impl ProjectLocks {
+    pub async fn mode_read(&self) -> RwLockReadGuard<'_, ()> {
+        self.mode_lock.read().await
+    }
+
+    pub async fn mode_write(&self) -> RwLockWriteGuard<'_, ()> {
+        self.mode_lock.write().await
+    }
+
     pub fn get(&self, project_id: &str) -> Arc<AsyncMutex<()>> {
         let mut guard = self.locks.lock().unwrap();
         guard
             .entry(project_id.to_string())
             .or_insert_with(|| Arc::new(AsyncMutex::new(())))
             .clone()
+    }
+}
+
+fn is_blob_encrypted(path: &Path) -> Result<bool, String> {
+    let mut f = File::open(path).map_err(|e| e.to_string())?;
+    let mut magic = [0u8; 8];
+    let n = f.read(&mut magic).map_err(|e| e.to_string())?;
+    Ok(n == 8 && &magic == QONE_ENC_MAGIC)
+}
+
+fn find_part_id_for_drawing(
+    db: &Db,
+    keychain: &KeychainState,
+    project_id: &str,
+    drawing_id: &str,
+) -> Result<Option<String>, String> {
+    let row: Option<(Vec<u8>, bool)> = {
+        let conn = db.conn.lock().map_err(|_| "DB lock poisoned".to_string())?;
+        conn.query_row(
+            "SELECT payload_json, is_smk_encrypted FROM project_units WHERE project_id = ?1 AND unit_key = 'part_tree'",
+            params![project_id],
+            |r| Ok((r.get(0)?, r.get::<_, i64>(1)? != 0)),
+        )
+        .optional()
+        .map_err(|e| e.to_string())?
+    };
+    let Some((blob, is_enc)) = row else {
+        return Ok(None);
+    };
+    let val = decode_unit_payload(keychain, &blob, is_enc)?;
+    let Some(parts) = val
+        .as_array()
+        .or_else(|| val.get("parts").and_then(|p| p.as_array()))
+    else {
+        return Ok(None);
+    };
+    for part in parts {
+        let part_id = part.get("id").and_then(|v| v.as_str());
+        let drw_ids = part
+            .get("drawingIds")
+            .or_else(|| part.get("drawing_ids"))
+            .and_then(|v| v.as_array());
+        if let (Some(pid), Some(ids)) = (part_id, drw_ids) {
+            if ids.iter().any(|d| d.as_str() == Some(drawing_id)) {
+                return Ok(Some(pid.to_string()));
+            }
+        }
+    }
+    Ok(None)
+}
+
+fn validate_locked_lifecycle_mutation(
+    kind: &SyncUnitKind,
+    old_snap: &serde_json::Value,
+    new_payload: &serde_json::Value,
+) -> Result<(), String> {
+    match kind {
+        SyncUnitKind::Annotset(_) => {
+            if new_payload.get("drawingId") != old_snap.get("drawingId")
+                || new_payload.get("dimensions") != old_snap.get("dimensions")
+                || new_payload.get("pointGroups") != old_snap.get("pointGroups")
+            {
+                return Err("Forbidden: locked annotset contents cannot be modified.".to_string());
+            }
+            let old_ann = old_snap.get("annotset").and_then(|v| v.as_object());
+            let new_ann = new_payload.get("annotset").and_then(|v| v.as_object());
+            if let (Some(oa), Some(na)) = (old_ann, new_ann) {
+                for key in ["id", "createdAt", "createdBy", "reviewResults", "pageGrids", "discussions"] {
+                    if na.get(key) != oa.get(key) {
+                        return Err("Forbidden: locked annotset contents cannot be modified.".to_string());
+                    }
+                }
+            } else {
+                return Err("Invalid annotset payload.".to_string());
+            }
+            Ok(())
+        }
+        SyncUnitKind::Mtd(_) => {
+            let old_obj = old_snap.as_object();
+            let new_obj = new_payload.as_object();
+            if let (Some(oo), Some(no)) = (old_obj, new_obj) {
+                for (k, v) in oo {
+                    if matches!(k.as_str(), "locked" | "lockedAt" | "name" | "updatedAt" | "updatedBy") {
+                        continue;
+                    }
+                    if no.get(k) != Some(v) {
+                        return Err("Forbidden: locked MTD contents cannot be modified.".to_string());
+                    }
+                }
+                for k in no.keys() {
+                    if !matches!(k.as_str(), "locked" | "lockedAt" | "name" | "updatedAt" | "updatedBy")
+                        && !oo.contains_key(k)
+                    {
+                        return Err("Forbidden: locked MTD contents cannot be modified.".to_string());
+                    }
+                }
+                Ok(())
+            } else {
+                Err("Invalid MTD payload.".to_string())
+            }
+        }
+        _ => Ok(()),
     }
 }
 
@@ -277,14 +388,16 @@ fn write_blob_to_disk(
     Ok(())
 }
 
-pub fn import_qone_project(
+pub async fn import_qone_project(
     db: &Db,
     keychain: &KeychainState,
+    locks: &ProjectLocks,
     data_dir: &Path,
     qone_path: &Path,
     import_password: Option<&str>,
     creator: &AuthenticatedUser,
 ) -> Result<String, String> {
+    let _mode_guard = locks.mode_read().await;
     let project_id = Uuid::new_v4().to_string();
     let blobs_dir = project_blobs_dir(data_dir, &project_id);
     fs::create_dir_all(&blobs_dir).map_err(|e| e.to_string())?;
@@ -440,15 +553,19 @@ pub fn import_qone_project(
     Ok(project_id)
 }
 
-pub fn export_qone_project(
+pub async fn export_qone_project(
     db: &Db,
     keychain: &KeychainState,
+    locks: &ProjectLocks,
     data_dir: &Path,
     project_id: &str,
     requester: &AuthenticatedUser,
     export_password: Option<&str>,
     dest_path: &Path,
 ) -> Result<(), String> {
+    let _mode_guard = locks.mode_read().await;
+    let project_mutex = locks.get(project_id);
+    let _proj_guard = project_mutex.lock().await;
     let ctx = load_permission_context(db, project_id, &requester.user_id, None, None, false)?;
     if !requester.is_server_admin {
         authorize(&ctx, ProjectAction::ViewProject).map_err(|e| e.to_string())?;
@@ -733,20 +850,21 @@ pub async fn commit_unit(
     project_id: &str,
     unit_key: &str,
     base_version: u64,
-    part_id: Option<&str>,
-    action: ProjectAction,
+    _requested_part_id: Option<&str>,
+    requested_action: ProjectAction,
     new_payload: serde_json::Value,
     summary: &str,
     actor: &AuthenticatedUser,
 ) -> Result<UnitEnvelope, CommitError> {
     let kind = SyncUnitKind::parse(unit_key)
         .ok_or_else(|| CommitError::Other(format!("Invalid unit key '{unit_key}'")))?;
+    let _mode_guard = locks.mode_read().await;
     let project_mutex = locks.get(project_id);
     let _guard = project_mutex.lock().await;
 
     let enc_mode = is_encrypted_mode(db).map_err(CommitError::Other)?;
 
-    // Check existing unit + lock status + OCC version
+    // Check existing unit + lock status BEFORE checking baseVersion so unauthorized callers get 403
     let existing: Option<(u64, String, String, Vec<u8>, bool)> = {
         let conn = db.conn.lock().map_err(|_| CommitError::Other("DB lock poisoned".into()))?;
         conn.query_row(
@@ -767,18 +885,9 @@ pub async fn commit_unit(
         .map_err(|e| CommitError::Other(e.to_string()))?
     };
 
-    let (current_version, is_locked, current_snapshot) = match existing {
+    let (current_version, updated_by, updated_at, is_locked, current_snapshot) = match existing {
         Some((ver, ua, ub, blob, is_enc)) => {
             let snap = decode_unit_payload(keychain, &blob, is_enc).map_err(CommitError::Other)?;
-            if ver != base_version {
-                return Err(CommitError::Conflict(ConflictPayload {
-                    unit_key: unit_key.to_string(),
-                    current_version: ver,
-                    updated_by: Some(ub),
-                    updated_at: Some(ua),
-                    latest_snapshot: snap,
-                }));
-            }
             let locked = match &kind {
                 SyncUnitKind::Annotset(_) => snap
                     .get("annotset")
@@ -791,19 +900,42 @@ pub async fn commit_unit(
                     .unwrap_or(false),
                 _ => false,
             };
-            (ver, locked, Some(snap))
+            (ver, Some(ub), Some(ua), locked, Some(snap))
         }
-        None => {
-            if base_version != 0 {
-                return Err(CommitError::Conflict(ConflictPayload {
-                    unit_key: unit_key.to_string(),
-                    current_version: 0,
-                    updated_by: None,
-                    updated_at: None,
-                    latest_snapshot: serde_json::Value::Null,
-                }));
+        None => (0, None, None, false, None),
+    };
+
+    // Derive authoritative part_id & action on the server
+    let authoritative_part_id: Option<String> = match &kind {
+        SyncUnitKind::Drawing(drw_id) => {
+            find_part_id_for_drawing(db, keychain, project_id, drw_id).map_err(CommitError::Other)?
+        }
+        _ => None,
+    };
+
+    let authoritative_action = match &kind {
+        SyncUnitKind::PartTree => ProjectAction::EditPartTree,
+        SyncUnitKind::Drawing(_) => match requested_action {
+            ProjectAction::SelectAnnotset if current_snapshot.is_some() => {
+                ProjectAction::SelectAnnotset
             }
-            (0, false, None)
+            _ => ProjectAction::EditDrawingFiles,
+        },
+        SyncUnitKind::Annotset(_) | SyncUnitKind::Mtd(_) | SyncUnitKind::Measurement(_) => {
+            if current_snapshot.is_none() {
+                ProjectAction::CreateChildUnit
+            } else if matches!(requested_action, ProjectAction::ManageUnitLifecycleAndAcl) {
+                ProjectAction::ManageUnitLifecycleAndAcl
+            } else {
+                ProjectAction::EditUnitContents
+            }
+        }
+        SyncUnitKind::Asset(_) => {
+            if current_snapshot.is_none() {
+                ProjectAction::CreateChildUnit
+            } else {
+                ProjectAction::EditUnitContents
+            }
         }
     };
 
@@ -814,12 +946,29 @@ pub async fn commit_unit(
         db,
         project_id,
         &actor.user_id,
-        part_id,
+        authoritative_part_id.as_deref(),
         resource_pair,
         is_locked,
     )
     .map_err(CommitError::Other)?;
-    authorize(&ctx, action).map_err(|e| CommitError::Forbidden(e.to_string()))?;
+    authorize(&ctx, authoritative_action).map_err(|e| CommitError::Forbidden(e.to_string()))?;
+
+    if is_locked && matches!(authoritative_action, ProjectAction::ManageUnitLifecycleAndAcl) {
+        if let Some(ref snap) = current_snapshot {
+            validate_locked_lifecycle_mutation(&kind, snap, &new_payload)
+                .map_err(CommitError::Forbidden)?;
+        }
+    }
+
+    if current_version != base_version {
+        return Err(CommitError::Conflict(ConflictPayload {
+            unit_key: unit_key.to_string(),
+            current_version,
+            updated_by,
+            updated_at,
+            latest_snapshot: current_snapshot.unwrap_or(serde_json::Value::Null),
+        }));
+    }
 
     let new_version = current_version + 1;
     let now = Utc::now().to_rfc3339();
@@ -1073,9 +1222,99 @@ pub fn get_audit_logs(
     Ok(out)
 }
 
-pub fn enable_encrypted_mode(
+pub async fn put_blob(
     db: &Db,
     keychain: &KeychainState,
+    locks: &ProjectLocks,
+    data_dir: &Path,
+    project_id: &str,
+    archive_path: &str,
+    bytes: &[u8],
+    actor: &AuthenticatedUser,
+) -> Result<(), CommitError> {
+    if archive_path.is_empty()
+        || archive_path.contains("..")
+        || (!archive_path.starts_with("drawings/") && !archive_path.starts_with("assets/"))
+    {
+        return Err(CommitError::Other("Invalid archivePath.".to_string()));
+    }
+    let _mode_guard = locks.mode_read().await;
+    let project_mutex = locks.get(project_id);
+    let _guard = project_mutex.lock().await;
+
+    let (part_id, action) = if let Some(rest) = archive_path.strip_prefix("drawings/") {
+        let drw_id = rest.strip_suffix(".pdf").unwrap_or(rest);
+        let pid = find_part_id_for_drawing(db, keychain, project_id, drw_id)
+            .map_err(CommitError::Other)?;
+        (pid, ProjectAction::EditDrawingFiles)
+    } else {
+        (None, ProjectAction::CreateChildUnit)
+    };
+
+    let ctx = load_permission_context(
+        db,
+        project_id,
+        &actor.user_id,
+        part_id.as_deref(),
+        None,
+        false,
+    )
+    .map_err(CommitError::Other)?;
+    authorize(&ctx, action).map_err(|e| CommitError::Forbidden(e.to_string()))?;
+
+    let blobs_dir = project_blobs_dir(data_dir, project_id);
+    fs::create_dir_all(&blobs_dir).map_err(|e| CommitError::Other(e.to_string()))?;
+    let dest = blobs_dir.join(blob_file_name(archive_path));
+    let pw = read_project_password(db, keychain, project_id).map_err(CommitError::Other)?;
+    write_blob_to_disk(&dest, &mut Cursor::new(bytes), pw.as_deref())
+        .map_err(CommitError::Other)?;
+    Ok(())
+}
+
+pub async fn get_blob(
+    db: &Db,
+    keychain: &KeychainState,
+    locks: &ProjectLocks,
+    data_dir: &Path,
+    project_id: &str,
+    archive_path: &str,
+    actor: &AuthenticatedUser,
+) -> Result<Vec<u8>, CommitError> {
+    if archive_path.is_empty()
+        || archive_path.contains("..")
+        || (!archive_path.starts_with("drawings/") && !archive_path.starts_with("assets/"))
+    {
+        return Err(CommitError::Other("Invalid archivePath.".to_string()));
+    }
+    let _mode_guard = locks.mode_read().await;
+    let ctx = load_permission_context(db, project_id, &actor.user_id, None, None, false)
+        .map_err(CommitError::Other)?;
+    authorize(&ctx, ProjectAction::ViewProject).map_err(|e| CommitError::Forbidden(e.to_string()))?;
+
+    let path = project_blobs_dir(data_dir, project_id).join(blob_file_name(archive_path));
+    if !path.exists() {
+        return Err(CommitError::Other("Blob not found.".to_string()));
+    }
+    let pw = read_project_password(db, keychain, project_id).map_err(CommitError::Other)?;
+    let is_enc = is_blob_encrypted(&path).map_err(CommitError::Other)?;
+    if is_enc {
+        let pw = pw.ok_or_else(|| CommitError::Other("Missing project encryption key.".into()))?;
+        let file = File::open(&path).map_err(|e| CommitError::Other(e.to_string()))?;
+        let len = file.metadata().map_err(|e| CommitError::Other(e.to_string()))?.len();
+        let mut reader = EncryptedSeekableReader::open(file, len, &pw)
+            .map_err(|e| CommitError::Other(e.to_string()))?;
+        let mut out = Vec::new();
+        reader.read_to_end(&mut out).map_err(|e| CommitError::Other(e.to_string()))?;
+        Ok(out)
+    } else {
+        fs::read(&path).map_err(|e| CommitError::Other(e.to_string()))
+    }
+}
+
+pub async fn enable_encrypted_mode(
+    db: &Db,
+    keychain: &KeychainState,
+    locks: &ProjectLocks,
     data_dir: &Path,
     mode_password: &str,
     actor: &AuthenticatedUser,
@@ -1083,6 +1322,7 @@ pub fn enable_encrypted_mode(
     if !actor.is_server_admin {
         return Err("Forbidden: only Server Admins can enable Encrypted Mode.".to_string());
     }
+    let _mode_guard = locks.mode_write().await;
     if is_encrypted_mode(db)? {
         return Err("Encrypted Mode is already enabled.".to_string());
     }
@@ -1101,25 +1341,43 @@ pub fn enable_encrypted_mode(
     };
 
     for pid in &project_ids {
-        let pw = generate_project_qone_password();
+        let existing_enc_pw: Option<Vec<u8>> = {
+            let conn = db.conn.lock().map_err(|_| "DB lock poisoned".to_string())?;
+            conn.query_row(
+                "SELECT encrypted_qone_password FROM project_keys WHERE project_id = ?1",
+                params![pid],
+                |r| r.get(0),
+            )
+            .optional()
+            .map_err(|e| e.to_string())?
+        };
+        let pw = match existing_enc_pw {
+            Some(blob) => {
+                String::from_utf8(smk_decrypt(&smk, &blob)?).map_err(|e| e.to_string())?
+            }
+            None => {
+                let pw = generate_project_qone_password();
+                let enc_pw = smk_encrypt(&smk, pw.as_bytes())?;
+                let conn = db.conn.lock().map_err(|_| "DB lock poisoned".to_string())?;
+                conn.execute(
+                    "INSERT OR REPLACE INTO project_keys (project_id, encrypted_qone_password) VALUES (?1, ?2)",
+                    params![pid, enc_pw],
+                )
+                .map_err(|e| e.to_string())?;
+                pw
+            }
+        };
         let blobs_dir = project_blobs_dir(data_dir, pid);
         if blobs_dir.exists() {
             for entry in fs::read_dir(&blobs_dir).map_err(|e| e.to_string())? {
                 let entry = entry.map_err(|e| e.to_string())?;
                 let p = entry.path();
-                if p.is_file() {
+                if p.is_file() && !is_blob_encrypted(&p)? {
                     let mut f = File::open(&p).map_err(|e| e.to_string())?;
                     write_blob_to_disk(&p, &mut f, Some(&pw))?;
                 }
             }
         }
-        let enc_pw = smk_encrypt(&smk, pw.as_bytes())?;
-        let conn = db.conn.lock().map_err(|_| "DB lock poisoned".to_string())?;
-        conn.execute(
-            "INSERT OR REPLACE INTO project_keys (project_id, encrypted_qone_password) VALUES (?1, ?2)",
-            params![pid, enc_pw],
-        )
-        .map_err(|e| e.to_string())?;
     }
 
     let mut conn = db.conn.lock().map_err(|_| "DB lock poisoned".to_string())?;
@@ -1154,9 +1412,10 @@ pub fn enable_encrypted_mode(
     Ok(())
 }
 
-pub fn disable_encrypted_mode(
+pub async fn disable_encrypted_mode(
     db: &Db,
     keychain: &KeychainState,
+    locks: &ProjectLocks,
     data_dir: &Path,
     mode_password: &str,
     actor: &AuthenticatedUser,
@@ -1164,6 +1423,7 @@ pub fn disable_encrypted_mode(
     if !actor.is_server_admin {
         return Err("Forbidden: only Server Admins can disable Encrypted Mode.".to_string());
     }
+    let _mode_guard = locks.mode_write().await;
     let smk = keychain.get_smk()?;
     let mode_hash: Option<String> = {
         let conn = db.conn.lock().map_err(|_| "DB lock poisoned".to_string())?;
@@ -1201,7 +1461,7 @@ pub fn disable_encrypted_mode(
             for entry in fs::read_dir(&blobs_dir).map_err(|e| e.to_string())? {
                 let entry = entry.map_err(|e| e.to_string())?;
                 let p = entry.path();
-                if p.is_file() {
+                if p.is_file() && is_blob_encrypted(&p)? {
                     let file = File::open(&p).map_err(|e| e.to_string())?;
                     let len = file.metadata().map_err(|e| e.to_string())?.len();
                     let mut dec =
@@ -1313,7 +1573,9 @@ mod tests {
         write_qone_atomic_with_password(&src_qone, &pdata, &HashMap::new(), &HashMap::new(), None)
             .unwrap();
 
-        let pid = import_qone_project(&db, &kc, dir.path(), &src_qone, None, &admin).unwrap();
+        let pid = import_qone_project(&db, &kc, &locks, dir.path(), &src_qone, None, &admin)
+            .await
+            .unwrap();
         set_project_member(&db, &pid, &bob_id, false, &admin).unwrap();
         set_resource_acl(
             &db,
@@ -1376,23 +1638,29 @@ mod tests {
         assert!(matches!(conflict, CommitError::Conflict(c) if c.current_version == 2));
 
         // Enable Encrypted Mode
-        enable_encrypted_mode(&db, &kc, dir.path(), "mode-secret", &admin).unwrap();
+        enable_encrypted_mode(&db, &kc, &locks, dir.path(), "mode-secret", &admin)
+            .await
+            .unwrap();
         assert!(reveal_project_key(&db, &kc, &pid, false).is_err());
         let server_key = reveal_project_key(&db, &kc, &pid, true).unwrap();
         assert!(!server_key.is_empty());
 
         // Non-admin export requires export password
         let bob_export = dir.path().join("bob-offline.qone");
-        assert!(export_qone_project(&db, &kc, dir.path(), &pid, &bob, None, &bob_export).is_err());
+        assert!(export_qone_project(&db, &kc, &locks, dir.path(), &pid, &bob, None, &bob_export)
+            .await
+            .is_err());
         export_qone_project(
             &db,
             &kc,
+            &locks,
             dir.path(),
             &pid,
             &bob,
             Some("bob-export-pw"),
             &bob_export,
         )
+        .await
         .unwrap();
         let (opened, _, _, _) =
             read_qone_with_password(&bob_export, Some("bob-export-pw")).unwrap();
