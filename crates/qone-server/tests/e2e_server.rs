@@ -820,6 +820,11 @@ async fn embedded_webui_and_admin_project_rpcs_lifecycle() {
     let api_404 = http.get(format!("{base_url}/api/v1/unknown")).send().await.unwrap();
     assert_eq!(api_404.status(), reqwest::StatusCode::NOT_FOUND);
 
+    let health_resp = http.get(format!("{base_url}/api/v1/health")).send().await.unwrap();
+    assert_eq!(health_resp.status(), reqwest::StatusCode::OK);
+    let health_json: serde_json::Value = health_resp.json().await.unwrap();
+    assert_eq!(health_json["ok"], serde_json::json!(true));
+
     // 1b. CORS preflight for Desktop origins (tauri://localhost, http://localhost:...)
     let cors_preflight = http
         .request(reqwest::Method::OPTIONS, format!("{base_url}/api/v1/handshake"))

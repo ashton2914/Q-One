@@ -86,15 +86,54 @@ export function ServerConnectModal({
 
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [cardErrors, setCardErrors] = useState<Record<string, string>>({});
+  const [reachabilityById, setReachabilityById] = useState<
+    Record<string, "checking" | "online" | "offline">
+  >({});
+  const [probing, setProbing] = useState(false);
   const [notice, setNotice] = useState<string | null>(null);
   const [savedTokenServerIds, setSavedTokenServerIds] = useState<Set<string>>(new Set());
+
+  async function probeServers(servers: SavedServerConnection[]) {
+    if (servers.length === 0) return;
+    setProbing(true);
+    setReachabilityById((prev) => {
+      const next = { ...prev };
+      for (const s of servers) next[s.id] = "checking";
+      return next;
+    });
+    await Promise.all(
+      servers.map(async (s) => {
+        const controller = new AbortController();
+        const timer = window.setTimeout(() => controller.abort(), 2500);
+        try {
+          const cleanUrl = s.url.trim().replace(/\/$/, "");
+          const res = await fetch(`${cleanUrl}/api/v1/health`, {
+            method: "GET",
+            signal: controller.signal,
+          });
+          setReachabilityById((prev) => ({
+            ...prev,
+            [s.id]: res.ok ? "online" : "offline",
+          }));
+        } catch {
+          setReachabilityById((prev) => ({ ...prev, [s.id]: "offline" }));
+        } finally {
+          window.clearTimeout(timer);
+        }
+      }),
+    );
+    setProbing(false);
+  }
 
   useEffect(() => {
     if (open) {
       setStep("servers");
       setError(null);
+      setCardErrors({});
       setNotice(null);
       setPassword("");
+      void probeServers(savedServers);
       void Promise.all(
         savedServers.map(async (s) => {
           try {
@@ -119,9 +158,15 @@ export function ServerConnectModal({
     setStep("projects");
   }
 
-  async function enterServer(conn: SavedServerConnection) {
+  async function enterServer(conn: SavedServerConnection, fromCard = false) {
     setBusy(true);
     setError(null);
+    setCardErrors((prev) => {
+      if (!(conn.id in prev)) return prev;
+      const next = { ...prev };
+      delete next[conn.id];
+      return next;
+    });
     setNotice(null);
     setActiveConn(conn);
     setUsername(conn.lastUsername ?? "");
@@ -187,7 +232,13 @@ export function ServerConnectModal({
       }
       setStep("auth");
     } catch (err) {
-      setError(err instanceof Error ? err.message : String(err));
+      const msg = err instanceof Error ? err.message : String(err);
+      if (fromCard) {
+        setCardErrors((prev) => ({ ...prev, [conn.id]: msg }));
+        setReachabilityById((prev) => ({ ...prev, [conn.id]: "offline" }));
+      } else {
+        setError(msg);
+      }
     } finally {
       setBusy(false);
     }
@@ -450,7 +501,7 @@ export function ServerConnectModal({
           </div>
         )}
 
-        {error && (
+        {step !== "servers" && error && (
           <div className="rounded-md border border-accent-danger/40 bg-accent-danger/10 px-3 py-2 text-xs text-accent-danger">
             {error}
           </div>
@@ -464,9 +515,23 @@ export function ServerConnectModal({
         {step === "servers" && (
           <div className="space-y-3">
             <div className="flex items-center justify-between">
-              <span className="text-xs font-medium text-ink-secondary">
-                {t("server.savedServers")}
-              </span>
+              <div className="flex items-center gap-1.5">
+                <span className="text-xs font-medium text-ink-secondary">
+                  {t("server.savedServers")}
+                </span>
+                {savedServers.length > 0 && (
+                  <Button
+                    type="button"
+                    variant="ghost"
+                    size="sm"
+                    disabled={probing}
+                    onClick={() => void probeServers(savedServers)}
+                    title="Check server connectivity"
+                  >
+                    <RefreshCw className={`h-3 w-3 ${probing ? "animate-spin" : ""}`} />
+                  </Button>
+                )}
+              </div>
               <Button
                 type="button"
                 variant="primary"
@@ -492,22 +557,36 @@ export function ServerConnectModal({
                   const savedUsername =
                     cached?.user.username ??
                     (savedTokenServerIds.has(s.id) ? s.lastUsername : null);
+                  const reachability = reachabilityById[s.id] ?? "checking";
+                  const cardError = cardErrors[s.id];
                   return (
                     <div
                       key={s.id}
                       role="button"
                       tabIndex={0}
-                      onClick={() => void enterServer(s)}
+                      onClick={() => void enterServer(s, true)}
                       onKeyDown={(e) => {
                         if (e.key === "Enter" || e.key === " ") {
                           e.preventDefault();
-                          void enterServer(s);
+                          void enterServer(s, true);
                         }
                       }}
                       className="flex cursor-pointer items-center justify-between rounded-md border border-border-subtle bg-surface-chrome px-3 py-2.5 transition-colors hover:border-border-control hover:bg-surface-raised"
                     >
                       <div className="min-w-0 flex-1">
                         <div className="flex flex-wrap items-center gap-2">
+                          <span
+                            className={`h-2 w-2 shrink-0 rounded-full ${
+                              reachability === "online" ? "bg-accent-active" : "bg-ink-disabled"
+                            }`}
+                            title={
+                              reachability === "online"
+                                ? "Online"
+                                : reachability === "checking"
+                                  ? "Checking..."
+                                  : "Unreachable"
+                            }
+                          />
                           <span className="text-xs font-medium text-ink-primary">{s.label}</span>
                           {s.pinnedFingerprint && (
                             <Badge tone="active">
@@ -523,6 +602,11 @@ export function ServerConnectModal({
                         <div className="mt-0.5 truncate font-mono text-[11px] text-ink-muted">
                           {s.url}
                         </div>
+                        {cardError && (
+                          <div className="mt-1 text-[11px] text-accent-danger">
+                            {cardError}
+                          </div>
+                        )}
                       </div>
                       <div className="flex items-center gap-1.5 pl-2">
                         <Button

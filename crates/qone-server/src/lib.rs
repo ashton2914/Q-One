@@ -25,6 +25,10 @@ pub fn build_router(state: Arc<ServerState>) -> Router {
         .allow_headers([header::CONTENT_TYPE]);
 
     Router::new()
+        .route(
+            "/api/v1/health",
+            get(|| async { axum::Json(serde_json::json!({ "ok": true })) }),
+        )
         .route("/api/v1/handshake", post(handshake_handler))
         .route("/api/v1/rpc", post(rpc_handler))
         .route("/api/v1/ws", get(ws_handler))
