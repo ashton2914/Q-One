@@ -3,7 +3,7 @@ use crate::auth::{
     list_users, logout_session, register_user, reset_user_password, set_user_status,
     verify_session_token, AuthenticatedUser,
 };
-use crate::config::ServerConfig;
+use crate::config::{default_config_path, save_config, ServerConfig};
 use crate::db::Db;
 use crate::keychain::{
     is_encrypted_mode, promote_user_with_temp_password, reveal_project_key,
@@ -33,8 +33,10 @@ use qone_core::transport::{
 use rusqlite::params;
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
+use std::path::Path;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
+use sysinfo::{Disks, System};
 use tempfile::NamedTempFile;
 use tokio::sync::RwLock;
 use uuid::Uuid;
@@ -66,6 +68,7 @@ pub struct ServerState {
     pub keychain: KeychainState,
     pub project_locks: ProjectLocks,
     pub ws_hub: WsHub,
+    pub started_at: Instant,
     sessions: RwLock<HashMap<String, E2eeSession>>,
 }
 
@@ -80,6 +83,7 @@ impl ServerState {
             keychain: KeychainState::default(),
             project_locks: ProjectLocks::default(),
             ws_hub: WsHub::default(),
+            started_at: Instant::now(),
             sessions: RwLock::new(HashMap::new()),
         }
     }
@@ -716,6 +720,92 @@ async fn dispatch_authed_rpc(
             );
             RpcInnerResponse::ok(serde_json::json!({ "registrationPolicy": policy }))
         }
+        "admin.updateNetworkConfig" => {
+            if !user.is_server_admin {
+                return RpcInnerResponse::err(403, "Server Admin required.");
+            }
+            let host = params["host"].as_str().unwrap_or("").trim().to_string();
+            let Some(port_u64) = params["port"].as_u64() else {
+                return RpcInnerResponse::err(400, "Invalid port.");
+            };
+            if host.is_empty() || port_u64 == 0 || port_u64 > 65535 {
+                return RpcInnerResponse::err(400, "Invalid host or port (1-65535).");
+            }
+            let port = port_u64 as u16;
+            let mut cfg = state.config.write().await;
+            cfg.host = host.clone();
+            cfg.port = port;
+            let cfg_path = default_config_path(&cfg.data_dir);
+            if let Err(e) = save_config(&cfg_path, &cfg) {
+                return RpcInnerResponse::err(500, e);
+            }
+            RpcInnerResponse::ok(serde_json::json!({
+                "listenHost": host,
+                "listenPort": port,
+                "restartRequired": true,
+            }))
+        }
+        "server.status" => {
+            let mut sys = System::new();
+            sys.refresh_cpu_usage();
+            sys.refresh_memory();
+            let cpu_pct = sys.global_cpu_usage();
+            let mem_used = sys.used_memory();
+            let mem_total = sys.total_memory();
+
+            let canonical_data = std::fs::canonicalize(&data_dir).unwrap_or_else(|_| data_dir.clone());
+            let disks = Disks::new_with_refreshed_list();
+            let mut best_disk: Option<(usize, u64, u64)> = None;
+            for d in disks.list() {
+                let mp = d.mount_point();
+                if canonical_data.starts_with(mp) {
+                    let len = mp.as_os_str().len();
+                    if best_disk.map_or(true, |(best_len, _, _)| len > best_len) {
+                        let total = d.total_space();
+                        let used = total.saturating_sub(d.available_space());
+                        best_disk = Some((len, used, total));
+                    }
+                }
+            }
+            let (disk_used, disk_total) = best_disk.map(|(_, u, t)| (u, t)).unwrap_or((0, 0));
+            let data_dir_bytes = dir_size_bytes(&data_dir);
+            let enc_mode = is_encrypted_mode(&state.db).unwrap_or(false);
+            let cfg = state.config.read().await;
+            RpcInnerResponse::ok(serde_json::json!({
+                "running": true,
+                "uptimeSeconds": state.started_at.elapsed().as_secs(),
+                "serverVersion": SERVER_VERSION,
+                "protocolVersion": PROTOCOL_VERSION,
+                "fingerprint": state.fingerprint,
+                "listenHost": cfg.host,
+                "listenPort": cfg.port,
+                "encryptedMode": enc_mode,
+                "cpuUsagePercent": cpu_pct,
+                "memoryUsedBytes": mem_used,
+                "memoryTotalBytes": mem_total,
+                "diskUsedBytes": disk_used,
+                "diskTotalBytes": disk_total,
+                "dataDirBytes": data_dir_bytes,
+            }))
+        }
         _ => RpcInnerResponse::err(404, format!("Unknown RPC method '{method}'")),
     }
+}
+
+fn dir_size_bytes(path: &Path) -> u64 {
+    let Ok(entries) = std::fs::read_dir(path) else {
+        return 0;
+    };
+    let mut total = 0u64;
+    for entry in entries.flatten() {
+        let p = entry.path();
+        if let Ok(meta) = entry.metadata() {
+            if meta.is_file() {
+                total = total.saturating_add(meta.len());
+            } else if meta.is_dir() {
+                total = total.saturating_add(dir_size_bytes(&p));
+            }
+        }
+    }
+    total
 }

@@ -49,6 +49,23 @@ export interface ProjectMemberEntry {
   isProjectAdmin: boolean;
 }
 
+export interface ServerStatus {
+  running: boolean;
+  uptimeSeconds: number;
+  serverVersion: string;
+  protocolVersion: number;
+  fingerprint: string;
+  listenHost: string;
+  listenPort: number;
+  encryptedMode: boolean;
+  cpuUsagePercent: number;
+  memoryUsedBytes: number;
+  memoryTotalBytes: number;
+  diskUsedBytes: number;
+  diskTotalBytes: number;
+  dataDirBytes: number;
+}
+
 export function formatBytes(bytes: number): string {
   if (bytes <= 0) return "0 B";
   const units = ["B", "KiB", "MiB", "GiB", "TiB"];

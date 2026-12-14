@@ -1,17 +1,18 @@
 import { useEffect, useMemo, useState, type FormEvent } from "react";
-import { FolderKanban, KeyRound, LogOut, Settings, ShieldCheck, Users } from "lucide-react";
+import { Activity, FolderKanban, KeyRound, LogOut, Settings, ShieldCheck, Users } from "lucide-react";
 import { E2eeRpcClient } from "./lib/e2eeClient";
 import type { AuthenticatedUser, ServerInfo } from "./lib/types";
 import { AuthScreen, ForcedPasswordChangeView, UnlockServerView } from "./components/AuthViews";
 import { ProjectsView } from "./components/ProjectsView";
 import { QOneLogo } from "./components/QOneLogo";
 import { SettingsView } from "./components/SettingsView";
+import { StatusView } from "./components/StatusView";
 import { Badge, Button, Input, Modal } from "./components/ui";
 import { UsersView } from "./components/UsersView";
 
 const TOKEN_STORAGE_KEY = "qone_server_auth_token";
 
-type NavTab = "projects" | "users" | "settings";
+type NavTab = "status" | "projects" | "users" | "settings";
 
 export function App() {
   const client = useMemo(() => new E2eeRpcClient(""), []);
@@ -19,7 +20,7 @@ export function App() {
   const [bootError, setBootError] = useState<string | null>(null);
   const [serverInfo, setServerInfo] = useState<ServerInfo | null>(null);
   const [user, setUser] = useState<AuthenticatedUser | null>(null);
-  const [activeTab, setActiveTab] = useState<NavTab>("projects");
+  const [activeTab, setActiveTab] = useState<NavTab>("status");
 
   const [changePwOpen, setChangePwOpen] = useState(false);
   const [oldPw, setOldPw] = useState("");
@@ -70,7 +71,7 @@ export function App() {
     sessionStorage.setItem(TOKEN_STORAGE_KEY, token);
     client.authToken = token;
     setUser(loggedUser);
-    setActiveTab("projects");
+    setActiveTab("status");
   }
 
   async function handleSignOut() {
@@ -196,6 +197,17 @@ export function App() {
         <aside className="w-52 shrink-0 border-r border-border-subtle bg-surface-chrome p-3 space-y-1">
           <button
             type="button"
+            onClick={() => setActiveTab("status")}
+            className={`flex w-full items-center gap-2 rounded-md px-3 py-2 text-xs font-medium cursor-pointer ${
+              activeTab === "status"
+                ? "bg-surface-raised text-ink-primary"
+                : "text-ink-muted hover:bg-surface-canvas hover:text-ink-primary"
+            }`}
+          >
+            <Activity className="h-4 w-4" /> Status
+          </button>
+          <button
+            type="button"
             onClick={() => setActiveTab("projects")}
             className={`flex w-full items-center gap-2 rounded-md px-3 py-2 text-xs font-medium cursor-pointer ${
               activeTab === "projects"
@@ -234,6 +246,7 @@ export function App() {
         </aside>
 
         <main className="flex-1 overflow-y-auto p-6">
+          {activeTab === "status" && <StatusView client={client} />}
           {activeTab === "projects" && (
             <ProjectsView
               client={client}

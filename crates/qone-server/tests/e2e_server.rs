@@ -857,6 +857,18 @@ async fn embedded_webui_and_admin_project_rpcs_lifecycle() {
     assert_eq!(st, 200);
     admin_client.auth_token = Some(login_res["result"]["token"].as_str().unwrap().to_string());
 
+    let (st, status_res) = admin_client.call("server.status", json!({})).await;
+    assert_eq!(st, 200);
+    assert_eq!(status_res["result"]["running"], true);
+    assert!(status_res["result"]["memoryTotalBytes"].as_u64().unwrap_or(0) > 0);
+
+    let (st, net_res) = admin_client
+        .call("admin.updateNetworkConfig", json!({ "host": "0.0.0.0", "port": 9000 }))
+        .await;
+    assert_eq!(st, 200);
+    assert_eq!(net_res["result"]["listenHost"], "0.0.0.0");
+    assert_eq!(net_res["result"]["listenPort"], 9000);
+
     // 3. Create user, listUsers, setUserStatus, resetUserPassword, promote/demote, deleteUser
     let (st, _) = admin_client
         .call("admin.setRegistrationPolicy", json!({ "policy": "approval_required" }))
