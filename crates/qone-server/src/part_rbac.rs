@@ -65,6 +65,7 @@ pub struct TeamMemberEntry {
 pub struct TeamSummary {
     pub id: String,
     pub name: String,
+    pub full_path: String,
     pub description: String,
     pub parent_id: Option<String>,
     pub created_at: String,
@@ -114,9 +115,52 @@ fn load_user_display_map(db: &Db, keychain: &KeychainState) -> HashMap<String, (
     map
 }
 
+fn load_team_full_paths(conn: &Connection) -> Result<HashMap<String, String>, String> {
+    let mut stmt = conn
+        .prepare("SELECT id, name, parent_id FROM teams")
+        .map_err(|e| format!("Failed to query teams: {e}"))?;
+    let rows = stmt
+        .query_map([], |r| {
+            Ok((
+                r.get::<_, String>(0)?,
+                r.get::<_, String>(1)?,
+                r.get::<_, Option<String>>(2)?,
+            ))
+        })
+        .map_err(|e| format!("Failed to read teams: {e}"))?;
+
+    let mut by_id: HashMap<String, (String, Option<String>)> = HashMap::new();
+    for row in rows {
+        let (id, name, pid) = row.map_err(|e| format!("Failed to decode team: {e}"))?;
+        by_id.insert(id, (name, pid));
+    }
+
+    let mut paths = HashMap::with_capacity(by_id.len());
+    for id in by_id.keys() {
+        let mut segments = Vec::new();
+        let mut cursor = Some(id.clone());
+        let mut seen = HashSet::new();
+        while let Some(cur) = cursor {
+            if !seen.insert(cur.clone()) {
+                break;
+            }
+            if let Some((name, pid)) = by_id.get(&cur) {
+                segments.push(name.clone());
+                cursor = pid.clone();
+            } else {
+                break;
+            }
+        }
+        segments.reverse();
+        paths.insert(id.clone(), segments.join(" / "));
+    }
+    Ok(paths)
+}
+
 pub fn list_teams(db: &Db, keychain: &KeychainState) -> Result<Vec<TeamSummary>, String> {
     let user_map = load_user_display_map(db, keychain);
     let conn = db.conn.lock().map_err(|_| "DB lock poisoned".to_string())?;
+    let path_map = load_team_full_paths(&conn)?;
     let mut stmt = conn
         .prepare("SELECT id, name, description, parent_id, created_at FROM teams ORDER BY name ASC")
         .map_err(|e| format!("Failed to query teams: {e}"))?;
@@ -136,9 +180,11 @@ pub fn list_teams(db: &Db, keychain: &KeychainState) -> Result<Vec<TeamSummary>,
     for row in rows {
         let (id, name, description, parent_id, created_at) =
             row.map_err(|e| format!("Failed to decode team: {e}"))?;
+        let full_path = path_map.get(&id).cloned().unwrap_or_else(|| name.clone());
         teams.push(TeamSummary {
             id,
             name,
+            full_path,
             description,
             parent_id,
             created_at,
@@ -209,14 +255,28 @@ pub fn create_team(
             return Err("Parent team not found".to_string());
         }
     }
+    let sibling_dup: bool = conn
+        .query_row(
+            "SELECT EXISTS(SELECT 1 FROM teams WHERE COALESCE(parent_id, '') = COALESCE(?1, '') AND name = ?2)",
+            params![clean_parent, trimmed],
+            |r| r.get(0),
+        )
+        .map_err(|e| format!("Failed to check sibling team name: {e}"))?;
+    if sibling_dup {
+        return Err(format!("A team named '{trimmed}' already exists under this parent"));
+    }
     conn.execute(
         "INSERT INTO teams (id, name, description, parent_id, created_at) VALUES (?1, ?2, ?3, ?4, ?5)",
         params![id, trimmed, description.trim(), clean_parent, now],
     )
     .map_err(|e| format!("Failed to create team: {e}"))?;
+    let full_path = load_team_full_paths(&conn)?
+        .remove(&id)
+        .unwrap_or_else(|| trimmed.to_string());
     Ok(TeamSummary {
         id,
         name: trimmed.to_string(),
+        full_path,
         description: description.trim().to_string(),
         parent_id: clean_parent.map(str::to_string),
         created_at: now,
@@ -260,6 +320,16 @@ pub fn update_team(
             }
         }
     }
+    let sibling_dup: bool = conn
+        .query_row(
+            "SELECT EXISTS(SELECT 1 FROM teams WHERE COALESCE(parent_id, '') = COALESCE(?1, '') AND name = ?2 AND id != ?3)",
+            params![clean_parent, trimmed, team_id],
+            |r| r.get(0),
+        )
+        .map_err(|e| format!("Failed to check sibling team name: {e}"))?;
+    if sibling_dup {
+        return Err(format!("A team named '{trimmed}' already exists under this parent"));
+    }
     let affected = conn
         .execute(
             "UPDATE teams SET name = ?1, description = ?2, parent_id = ?3 WHERE id = ?4",
@@ -279,6 +349,29 @@ pub fn delete_team(db: &Db, team_id: &str) -> Result<(), String> {
         .optional()
         .map_err(|e| format!("Failed to lookup team: {e}"))?
         .flatten();
+    {
+        let mut child_stmt = conn
+            .prepare("SELECT name FROM teams WHERE parent_id = ?1")
+            .map_err(|e| format!("Failed to check child teams: {e}"))?;
+        let child_names = child_stmt
+            .query_map(params![team_id], |r| r.get::<_, String>(0))
+            .map_err(|e| format!("Failed to read child teams: {e}"))?;
+        for cname in child_names {
+            let cname = cname.map_err(|e| format!("Failed to decode child team name: {e}"))?;
+            let collision: bool = conn
+                .query_row(
+                    "SELECT EXISTS(SELECT 1 FROM teams WHERE COALESCE(parent_id, '') = COALESCE(?1, '') AND name = ?2 AND id != ?3)",
+                    params![parent_of_deleted, cname, team_id],
+                    |r| r.get(0),
+                )
+                .map_err(|e| format!("Failed to check child reparenting collision: {e}"))?;
+            if collision {
+                return Err(format!(
+                    "Cannot delete team: sub-team '{cname}' conflicts with an existing sibling under its parent"
+                ));
+            }
+        }
+    }
     // Promote direct child teams to the deleted team's parent so they are not orphaned.
     conn.execute(
         "UPDATE teams SET parent_id = ?1 WHERE parent_id = ?2",
@@ -401,6 +494,7 @@ pub fn list_part_groups(
 ) -> Result<Vec<PartGroupState>, String> {
     let user_map = load_user_display_map(db, keychain);
     let conn = db.conn.lock().map_err(|_| "DB lock poisoned".to_string())?;
+    let team_paths = load_team_full_paths(&conn)?;
     let settings = load_group_settings_map(&conn, project_id)?;
 
     let mut stmt = conn
@@ -429,13 +523,11 @@ pub fn list_part_groups(
         let (id, group_key, principal_type, principal_id) =
             row.map_err(|e| format!("Failed to decode part group member: {e}"))?;
         let (principal_name, principal_subtitle) = if principal_type == "team" {
-            let name: Option<String> = conn
-                .query_row("SELECT name FROM teams WHERE id = ?1", params![principal_id], |r| {
-                    r.get(0)
-                })
-                .optional()
-                .map_err(|e| format!("Failed to resolve team name: {e}"))?;
-            (name.unwrap_or_else(|| principal_id.clone()), None)
+            let name = team_paths
+                .get(&principal_id)
+                .cloned()
+                .unwrap_or_else(|| principal_id.clone());
+            (name, None)
         } else {
             if let Some((dn, un)) = user_map.get(&principal_id) {
                 (dn.clone(), Some(format!("@{un}")))
@@ -620,14 +712,11 @@ pub fn add_part_group_member(
 
     let conn = db.conn.lock().map_err(|_| "DB lock poisoned".to_string())?;
     let (principal_name, principal_subtitle) = if principal_type == "team" {
-        let name: Option<String> = conn
-            .query_row("SELECT name FROM teams WHERE id = ?1", params![principal_id], |r| r.get(0))
-            .optional()
-            .map_err(|e| format!("Failed to check team: {e}"))?;
-        let Some(name) = name else {
+        let team_paths = load_team_full_paths(&conn)?;
+        let Some(full_name) = team_paths.get(principal_id).cloned() else {
             return Err("Team not found".to_string());
         };
-        (name, None)
+        (full_name, None)
     } else {
         let un: Option<String> = conn
             .query_row(
@@ -946,8 +1035,17 @@ mod tests {
 
         let jdm1 = create_team(&db, "JDM1 Team", "Top OEM team", None).unwrap();
         let fernvale = create_team(&db, "Fernvale Dev Team", "Product team", Some(&jdm1.id)).unwrap();
+        let other_proj = create_team(&db, "Other Dev Team", "Another project", Some(&jdm1.id)).unwrap();
         let pm_team = create_team(&db, "PM Team", "PM sub-team", Some(&fernvale.id)).unwrap();
+        let pm_team_other = create_team(&db, "PM Team", "Other PM sub-team", Some(&other_proj.id)).unwrap();
+        assert_eq!(pm_team.full_path, "JDM1 Team / Fernvale Dev Team / PM Team");
+        assert_eq!(pm_team_other.full_path, "JDM1 Team / Other Dev Team / PM Team");
+        // Duplicate sibling name under the same parent must fail
+        assert!(create_team(&db, "PM Team", "Duplicate sibling", Some(&fernvale.id)).is_err());
+
+        // Same user can belong to multiple teams
         add_team_member(&db, &pm_team.id, &alice_id).unwrap();
+        add_team_member(&db, &pm_team_other.id, &alice_id).unwrap();
 
         // Cycle rejection
         assert!(update_team(&db, &jdm1.id, "JDM1 Team", "", Some(&pm_team.id)).is_err());
@@ -982,6 +1080,48 @@ mod tests {
         assert!(alice_caps["sub"].can_manage_drawings);
         assert!(alice_caps["leaf"].can_view);
         assert!(!alice_caps["leaf"].can_manage_drawings);
+
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn migrates_legacy_unique_teams_table_and_preserves_members() {
+        let dir = std::env::temp_dir().join(format!("qone_teams_mig_{}", Uuid::new_v4().simple()));
+        std::fs::create_dir_all(&dir).unwrap();
+        {
+            let db = Db::open(&dir).unwrap();
+            let conn = db.conn.lock().unwrap();
+            conn.execute_batch(
+                r#"
+                PRAGMA foreign_keys = OFF;
+                DROP TABLE teams;
+                CREATE TABLE teams (
+                    id TEXT PRIMARY KEY,
+                    name TEXT NOT NULL UNIQUE,
+                    description TEXT NOT NULL DEFAULT '',
+                    created_at TEXT NOT NULL
+                );
+                INSERT INTO users (id, username, password_hash, created_at) VALUES ('u1', 'alice', 'h', 't');
+                INSERT INTO teams (id, name, description, created_at) VALUES ('t_root1', 'JDM1', '', 't');
+                INSERT INTO teams (id, name, description, created_at) VALUES ('t_root2', 'JDM2', '', 't');
+                INSERT INTO team_members (team_id, user_id, role_id) VALUES ('t_root1', 'u1', 'role_viewer');
+                PRAGMA foreign_keys = ON;
+                "#,
+            )
+            .unwrap();
+        }
+
+        let db = Db::open(&dir).unwrap();
+        let kc = KeychainState::default();
+        let c1 = create_team(&db, "PM Team", "", Some("t_root1")).unwrap();
+        let c2 = create_team(&db, "PM Team", "", Some("t_root2")).unwrap();
+        assert_eq!(c1.full_path, "JDM1 / PM Team");
+        assert_eq!(c2.full_path, "JDM2 / PM Team");
+
+        let teams = list_teams(&db, &kc).unwrap();
+        let jdm1 = teams.iter().find(|t| t.id == "t_root1").unwrap();
+        assert_eq!(jdm1.members.len(), 1);
+        assert_eq!(jdm1.members[0].user_id, "u1");
 
         let _ = std::fs::remove_dir_all(&dir);
     }

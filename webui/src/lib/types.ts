@@ -120,6 +120,7 @@ export interface TeamMemberEntry {
 export interface TeamSummary {
   id: string;
   name: string;
+  fullPath?: string;
   description: string;
   parentId: string | null;
   createdAt: string;

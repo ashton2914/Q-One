@@ -162,7 +162,7 @@ impl Db {
 
             CREATE TABLE IF NOT EXISTS teams (
                 id TEXT PRIMARY KEY,
-                name TEXT NOT NULL UNIQUE,
+                name TEXT NOT NULL,
                 description TEXT NOT NULL DEFAULT '',
                 parent_id TEXT REFERENCES teams(id) ON DELETE SET NULL,
                 created_at TEXT NOT NULL
@@ -210,6 +210,40 @@ impl Db {
             "ALTER TABLE teams ADD COLUMN parent_id TEXT REFERENCES teams(id) ON DELETE SET NULL",
             [],
         );
+        let teams_ddl: String = conn
+            .query_row(
+                "SELECT COALESCE(sql, '') FROM sqlite_master WHERE type = 'table' AND name = 'teams'",
+                [],
+                |r| r.get(0),
+            )
+            .unwrap_or_default();
+        if teams_ddl.to_ascii_uppercase().contains("UNIQUE") {
+            conn.execute_batch(
+                r#"
+                PRAGMA foreign_keys = OFF;
+                BEGIN IMMEDIATE;
+                CREATE TABLE teams_migrated (
+                    id TEXT PRIMARY KEY,
+                    name TEXT NOT NULL,
+                    description TEXT NOT NULL DEFAULT '',
+                    parent_id TEXT REFERENCES teams(id) ON DELETE SET NULL,
+                    created_at TEXT NOT NULL
+                );
+                INSERT INTO teams_migrated (id, name, description, parent_id, created_at)
+                SELECT id, name, description, parent_id, created_at FROM teams;
+                DROP TABLE teams;
+                ALTER TABLE teams_migrated RENAME TO teams;
+                COMMIT;
+                PRAGMA foreign_keys = ON;
+                "#,
+            )
+            .map_err(|e| format!("Failed to migrate teams table uniqueness: {e}"))?;
+        }
+        conn.execute(
+            "CREATE UNIQUE INDEX IF NOT EXISTS idx_teams_parent_name ON teams(COALESCE(parent_id, ''), name)",
+            [],
+        )
+        .map_err(|e| format!("Failed to create teams sibling unique index: {e}"))?;
         Ok(())
     }
 }

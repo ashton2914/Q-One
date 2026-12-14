@@ -285,6 +285,11 @@ export function TeamsView({ client }: TeamsViewProps) {
                       {depth > 0 && <ChevronRight className="h-3.5 w-3.5 text-ink-muted" />}
                       <FolderTree className="h-3.5 w-3.5 text-ink-muted" />
                       <h2 className="text-sm font-semibold text-ink-primary">{team.name}</h2>
+                      {depth > 0 && (
+                        <span className="font-mono text-[11px] text-ink-muted">
+                          {team.fullPath ?? teamPathMap.get(team.id) ?? team.name}
+                        </span>
+                      )}
                       <Badge tone="neutral" className="font-mono">
                         {team.members.length} {team.members.length === 1 ? "member" : "members"}
                       </Badge>
