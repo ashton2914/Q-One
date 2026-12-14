@@ -60,7 +60,7 @@ function parseHashTab(): NavTab {
 }
 
 export function App() {
-  const client = useMemo(() => new E2eeRpcClient(""), []);
+  const client = useMemo(() => new E2eeRpcClient("", "qone_server_e2ee_session"), []);
   const [booting, setBooting] = useState(true);
   const [bootError, setBootError] = useState<string | null>(null);
   const [serverInfo, setServerInfo] = useState<ServerInfo | null>(null);
@@ -104,7 +104,7 @@ export function App() {
   async function refreshBootstrap() {
     setBootError(null);
     try {
-      await client.connect();
+      await client.ensureConnected();
       const infoRes = await client.call<ServerInfo>("server.info");
       if (infoRes.status !== 200 || !infoRes.result) {
         throw new Error(infoRes.error ?? "Failed to fetch server info.");
@@ -186,6 +186,7 @@ export function App() {
       setConfirmPw("");
       clearAuthToken();
       client.authToken = null;
+      client.clearSession();
       setUser(null);
       void refreshBootstrap();
     } finally {
@@ -344,6 +345,7 @@ export function App() {
               onCurrentSessionKilled={() => {
                 clearAuthToken();
                 client.authToken = null;
+                client.clearSession();
                 setUser(null);
                 void refreshBootstrap();
               }}
