@@ -11,7 +11,44 @@ import { StatusView } from "./components/StatusView";
 import { Badge, Button, Input, Modal } from "./components/ui";
 import { UsersView } from "./components/UsersView";
 
-const TOKEN_STORAGE_KEY = "qone_server_auth_token";
+const SESSION_TOKEN_KEY = "qone_server_auth_token";
+const LOCAL_SESSION_KEY = "qone_server_auth_session";
+const REMEMBER_TTL_MS = 7 * 24 * 60 * 60 * 1000;
+
+function loadSavedToken(): string | null {
+  const tabTok = sessionStorage.getItem(SESSION_TOKEN_KEY);
+  if (tabTok) return tabTok;
+  const raw = localStorage.getItem(LOCAL_SESSION_KEY);
+  if (!raw) return null;
+  try {
+    const parsed = JSON.parse(raw) as { token?: string; expiresAt?: number };
+    if (parsed.token && typeof parsed.expiresAt === "number" && parsed.expiresAt > Date.now()) {
+      return parsed.token;
+    }
+  } catch {
+    // ignore malformed storage entry
+  }
+  localStorage.removeItem(LOCAL_SESSION_KEY);
+  return null;
+}
+
+function saveAuthToken(token: string, remember: boolean) {
+  if (remember) {
+    localStorage.setItem(
+      LOCAL_SESSION_KEY,
+      JSON.stringify({ token, expiresAt: Date.now() + REMEMBER_TTL_MS }),
+    );
+    sessionStorage.removeItem(SESSION_TOKEN_KEY);
+  } else {
+    sessionStorage.setItem(SESSION_TOKEN_KEY, token);
+    localStorage.removeItem(LOCAL_SESSION_KEY);
+  }
+}
+
+function clearAuthToken() {
+  sessionStorage.removeItem(SESSION_TOKEN_KEY);
+  localStorage.removeItem(LOCAL_SESSION_KEY);
+}
 
 type NavTab = "status" | "sessions" | "projects" | "users" | "settings";
 
@@ -79,7 +116,7 @@ export function App() {
         return;
       }
 
-      const savedToken = sessionStorage.getItem(TOKEN_STORAGE_KEY);
+      const savedToken = loadSavedToken();
       if (savedToken) {
         client.authToken = savedToken;
         const meRes = await client.call<AuthenticatedUser>("auth.me");
@@ -87,7 +124,7 @@ export function App() {
           setUser(meRes.result);
           return;
         }
-        sessionStorage.removeItem(TOKEN_STORAGE_KEY);
+        clearAuthToken();
         client.authToken = null;
       }
       setUser(null);
@@ -102,8 +139,12 @@ export function App() {
     void refreshBootstrap();
   }, []);
 
-  async function handleLoggedIn(token: string, loggedUser: AuthenticatedUser) {
-    sessionStorage.setItem(TOKEN_STORAGE_KEY, token);
+  async function handleLoggedIn(
+    token: string,
+    loggedUser: AuthenticatedUser,
+    remember = true,
+  ) {
+    saveAuthToken(token, remember);
     client.authToken = token;
     setUser(loggedUser);
     navigateTab(parseHashTab());
@@ -117,7 +158,7 @@ export function App() {
     } catch {
       // ignore network error on sign-out
     }
-    sessionStorage.removeItem(TOKEN_STORAGE_KEY);
+    clearAuthToken();
     client.authToken = null;
     setUser(null);
   }
@@ -143,7 +184,7 @@ export function App() {
       setOldPw("");
       setNewPw("");
       setConfirmPw("");
-      sessionStorage.removeItem(TOKEN_STORAGE_KEY);
+      clearAuthToken();
       client.authToken = null;
       setUser(null);
       void refreshBootstrap();
@@ -178,9 +219,9 @@ export function App() {
       <UnlockServerView
         client={client}
         fingerprint={serverInfo.fingerprint}
-        onUnlocked={async (token, loggedUser) => {
+        onUnlocked={async (token, loggedUser, remember) => {
           if (token && loggedUser) {
-            await handleLoggedIn(token, loggedUser);
+            await handleLoggedIn(token, loggedUser, remember);
             setServerInfo((prev) => (prev ? { ...prev, serverLocked: false } : prev));
           } else {
             await refreshBootstrap();
@@ -301,7 +342,7 @@ export function App() {
             <SessionsView
               client={client}
               onCurrentSessionKilled={() => {
-                sessionStorage.removeItem(TOKEN_STORAGE_KEY);
+                clearAuthToken();
                 client.authToken = null;
                 setUser(null);
                 void refreshBootstrap();

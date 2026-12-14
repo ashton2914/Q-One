@@ -3,7 +3,9 @@ import { Lock, ShieldCheck, KeyRound, UserPlus } from "lucide-react";
 import { E2eeRpcClient } from "../lib/e2eeClient";
 import type { AuthenticatedUser, ServerInfo } from "../lib/types";
 import { QOneLogo } from "./QOneLogo";
-import { Badge, Button, Input } from "./ui";
+import { Badge, Button, Input, Switch } from "./ui";
+
+const LAST_USERNAME_KEY = "qone_server_last_username";
 
 export function UnlockServerView({
   client,
@@ -12,10 +14,13 @@ export function UnlockServerView({
 }: {
   client: E2eeRpcClient;
   fingerprint: string;
-  onUnlocked: (token?: string, user?: AuthenticatedUser) => Promise<void>;
+  onUnlocked: (token?: string, user?: AuthenticatedUser, remember?: boolean) => Promise<void>;
 }) {
-  const [username, setUsername] = useState("");
+  const [username, setUsername] = useState(
+    () => localStorage.getItem(LAST_USERNAME_KEY) ?? "",
+  );
   const [password, setPassword] = useState("");
+  const [rememberMe, setRememberMe] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
 
@@ -29,12 +34,17 @@ export function UnlockServerView({
         setError(res.error ?? "Unlock failed.");
         return;
       }
+      if (rememberMe) {
+        localStorage.setItem(LAST_USERNAME_KEY, username);
+      } else {
+        localStorage.removeItem(LAST_USERNAME_KEY);
+      }
       const loginRes = await client.call<{ token: string; user: AuthenticatedUser }>("auth.login", {
         username,
         password,
       });
       if (loginRes.status === 200 && loginRes.result) {
-        await onUnlocked(loginRes.result.token, loginRes.result.user);
+        await onUnlocked(loginRes.result.token, loginRes.result.user, rememberMe);
       } else {
         await onUnlocked();
       }
@@ -73,6 +83,8 @@ export function UnlockServerView({
           <div>
             <label className="mb-1 block text-xs text-ink-secondary">Server Admin Username</label>
             <Input
+              name="username"
+              autoComplete="username"
               value={username}
               onChange={(e) => setUsername(e.target.value)}
               placeholder="admin"
@@ -84,12 +96,22 @@ export function UnlockServerView({
             <label className="mb-1 block text-xs text-ink-secondary">Admin Password</label>
             <Input
               type="password"
+              name="password"
+              autoComplete="current-password"
               value={password}
               onChange={(e) => setPassword(e.target.value)}
               placeholder="••••••••"
               required
             />
           </div>
+          <label className="flex items-center justify-between py-0.5 text-xs text-ink-secondary select-none">
+            <span>Keep me signed in (7 days)</span>
+            <Switch
+              checked={rememberMe}
+              onChange={setRememberMe}
+              label="Keep me signed in for 7 days"
+            />
+          </label>
           {error && <p className="text-xs text-accent-danger">{error}</p>}
           <Button type="submit" variant="primary" className="w-full" disabled={busy}>
             {busy ? "Unlocking..." : "Unlock Server"}
@@ -107,13 +129,16 @@ export function AuthScreen({
 }: {
   client: E2eeRpcClient;
   serverInfo: ServerInfo;
-  onLoggedIn: (token: string, user: AuthenticatedUser) => Promise<void>;
+  onLoggedIn: (token: string, user: AuthenticatedUser, remember?: boolean) => Promise<void>;
 }) {
   const canSelfRegister = serverInfo.registrationPolicy !== "admin_only";
   const [tab, setTab] = useState<"login" | "register">("login");
-  const [username, setUsername] = useState("");
+  const [username, setUsername] = useState(
+    () => localStorage.getItem(LAST_USERNAME_KEY) ?? "",
+  );
   const [displayName, setDisplayName] = useState("");
   const [password, setPassword] = useState("");
+  const [rememberMe, setRememberMe] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
@@ -133,7 +158,12 @@ export function AuthScreen({
           setError(res.error ?? "Login failed.");
           return;
         }
-        await onLoggedIn(res.result.token, res.result.user);
+        if (rememberMe) {
+          localStorage.setItem(LAST_USERNAME_KEY, username);
+        } else {
+          localStorage.removeItem(LAST_USERNAME_KEY);
+        }
+        await onLoggedIn(res.result.token, res.result.user, rememberMe);
       } else {
         const res = await client.call<{ userId: string; approved: boolean }>("auth.register", {
           username,
@@ -208,6 +238,8 @@ export function AuthScreen({
           <div>
             <label className="mb-1 block text-xs text-ink-secondary">Username</label>
             <Input
+              name="username"
+              autoComplete="username"
               value={username}
               onChange={(e) => setUsername(e.target.value)}
               placeholder="username"
@@ -229,12 +261,24 @@ export function AuthScreen({
             <label className="mb-1 block text-xs text-ink-secondary">Password</label>
             <Input
               type="password"
+              name="password"
+              autoComplete={tab === "register" ? "new-password" : "current-password"}
               value={password}
               onChange={(e) => setPassword(e.target.value)}
               placeholder="••••••••"
               required
             />
           </div>
+          {tab === "login" && (
+            <label className="flex items-center justify-between py-0.5 text-xs text-ink-secondary select-none">
+              <span>Keep me signed in (7 days)</span>
+              <Switch
+                checked={rememberMe}
+                onChange={setRememberMe}
+                label="Keep me signed in for 7 days"
+              />
+            </label>
+          )}
           {notice && <p className="text-xs text-accent-active">{notice}</p>}
           {error && <p className="text-xs text-accent-danger">{error}</p>}
           <Button type="submit" variant="primary" className="w-full" disabled={busy}>
