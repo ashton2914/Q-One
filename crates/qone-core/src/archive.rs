@@ -580,6 +580,240 @@ pub fn read_qone(path: &Path) -> Result<(ProjectData, HashMap<String, Vec<u8>>),
     Ok((project, drawings_map))
 }
 
+fn read_project_json_from_zip<R: Read + Seek>(
+    archive: &mut ZipArchive<R>,
+) -> Result<ProjectData, String> {
+    let mut json_entry = archive
+        .by_name("project.json")
+        .map_err(|_| "Archive is missing project.json.".to_string())?;
+    let mut json_text = String::new();
+    json_entry
+        .read_to_string(&mut json_text)
+        .map_err(|e| format!("Failed to read project.json: {}", e))?;
+    let raw_value: serde_json::Value =
+        serde_json::from_str(&json_text).map_err(|e| format!("Invalid project.json format: {}", e))?;
+    let mut project: ProjectData =
+        serde_json::from_value(raw_value).map_err(|e| format!("Invalid project.json format: {}", e))?;
+    if project.schema_version != CURRENT_SCHEMA_VERSION {
+        return Err(format!(
+            "Unsupported .qone schema version {} (expected {}).",
+            project.schema_version, CURRENT_SCHEMA_VERSION
+        ));
+    }
+    migrate_legacy_project_data(&mut project);
+    Ok(project)
+}
+
+fn stream_extract_zip_to_blobs<R: Read + Seek, F>(
+    reader: R,
+    mut write_blob: F,
+) -> Result<ProjectData, String>
+where
+    F: FnMut(&str, &mut dyn Read) -> Result<(), String>,
+{
+    let mut archive = ZipArchive::new(reader)
+        .map_err(|e| format!("Project file is not a valid .qone archive: {}", e))?;
+    let project = read_project_json_from_zip(&mut archive)?;
+
+    for drawing in &project.drawings {
+        validate_archive_path(&drawing.archive_path)?;
+        let mut entry = archive.by_name(&drawing.archive_path).map_err(|_| {
+            format!("Archive is missing drawing '{}'.", drawing.archive_path)
+        })?;
+        let mut magic = [0u8; 5];
+        entry
+            .read_exact(&mut magic)
+            .map_err(|_| format!("Drawing '{}' is truncated or not a valid PDF.", drawing.archive_path))?;
+        validate_pdf_bytes(&magic)?;
+        let mut chained = io::Cursor::new(magic).chain(entry);
+        write_blob(&drawing.archive_path, &mut chained)?;
+    }
+
+    for asset in &project.assets {
+        validate_asset_archive_path(&asset.archive_path)?;
+        let mut entry = archive.by_name(&asset.archive_path).map_err(|_| {
+            format!("Archive is missing asset '{}'.", asset.archive_path)
+        })?;
+        write_blob(&asset.archive_path, &mut entry)?;
+    }
+
+    Ok(project)
+}
+
+/// Streams `drawings/*` and `assets/*` entries out of a `.qone` file (plain or `QONEENC1`) in `O(64 KiB)` RAM.
+pub fn stream_extract_qone_to_blobs<F>(
+    path: &Path,
+    password: Option<&str>,
+    write_blob: F,
+) -> Result<ProjectData, QoneOpenError>
+where
+    F: FnMut(&str, &mut dyn Read) -> Result<(), String>,
+{
+    match inspect_qone_file(path).map_err(QoneOpenError::Other)? {
+        QoneContainerFormat::PlainZip => {
+            let file = File::open(path).map_err(|e| {
+                QoneOpenError::Other(format!(
+                    "Failed to open project file '{}': {}",
+                    path.display(),
+                    e
+                ))
+            })?;
+            stream_extract_zip_to_blobs(file, write_blob).map_err(QoneOpenError::Other)
+        }
+        QoneContainerFormat::Encrypted(header) => {
+            validate_qone_enc_header(&header).map_err(QoneOpenError::from)?;
+            let file = File::open(path).map_err(|e| {
+                QoneOpenError::Other(format!(
+                    "Failed to open project file '{}': {}",
+                    path.display(),
+                    e
+                ))
+            })?;
+            let file_len = file
+                .metadata()
+                .map_err(|e| {
+                    QoneOpenError::Other(format!(
+                        "Failed to inspect project file '{}': {}",
+                        path.display(),
+                        e
+                    ))
+                })?
+                .len();
+            if expected_encrypted_len(&header) != Some(file_len) {
+                return Err(QoneOpenError::from(QoneCryptoError::InvalidFormat));
+            }
+            let pw = password.ok_or(QoneOpenError::PasswordRequired)?;
+            let enc_reader =
+                EncryptedSeekableReader::open(file, file_len, pw).map_err(QoneOpenError::from)?;
+            stream_extract_zip_to_blobs(enc_reader, write_blob).map_err(QoneOpenError::Other)
+        }
+        QoneContainerFormat::Invalid => Err(QoneOpenError::Other(
+            "Project file is not a valid .qone archive.".to_string(),
+        )),
+    }
+}
+
+fn write_zip_streaming_blobs<W: Write + Seek, F>(
+    writer: W,
+    project: &ProjectData,
+    mut open_blob: F,
+) -> Result<(), String>
+where
+    F: FnMut(&str) -> Result<Box<dyn Read>, String>,
+{
+    let mut zip_writer = ZipWriter::new(writer);
+    let json_bytes = serde_json::to_vec_pretty(project)
+        .map_err(|e| format!("Failed to serialize project metadata: {}", e))?;
+    zip_writer
+        .start_file(
+            "project.json",
+            SimpleFileOptions::default().compression_method(CompressionMethod::Deflated),
+        )
+        .map_err(|e| format!("Failed to start project.json entry: {}", e))?;
+    zip_writer
+        .write_all(&json_bytes)
+        .map_err(|e| format!("Failed to write project.json: {}", e))?;
+
+    for drawing in &project.drawings {
+        validate_archive_path(&drawing.archive_path)?;
+        let mut reader = open_blob(&drawing.archive_path)?;
+        zip_writer
+            .start_file(
+                &drawing.archive_path,
+                SimpleFileOptions::default().compression_method(CompressionMethod::Stored),
+            )
+            .map_err(|e| format!("Failed to start drawing PDF entry: {}", e))?;
+        io::copy(&mut reader, &mut zip_writer)
+            .map_err(|e| format!("Failed to stream drawing PDF bytes: {}", e))?;
+    }
+
+    for asset in &project.assets {
+        validate_asset_archive_path(&asset.archive_path)?;
+        let mut reader = open_blob(&asset.archive_path)?;
+        zip_writer
+            .start_file(
+                &asset.archive_path,
+                SimpleFileOptions::default().compression_method(CompressionMethod::Stored),
+            )
+            .map_err(|e| format!("Failed to start asset entry: {}", e))?;
+        io::copy(&mut reader, &mut zip_writer)
+            .map_err(|e| format!("Failed to stream asset bytes: {}", e))?;
+    }
+
+    zip_writer
+        .finish()
+        .map_err(|e| format!("Failed to finalize .qone archive: {}", e))?;
+    Ok(())
+}
+
+/// Streams `project.json` + blob readers into a plain or `QONEENC1` `.qone` file in `O(64 KiB)` RAM.
+pub fn stream_assemble_qone_from_blobs<F>(
+    dest_path: &Path,
+    project: &ProjectData,
+    password: Option<&str>,
+    open_blob: F,
+) -> Result<(), String>
+where
+    F: FnMut(&str) -> Result<Box<dyn Read>, String>,
+{
+    if project.schema_version != CURRENT_SCHEMA_VERSION {
+        return Err(format!(
+            "Unsupported project schema version: {}",
+            project.schema_version
+        ));
+    }
+    let parent = dest_path
+        .parent()
+        .filter(|p| !p.as_os_str().is_empty())
+        .unwrap_or_else(|| Path::new("."));
+    let mut temp_file = NamedTempFile::new_in(parent)
+        .map_err(|e| format!("Failed to create temporary project file: {}", e))?;
+
+    if let Some(pw) = password {
+        if pw.trim().is_empty() {
+            return Err(QoneCryptoError::EmptyPassword.to_string());
+        }
+        let mut zip_temp = NamedTempFile::new_in(parent)
+            .map_err(|e| format!("Failed to create temporary ZIP buffer: {}", e))?;
+        write_zip_streaming_blobs(zip_temp.as_file_mut(), project, open_blob)?;
+        zip_temp
+            .as_file_mut()
+            .flush()
+            .map_err(|e| format!("Failed to flush temporary ZIP buffer: {}", e))?;
+        let plaintext_len = zip_temp
+            .as_file()
+            .metadata()
+            .map_err(|e| format!("Failed to stat temporary ZIP buffer: {}", e))?
+            .len();
+        zip_temp
+            .as_file_mut()
+            .seek(SeekFrom::Start(0))
+            .map_err(|e| format!("Failed to rewind temporary ZIP buffer: {}", e))?;
+        encrypt_qone_stream(
+            zip_temp.as_file_mut(),
+            plaintext_len,
+            temp_file.as_file_mut(),
+            pw,
+        )
+        .map_err(|e| e.to_string())?;
+    } else {
+        write_zip_streaming_blobs(temp_file.as_file_mut(), project, open_blob)?;
+    }
+
+    temp_file
+        .as_file()
+        .sync_all()
+        .map_err(|e| format!("Failed to flush project file to disk: {}", e))?;
+    temp_file.persist(dest_path).map_err(|e| {
+        format!(
+            "Failed to save project file '{}': {}",
+            dest_path.display(),
+            e.error
+        )
+    })?;
+    Ok(())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -697,5 +931,64 @@ mod tests {
         rekey_qone_file(&path, Some("pw1"), Some("pw2")).unwrap();
         let (_, loaded_drawings2, _, _) = read_qone_with_password(&path, Some("pw2")).unwrap();
         assert_eq!(loaded_drawings2["drw-big"], large_pdf);
+    }
+
+    #[test]
+    fn stream_extract_and_assemble_multi_chunk_roundtrip() {
+        let dir = tempdir().unwrap();
+        let src_path = dir.path().join("src.qone");
+        let dst_path = dir.path().join("dst.qone");
+        let blobs_dir = dir.path().join("blobs");
+        std::fs::create_dir_all(&blobs_dir).unwrap();
+
+        let (mut project, mut drawings, mut assets) = sample_project();
+        let mut large_pdf = b"%PDF-1.7\n".to_vec();
+        large_pdf.resize(150_000, b'B');
+        project.drawings.push(crate::model::DrawingEntry {
+            id: "drw-s".to_string(),
+            version: "1".to_string(),
+            filename: "stream.pdf".to_string(),
+            archive_path: "drawings/drw-s.pdf".to_string(),
+            page_count: 1,
+            annotsets: vec![],
+            latest_annotset_id: None,
+            created_by: None,
+            created_at: None,
+            updated_by: None,
+            updated_at: None,
+        });
+        project.assets.push(crate::model::ProjectAssetEntry {
+            id: "ast-s".to_string(),
+            filename: "fig.png".to_string(),
+            mime_type: "image/png".to_string(),
+            archive_path: "assets/ast-s.png".to_string(),
+        });
+        drawings.insert("drw-s".to_string(), large_pdf.clone());
+        assets.insert("ast-s".to_string(), vec![1, 2, 3, 4, 5]);
+
+        write_qone_atomic_with_password(&src_path, &project, &drawings, &assets, Some("pw-src"))
+            .unwrap();
+
+        let extracted_project =
+            stream_extract_qone_to_blobs(&src_path, Some("pw-src"), |archive_path, reader| {
+                let target = blobs_dir.join(archive_path.replace('/', "_"));
+                let mut f = File::create(target).map_err(|e| e.to_string())?;
+                io::copy(reader, &mut f).map_err(|e| e.to_string())?;
+                Ok(())
+            })
+            .unwrap();
+
+        stream_assemble_qone_from_blobs(&dst_path, &extracted_project, Some("pw-dst"), |archive_path| {
+            let target = blobs_dir.join(archive_path.replace('/', "_"));
+            let f = File::open(target).map_err(|e| e.to_string())?;
+            Ok(Box::new(f))
+        })
+        .unwrap();
+
+        let (loaded, loaded_drw, loaded_ast, _) =
+            read_qone_with_password(&dst_path, Some("pw-dst")).unwrap();
+        assert_eq!(loaded.project_id, "proj-enc");
+        assert_eq!(loaded_drw["drw-s"], large_pdf);
+        assert_eq!(loaded_ast["ast-s"], vec![1, 2, 3, 4, 5]);
     }
 }
