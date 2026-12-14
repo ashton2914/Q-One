@@ -571,4 +571,5 @@ export interface OpenedProjectPayload {
   project: ProjectData;
   activeDrawingId: string | null;
   pdfBytes: Uint8Array | null;
+  isEncrypted?: boolean;
 }
