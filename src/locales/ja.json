@@ -1277,8 +1277,8 @@
   "security.removeConfirm": "このプロジェクトのパスワード保護を解除しますか？.qone ファイルは非暗号化で保存されます。",
   "security.showPassword": "パスワードを表示",
   "security.hidePassword": "パスワードを非表示",
-  "menu.connectServer": "Q-One Server に接続…",
-  "server.connectTitle": "Q-One Server に接続",
+  "menu.connectServer": "Q-One Server マネージャー",
+  "server.connectTitle": "Q-One Server マネージャー",
   "server.savedServers": "保存済みサーバー",
   "server.newConnection": "新規接続",
   "server.connectBtn": "接続",
@@ -1303,5 +1303,11 @@
   "server.disconnect": "切断",
   "server.conflictBanner": "{unitKey} でバージョン競合が発生しました：サーバーに新しい変更があります。",
   "server.reloadLatest": "最新を再読み込み",
-  "common.confirm": "確認"
+  "common.confirm": "確認",
+  "server.addServer": "Q-One Server を追加",
+  "server.backToServers": "サーバー一覧",
+  "server.signedInAs": "ログイン中のアカウント",
+  "server.switchAccount": "アカウントを切り替え",
+  "server.noSavedServers": "保存された Q-One Server はまだありません。",
+  "server.projectsHeading": "プロジェクト"
 }

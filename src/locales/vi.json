@@ -1277,8 +1277,8 @@
   "security.removeConfirm": "Xóa bảo vệ bằng mật khẩu khỏi dự án này? Tệp .qone sẽ được lưu không mã hóa.",
   "security.showPassword": "Hiện mật khẩu",
   "security.hidePassword": "Ẩn mật khẩu",
-  "menu.connectServer": "Kết nối tới Q-One Server…",
-  "server.connectTitle": "Kết nối tới Q-One Server",
+  "menu.connectServer": "Trình quản lý Q-One Server",
+  "server.connectTitle": "Trình quản lý Q-One Server",
   "server.savedServers": "Máy chủ đã lưu",
   "server.newConnection": "Kết nối mới",
   "server.connectBtn": "Kết nối",
@@ -1303,5 +1303,11 @@
   "server.disconnect": "Ngắt kết nối",
   "server.conflictBanner": "Xung đột phiên bản tại {unitKey}: máy chủ có thay đổi mới hơn.",
   "server.reloadLatest": "Tải lại bản mới nhất",
-  "common.confirm": "Xác nhận"
+  "common.confirm": "Xác nhận",
+  "server.addServer": "Thêm Q-One Server",
+  "server.backToServers": "Máy chủ",
+  "server.signedInAs": "Đang đăng nhập với",
+  "server.switchAccount": "Chuyển tài khoản",
+  "server.noSavedServers": "Chưa có Q-One Server nào được lưu.",
+  "server.projectsHeading": "Dự án"
 }

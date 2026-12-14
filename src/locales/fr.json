@@ -1277,8 +1277,8 @@
   "security.removeConfirm": "Supprimer la protection par mot de passe ? Le fichier .qone sera enregistré sans chiffrement.",
   "security.showPassword": "Afficher le mot de passe",
   "security.hidePassword": "Masquer le mot de passe",
-  "menu.connectServer": "Se connecter à Q-One Server…",
-  "server.connectTitle": "Se connecter à Q-One Server",
+  "menu.connectServer": "Gestionnaire Q-One Server",
+  "server.connectTitle": "Gestionnaire Q-One Server",
   "server.savedServers": "Serveurs enregistrés",
   "server.newConnection": "Nouvelle connexion",
   "server.connectBtn": "Connecter",
@@ -1303,5 +1303,11 @@
   "server.disconnect": "Déconnecter",
   "server.conflictBanner": "Conflit de version sur {unitKey} : le serveur contient des modifications plus récentes.",
   "server.reloadLatest": "Recharger la dernière version",
-  "common.confirm": "Confirmer"
+  "common.confirm": "Confirmer",
+  "server.addServer": "Ajouter un Q-One Server",
+  "server.backToServers": "Serveurs",
+  "server.signedInAs": "Connecté en tant que",
+  "server.switchAccount": "Changer de compte",
+  "server.noSavedServers": "Aucun Q-One Server enregistré.",
+  "server.projectsHeading": "Projets"
 }

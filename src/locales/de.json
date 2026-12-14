@@ -1277,8 +1277,8 @@
   "security.removeConfirm": "Passwortschutz für dieses Projekt entfernen? Die .qone-Datei wird unverschlüsselt gespeichert.",
   "security.showPassword": "Passwort anzeigen",
   "security.hidePassword": "Passwort verbergen",
-  "menu.connectServer": "Mit Q-One Server verbinden…",
-  "server.connectTitle": "Mit Q-One Server verbinden",
+  "menu.connectServer": "Q-One Server-Manager",
+  "server.connectTitle": "Q-One Server-Manager",
   "server.savedServers": "Gespeicherte Server",
   "server.newConnection": "Neue Verbindung",
   "server.connectBtn": "Verbinden",
@@ -1303,5 +1303,11 @@
   "server.disconnect": "Trennen",
   "server.conflictBanner": "Versionskonflikt bei {unitKey}: Auf dem Server gibt es neuere Änderungen.",
   "server.reloadLatest": "Neueste Version laden",
-  "common.confirm": "Bestätigen"
+  "common.confirm": "Bestätigen",
+  "server.addServer": "Q-One Server hinzufügen",
+  "server.backToServers": "Server",
+  "server.signedInAs": "Angemeldet als",
+  "server.switchAccount": "Konto wechseln",
+  "server.noSavedServers": "Noch keine Q-One Server gespeichert.",
+  "server.projectsHeading": "Projekte"
 }

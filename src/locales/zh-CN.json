@@ -1277,8 +1277,8 @@
   "security.removeConfirm": "确定移除此项目的密码保护吗？.qone 文件将以未加密格式保存。",
   "security.showPassword": "显示密码",
   "security.hidePassword": "隐藏密码",
-  "menu.connectServer": "连接到 Q-One Server…",
-  "server.connectTitle": "连接到 Q-One Server",
+  "menu.connectServer": "Q-One Server 管理器",
+  "server.connectTitle": "Q-One Server 管理器",
   "server.savedServers": "已保存的服务器",
   "server.newConnection": "新建连接",
   "server.connectBtn": "连接",
@@ -1303,5 +1303,11 @@
   "server.disconnect": "断开连接",
   "server.conflictBanner": "{unitKey} 发生版本冲突：服务器存在更新。",
   "server.reloadLatest": "重新加载最新",
-  "common.confirm": "确认"
+  "common.confirm": "确认",
+  "server.addServer": "添加 Q-One Server",
+  "server.backToServers": "服务器列表",
+  "server.signedInAs": "当前登录账户",
+  "server.switchAccount": "切换账户",
+  "server.noSavedServers": "尚未添加任何 Q-One Server。",
+  "server.projectsHeading": "已有项目"
 }

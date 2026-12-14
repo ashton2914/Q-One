@@ -1277,8 +1277,8 @@
   "security.removeConfirm": "Remove password protection from this project? The .qone file will be saved unencrypted.",
   "security.showPassword": "Show password",
   "security.hidePassword": "Hide password",
-  "menu.connectServer": "Connect to Q-One Server…",
-  "server.connectTitle": "Connect to Q-One Server",
+  "menu.connectServer": "Q-One Server Manager",
+  "server.connectTitle": "Q-One Server Manager",
   "server.savedServers": "Saved Servers",
   "server.newConnection": "New Connection",
   "server.connectBtn": "Connect",
@@ -1303,5 +1303,11 @@
   "server.disconnect": "Disconnect",
   "server.conflictBanner": "Version conflict on {unitKey}: server has newer changes.",
   "server.reloadLatest": "Reload Latest",
-  "common.confirm": "Confirm"
+  "common.confirm": "Confirm",
+  "server.addServer": "Add Q-One Server",
+  "server.backToServers": "Servers",
+  "server.signedInAs": "Signed in as",
+  "server.switchAccount": "Switch Account",
+  "server.noSavedServers": "No Q-One Servers saved yet.",
+  "server.projectsHeading": "Projects"
 }

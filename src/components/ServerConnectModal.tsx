@@ -1,14 +1,18 @@
 import { useEffect, useState, type FormEvent } from "react";
 import {
+  ArrowLeft,
   Check,
+  ChevronRight,
   FolderOpen,
   KeyRound,
   Lock,
   Plus,
+  RefreshCw,
   Server,
   ShieldAlert,
   ShieldCheck,
   Trash2,
+  UserCheck,
   UserPlus,
 } from "lucide-react";
 import { useI18n } from "../contexts/I18nContext";
@@ -26,7 +30,15 @@ export interface ConnectedServerContext {
   projectSummary: ServerProjectSummary;
 }
 
-type ModalStep = "servers" | "tofu" | "unlock" | "auth" | "changePw" | "projects";
+interface CachedServerSession {
+  client: QOneServerClient;
+  serverInfo: ServerInfo;
+  user: ServerUser;
+}
+
+const sessionCache = new Map<string, CachedServerSession>();
+
+type ModalStep = "servers" | "add" | "tofu" | "unlock" | "auth" | "changePw" | "projects";
 
 function formatBytes(bytes: number): string {
   if (bytes <= 0) return "0 B";
@@ -79,11 +91,41 @@ export function ServerConnectModal({
     }
   }, [open]);
 
-  async function initiateConnect(conn: SavedServerConnection) {
+  async function loadProjects(c: QOneServerClient) {
+    const pRes = await c.call<ServerProjectSummary[]>("project.list");
+    if (pRes.status !== 200 || !pRes.result) {
+      throw new Error(pRes.error ?? "Failed to load server projects.");
+    }
+    setProjects(pRes.result);
+    setStep("projects");
+  }
+
+  async function enterServer(conn: SavedServerConnection) {
     setBusy(true);
     setError(null);
     setNotice(null);
+    setActiveConn(conn);
+    setUsername(conn.lastUsername ?? "");
+
     try {
+      const cached = sessionCache.get(conn.id);
+      if (cached) {
+        const meRes = await cached.client.call<ServerUser>("auth.me");
+        if (meRes.status === 200 && meRes.result) {
+          cached.user = meRes.result;
+          setClient(cached.client);
+          setServerInfo(cached.serverInfo);
+          setUser(meRes.result);
+          if (meRes.result.mustChangePassword) {
+            setStep("changePw");
+            return;
+          }
+          await loadProjects(cached.client);
+          return;
+        }
+        sessionCache.delete(conn.id);
+      }
+
       const c = new QOneServerClient(conn.url, conn.pinnedFingerprint ?? null);
       await c.connect(conn.pinnedFingerprint ?? null);
       const infoRes = await c.call<ServerInfo>("server.info");
@@ -92,8 +134,6 @@ export function ServerConnectModal({
       }
       setClient(c);
       setServerInfo(infoRes.result);
-      setActiveConn(conn);
-      setUsername(conn.lastUsername ?? "");
 
       if (!conn.pinnedFingerprint) {
         setStep("tofu");
@@ -117,7 +157,7 @@ export function ServerConnectModal({
     if (!cleanUrl) return;
     const existing = savedServers.find((s) => s.url === cleanUrl);
     if (existing) {
-      await initiateConnect(existing);
+      await enterServer(existing);
       return;
     }
     const nextConn: SavedServerConnection = {
@@ -128,7 +168,7 @@ export function ServerConnectModal({
       lastUsername: null,
     };
     await onSaveServers([nextConn, ...savedServers]);
-    await initiateConnect(nextConn);
+    await enterServer(nextConn);
   }
 
   async function handleTrustFingerprint() {
@@ -145,6 +185,29 @@ export function ServerConnectModal({
     setStep(serverInfo.serverLocked ? "unlock" : "auth");
   }
 
+  async function finishLogin(
+    c: QOneServerClient,
+    conn: SavedServerConnection,
+    info: ServerInfo,
+    loggedUser: ServerUser,
+  ) {
+    setUser(loggedUser);
+    sessionCache.set(conn.id, { client: c, serverInfo: info, user: loggedUser });
+    const updatedConn: SavedServerConnection = {
+      ...conn,
+      lastUsername: loggedUser.username,
+    };
+    const nextList = savedServers.map((s) => (s.id === updatedConn.id ? updatedConn : s));
+    await onSaveServers(nextList);
+    setActiveConn(updatedConn);
+
+    if (loggedUser.mustChangePassword) {
+      setStep("changePw");
+      return;
+    }
+    await loadProjects(c);
+  }
+
   async function handleUnlock(e: FormEvent) {
     e.preventDefault();
     if (!client || !activeConn) return;
@@ -156,29 +219,20 @@ export function ServerConnectModal({
         setError(res.error ?? "Unlock failed.");
         return;
       }
+      let nextInfo = serverInfo;
       const infoRes = await client.call<ServerInfo>("server.info");
       if (infoRes.status === 200 && infoRes.result) {
+        nextInfo = infoRes.result;
         setServerInfo(infoRes.result);
       }
       const loginRes = await client.call<{ token: string; user: ServerUser }>("auth.login", {
         username,
         password,
       });
-      if (loginRes.status === 200 && loginRes.result) {
+      if (loginRes.status === 200 && loginRes.result && nextInfo) {
         client.authToken = loginRes.result.token;
-        setUser(loginRes.result.user);
-        const updatedConn: SavedServerConnection = {
-          ...activeConn,
-          lastUsername: loginRes.result.user.username,
-        };
-        const nextList = savedServers.map((s) => (s.id === updatedConn.id ? updatedConn : s));
-        await onSaveServers(nextList);
-        setActiveConn(updatedConn);
-        if (loginRes.result.user.mustChangePassword) {
-          setStep("changePw");
-          return;
-        }
-        await loadProjects(client);
+        setPassword("");
+        await finishLogin(client, activeConn, nextInfo, loginRes.result.user);
         return;
       }
       setStep("auth");
@@ -187,18 +241,9 @@ export function ServerConnectModal({
     }
   }
 
-  async function loadProjects(c: QOneServerClient) {
-    const pRes = await c.call<ServerProjectSummary[]>("project.list");
-    if (pRes.status !== 200 || !pRes.result) {
-      throw new Error(pRes.error ?? "Failed to load server projects.");
-    }
-    setProjects(pRes.result);
-    setStep("projects");
-  }
-
   async function handleAuth(e: FormEvent) {
     e.preventDefault();
-    if (!client || !activeConn) return;
+    if (!client || !activeConn || !serverInfo) return;
     setBusy(true);
     setError(null);
     setNotice(null);
@@ -213,21 +258,8 @@ export function ServerConnectModal({
           return;
         }
         client.authToken = res.result.token;
-        setUser(res.result.user);
-
-        const updatedConn: SavedServerConnection = {
-          ...activeConn,
-          lastUsername: res.result.user.username,
-        };
-        const nextList = savedServers.map((s) => (s.id === updatedConn.id ? updatedConn : s));
-        await onSaveServers(nextList);
-        setActiveConn(updatedConn);
-
-        if (res.result.user.mustChangePassword) {
-          setStep("changePw");
-          return;
-        }
-        await loadProjects(client);
+        setPassword("");
+        await finishLogin(client, activeConn, serverInfo, res.result.user);
       } else {
         const res = await client.call<{ userId: string; approved: boolean }>("auth.register", {
           username,
@@ -239,9 +271,7 @@ export function ServerConnectModal({
           return;
         }
         setNotice(
-          res.result.approved
-            ? t("server.registerApproved")
-            : t("server.registerPending"),
+          res.result.approved ? t("server.registerApproved") : t("server.registerPending"),
         );
         setAuthTab("login");
         setPassword("");
@@ -253,9 +283,27 @@ export function ServerConnectModal({
     }
   }
 
+  async function handleSwitchAccount() {
+    if (!client || !activeConn) return;
+    setError(null);
+    try {
+      if (client.authToken) {
+        await client.call("auth.logout");
+      }
+    } catch {
+      // ignore logout transport error
+    }
+    client.authToken = null;
+    sessionCache.delete(activeConn.id);
+    setUser(null);
+    setProjects([]);
+    setPassword("");
+    setStep("auth");
+  }
+
   async function handleChangePassword(e: FormEvent) {
     e.preventDefault();
-    if (!client || !user) return;
+    if (!client || !user || !activeConn) return;
     if (newPw !== confirmPw) {
       setError("Passwords do not match.");
       return;
@@ -271,7 +319,11 @@ export function ServerConnectModal({
         setError(res.error ?? "Password update failed.");
         return;
       }
-      setUser({ ...user, mustChangePassword: false });
+      const nextUser = { ...user, mustChangePassword: false };
+      setUser(nextUser);
+      if (serverInfo) {
+        sessionCache.set(activeConn.id, { client, serverInfo, user: nextUser });
+      }
       await loadProjects(client);
     } finally {
       setBusy(false);
@@ -306,7 +358,38 @@ export function ServerConnectModal({
       icon={<Server className="h-4 w-4 text-ink-secondary" />}
       size="md"
     >
-      <div className="space-y-4">
+      <div className="space-y-4 p-4">
+        {step !== "servers" && step !== "add" && activeConn && (
+          <div className="flex items-center justify-between border-b border-border-subtle pb-3">
+            <div className="flex items-center gap-2 min-w-0">
+              <Button
+                type="button"
+                variant="ghost"
+                size="sm"
+                onClick={() => {
+                  setError(null);
+                  setNotice(null);
+                  setStep("servers");
+                }}
+              >
+                <ArrowLeft className="h-3.5 w-3.5" />
+                {t("server.backToServers")}
+              </Button>
+              <div className="min-w-0">
+                <div className="truncate text-xs font-medium text-ink-primary">
+                  {activeConn.label}
+                </div>
+                <div className="truncate font-mono text-[10px] text-ink-muted">
+                  {activeConn.url}
+                </div>
+              </div>
+            </div>
+            <Badge tone="active">
+              <ShieldCheck className="h-3 w-3" /> E2EE
+            </Badge>
+          </div>
+        )}
+
         {error && (
           <div className="rounded-md border border-accent-danger/40 bg-accent-danger/10 px-3 py-2 text-xs text-accent-danger">
             {error}
@@ -319,83 +402,118 @@ export function ServerConnectModal({
         )}
 
         {step === "servers" && (
-          <div className="space-y-4">
-            {savedServers.length > 0 && (
-              <div className="space-y-1.5">
-                <div className="text-xs font-medium text-ink-secondary">
-                  {t("server.savedServers")}
-                </div>
-                <div className="max-h-40 space-y-1.5 overflow-y-auto">
-                  {savedServers.map((s) => (
+          <div className="space-y-3">
+            <div className="flex items-center justify-between">
+              <span className="text-xs font-medium text-ink-secondary">
+                {t("server.savedServers")}
+              </span>
+              <Button
+                type="button"
+                variant="primary"
+                size="sm"
+                onClick={() => {
+                  setError(null);
+                  setStep("add");
+                }}
+              >
+                <Plus className="h-3.5 w-3.5" />
+                {t("server.addServer")}
+              </Button>
+            </div>
+
+            {savedServers.length === 0 ? (
+              <div className="rounded-md border border-dashed border-border-subtle bg-surface-chrome/60 px-4 py-8 text-center text-xs text-ink-muted">
+                {t("server.noSavedServers")}
+              </div>
+            ) : (
+              <div className="max-h-72 space-y-2 overflow-y-auto">
+                {savedServers.map((s) => {
+                  const cached = sessionCache.get(s.id);
+                  return (
                     <div
                       key={s.id}
-                      className="flex items-center justify-between rounded-md border border-border-subtle bg-surface-chrome px-3 py-2"
+                      role="button"
+                      tabIndex={0}
+                      onClick={() => void enterServer(s)}
+                      onKeyDown={(e) => {
+                        if (e.key === "Enter" || e.key === " ") {
+                          e.preventDefault();
+                          void enterServer(s);
+                        }
+                      }}
+                      className="flex cursor-pointer items-center justify-between rounded-md border border-border-subtle bg-surface-chrome px-3 py-2.5 transition-colors hover:border-border-control hover:bg-surface-raised"
                     >
                       <div className="min-w-0 flex-1">
-                        <div className="flex items-center gap-2">
+                        <div className="flex flex-wrap items-center gap-2">
                           <span className="text-xs font-medium text-ink-primary">{s.label}</span>
                           {s.pinnedFingerprint && (
                             <Badge tone="active">
                               <ShieldCheck className="h-3 w-3" /> TOFU
                             </Badge>
                           )}
+                          {cached && (
+                            <Badge tone="accent">
+                              <UserCheck className="h-3 w-3" /> @{cached.user.username}
+                            </Badge>
+                          )}
                         </div>
-                        <div className="truncate font-mono text-[11px] text-ink-muted">{s.url}</div>
+                        <div className="mt-0.5 truncate font-mono text-[11px] text-ink-muted">
+                          {s.url}
+                        </div>
                       </div>
-                      <div className="flex items-center gap-1.5">
-                        <Button
-                          type="button"
-                          variant="secondary"
-                          disabled={busy}
-                          onClick={() => void initiateConnect(s)}
-                        >
-                          {t("server.connectBtn")}
-                        </Button>
+                      <div className="flex items-center gap-1.5 pl-2">
                         <Button
                           type="button"
                           variant="ghost"
-                          onClick={() =>
-                            void onSaveServers(savedServers.filter((x) => x.id !== s.id))
-                          }
+                          size="sm"
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            sessionCache.delete(s.id);
+                            void onSaveServers(savedServers.filter((x) => x.id !== s.id));
+                          }}
                         >
                           <Trash2 className="h-3.5 w-3.5 text-accent-danger" />
                         </Button>
+                        <ChevronRight className="h-4 w-4 text-ink-subtle" />
                       </div>
                     </div>
-                  ))}
-                </div>
+                  );
+                })}
               </div>
             )}
-
-            <form
-              onSubmit={handleAddAndConnect}
-              className="space-y-2.5 rounded-md border border-border-subtle bg-surface-chrome p-3"
-            >
-              <div className="flex items-center gap-1.5 text-xs font-medium text-ink-secondary">
-                <Plus className="h-3.5 w-3.5" /> {t("server.newConnection")}
-              </div>
-              <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
-                <Input
-                  value={label}
-                  onChange={(e) => setLabel(e.target.value)}
-                  placeholder="Lab Server"
-                  required
-                />
-                <Input
-                  value={url}
-                  onChange={(e) => setUrl(e.target.value)}
-                  placeholder="http://127.0.0.1:8742"
-                  className="font-mono"
-                  required
-                />
-              </div>
-              <div className="flex justify-end">
-                <Button type="submit" variant="primary" disabled={busy}>
-                  {busy ? t("server.connecting") : t("server.connectBtn")}
-                </Button>
-              </div>
-            </form>
           </div>
+        )}
+
+        {step === "add" && (
+          <form onSubmit={handleAddAndConnect} className="space-y-3">
+            <div className="text-xs font-medium text-ink-secondary">
+              {t("server.addServer")}
+            </div>
+            <div className="space-y-2.5">
+              <Input
+                value={label}
+                onChange={(e) => setLabel(e.target.value)}
+                placeholder="Lab Server"
+                required
+                autoFocus
+              />
+              <Input
+                value={url}
+                onChange={(e) => setUrl(e.target.value)}
+                placeholder="http://127.0.0.1:8742"
+                className="font-mono"
+                required
+              />
+            </div>
+            <div className="flex justify-end gap-2 pt-1">
+              <Button type="button" variant="secondary" onClick={() => setStep("servers")}>
+                {t("common.cancel")}
+              </Button>
+              <Button type="submit" variant="primary" disabled={busy}>
+                {busy ? t("server.connecting") : t("server.connectBtn")}
+              </Button>
+            </div>
+          </form>
         )}
 
         {step === "tofu" && serverInfo && (
@@ -421,7 +539,7 @@ export function ServerConnectModal({
         {step === "unlock" && (
           <form onSubmit={handleUnlock} className="space-y-3">
             <div className="flex items-center gap-2 text-xs text-accent-warning">
-              <Lock className="h-4 w-4" />
+              <Lock className="h-4 w-4 shrink-0" />
               <span>{t("server.lockedPrompt")}</span>
             </div>
             <Input
@@ -456,9 +574,9 @@ export function ServerConnectModal({
                 <QOneLogo className="h-4 w-4 text-ink-primary" />
                 <span className="text-xs font-medium text-ink-primary">{activeConn?.label}</span>
               </div>
-              <Badge tone="active">
-                <ShieldCheck className="h-3 w-3" /> E2EE
-              </Badge>
+              <span className="font-mono text-[11px] text-ink-subtle">
+                v{serverInfo.serverVersion}
+              </span>
             </div>
 
             {serverInfo.registrationPolicy !== "admin_only" && (
@@ -555,14 +673,45 @@ export function ServerConnectModal({
           </form>
         )}
 
-        {step === "projects" && (
+        {step === "projects" && user && (
           <div className="space-y-3">
-            <div className="text-xs font-medium text-ink-secondary">
-              {t("server.selectProject")}
+            <div className="flex items-center justify-between rounded-md border border-border-subtle bg-surface-chrome px-3 py-2">
+              <div className="min-w-0">
+                <div className="text-[11px] text-ink-subtle">{t("server.signedInAs")}</div>
+                <div className="flex items-center gap-2">
+                  <span className="text-xs font-medium text-ink-primary">{user.displayName}</span>
+                  <span className="font-mono text-[11px] text-ink-muted">@{user.username}</span>
+                  {user.isServerAdmin && <Badge tone="accent">Server Admin</Badge>}
+                </div>
+              </div>
+              <Button
+                type="button"
+                variant="secondary"
+                size="sm"
+                onClick={() => void handleSwitchAccount()}
+              >
+                {t("server.switchAccount")}
+              </Button>
             </div>
-            <div className="max-h-64 space-y-1.5 overflow-y-auto">
+
+            <div className="flex items-center justify-between">
+              <span className="text-xs font-medium text-ink-secondary">
+                {t("server.projectsHeading")}
+              </span>
+              <Button
+                type="button"
+                variant="ghost"
+                size="sm"
+                disabled={busy}
+                onClick={() => client && void loadProjects(client)}
+              >
+                <RefreshCw className="h-3.5 w-3.5" />
+              </Button>
+            </div>
+
+            <div className="max-h-60 space-y-1.5 overflow-y-auto">
               {projects.length === 0 ? (
-                <p className="py-4 text-center text-xs text-ink-muted">
+                <p className="rounded-md border border-dashed border-border-subtle py-6 text-center text-xs text-ink-muted">
                   {t("server.noProjects")}
                 </p>
               ) : (
@@ -572,7 +721,7 @@ export function ServerConnectModal({
                     type="button"
                     disabled={busy}
                     onClick={() => void handleSelectProject(p)}
-                    className="flex w-full items-center justify-between rounded-md border border-border-subtle bg-surface-chrome px-3 py-2.5 text-left hover:border-border-control hover:bg-surface-raised"
+                    className="flex w-full cursor-pointer items-center justify-between rounded-md border border-border-subtle bg-surface-chrome px-3 py-2.5 text-left hover:border-border-control hover:bg-surface-raised"
                   >
                     <div>
                       <div className="flex items-center gap-2">
