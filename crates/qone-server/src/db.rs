@@ -190,7 +190,7 @@ impl Db {
                 project_id TEXT NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
                 part_id TEXT NOT NULL,
                 group_key TEXT NOT NULL,
-                include_downstream INTEGER NOT NULL DEFAULT 1,
+                include_downstream INTEGER NOT NULL DEFAULT 0,
                 PRIMARY KEY (project_id, part_id, group_key)
             );
 

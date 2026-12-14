@@ -1322,7 +1322,15 @@ async fn supply_chain_teams_roles_and_part_subtree_isolation_e2e() {
     }
 
     // Grant Vendor A team Part Access to `sub`, Vendor A Drawing sub-team to Drawing Admin on `sub`,
-    // and v_part to Part Access + Part Admin on `sub`
+    // and v_part to Part Access + Part Admin on `sub` (explicitly enable includeDownstream for access & part_admin)
+    let (st, _) = admin
+        .call("project.partGroups.setDownstream", json!({ "projectId": pid, "partId": "sub", "groupKey": "access", "includeDownstream": true }))
+        .await;
+    assert_eq!(st, 200);
+    let (st, _) = admin
+        .call("project.partGroups.setDownstream", json!({ "projectId": pid, "partId": "sub", "groupKey": "part_admin", "includeDownstream": true }))
+        .await;
+    assert_eq!(st, 200);
     let (st, _) = admin
         .call("project.partGroups.addMember", json!({ "projectId": pid, "partId": "sub", "groupKey": "access", "principalType": "team", "principalId": team_id }))
         .await;

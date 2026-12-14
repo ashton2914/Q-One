@@ -1015,7 +1015,7 @@ async fn dispatch_authed_rpc(
             let project_id = params["projectId"].as_str().unwrap_or("");
             let part_id = params["partId"].as_str().unwrap_or("");
             let group_key = params["groupKey"].as_str().unwrap_or("");
-            let include_downstream = params["includeDownstream"].as_bool().unwrap_or(true);
+            let include_downstream = params["includeDownstream"].as_bool().unwrap_or(false);
 
             let (_, all_parts) = match load_all_parts(&state.db, &state.keychain, project_id) {
                 Ok(r) => r,

@@ -563,7 +563,7 @@ pub fn list_part_groups(
         let include_downstream = settings
             .get(&(part_id.to_string(), key.to_string()))
             .copied()
-            .unwrap_or(true);
+            .unwrap_or(false);
         let mut members = by_group.remove(key).unwrap_or_default();
         members.sort_by(|a, b| {
             let a_rank = if a.principal_type == "team" { 0 } else { 1 };
@@ -669,7 +669,7 @@ fn principal_has_part_access(
         let inc_downstream = settings
             .get(&(cur.clone(), "access".to_string()))
             .copied()
-            .unwrap_or(true);
+            .unwrap_or(false);
         if is_direct || inc_downstream {
             if let Some(members) = access_members_by_part.get(&cur) {
                 for (pt, prid) in members {
@@ -962,7 +962,7 @@ pub fn resolve_part_caps_by_parents(
                 let inc_downstream = settings
                     .get(&(anc_id.clone(), group_key.to_string()))
                     .copied()
-                    .unwrap_or(true);
+                    .unwrap_or(false);
                 if depth > 0 && !inc_downstream {
                     continue;
                 }
@@ -1066,13 +1066,15 @@ mod tests {
         // Bob cannot be added to drawing_admin without Part Access
         assert!(add_part_group_member(&db, &kc, "proj1", "sub", "drawing_admin", "user", &bob_id, &parents).is_err());
 
-        // Grant JDM1 Team Part Access on sub (include_downstream = true by default)
+        // Grant JDM1 Team Part Access on sub (include_downstream = false by default)
         add_part_group_member(&db, &kc, "proj1", "sub", "access", "team", &jdm1.id, &parents).unwrap();
+        let caps_default = resolve_part_caps_by_parents(&db, "proj1", &alice_id, &parents).unwrap();
+        assert!(caps_default["sub"].can_view);
+        assert!(!caps_default["leaf"].can_view, "downstream should be off by default");
 
-        // Now PM Team (nested under JDM1 Team) can be added to drawing_admin on sub,
-        // and we turn OFF include_downstream for drawing_admin on sub.
+        // Enable include_downstream for access on sub; leave drawing_admin default (false)
+        set_part_group_downstream(&db, "proj1", "sub", "access", true).unwrap();
         add_part_group_member(&db, &kc, "proj1", "sub", "drawing_admin", "team", &pm_team.id, &parents).unwrap();
-        set_part_group_downstream(&db, "proj1", "sub", "drawing_admin", false).unwrap();
 
         let alice_caps = resolve_part_caps_by_parents(&db, "proj1", &alice_id, &parents).unwrap();
         assert!(!alice_caps["root"].can_view);

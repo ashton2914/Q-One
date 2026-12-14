@@ -442,7 +442,7 @@ export function ProjectPartTreeView({
                 {GROUP_META.map((meta) => {
                   const groupState = selectedGroups.find((g) => g.groupKey === meta.key) ?? {
                     groupKey: meta.key,
-                    includeDownstream: true,
+                    includeDownstream: false,
                     members: [],
                   };
                   const existingTeamIds = new Set(
