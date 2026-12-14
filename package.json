@@ -16,6 +16,9 @@
     "release:win": "node scripts/build-release.mjs --target windows-x64"
   },
   "dependencies": {
+    "@noble/ciphers": "^2.4.0",
+    "@noble/curves": "^2.5.0",
+    "@noble/hashes": "^2.5.0",
     "@tauri-apps/api": "^2.5.0",
     "@tauri-apps/plugin-dialog": "^2.2.2",
     "lucide-react": "^0.511.0",

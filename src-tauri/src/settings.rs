@@ -89,6 +89,28 @@ impl Default for McpSettings {
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 #[serde(rename_all = "camelCase", default)]
+pub struct SavedServerConnection {
+    pub id: String,
+    pub label: String,
+    pub url: String,
+    pub pinned_fingerprint: Option<String>,
+    pub last_username: Option<String>,
+}
+
+impl Default for SavedServerConnection {
+    fn default() -> Self {
+        Self {
+            id: String::new(),
+            label: String::new(),
+            url: String::new(),
+            pinned_fingerprint: None,
+            last_username: None,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[serde(rename_all = "camelCase", default)]
 pub struct AppSettings {
     pub pdf_display: PdfDisplaySettings,
     #[serde(default = "default_drawing_sort_mode")]
@@ -105,6 +127,8 @@ pub struct AppSettings {
     pub ui_zoom: f64,
     #[serde(default)]
     pub mcp: McpSettings,
+    #[serde(default)]
+    pub saved_servers: Vec<SavedServerConnection>,
 }
 
 impl Default for AppSettings {
@@ -118,6 +142,7 @@ impl Default for AppSettings {
             language: default_language(),
             ui_zoom: default_ui_zoom(),
             mcp: McpSettings::default(),
+            saved_servers: Vec::new(),
         }
     }
 }
@@ -222,6 +247,7 @@ mod tests {
             language: "zh-CN".to_string(),
             ui_zoom: 1.25,
             mcp: McpSettings::default(),
+            saved_servers: Vec::new(),
         };
         save_settings_to_path(&path, &custom).unwrap();
         let loaded = load_settings_from_path(&path).unwrap();
@@ -311,6 +337,23 @@ mod tests {
             assert_eq!(mode, 0o600);
         }
 
+        let _ = fs::remove_dir_all(path.parent().unwrap().parent().unwrap().parent().unwrap());
+    }
+
+    #[test]
+    fn saves_and_loads_saved_servers_round_trip() {
+        let path = unique_temp_settings_path();
+        let mut custom = AppSettings::default();
+        custom.saved_servers = vec![SavedServerConnection {
+            id: "srv-1".to_string(),
+            label: "Lab Server".to_string(),
+            url: "http://192.168.1.50:8742".to_string(),
+            pinned_fingerprint: Some("SHA256:abcd".to_string()),
+            last_username: Some("alice".to_string()),
+        }];
+        save_settings_to_path(&path, &custom).unwrap();
+        let loaded = load_settings_from_path(&path).unwrap();
+        assert_eq!(loaded.saved_servers, custom.saved_servers);
         let _ = fs::remove_dir_all(path.parent().unwrap().parent().unwrap().parent().unwrap());
     }
 }

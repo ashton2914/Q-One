@@ -8,6 +8,7 @@ import {
   Lock,
   Save,
   SaveAll,
+  Server,
   Settings,
   XCircle,
 } from "lucide-react";
@@ -24,6 +25,7 @@ export interface MenuBarProps {
   hasProject: boolean;
   onNewProject: () => void;
   onOpenProject: () => void;
+  onConnectServer?: () => void;
   onSave: () => void;
   onSaveAs: () => void;
   onProjectPassword: () => void;
@@ -52,6 +54,7 @@ export function MenuBar({
   hasProject,
   onNewProject,
   onOpenProject,
+  onConnectServer,
   onSave,
   onSaveAs,
   onProjectPassword,
@@ -142,6 +145,20 @@ export function MenuBar({
                   {t("menu.openProject")}
                 </span>
               </button>
+
+              {onConnectServer && (
+                <button
+                  type="button"
+                  role="menuitem"
+                  onClick={() => runAction(onConnectServer)}
+                  className="flex w-full items-center justify-between px-3 py-1.5 text-left text-xs text-neutral-200 hover:bg-neutral-800 hover:text-white"
+                >
+                  <span className="inline-flex items-center gap-2">
+                    <Server className="h-3.5 w-3.5 text-neutral-400" />
+                    {t("menu.connectServer")}
+                  </span>
+                </button>
+              )}
 
               <div className="my-1 border-t border-neutral-800" />
 

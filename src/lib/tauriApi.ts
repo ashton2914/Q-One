@@ -29,6 +29,14 @@ import type { GithubReleaseItem } from "./releaseVersion";
 import { openExternalUrlWithAdapter } from "./externalUrl";
 import { DEFAULT_UI_ZOOM, normalizeUiZoom } from "./uiZoom";
 
+export interface SavedServerConnection {
+  id: string;
+  label: string;
+  url: string;
+  pinnedFingerprint?: string | null;
+  lastUsername?: string | null;
+}
+
 export interface AppSettings {
   pdfDisplay: PdfDisplaySettings;
   drawingSortMode: DrawingSortMode;
@@ -38,6 +46,22 @@ export interface AppSettings {
   language: LanguagePreference;
   uiZoom: number;
   mcp: McpSettings;
+  savedServers: SavedServerConnection[];
+}
+
+function normalizeSavedServers(value: unknown): SavedServerConnection[] {
+  if (!Array.isArray(value)) return [];
+  return value
+    .filter((item): item is Record<string, unknown> => Boolean(item && typeof item === "object"))
+    .map((item) => ({
+      id: typeof item.id === "string" ? item.id : "",
+      label: typeof item.label === "string" ? item.label : "",
+      url: typeof item.url === "string" ? item.url : "",
+      pinnedFingerprint:
+        typeof item.pinnedFingerprint === "string" ? item.pinnedFingerprint : null,
+      lastUsername: typeof item.lastUsername === "string" ? item.lastUsername : null,
+    }))
+    .filter((item) => item.id && item.url);
 }
 
 function normalizeDrawingSortMode(value: unknown): DrawingSortMode {
@@ -120,7 +144,26 @@ export async function importPdf(path: string): Promise<ImportedPdfPayload> {
   };
 }
 
+const fallbackDrawingMemory = new Map<string, Uint8Array>();
+
+export function setRemoteCachedDrawingBytes(drawingId: string, bytes: Uint8Array): void {
+  fallbackDrawingMemory.set(drawingId, bytes);
+}
+
+export function setRemoteCachedAssetBytes(assetId: string, bytes: Uint8Array): void {
+  fallbackAssetMemory.set(assetId, bytes);
+}
+
+export function clearRemoteCachedBlobs(): void {
+  fallbackDrawingMemory.clear();
+  fallbackAssetMemory.clear();
+}
+
 export async function getDrawingBytes(drawingId: string): Promise<Uint8Array> {
+  const remoteCached = fallbackDrawingMemory.get(drawingId);
+  if (remoteCached) {
+    return remoteCached;
+  }
   const raw = await invoke<number[]>("get_drawing_bytes", { drawingId });
   return new Uint8Array(raw);
 }
@@ -189,12 +232,12 @@ export async function importProjectAssetBytes(params: {
 }
 
 export async function getProjectAssetBytes(assetId: string): Promise<Uint8Array> {
+  const remoteCached = fallbackAssetMemory.get(assetId);
+  if (remoteCached) {
+    return remoteCached;
+  }
   if (!isTauriRuntime()) {
-    const cached = fallbackAssetMemory.get(assetId);
-    if (!cached) {
-      throw new Error(`Asset '${assetId}' is not loaded in memory.`);
-    }
-    return cached;
+    throw new Error(`Asset '${assetId}' is not loaded in memory.`);
   }
   const raw = await invoke<number[]>("get_project_asset_bytes", { assetId });
   return new Uint8Array(raw);
@@ -283,6 +326,7 @@ export async function loadAppSettings(): Promise<AppSettings> {
       language: normalizeLanguagePreference(raw?.language),
       uiZoom: normalizeUiZoom(raw?.uiZoom),
       mcp: normalizeMcpSettings(raw?.mcp),
+      savedServers: normalizeSavedServers(raw?.savedServers),
     };
   } catch {
     try {
@@ -300,6 +344,7 @@ export async function loadAppSettings(): Promise<AppSettings> {
           language: normalizeLanguagePreference(parsed?.language),
           uiZoom: normalizeUiZoom(parsed?.uiZoom),
           mcp: normalizeMcpSettings(parsed?.mcp),
+          savedServers: normalizeSavedServers(parsed?.savedServers),
         };
       }
     } catch {
@@ -314,6 +359,7 @@ export async function loadAppSettings(): Promise<AppSettings> {
       language: DEFAULT_LANGUAGE_PREFERENCE,
       uiZoom: DEFAULT_UI_ZOOM,
       mcp: { ...DEFAULT_MCP_SETTINGS },
+      savedServers: [],
     };
   }
 }
@@ -354,6 +400,10 @@ export async function saveAppSettings(
       patch.mcp !== undefined
         ? normalizeMcpSettings(patch.mcp)
         : existing.mcp,
+    savedServers:
+      patch.savedServers !== undefined
+        ? normalizeSavedServers(patch.savedServers)
+        : existing.savedServers,
   };
   try {
     await invoke<void>("save_app_settings", { settings: normalized });
