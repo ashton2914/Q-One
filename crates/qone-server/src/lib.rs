@@ -3,6 +3,7 @@ pub mod backup;
 pub mod config;
 pub mod db;
 pub mod keychain;
+pub mod part_rbac;
 pub mod project_store;
 pub mod rpc;
 pub mod webui;

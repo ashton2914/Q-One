@@ -135,6 +135,55 @@ impl Db {
             );
             CREATE INDEX IF NOT EXISTS idx_audit_logs_project_ts
                 ON audit_logs (project_id, timestamp DESC);
+
+            CREATE TABLE IF NOT EXISTS role_presets (
+                id TEXT PRIMARY KEY,
+                name TEXT NOT NULL UNIQUE,
+                description TEXT NOT NULL DEFAULT '',
+                is_builtin INTEGER NOT NULL DEFAULT 0,
+                can_manage_parts INTEGER NOT NULL DEFAULT 0,
+                can_manage_drawings INTEGER NOT NULL DEFAULT 0,
+                can_manage_annotsets INTEGER NOT NULL DEFAULT 0,
+                can_manage_metrology INTEGER NOT NULL DEFAULT 0,
+                can_manage_measurements INTEGER NOT NULL DEFAULT 0,
+                can_edit_contents INTEGER NOT NULL DEFAULT 0,
+                can_view INTEGER NOT NULL DEFAULT 1
+            );
+
+            INSERT OR IGNORE INTO role_presets (id, name, description, is_builtin, can_manage_parts, can_manage_drawings, can_manage_annotsets, can_manage_metrology, can_manage_measurements, can_edit_contents, can_view)
+            VALUES
+                ('role_part_admin', 'Part Admin', 'Manage sub-parts, part ACLs, and all module lifecycles within scope', 1, 1, 1, 1, 1, 1, 1, 1),
+                ('role_drawing_admin', 'Drawing Admin', 'Add, replace, and delete drawings within scope', 1, 0, 1, 0, 0, 0, 1, 1),
+                ('role_annotset_admin', 'Annotset Admin', 'Create, lock/unlock, and delete annotation sets within scope', 1, 0, 0, 1, 0, 0, 1, 1),
+                ('role_metrology_admin', 'Metrology Admin', 'Create, lock/unlock, and delete metrology designs within scope', 1, 0, 0, 0, 1, 0, 1, 1),
+                ('role_measurement_admin', 'Measurement Admin', 'Create and delete measurement datasets within scope', 1, 0, 0, 0, 0, 1, 1, 1),
+                ('role_engineer', 'Engineer', 'View and edit unlocked engineering contents within scope', 1, 0, 0, 0, 0, 0, 1, 1),
+                ('role_viewer', 'Viewer', 'Read-only access within scope', 1, 0, 0, 0, 0, 0, 0, 1);
+
+            CREATE TABLE IF NOT EXISTS teams (
+                id TEXT PRIMARY KEY,
+                name TEXT NOT NULL UNIQUE,
+                description TEXT NOT NULL DEFAULT '',
+                created_at TEXT NOT NULL
+            );
+
+            CREATE TABLE IF NOT EXISTS team_members (
+                team_id TEXT NOT NULL REFERENCES teams(id) ON DELETE CASCADE,
+                user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+                role_id TEXT NOT NULL REFERENCES role_presets(id),
+                PRIMARY KEY (team_id, user_id)
+            );
+
+            CREATE TABLE IF NOT EXISTS part_acls (
+                id TEXT PRIMARY KEY,
+                project_id TEXT NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
+                part_id TEXT NOT NULL,
+                principal_type TEXT NOT NULL,
+                principal_id TEXT NOT NULL,
+                role_id TEXT REFERENCES role_presets(id),
+                scope TEXT NOT NULL DEFAULT 'subtree',
+                UNIQUE(project_id, part_id, principal_type, principal_id)
+            );
             "#,
         )
         .map_err(|e| format!("Failed to run SQLite migrations: {e}"))?;

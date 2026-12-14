@@ -1211,3 +1211,192 @@ async fn embedded_webui_and_admin_project_rpcs_lifecycle() {
     let (st, _) = admin_client.call("auth.me", json!({})).await;
     assert_eq!(st, 401);
 }
+
+#[tokio::test]
+async fn supply_chain_teams_roles_and_part_subtree_isolation_e2e() {
+    let dir = tempdir().unwrap();
+    let cfg = load_or_init_config(&dir.path().join("config.json"), dir.path()).unwrap();
+    let (id_key, fp) = load_or_create_identity_key(dir.path()).unwrap();
+    let db = Db::open(dir.path()).unwrap();
+    {
+        let init_kc = qone_server::keychain::KeychainState::default();
+        create_admin(&db, &init_kc, "root", "Root Admin", "root-pw").unwrap();
+    }
+    let state = Arc::new(ServerState::new(cfg, id_key, db));
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let addr = listener.local_addr().unwrap();
+    let base_url = format!("http://{addr}");
+    tokio::spawn(async move {
+        axum::serve(listener, build_router(state)).await.unwrap();
+    });
+
+    let (mut admin, _) = E2eeTestClient::connect(&base_url, Some(&fp)).await;
+    let (st, _) = admin
+        .call("admin.unlock", json!({ "username": "root", "password": "root-pw" }))
+        .await;
+    assert_eq!(st, 200);
+    let (st, login_res) = admin
+        .call("auth.login", json!({ "username": "root", "password": "root-pw" }))
+        .await;
+    assert_eq!(st, 200);
+    admin.auth_token = Some(login_res["result"]["token"].as_str().unwrap().to_string());
+
+    // Create 3 users: vendor drawing admin, vendor viewer, and sub-assembly part admin
+    let (st, u_draw) = admin
+        .call("admin.createUser", json!({ "username": "v_draw", "displayName": "Vendor Draw", "password": "pw" }))
+        .await;
+    assert_eq!(st, 200);
+    let draw_id = u_draw["result"]["userId"].as_str().unwrap().to_string();
+
+    let (st, u_view) = admin
+        .call("admin.createUser", json!({ "username": "v_view", "displayName": "Vendor View", "password": "pw" }))
+        .await;
+    assert_eq!(st, 200);
+    let view_id = u_view["result"]["userId"].as_str().unwrap().to_string();
+
+    let (st, u_part) = admin
+        .call("admin.createUser", json!({ "username": "v_part", "displayName": "Sub Part Admin", "password": "pw" }))
+        .await;
+    assert_eq!(st, 200);
+    let part_admin_id = u_part["result"]["userId"].as_str().unwrap().to_string();
+
+    // Create Team with Drawing Admin + Viewer
+    let (st, team_res) = admin
+        .call("admin.teams.create", json!({ "name": "Vendor A", "description": "Sub-assembly supplier" }))
+        .await;
+    assert_eq!(st, 200);
+    let team_id = team_res["result"]["id"].as_str().unwrap().to_string();
+    let (st, _) = admin
+        .call("admin.teams.setMember", json!({ "teamId": team_id, "userId": draw_id, "roleId": "role_drawing_admin" }))
+        .await;
+    assert_eq!(st, 200);
+    let (st, _) = admin
+        .call("admin.teams.setMember", json!({ "teamId": team_id, "userId": view_id, "roleId": "role_viewer" }))
+        .await;
+    assert_eq!(st, 200);
+
+    // Create project with 3-tier part tree: sys -> sub -> comp
+    let (st, proj_res) = admin.call("project.create", json!({ "name": "3-Tier BOM" })).await;
+    assert_eq!(st, 200);
+    let pid = proj_res["result"]["projectId"].as_str().unwrap().to_string();
+
+    let (st, _) = admin
+        .call(
+            "project.savePartTree",
+            json!({
+                "projectId": pid,
+                "parts": [
+                    { "id": "sys", "parentId": null, "name": "System Assembly", "partNumber": "SYS-1", "revision": "A", "notes": "", "drawingIds": ["drw-sys"] },
+                    { "id": "sub", "parentId": "sys", "name": "Sub-Assembly A", "partNumber": "SUB-A", "revision": "A", "notes": "", "drawingIds": ["drw-sub"] },
+                    { "id": "comp", "parentId": "sub", "name": "Component A1", "partNumber": "CMP-1", "revision": "A", "notes": "", "drawingIds": [] }
+                ]
+            }),
+        )
+        .await;
+    assert_eq!(st, 200);
+
+    // Add drawings on sys and sub
+    for (drw_id, path) in [("drw-sys", "drawings/drw-sys.pdf"), ("drw-sub", "drawings/drw-sub.pdf")] {
+        let (st, _) = admin
+            .call(
+                "project.commitUnit",
+                json!({
+                    "projectId": pid,
+                    "unitKey": format!("drawing:{drw_id}"),
+                    "baseVersion": 0,
+                    "payload": { "id": drw_id, "version": "A", "filename": format!("{drw_id}.pdf"), "archivePath": path, "pageCount": 1, "annotsets": [] },
+                    "summary": "Add drawing"
+                }),
+            )
+            .await;
+        assert_eq!(st, 200);
+        let (st, _) = admin
+            .call("project.putBlob", json!({ "projectId": pid, "archivePath": path, "bytesBase64": B64.encode(b"%PDF-1.4\n") }))
+            .await;
+        assert_eq!(st, 200);
+    }
+
+    // Grant Vendor A team access to `sub` (subtree), and v_part as Part Admin on `sub` (subtree)
+    let (st, _) = admin
+        .call("project.partAcls.set", json!({ "projectId": pid, "partId": "sub", "principalType": "team", "principalId": team_id, "scope": "subtree" }))
+        .await;
+    assert_eq!(st, 200);
+    let (st, _) = admin
+        .call("project.partAcls.set", json!({ "projectId": pid, "partId": "sub", "principalType": "user", "principalId": part_admin_id, "roleId": "role_part_admin", "scope": "subtree" }))
+        .await;
+    assert_eq!(st, 200);
+
+    // Vendor Drawing Admin logs in
+    let (mut draw_client, _) = E2eeTestClient::connect(&base_url, Some(&fp)).await;
+    let (st, dl) = draw_client.call("auth.login", json!({ "username": "v_draw", "password": "pw" })).await;
+    assert_eq!(st, 200);
+    draw_client.auth_token = Some(dl["result"]["token"].as_str().unwrap().to_string());
+
+    let (st, out_draw) = draw_client.call("project.outline", json!({ "projectId": pid })).await;
+    assert_eq!(st, 200);
+    let unit_keys: Vec<&str> = out_draw["result"]["units"].as_array().unwrap().iter().map(|u| u["unitKey"].as_str().unwrap()).collect();
+    assert!(unit_keys.contains(&"drawing:drw-sub"));
+    assert!(!unit_keys.contains(&"drawing:drw-sys"), "upstream drawing must be hidden from outline");
+
+    let (st, pt_draw) = draw_client.call("project.getUnit", json!({ "projectId": pid, "unitKey": "part_tree" })).await;
+    assert_eq!(st, 200);
+    let visible_parts = pt_draw["result"]["payload"].as_array().unwrap();
+    assert_eq!(visible_parts.len(), 2);
+    let sub_node = visible_parts.iter().find(|p| p["id"] == "sub").unwrap();
+    assert!(sub_node["parentId"].is_null(), "exposed root must have parentId=null");
+
+    // Upstream unit and blob must return 403
+    let (st, _) = draw_client.call("project.getUnit", json!({ "projectId": pid, "unitKey": "drawing:drw-sys" })).await;
+    assert_eq!(st, 403);
+    let (st, _) = draw_client.call("project.getBlob", json!({ "projectId": pid, "archivePath": "drawings/drw-sys.pdf" })).await;
+    assert_eq!(st, 403);
+    let (st, _) = draw_client.call("project.getBlob", json!({ "projectId": pid, "archivePath": "drawings/drw-sub.pdf" })).await;
+    assert_eq!(st, 200);
+
+    // Vendor Viewer gets 403 when trying to create/delete drawing on `sub`, while Drawing Admin succeeds
+    let (mut view_client, _) = E2eeTestClient::connect(&base_url, Some(&fp)).await;
+    let (st, vl) = view_client.call("auth.login", json!({ "username": "v_view", "password": "pw" })).await;
+    assert_eq!(st, 200);
+    view_client.auth_token = Some(vl["result"]["token"].as_str().unwrap().to_string());
+    let (st, _) = view_client
+        .call(
+            "project.commitUnit",
+            json!({
+                "projectId": pid,
+                "unitKey": "drawing:drw-new-v",
+                "baseVersion": 0,
+                "payload": { "id": "drw-new-v", "partId": "sub", "version": "A", "filename": "x.pdf", "archivePath": "drawings/x.pdf", "pageCount": 1, "annotsets": [] },
+                "summary": "Unauthorized"
+            }),
+        )
+        .await;
+    assert_eq!(st, 403);
+
+    // Sub-assembly Part Admin can add a child under `sub` without losing upstream `sys`!
+    let (mut part_client, _) = E2eeTestClient::connect(&base_url, Some(&fp)).await;
+    let (st, pl) = part_client.call("auth.login", json!({ "username": "v_part", "password": "pw" })).await;
+    assert_eq!(st, 200);
+    part_client.auth_token = Some(pl["result"]["token"].as_str().unwrap().to_string());
+    let (st, pt_res) = part_client
+        .call(
+            "project.savePartTree",
+            json!({
+                "projectId": pid,
+                "parts": [
+                    { "id": "sub", "parentId": null, "name": "Sub-Assembly A", "partNumber": "SUB-A", "revision": "A", "notes": "", "drawingIds": ["drw-sub"] },
+                    { "id": "comp", "parentId": "sub", "name": "Component A1", "partNumber": "CMP-1", "revision": "A", "notes": "", "drawingIds": [] },
+                    { "id": "comp2", "parentId": "sub", "name": "Component A2", "partNumber": "CMP-2", "revision": "A", "notes": "", "drawingIds": [] }
+                ]
+            }),
+        )
+        .await;
+    assert_eq!(st, 200);
+    assert_eq!(pt_res["result"]["payload"].as_array().unwrap().len(), 3);
+
+    // Admin still sees all 4 parts including `sys`, and `sub` still has parentId == "sys"
+    let (st, admin_pt) = admin.call("project.getUnit", json!({ "projectId": pid, "unitKey": "part_tree" })).await;
+    assert_eq!(st, 200);
+    let admin_parts = admin_pt["result"]["payload"].as_array().unwrap();
+    assert_eq!(admin_parts.len(), 4);
+    assert_eq!(admin_parts.iter().find(|p| p["id"] == "sub").unwrap()["parentId"], "sys");
+}
