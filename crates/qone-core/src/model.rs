@@ -134,6 +134,14 @@ pub struct Part {
     pub drawing_ids: Vec<String>,
     #[serde(default)]
     pub latest_drawing_id: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub created_by: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub created_at: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub updated_by: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub updated_at: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
@@ -232,6 +240,10 @@ pub struct Annotset {
     pub created_at: String,
     #[serde(default)]
     pub updated_at: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub created_by: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub updated_by: Option<String>,
     #[serde(default, skip_serializing_if = "is_false")]
     pub locked: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -261,6 +273,14 @@ pub struct DrawingEntry {
     pub annotsets: Vec<Annotset>,
     #[serde(default, alias = "latestAnnotationRevisionId")]
     pub latest_annotset_id: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub created_by: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub created_at: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub updated_by: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub updated_at: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
@@ -329,6 +349,10 @@ pub struct MeasurementDataset {
     pub created_at: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub updated_at: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub created_by: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub updated_by: Option<String>,
     #[serde(default)]
     pub attribute_columns: Vec<MeasurementAttributeColumn>,
     #[serde(default)]
@@ -664,6 +688,10 @@ pub struct MetrologyDesign {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub updated_at: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub created_by: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub updated_by: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub locked: Option<bool>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub locked_at: Option<String>,
@@ -697,4 +725,30 @@ pub struct ProjectData {
     pub metrology_designs: Vec<MetrologyDesign>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub workspace_state: Option<ProjectWorkspaceState>,
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn deserializes_legacy_part_and_drawing_without_collab_metadata_and_roundtrips_with_metadata() {
+        let legacy_part = r#"{"id":"p1","parentId":null,"name":"Body","partNumber":"PN-1","revision":"A","notes":"","drawingIds":[]}"#;
+        let part: Part = serde_json::from_str(legacy_part).expect("legacy part should deserialize");
+        assert_eq!(part.created_by, None);
+        assert_eq!(part.updated_by, None);
+
+        let mut stamped = part.clone();
+        stamped.created_by = Some("alice".to_string());
+        stamped.created_at = Some("2026-12-14T00:00:00Z".to_string());
+        let json = serde_json::to_string(&stamped).unwrap();
+        assert!(json.contains("\"createdBy\":\"alice\""));
+        assert!(!json.contains("\"updatedBy\""));
+
+        let legacy_drawing = r#"{"id":"d1","version":"A","filename":"a.pdf","archivePath":"drawings/d1.pdf","pageCount":1,"annotsets":[]}"#;
+        let drawing: DrawingEntry =
+            serde_json::from_str(legacy_drawing).expect("legacy drawing should deserialize");
+        assert_eq!(drawing.created_by, None);
+        assert_eq!(drawing.updated_at, None);
+    }
 }
