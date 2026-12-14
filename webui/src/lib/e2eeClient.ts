@@ -232,6 +232,8 @@ export class E2eeRpcClient {
   private keys: SessionKeys | null = null;
   private c2sSeq = 1;
   private minS2cSeq = 1;
+  private connectPromise: Promise<HandshakeResponse> | null = null;
+  private rpcQueue: Promise<unknown> = Promise.resolve();
   public fingerprint = "";
   public serverLocked = false;
   public authToken: string | null = null;
@@ -323,45 +325,65 @@ export class E2eeRpcClient {
   }
 
   async connect(expectedFingerprint?: string): Promise<HandshakeResponse> {
-    const clientEphSk = x25519.utils.randomPrivateKey();
-    const clientEphPub = x25519.getPublicKey(clientEphSk);
-    const clientNonce = randomBytes(16);
-
-    const req: HandshakeRequest = {
-      clientEphemeralPub: toBase64(clientEphPub),
-      clientNonce: toBase64(clientNonce),
-      clientVersion: CLIENT_VERSION,
-      protocolVersion: PROTOCOL_VERSION,
-      clientType: "webui",
-    };
-
-    const res = await fetch(`${this.baseUrl}/api/v1/handshake`, {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify(req),
-    });
-    if (!res.ok) {
-      throw new Error(`Handshake failed (${res.status}): ${await res.text()}`);
+    if (this.connectPromise) {
+      return this.connectPromise;
     }
-    const hs = (await res.json()) as HandshakeResponse;
-    const { keys, fingerprint } = verifyHandshake(
-      clientEphSk,
-      clientEphPub,
-      clientNonce,
-      hs,
-      expectedFingerprint,
-    );
-    this.sessionId = hs.sessionId;
-    this.keys = keys;
-    this.c2sSeq = 1;
-    this.minS2cSeq = 1;
-    this.fingerprint = fingerprint;
-    this.serverLocked = hs.serverLocked;
-    this.persistSession();
-    return hs;
+    this.connectPromise = (async () => {
+      const clientEphSk = x25519.utils.randomPrivateKey();
+      const clientEphPub = x25519.getPublicKey(clientEphSk);
+      const clientNonce = randomBytes(16);
+
+      const req: HandshakeRequest = {
+        clientEphemeralPub: toBase64(clientEphPub),
+        clientNonce: toBase64(clientNonce),
+        clientVersion: CLIENT_VERSION,
+        protocolVersion: PROTOCOL_VERSION,
+        clientType: "webui",
+      };
+
+      const res = await fetch(`${this.baseUrl}/api/v1/handshake`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(req),
+      });
+      if (!res.ok) {
+        throw new Error(`Handshake failed (${res.status}): ${await res.text()}`);
+      }
+      const hs = (await res.json()) as HandshakeResponse;
+      const { keys, fingerprint } = verifyHandshake(
+        clientEphSk,
+        clientEphPub,
+        clientNonce,
+        hs,
+        expectedFingerprint,
+      );
+      this.sessionId = hs.sessionId;
+      this.keys = keys;
+      this.c2sSeq = 1;
+      this.minS2cSeq = 1;
+      this.fingerprint = fingerprint;
+      this.serverLocked = hs.serverLocked;
+      this.persistSession();
+      return hs;
+    })();
+    try {
+      return await this.connectPromise;
+    } finally {
+      this.connectPromise = null;
+    }
   }
 
-  async call<T = unknown>(
+  call<T = unknown>(
+    method: string,
+    params: Record<string, unknown> = {},
+    allowReconnect = true,
+  ): Promise<RpcResponse<T>> {
+    const task = this.rpcQueue.then(() => this.callSerialized<T>(method, params, allowReconnect));
+    this.rpcQueue = task.catch(() => undefined);
+    return task;
+  }
+
+  private async callSerialized<T = unknown>(
     method: string,
     params: Record<string, unknown> = {},
     allowReconnect = true,
@@ -392,7 +414,7 @@ export class E2eeRpcClient {
     if (res.status === 401 && allowReconnect) {
       this.clearSession();
       await this.connect();
-      return this.call<T>(method, params, false);
+      return this.callSerialized<T>(method, params, false);
     }
     if (!res.ok) {
       throw new Error(`RPC transport error (${res.status}): ${await res.text()}`);

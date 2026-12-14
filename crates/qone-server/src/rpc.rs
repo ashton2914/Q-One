@@ -42,6 +42,7 @@ use tempfile::NamedTempFile;
 use tokio::sync::RwLock;
 use uuid::Uuid;
 
+const E2EE_UNAUTH_IDLE_TTL: Duration = Duration::from_secs(300);
 const E2EE_SESSION_IDLE_TTL: Duration = Duration::from_secs(3600);
 const E2EE_SESSION_MAX_TTL: Duration = Duration::from_secs(86400);
 const MAX_E2EE_SESSIONS: usize = 4096;
@@ -69,8 +70,13 @@ pub struct E2eeSession {
 
 impl E2eeSession {
     fn is_expired(&self, now: Instant) -> bool {
+        let idle_ttl = if self.user_id.is_some() {
+            E2EE_SESSION_IDLE_TTL
+        } else {
+            E2EE_UNAUTH_IDLE_TTL
+        };
         now.duration_since(self.created_at) > E2EE_SESSION_MAX_TTL
-            || now.duration_since(self.last_active) > E2EE_SESSION_IDLE_TTL
+            || now.duration_since(self.last_active) > idle_ttl
     }
 }
 
