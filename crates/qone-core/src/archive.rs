@@ -1,11 +1,54 @@
+use crate::crypto::{
+    decrypt_qone_payload, encrypt_qone_payload, inspect_qone_bytes, QoneContainerFormat,
+    QoneCryptoError,
+};
 use crate::model::{ProjectData, CURRENT_SCHEMA_VERSION};
 use std::collections::HashMap;
-use std::fs::File;
-use std::io::{Read, Write};
+use std::fmt;
+use std::fs::{self, File};
+use std::io::{Cursor, Read, Seek, Write};
 use std::path::Path;
 use tempfile::NamedTempFile;
 use zip::write::SimpleFileOptions;
 use zip::{CompressionMethod, ZipArchive, ZipWriter};
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum QoneOpenError {
+    PasswordRequired,
+    WrongPassword,
+    Other(String),
+}
+
+impl fmt::Display for QoneOpenError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::PasswordRequired => write!(f, "This project file is encrypted. A password is required."),
+            Self::WrongPassword => write!(f, "Incorrect project password."),
+            Self::Other(msg) => write!(f, "{msg}"),
+        }
+    }
+}
+
+impl std::error::Error for QoneOpenError {}
+
+impl From<QoneCryptoError> for QoneOpenError {
+    fn from(err: QoneCryptoError) -> Self {
+        match err {
+            QoneCryptoError::WrongPassword => Self::WrongPassword,
+            other => Self::Other(other.to_string()),
+        }
+    }
+}
+
+pub fn inspect_qone_file(path: &Path) -> Result<QoneContainerFormat, String> {
+    let mut file = File::open(path)
+        .map_err(|e| format!("Failed to open project file '{}': {}", path.display(), e))?;
+    let mut header_buf = [0u8; crate::crypto::QONE_ENC_HEADER_LEN];
+    let n = file
+        .read(&mut header_buf)
+        .map_err(|e| format!("Failed to read project header '{}': {}", path.display(), e))?;
+    Ok(inspect_qone_bytes(&header_buf[..n]))
+}
 
 pub fn validate_pdf_bytes(bytes: &[u8]) -> Result<(), String> {
     if bytes.len() < 5 || !bytes.starts_with(b"%PDF-") {
@@ -76,6 +119,68 @@ pub fn write_qone_atomic_with_assets(
     drawings_map: &HashMap<String, Vec<u8>>,
     assets_map: &HashMap<String, Vec<u8>>,
 ) -> Result<(), String> {
+    write_qone_atomic_with_password(path, project, drawings_map, assets_map, None)
+}
+
+fn write_zip_to_writer<W: Write + Seek>(
+    writer: W,
+    project: &ProjectData,
+    drawings_map: &HashMap<String, Vec<u8>>,
+    assets_map: &HashMap<String, Vec<u8>>,
+) -> Result<(), String> {
+    let mut zip_writer = ZipWriter::new(writer);
+
+    let json_bytes = serde_json::to_vec_pretty(project)
+        .map_err(|e| format!("Failed to serialize project metadata: {}", e))?;
+    zip_writer
+        .start_file(
+            "project.json",
+            SimpleFileOptions::default().compression_method(CompressionMethod::Deflated),
+        )
+        .map_err(|e| format!("Failed to start project.json entry: {}", e))?;
+    zip_writer
+        .write_all(&json_bytes)
+        .map_err(|e| format!("Failed to write project.json: {}", e))?;
+
+    for drawing in &project.drawings {
+        let bytes = &drawings_map[&drawing.id];
+        zip_writer
+            .start_file(
+                &drawing.archive_path,
+                SimpleFileOptions::default().compression_method(CompressionMethod::Stored),
+            )
+            .map_err(|e| format!("Failed to start drawing PDF entry: {}", e))?;
+        zip_writer
+            .write_all(bytes)
+            .map_err(|e| format!("Failed to write drawing PDF bytes: {}", e))?;
+    }
+
+    for asset in &project.assets {
+        let bytes = &assets_map[&asset.id];
+        zip_writer
+            .start_file(
+                &asset.archive_path,
+                SimpleFileOptions::default().compression_method(CompressionMethod::Stored),
+            )
+            .map_err(|e| format!("Failed to start asset entry: {}", e))?;
+        zip_writer
+            .write_all(bytes)
+            .map_err(|e| format!("Failed to write asset bytes: {}", e))?;
+    }
+
+    zip_writer
+        .finish()
+        .map_err(|e| format!("Failed to finalize .qone archive: {}", e))?;
+    Ok(())
+}
+
+pub fn write_qone_atomic_with_password(
+    path: &Path,
+    project: &ProjectData,
+    drawings_map: &HashMap<String, Vec<u8>>,
+    assets_map: &HashMap<String, Vec<u8>>,
+    password: Option<&str>,
+) -> Result<(), String> {
     if project.schema_version != CURRENT_SCHEMA_VERSION {
         return Err(format!(
             "Unsupported project schema version: {}",
@@ -118,50 +223,16 @@ pub fn write_qone_atomic_with_assets(
     let mut temp_file = NamedTempFile::new_in(parent)
         .map_err(|e| format!("Failed to create temporary project file: {}", e))?;
 
-    {
-        let mut zip_writer = ZipWriter::new(temp_file.as_file_mut());
-
-        let json_bytes = serde_json::to_vec_pretty(project)
-            .map_err(|e| format!("Failed to serialize project metadata: {}", e))?;
-        zip_writer
-            .start_file(
-                "project.json",
-                SimpleFileOptions::default().compression_method(CompressionMethod::Deflated),
-            )
-            .map_err(|e| format!("Failed to start project.json entry: {}", e))?;
-        zip_writer
-            .write_all(&json_bytes)
-            .map_err(|e| format!("Failed to write project.json: {}", e))?;
-
-        for drawing in &project.drawings {
-            let bytes = &drawings_map[&drawing.id];
-            zip_writer
-                .start_file(
-                    &drawing.archive_path,
-                    SimpleFileOptions::default().compression_method(CompressionMethod::Stored),
-                )
-                .map_err(|e| format!("Failed to start drawing PDF entry: {}", e))?;
-            zip_writer
-                .write_all(bytes)
-                .map_err(|e| format!("Failed to write drawing PDF bytes: {}", e))?;
-        }
-
-        for asset in &project.assets {
-            let bytes = &assets_map[&asset.id];
-            zip_writer
-                .start_file(
-                    &asset.archive_path,
-                    SimpleFileOptions::default().compression_method(CompressionMethod::Stored),
-                )
-                .map_err(|e| format!("Failed to start asset entry: {}", e))?;
-            zip_writer
-                .write_all(bytes)
-                .map_err(|e| format!("Failed to write asset bytes: {}", e))?;
-        }
-
-        zip_writer
-            .finish()
-            .map_err(|e| format!("Failed to finalize .qone archive: {}", e))?;
+    if let Some(pw) = password {
+        let mut zip_buf = Cursor::new(Vec::new());
+        write_zip_to_writer(&mut zip_buf, project, drawings_map, assets_map)?;
+        let encrypted = encrypt_qone_payload(zip_buf.get_ref(), pw).map_err(|e| e.to_string())?;
+        temp_file
+            .as_file_mut()
+            .write_all(&encrypted)
+            .map_err(|e| format!("Failed to write encrypted project file: {}", e))?;
+    } else {
+        write_zip_to_writer(temp_file.as_file_mut(), project, drawings_map, assets_map)?;
     }
 
     temp_file
@@ -232,8 +303,8 @@ pub fn read_qone_with_migration(
     Ok((project, drawings_map, needs_migration))
 }
 
-pub fn read_qone_with_migration_and_assets(
-    path: &Path,
+fn read_zip_archive<R: Read + Seek>(
+    reader: R,
 ) -> Result<
     (
         ProjectData,
@@ -243,9 +314,7 @@ pub fn read_qone_with_migration_and_assets(
     ),
     String,
 > {
-    let file = File::open(path)
-        .map_err(|e| format!("Failed to open project file '{}': {}", path.display(), e))?;
-    let mut archive = ZipArchive::new(file)
+    let mut archive = ZipArchive::new(reader)
         .map_err(|e| format!("Project file is not a valid .qone archive: {}", e))?;
 
     let (mut project, mut needs_migration): (ProjectData, bool) = {
@@ -309,7 +378,134 @@ pub fn read_qone_with_migration_and_assets(
     Ok((project, drawings_map, assets_map, needs_migration))
 }
 
+pub fn read_qone_with_migration_and_assets(
+    path: &Path,
+) -> Result<
+    (
+        ProjectData,
+        HashMap<String, Vec<u8>>,
+        HashMap<String, Vec<u8>>,
+        bool,
+    ),
+    String,
+> {
+    read_qone_with_password(path, None).map_err(|e| e.to_string())
+}
+
+pub fn read_qone_with_password(
+    path: &Path,
+    password: Option<&str>,
+) -> Result<
+    (
+        ProjectData,
+        HashMap<String, Vec<u8>>,
+        HashMap<String, Vec<u8>>,
+        bool,
+    ),
+    QoneOpenError,
+> {
+    match inspect_qone_file(path).map_err(QoneOpenError::Other)? {
+        QoneContainerFormat::PlainZip => {
+            let file = File::open(path).map_err(|e| {
+                QoneOpenError::Other(format!(
+                    "Failed to open project file '{}': {}",
+                    path.display(),
+                    e
+                ))
+            })?;
+            read_zip_archive(file).map_err(QoneOpenError::Other)
+        }
+        QoneContainerFormat::Encrypted(_) => {
+            let pw = password.ok_or(QoneOpenError::PasswordRequired)?;
+            let raw = fs::read(path).map_err(|e| {
+                QoneOpenError::Other(format!(
+                    "Failed to read project file '{}': {}",
+                    path.display(),
+                    e
+                ))
+            })?;
+            let decrypted = decrypt_qone_payload(&raw, pw).map_err(QoneOpenError::from)?;
+            read_zip_archive(Cursor::new(decrypted)).map_err(QoneOpenError::Other)
+        }
+        QoneContainerFormat::Invalid => Err(QoneOpenError::Other(
+            "Project file is not a valid .qone archive.".to_string(),
+        )),
+    }
+}
+
+pub fn rekey_qone_file(
+    path: &Path,
+    old_password: Option<&str>,
+    new_password: Option<&str>,
+) -> Result<(), QoneOpenError> {
+    let (project, drawings_map, assets_map, _) = read_qone_with_password(path, old_password)?;
+    write_qone_atomic_with_password(path, &project, &drawings_map, &assets_map, new_password)
+        .map_err(QoneOpenError::Other)
+}
+
 pub fn read_qone(path: &Path) -> Result<(ProjectData, HashMap<String, Vec<u8>>), String> {
     let (project, drawings_map, _) = read_qone_with_migration(path)?;
     Ok((project, drawings_map))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use tempfile::tempdir;
+
+    fn sample_project() -> (ProjectData, HashMap<String, Vec<u8>>, HashMap<String, Vec<u8>>) {
+        let project = ProjectData {
+            schema_version: CURRENT_SCHEMA_VERSION,
+            project_id: "proj-enc".to_string(),
+            name: "Encrypted Test".to_string(),
+            created_at: "2026-12-14T00:00:00Z".to_string(),
+            updated_at: "2026-12-14T00:00:00Z".to_string(),
+            parts: vec![],
+            drawings: vec![],
+            dimensions: vec![],
+            point_groups: vec![],
+            measurements: vec![],
+            assets: vec![],
+            metrology_designs: vec![],
+            workspace_state: None,
+        };
+        (project, HashMap::new(), HashMap::new())
+    }
+
+    #[test]
+    fn archive_read_without_password_returns_password_required_and_rekey_preserves_contents() {
+        let dir = tempdir().unwrap();
+        let path = dir.path().join("sample.qone");
+        let (project, drawings, assets) = sample_project();
+
+        write_qone_atomic_with_password(&path, &project, &drawings, &assets, Some("pw1")).unwrap();
+        assert!(matches!(
+            inspect_qone_file(&path).unwrap(),
+            QoneContainerFormat::Encrypted(_)
+        ));
+        assert_eq!(
+            read_qone_with_password(&path, None).unwrap_err(),
+            QoneOpenError::PasswordRequired
+        );
+        assert_eq!(
+            read_qone_with_password(&path, Some("wrong")).unwrap_err(),
+            QoneOpenError::WrongPassword
+        );
+
+        let (loaded, _, _, _) = read_qone_with_password(&path, Some("pw1")).unwrap();
+        assert_eq!(loaded.name, "Encrypted Test");
+
+        rekey_qone_file(&path, Some("pw1"), Some("pw2")).unwrap();
+        assert_eq!(
+            read_qone_with_password(&path, Some("pw1")).unwrap_err(),
+            QoneOpenError::WrongPassword
+        );
+        let (loaded2, _, _, _) = read_qone_with_password(&path, Some("pw2")).unwrap();
+        assert_eq!(loaded2.project_id, "proj-enc");
+
+        rekey_qone_file(&path, Some("pw2"), None).unwrap();
+        assert_eq!(inspect_qone_file(&path).unwrap(), QoneContainerFormat::PlainZip);
+        let (loaded3, _, _, _) = read_qone_with_password(&path, None).unwrap();
+        assert_eq!(loaded3.project_id, "proj-enc");
+    }
 }
