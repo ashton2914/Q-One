@@ -35,7 +35,6 @@ export interface SavedServerConnection {
   url: string;
   pinnedFingerprint?: string | null;
   lastUsername?: string | null;
-  authToken?: string | null;
 }
 
 export interface AppSettings {
@@ -61,7 +60,6 @@ function normalizeSavedServers(value: unknown): SavedServerConnection[] {
       pinnedFingerprint:
         typeof item.pinnedFingerprint === "string" ? item.pinnedFingerprint : null,
       lastUsername: typeof item.lastUsername === "string" ? item.lastUsername : null,
-      authToken: typeof item.authToken === "string" ? item.authToken : null,
     }))
     .filter((item) => item.id && item.url);
 }
@@ -159,6 +157,46 @@ export function setRemoteCachedAssetBytes(assetId: string, bytes: Uint8Array): v
 export function clearRemoteCachedBlobs(): void {
   fallbackDrawingMemory.clear();
   fallbackAssetMemory.clear();
+}
+
+const FALLBACK_SERVER_TOKEN_PREFIX = "qone.serverSessionToken.";
+
+export async function saveServerSessionToken(
+  serverId: string,
+  token: string,
+): Promise<void> {
+  if (!isTauriRuntime()) {
+    try {
+      window.sessionStorage.setItem(`${FALLBACK_SERVER_TOKEN_PREFIX}${serverId}`, token);
+    } catch {
+      // ignore storage failure
+    }
+    return;
+  }
+  await invoke<void>("save_server_session_token", { serverId, token });
+}
+
+export async function loadServerSessionToken(serverId: string): Promise<string | null> {
+  if (!isTauriRuntime()) {
+    try {
+      return window.sessionStorage.getItem(`${FALLBACK_SERVER_TOKEN_PREFIX}${serverId}`);
+    } catch {
+      return null;
+    }
+  }
+  return invoke<string | null>("load_server_session_token", { serverId });
+}
+
+export async function deleteServerSessionToken(serverId: string): Promise<void> {
+  if (!isTauriRuntime()) {
+    try {
+      window.sessionStorage.removeItem(`${FALLBACK_SERVER_TOKEN_PREFIX}${serverId}`);
+    } catch {
+      // ignore storage failure
+    }
+    return;
+  }
+  await invoke<void>("delete_server_session_token", { serverId });
 }
 
 export async function getDrawingBytes(drawingId: string): Promise<Uint8Array> {

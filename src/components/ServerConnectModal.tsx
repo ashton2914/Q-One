@@ -18,7 +18,12 @@ import {
 import { useI18n } from "../contexts/I18nContext";
 import { QOneServerClient } from "../lib/serverClient";
 import type { ServerInfo, ServerProjectSummary, ServerUser } from "../lib/serverSync";
-import type { SavedServerConnection } from "../lib/tauriApi";
+import {
+  deleteServerSessionToken,
+  loadServerSessionToken,
+  saveServerSessionToken,
+  type SavedServerConnection,
+} from "../lib/tauriApi";
 import { QOneLogo } from "./QOneLogo";
 import { Badge, Button, Input, Modal } from "./ui";
 
@@ -81,6 +86,7 @@ export function ServerConnectModal({
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
+  const [savedTokenServerIds, setSavedTokenServerIds] = useState<Set<string>>(new Set());
 
   useEffect(() => {
     if (open) {
@@ -88,8 +94,20 @@ export function ServerConnectModal({
       setError(null);
       setNotice(null);
       setPassword("");
+      void Promise.all(
+        savedServers.map(async (s) => {
+          try {
+            const tok = await loadServerSessionToken(s.id);
+            return tok ? s.id : null;
+          } catch {
+            return null;
+          }
+        }),
+      ).then((ids) => {
+        setSavedTokenServerIds(new Set(ids.filter((x): x is string => x !== null)));
+      });
     }
-  }, [open]);
+  }, [open, savedServers]);
 
   async function loadProjects(c: QOneServerClient) {
     const pRes = await c.call<ServerProjectSummary[]>("project.list");
@@ -143,8 +161,9 @@ export function ServerConnectModal({
         setStep("unlock");
         return;
       }
-      if (conn.authToken) {
-        c.authToken = conn.authToken;
+      const savedToken = await loadServerSessionToken(conn.id).catch(() => null);
+      if (savedToken) {
+        c.authToken = savedToken;
         const meRes = await c.call<ServerUser>("auth.me");
         if (meRes.status === 200 && meRes.result) {
           sessionCache.set(conn.id, { client: c, serverInfo: infoRes.result, user: meRes.result });
@@ -158,9 +177,12 @@ export function ServerConnectModal({
         }
         // Saved token expired or revoked; clear it before prompting login
         c.authToken = null;
-        const clearedConn: SavedServerConnection = { ...conn, authToken: null };
-        await onSaveServers(savedServers.map((s) => (s.id === clearedConn.id ? clearedConn : s)));
-        setActiveConn(clearedConn);
+        await deleteServerSessionToken(conn.id).catch(() => undefined);
+        setSavedTokenServerIds((prev) => {
+          const next = new Set(prev);
+          next.delete(conn.id);
+          return next;
+        });
       }
       setStep("auth");
     } catch (err) {
@@ -212,10 +234,13 @@ export function ServerConnectModal({
   ) {
     setUser(loggedUser);
     sessionCache.set(conn.id, { client: c, serverInfo: info, user: loggedUser });
+    if (c.authToken) {
+      await saveServerSessionToken(conn.id, c.authToken).catch(() => undefined);
+      setSavedTokenServerIds((prev) => new Set(prev).add(conn.id));
+    }
     const updatedConn: SavedServerConnection = {
       ...conn,
       lastUsername: loggedUser.username,
-      authToken: c.authToken ?? null,
     };
     const nextList = savedServers.map((s) => (s.id === updatedConn.id ? updatedConn : s));
     await onSaveServers(nextList);
@@ -315,9 +340,12 @@ export function ServerConnectModal({
     }
     client.authToken = null;
     sessionCache.delete(activeConn.id);
-    const clearedConn: SavedServerConnection = { ...activeConn, authToken: null };
-    await onSaveServers(savedServers.map((s) => (s.id === clearedConn.id ? clearedConn : s)));
-    setActiveConn(clearedConn);
+    await deleteServerSessionToken(activeConn.id).catch(() => undefined);
+    setSavedTokenServerIds((prev) => {
+      const next = new Set(prev);
+      next.delete(activeConn.id);
+      return next;
+    });
     setUser(null);
     setProjects([]);
     setPassword("");
@@ -452,7 +480,9 @@ export function ServerConnectModal({
               <div className="max-h-72 space-y-2 overflow-y-auto">
                 {savedServers.map((s) => {
                   const cached = sessionCache.get(s.id);
-                  const savedUsername = cached?.user.username ?? (s.authToken ? s.lastUsername : null);
+                  const savedUsername =
+                    cached?.user.username ??
+                    (savedTokenServerIds.has(s.id) ? s.lastUsername : null);
                   return (
                     <div
                       key={s.id}
@@ -493,6 +523,7 @@ export function ServerConnectModal({
                           onClick={(e) => {
                             e.stopPropagation();
                             sessionCache.delete(s.id);
+                            void deleteServerSessionToken(s.id).catch(() => undefined);
                             void onSaveServers(savedServers.filter((x) => x.id !== s.id));
                           }}
                         >
