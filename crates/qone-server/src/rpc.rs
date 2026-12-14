@@ -36,7 +36,7 @@ use std::collections::HashMap;
 use std::path::Path;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
-use sysinfo::{Disks, System};
+use sysinfo::{CpuRefreshKind, Disks, ProcessRefreshKind, ProcessesToUpdate, System};
 use tempfile::NamedTempFile;
 use tokio::sync::RwLock;
 use uuid::Uuid;
@@ -69,12 +69,23 @@ pub struct ServerState {
     pub project_locks: ProjectLocks,
     pub ws_hub: WsHub,
     pub started_at: Instant,
+    sys: std::sync::Mutex<System>,
     sessions: RwLock<HashMap<String, E2eeSession>>,
 }
 
 impl ServerState {
     pub fn new(config: ServerConfig, identity_key: SigningKey, db: Db) -> Self {
         let fingerprint = server_identity_fingerprint(&identity_key.verifying_key().to_bytes());
+        let mut sys = System::new();
+        sys.refresh_cpu_list(CpuRefreshKind::nothing());
+        sys.refresh_memory();
+        if let Ok(pid) = sysinfo::get_current_pid() {
+            sys.refresh_processes_specifics(
+                ProcessesToUpdate::Some(&[pid]),
+                false,
+                ProcessRefreshKind::nothing().with_cpu().with_memory(),
+            );
+        }
         Self {
             config: RwLock::new(config),
             identity_key,
@@ -84,6 +95,7 @@ impl ServerState {
             project_locks: ProjectLocks::default(),
             ws_hub: WsHub::default(),
             started_at: Instant::now(),
+            sys: std::sync::Mutex::new(sys),
             sessions: RwLock::new(HashMap::new()),
         }
     }
@@ -746,28 +758,41 @@ async fn dispatch_authed_rpc(
             }))
         }
         "server.status" => {
-            let mut sys = System::new();
-            sys.refresh_cpu_usage();
-            sys.refresh_memory();
-            let cpu_pct = sys.global_cpu_usage();
-            let mem_used = sys.used_memory();
-            let mem_total = sys.total_memory();
+            let (cpu_pct, mem_used, mem_total) = {
+                let mut sys = state.sys.lock().unwrap_or_else(|e| e.into_inner());
+                sys.refresh_memory();
+                let mem_total = sys.total_memory();
+                if let Ok(pid) = sysinfo::get_current_pid() {
+                    sys.refresh_processes_specifics(
+                        ProcessesToUpdate::Some(&[pid]),
+                        false,
+                        ProcessRefreshKind::nothing().with_cpu().with_memory(),
+                    );
+                    if let Some(proc_info) = sys.process(pid) {
+                        let cpu_count = sys.cpus().len().max(1) as f32;
+                        let cpu_pct = (proc_info.cpu_usage() / cpu_count).clamp(0.0, 100.0);
+                        (cpu_pct, proc_info.memory(), mem_total)
+                    } else {
+                        (0.0, 0, mem_total)
+                    }
+                } else {
+                    (0.0, 0, mem_total)
+                }
+            };
 
             let canonical_data = std::fs::canonicalize(&data_dir).unwrap_or_else(|_| data_dir.clone());
             let disks = Disks::new_with_refreshed_list();
-            let mut best_disk: Option<(usize, u64, u64)> = None;
+            let mut best_disk: Option<(usize, u64)> = None;
             for d in disks.list() {
                 let mp = d.mount_point();
                 if canonical_data.starts_with(mp) {
                     let len = mp.as_os_str().len();
-                    if best_disk.map_or(true, |(best_len, _, _)| len > best_len) {
-                        let total = d.total_space();
-                        let used = total.saturating_sub(d.available_space());
-                        best_disk = Some((len, used, total));
+                    if best_disk.map_or(true, |(best_len, _)| len > best_len) {
+                        best_disk = Some((len, d.total_space()));
                     }
                 }
             }
-            let (disk_used, disk_total) = best_disk.map(|(_, u, t)| (u, t)).unwrap_or((0, 0));
+            let disk_total = best_disk.map(|(_, t)| t).unwrap_or(0);
             let data_dir_bytes = dir_size_bytes(&data_dir);
             let enc_mode = is_encrypted_mode(&state.db).unwrap_or(false);
             let cfg = state.config.read().await;
@@ -783,7 +808,7 @@ async fn dispatch_authed_rpc(
                 "cpuUsagePercent": cpu_pct,
                 "memoryUsedBytes": mem_used,
                 "memoryTotalBytes": mem_total,
-                "diskUsedBytes": disk_used,
+                "diskUsedBytes": data_dir_bytes,
                 "diskTotalBytes": disk_total,
                 "dataDirBytes": data_dir_bytes,
             }))

@@ -1,8 +1,8 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { Activity, Check, Copy, Cpu, HardDrive, Lock, MemoryStick, RefreshCw, Shield } from "lucide-react";
 import { E2eeRpcClient } from "../lib/e2eeClient";
 import { formatBytes, type ServerStatus } from "../lib/types";
-import { Badge, Button } from "./ui";
+import { Badge, Button, Switch } from "./ui";
 
 function formatUptime(secs: number): string {
   const d = Math.floor(secs / 86400);
@@ -35,8 +35,12 @@ export function StatusView({ client }: { client: E2eeRpcClient }) {
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [copied, setCopied] = useState(false);
+  const [autoRefresh, setAutoRefresh] = useState(true);
+  const inFlightRef = useRef(false);
 
   async function loadStatus() {
+    if (inFlightRef.current) return;
+    inFlightRef.current = true;
     setError(null);
     try {
       const res = await client.call<ServerStatus>("server.status");
@@ -48,17 +52,22 @@ export function StatusView({ client }: { client: E2eeRpcClient }) {
     } catch (err) {
       setError(err instanceof Error ? err.message : "Failed to fetch server status.");
     } finally {
+      inFlightRef.current = false;
       setLoading(false);
     }
   }
 
   useEffect(() => {
     void loadStatus();
+  }, []);
+
+  useEffect(() => {
+    if (!autoRefresh) return;
     const timer = window.setInterval(() => {
       void loadStatus();
-    }, 5000);
+    }, 1000);
     return () => window.clearInterval(timer);
-  }, []);
+  }, [autoRefresh]);
 
   async function copyFingerprint() {
     if (!status) return;
@@ -73,7 +82,7 @@ export function StatusView({ client }: { client: E2eeRpcClient }) {
       : 0;
   const diskPct =
     status && status.diskTotalBytes > 0
-      ? (status.diskUsedBytes / status.diskTotalBytes) * 100
+      ? (status.dataDirBytes / status.diskTotalBytes) * 100
       : 0;
 
   return (
@@ -82,16 +91,20 @@ export function StatusView({ client }: { client: E2eeRpcClient }) {
         <div>
           <h2 className="text-base font-semibold text-ink-primary">Server Status</h2>
           <p className="text-xs text-ink-muted">
-            Runtime health, active endpoints, and host resource utilization.
+            Runtime health, active endpoints, and Q-One Server resource usage.
           </p>
         </div>
-        <div className="flex items-center gap-2">
+        <div className="flex items-center gap-3">
           {status && (
             <Badge tone="emerald">
               <Activity className="h-3 w-3" /> Running ·{" "}
               <span className="font-mono">{formatUptime(status.uptimeSeconds)}</span>
             </Badge>
           )}
+          <label className="inline-flex items-center gap-1.5 text-xs text-ink-secondary select-none">
+            <Switch checked={autoRefresh} onChange={setAutoRefresh} label="Auto-refresh every 1s" />
+            <span>Auto (1s)</span>
+          </label>
           <Button type="button" variant="secondary" onClick={() => void loadStatus()}>
             <RefreshCw className="h-3.5 w-3.5" /> Refresh
           </Button>
@@ -122,7 +135,7 @@ export function StatusView({ client }: { client: E2eeRpcClient }) {
                   </span>
                 </div>
                 <MetricBar percent={status.cpuUsagePercent} />
-                <div className="text-[11px] text-ink-subtle">Host global CPU load</div>
+                <div className="text-[11px] text-ink-subtle">Q-One Server process CPU</div>
               </div>
 
               <div className="rounded-lg border border-border-subtle bg-surface-chrome p-4 space-y-2.5">
@@ -134,7 +147,7 @@ export function StatusView({ client }: { client: E2eeRpcClient }) {
                 </div>
                 <MetricBar percent={memPct} />
                 <div className="font-mono text-[11px] text-ink-muted">
-                  {formatBytes(status.memoryUsedBytes)} / {formatBytes(status.memoryTotalBytes)}
+                  RSS · {formatBytes(status.memoryUsedBytes)} / {formatBytes(status.memoryTotalBytes)}
                 </div>
               </div>
 
@@ -143,14 +156,13 @@ export function StatusView({ client }: { client: E2eeRpcClient }) {
                   <span className="inline-flex items-center gap-1.5 font-medium">
                     <HardDrive className="h-3.5 w-3.5 text-ink-muted" /> Disk
                   </span>
-                  <span className="font-mono text-ink-primary">{diskPct.toFixed(1)}%</span>
+                  <span className="font-mono text-ink-primary">
+                    {formatBytes(status.dataDirBytes)}
+                  </span>
                 </div>
                 <MetricBar percent={diskPct} />
-                <div className="flex items-center justify-between font-mono text-[11px] text-ink-muted">
-                  <span>
-                    {formatBytes(status.diskUsedBytes)} / {formatBytes(status.diskTotalBytes)}
-                  </span>
-                  <span className="text-ink-subtle">Data: {formatBytes(status.dataDirBytes)}</span>
+                <div className="font-mono text-[11px] text-ink-muted">
+                  Data · {formatBytes(status.dataDirBytes)} / {formatBytes(status.diskTotalBytes)}
                 </div>
               </div>
             </div>
