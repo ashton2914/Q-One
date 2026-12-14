@@ -4,6 +4,8 @@ import {
   FolderOpen,
   FolderPlus,
   Info,
+  KeyRound,
+  Lock,
   Save,
   SaveAll,
   Settings,
@@ -18,11 +20,13 @@ export interface MenuBarProps {
   drawingLabel?: string | null;
   reviewLabel?: string | null;
   isDirty: boolean;
+  isEncrypted?: boolean;
   hasProject: boolean;
   onNewProject: () => void;
   onOpenProject: () => void;
   onSave: () => void;
   onSaveAs: () => void;
+  onProjectPassword: () => void;
   onCloseProject: () => void;
   onOpenPreferences: () => void;
   onOpenAbout: () => void;
@@ -44,11 +48,13 @@ export function MenuBar({
   drawingLabel,
   reviewLabel,
   isDirty,
+  isEncrypted = false,
   hasProject,
   onNewProject,
   onOpenProject,
   onSave,
   onSaveAs,
+  onProjectPassword,
   onCloseProject,
   onOpenPreferences,
   onOpenAbout,
@@ -166,6 +172,22 @@ export function MenuBar({
                   <SaveAll className="h-3.5 w-3.5 text-neutral-400" />
                   {t("menu.saveAs")}
                 </span>
+              </button>
+
+              <button
+                type="button"
+                role="menuitem"
+                disabled={!hasProject}
+                onClick={() => runAction(onProjectPassword)}
+                className="flex w-full items-center justify-between px-3 py-1.5 text-left text-xs text-neutral-200 hover:bg-neutral-800 hover:text-white disabled:cursor-not-allowed disabled:text-neutral-600 disabled:hover:bg-transparent"
+              >
+                <span className="inline-flex items-center gap-2">
+                  <KeyRound className="h-3.5 w-3.5 text-neutral-400" />
+                  {t("menu.projectPassword")}
+                </span>
+                {isEncrypted && (
+                  <Lock className="h-3 w-3 text-emerald-400" />
+                )}
               </button>
 
               <div className="my-1 border-t border-neutral-800" />
