@@ -1020,6 +1020,50 @@ async fn embedded_webui_and_admin_project_rpcs_lifecycle() {
     assert_eq!(st, 200);
     let pid = proj_res["result"]["projectId"].as_str().unwrap().to_string();
 
+    let (st, rename_res) = admin_client
+        .call("project.rename", json!({ "projectId": pid, "name": "Renamed WebUI Project" }))
+        .await;
+    assert_eq!(st, 200);
+    assert_eq!(rename_res["result"]["name"], "Renamed WebUI Project");
+
+    // Test chunked .qone import using exported bytes split into 2 chunks
+    let (st, exp_res) = admin_client
+        .call("project.exportQone", json!({ "projectId": pid }))
+        .await;
+    assert_eq!(st, 200);
+    let exported_bytes = B64
+        .decode(exp_res["result"]["qoneBytesBase64"].as_str().unwrap())
+        .unwrap();
+    let mid = exported_bytes.len() / 2;
+
+    let (st, init_res) = admin_client.call("project.importInit", json!({})).await;
+    assert_eq!(st, 200);
+    let upload_id = init_res["result"]["uploadId"].as_str().unwrap().to_string();
+
+    let (st, _) = admin_client
+        .call(
+            "project.importChunk",
+            json!({ "uploadId": upload_id, "chunkBase64": B64.encode(&exported_bytes[..mid]) }),
+        )
+        .await;
+    assert_eq!(st, 200);
+    let (st, _) = admin_client
+        .call(
+            "project.importChunk",
+            json!({ "uploadId": upload_id, "chunkBase64": B64.encode(&exported_bytes[mid..]) }),
+        )
+        .await;
+    assert_eq!(st, 200);
+    let (st, fin_res) = admin_client
+        .call("project.importFinish", json!({ "uploadId": upload_id }))
+        .await;
+    assert_eq!(st, 200);
+    let imported_pid = fin_res["result"]["projectId"].as_str().unwrap().to_string();
+    let (st, _) = admin_client
+        .call("project.delete", json!({ "projectId": imported_pid }))
+        .await;
+    assert_eq!(st, 200);
+
     let (st, _) = admin_client
         .call("project.setMember", json!({ "projectId": pid, "userId": dave_id, "isProjectAdmin": false }))
         .await;

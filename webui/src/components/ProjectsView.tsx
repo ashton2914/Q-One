@@ -3,11 +3,12 @@ import {
   Check,
   Copy,
   Download,
+  FolderInput,
   FolderPlus,
   Key,
   Lock,
+  Pencil,
   Trash2,
-  Upload,
   Users,
 } from "lucide-react";
 import { E2eeRpcClient, fromBase64, toBase64 } from "../lib/e2eeClient";
@@ -40,6 +41,11 @@ export function ProjectsView({
   const [uploadOpen, setUploadOpen] = useState(false);
   const [uploadFile, setUploadFile] = useState<File | null>(null);
   const [uploadPassword, setUploadPassword] = useState("");
+  const [uploadError, setUploadError] = useState<string | null>(null);
+  const [uploadProgress, setUploadProgress] = useState<{ sent: number; total: number } | null>(null);
+
+  const [renameModal, setRenameModal] = useState<ProjectListEntry | null>(null);
+  const [renameValue, setRenameValue] = useState("");
 
   const [exportModal, setExportModal] = useState<ProjectListEntry | null>(null);
   const [exportPassword, setExportPassword] = useState("");
@@ -101,20 +107,77 @@ export function ProjectsView({
     if (!uploadFile) return;
     setBusy(true);
     setError(null);
+    setUploadError(null);
+    setUploadProgress({ sent: 0, total: uploadFile.size });
+    let uploadId: string | null = null;
     try {
-      const buf = new Uint8Array(await uploadFile.arrayBuffer());
-      const res = await client.call("project.importQone", {
-        qoneBytesBase64: toBase64(buf),
+      const initRes = await client.call<{ uploadId: string }>("project.importInit");
+      if (initRes.status !== 200 || !initRes.result) {
+        const msg = initRes.error ?? "Failed to initialize import.";
+        setUploadError(msg);
+        return;
+      }
+      uploadId = initRes.result.uploadId;
+
+      const CHUNK_BYTES = 4 * 1024 * 1024;
+      for (let offset = 0; offset < uploadFile.size; offset += CHUNK_BYTES) {
+        const end = Math.min(offset + CHUNK_BYTES, uploadFile.size);
+        const chunkBuf = new Uint8Array(await uploadFile.slice(offset, end).arrayBuffer());
+        const chunkRes = await client.call<{ receivedBytes: number }>("project.importChunk", {
+          uploadId,
+          chunkBase64: toBase64(chunkBuf),
+        });
+        if (chunkRes.status !== 200) {
+          const msg = chunkRes.error ?? "Failed to upload .qone chunk.";
+          setUploadError(msg);
+          void client.call("project.importAbort", { uploadId }).catch(() => undefined);
+          return;
+        }
+        setUploadProgress({ sent: end, total: uploadFile.size });
+      }
+
+      const finRes = await client.call("project.importFinish", {
+        uploadId,
         password: uploadPassword.trim() ? uploadPassword : undefined,
       });
-      if (res.status !== 200) {
-        setError(res.error ?? "Import failed.");
+      if (finRes.status !== 200) {
+        setUploadError(finRes.error ?? "Import failed.");
         return;
       }
       setUploadOpen(false);
       setUploadFile(null);
       setUploadPassword("");
+      setUploadProgress(null);
       await loadProjects();
+    } catch (err) {
+      if (uploadId) {
+        void client.call("project.importAbort", { uploadId }).catch(() => undefined);
+      }
+      setUploadError(err instanceof Error ? err.message : "Import failed.");
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function handleRename(e: FormEvent) {
+    e.preventDefault();
+    if (!renameModal) return;
+    setBusy(true);
+    setError(null);
+    try {
+      const res = await client.call("project.rename", {
+        projectId: renameModal.id,
+        name: renameValue,
+      });
+      if (res.status !== 200) {
+        setError(res.error ?? "Failed to rename project.");
+        return;
+      }
+      setRenameModal(null);
+      setRenameValue("");
+      await loadProjects();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Failed to rename project.");
     } finally {
       setBusy(false);
     }
@@ -249,8 +312,16 @@ export function ProjectsView({
         </div>
         {currentUser.isServerAdmin && (
           <div className="flex items-center gap-2">
-            <Button type="button" variant="secondary" onClick={() => setUploadOpen(true)}>
-              <Upload className="h-3.5 w-3.5" /> Import .qone
+            <Button
+              type="button"
+              variant="secondary"
+              onClick={() => {
+                setUploadError(null);
+                setUploadProgress(null);
+                setUploadOpen(true);
+              }}
+            >
+              <FolderInput className="h-3.5 w-3.5" /> Import .qone
             </Button>
             <Button type="button" variant="primary" onClick={() => setCreateOpen(true)}>
               <FolderPlus className="h-3.5 w-3.5" /> New Project
@@ -324,6 +395,18 @@ export function ProjectsView({
                   </td>
                   <td className="border-b border-border-subtle px-3 py-2.5 text-right">
                     <div className="inline-flex items-center gap-1">
+                      {(currentUser.isServerAdmin || p.isProjectAdmin) && (
+                        <Button
+                          type="button"
+                          variant="ghost"
+                          onClick={() => {
+                            setRenameModal(p);
+                            setRenameValue(p.name);
+                          }}
+                        >
+                          <Pencil className="h-3.5 w-3.5" /> Rename
+                        </Button>
+                      )}
                       <Button type="button" variant="ghost" onClick={() => openMembers(p)}>
                         <Users className="h-3.5 w-3.5" /> Members
                       </Button>
@@ -377,7 +460,13 @@ export function ProjectsView({
         </form>
       </Modal>
 
-      <Modal open={uploadOpen} onClose={() => setUploadOpen(false)} title="Import .qone Project">
+      <Modal
+        open={uploadOpen}
+        onClose={() => {
+          if (!busy) setUploadOpen(false);
+        }}
+        title="Import .qone Project"
+      >
         <form onSubmit={handleUpload} className="space-y-3">
           <div>
             <label className="mb-1 block text-xs text-ink-secondary">.qone Archive File</label>
@@ -385,7 +474,10 @@ export function ProjectsView({
               type="file"
               accept=".qone"
               required
-              onChange={(e) => setUploadFile(e.target.files?.[0] ?? null)}
+              onChange={(e) => {
+                setUploadFile(e.target.files?.[0] ?? null);
+                setUploadError(null);
+              }}
               className="block w-full text-xs text-ink-secondary file:mr-3 file:rounded file:border file:border-border-control file:bg-surface-raised file:px-3 file:py-1.5 file:text-xs file:text-ink-primary"
             />
           </div>
@@ -400,12 +492,78 @@ export function ProjectsView({
               placeholder="Leave blank if unencrypted"
             />
           </div>
+          {uploadProgress && busy && (
+            <div className="space-y-1">
+              <div className="flex justify-between font-mono text-[11px] text-ink-muted">
+                <span>Uploading chunks...</span>
+                <span>
+                  {formatBytes(uploadProgress.sent)} / {formatBytes(uploadProgress.total)}
+                </span>
+              </div>
+              <div className="h-1.5 w-full overflow-hidden rounded-full bg-surface-raised">
+                <div
+                  className="h-full bg-accent-selection transition-all"
+                  style={{
+                    width: `${
+                      uploadProgress.total > 0
+                        ? Math.round((uploadProgress.sent / uploadProgress.total) * 100)
+                        : 100
+                    }%`,
+                  }}
+                />
+              </div>
+            </div>
+          )}
+          {uploadError && (
+            <div className="rounded-md border border-accent-danger/40 bg-accent-danger/10 px-3 py-2 text-xs text-accent-danger">
+              {uploadError}
+            </div>
+          )}
           <div className="flex justify-end gap-2 pt-1">
-            <Button type="button" variant="secondary" onClick={() => setUploadOpen(false)}>
+            <Button
+              type="button"
+              variant="secondary"
+              disabled={busy}
+              onClick={() => setUploadOpen(false)}
+            >
               Cancel
             </Button>
             <Button type="submit" variant="primary" disabled={busy || !uploadFile}>
               {busy ? "Importing..." : "Import"}
+            </Button>
+          </div>
+        </form>
+      </Modal>
+
+      <Modal
+        open={renameModal !== null}
+        onClose={() => {
+          if (!busy) setRenameModal(null);
+        }}
+        title="Rename Project"
+      >
+        <form onSubmit={handleRename} className="space-y-3">
+          <div>
+            <label className="mb-1 block text-xs text-ink-secondary">Project Name</label>
+            <Input
+              value={renameValue}
+              onChange={(e) => setRenameValue(e.target.value)}
+              placeholder="Project name"
+              required
+              autoFocus
+            />
+          </div>
+          <div className="flex justify-end gap-2 pt-1">
+            <Button
+              type="button"
+              variant="secondary"
+              disabled={busy}
+              onClick={() => setRenameModal(null)}
+            >
+              Cancel
+            </Button>
+            <Button type="submit" variant="primary" disabled={busy || !renameValue.trim()}>
+              {busy ? "Saving..." : "Save Name"}
             </Button>
           </div>
         </form>

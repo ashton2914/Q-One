@@ -365,6 +365,55 @@ pub fn create_empty_project(
     Ok(project_id)
 }
 
+pub fn rename_project(
+    db: &Db,
+    project_id: &str,
+    new_name: &str,
+    actor: &AuthenticatedUser,
+) -> Result<String, String> {
+    let trimmed = new_name.trim();
+    if trimmed.is_empty() {
+        return Err("Project name cannot be empty.".to_string());
+    }
+    let now = Utc::now().to_rfc3339();
+    let mut conn = db.conn.lock().map_err(|_| "DB lock poisoned".to_string())?;
+    let tx = conn.transaction().map_err(|e| e.to_string())?;
+    if !actor.is_server_admin {
+        let is_proj_admin: Option<i64> = tx
+            .query_row(
+                "SELECT is_project_admin FROM project_members WHERE project_id = ?1 AND user_id = ?2",
+                params![project_id, actor.user_id],
+                |r| r.get(0),
+            )
+            .optional()
+            .map_err(|e| e.to_string())?;
+        if is_proj_admin != Some(1) {
+            return Err("Forbidden: project admin or server admin required.".to_string());
+        }
+    }
+    let updated = tx
+        .execute(
+            "UPDATE projects SET name = ?1, updated_at = ?2 WHERE id = ?3",
+            params![trimmed, now, project_id],
+        )
+        .map_err(|e| e.to_string())?;
+    if updated == 0 {
+        return Err("Project not found.".to_string());
+    }
+    let _ = append_audit_log(
+        &tx,
+        project_id,
+        actor,
+        "project",
+        project_id,
+        trimmed,
+        "rename",
+        &format!("Renamed project to {trimmed}"),
+    );
+    tx.commit().map_err(|e| e.to_string())?;
+    Ok(trimmed.to_string())
+}
+
 fn write_blob_to_disk(
     blob_path: &Path,
     reader: &mut dyn Read,

@@ -13,8 +13,8 @@ use crate::project_store::{
     commit_unit, create_empty_project, delete_project, disable_encrypted_mode,
     enable_encrypted_mode, export_qone_project, get_audit_logs, get_blob, get_project_outline,
     get_unit, import_qone_project, list_project_members, list_projects, put_blob,
-    remove_project_member, set_part_drawing_admin, set_project_member, set_resource_acl,
-    CommitError, ProjectLocks,
+    remove_project_member, rename_project, set_part_drawing_admin, set_project_member,
+    set_resource_acl, CommitError, ProjectLocks,
 };
 use crate::ws::WsHub;
 use crate::SERVER_VERSION;
@@ -74,6 +74,13 @@ impl E2eeSession {
     }
 }
 
+pub struct PendingImport {
+    pub temp_path: std::path::PathBuf,
+    pub user_id: String,
+    pub created_at: Instant,
+    pub total_bytes: u64,
+}
+
 pub struct ServerState {
     pub config: RwLock<ServerConfig>,
     pub identity_key: SigningKey,
@@ -85,6 +92,7 @@ pub struct ServerState {
     pub started_at: Instant,
     sys: std::sync::Mutex<System>,
     sessions: RwLock<HashMap<String, E2eeSession>>,
+    pending_imports: RwLock<HashMap<String, PendingImport>>,
 }
 
 impl ServerState {
@@ -111,6 +119,7 @@ impl ServerState {
             started_at: Instant::now(),
             sys: std::sync::Mutex::new(sys),
             sessions: RwLock::new(HashMap::new()),
+            pending_imports: RwLock::new(HashMap::new()),
         }
     }
 
@@ -673,6 +682,140 @@ async fn dispatch_authed_rpc(
                 Ok(pid) => RpcInnerResponse::ok(serde_json::json!({ "projectId": pid })),
                 Err(e) => RpcInnerResponse::err(400, e),
             }
+        }
+        "project.rename" => {
+            let project_id = params["projectId"].as_str().unwrap_or("");
+            let name = params["name"].as_str().unwrap_or("");
+            match rename_project(&state.db, project_id, name, user) {
+                Ok(trimmed) => {
+                    state
+                        .ws_hub
+                        .broadcast(
+                            project_id,
+                            &WsServerEvent::ProjectMetaUpdated {
+                                project_id: project_id.to_string(),
+                            },
+                        )
+                        .await;
+                    RpcInnerResponse::ok(serde_json::json!({ "ok": true, "name": trimmed }))
+                }
+                Err(e) => {
+                    let code = if e.starts_with("Forbidden") { 403 } else { 400 };
+                    RpcInnerResponse::err(code, e)
+                }
+            }
+        }
+        "project.importInit" => {
+            if !user.is_server_admin {
+                return RpcInnerResponse::err(403, "Server Admin required.");
+            }
+            let now = Instant::now();
+            let mut stale_paths = Vec::new();
+            {
+                let mut imports = state.pending_imports.write().await;
+                imports.retain(|_, p| {
+                    if now.duration_since(p.created_at) > Duration::from_secs(3600) {
+                        stale_paths.push(p.temp_path.clone());
+                        false
+                    } else {
+                        true
+                    }
+                });
+            }
+            for p in stale_paths {
+                let _ = std::fs::remove_file(p);
+            }
+            let upload_id = Uuid::new_v4().to_string();
+            let temp_path = data_dir.join(format!("import-{upload_id}.qone.part"));
+            if let Err(e) = std::fs::File::create(&temp_path) {
+                return RpcInnerResponse::err(500, format!("Failed to create temp import file: {e}"));
+            }
+            state.pending_imports.write().await.insert(
+                upload_id.clone(),
+                PendingImport {
+                    temp_path,
+                    user_id: user.user_id.clone(),
+                    created_at: now,
+                    total_bytes: 0,
+                },
+            );
+            RpcInnerResponse::ok(serde_json::json!({ "uploadId": upload_id }))
+        }
+        "project.importChunk" => {
+            if !user.is_server_admin {
+                return RpcInnerResponse::err(403, "Server Admin required.");
+            }
+            let upload_id = params["uploadId"].as_str().unwrap_or("");
+            let b64 = params["chunkBase64"].as_str().unwrap_or("");
+            let Ok(bytes) = B64.decode(b64) else {
+                return RpcInnerResponse::err(400, "Invalid base64 chunk.");
+            };
+            let mut imports = state.pending_imports.write().await;
+            let Some(pending) = imports.get_mut(upload_id) else {
+                return RpcInnerResponse::err(404, "Upload session not found or expired.");
+            };
+            if pending.user_id != user.user_id {
+                return RpcInnerResponse::err(403, "Forbidden: upload session belongs to another user.");
+            }
+            let mut file = match std::fs::OpenOptions::new().append(true).open(&pending.temp_path) {
+                Ok(f) => f,
+                Err(e) => return RpcInnerResponse::err(500, format!("Failed to open temp import: {e}")),
+            };
+            if let Err(e) = std::io::Write::write_all(&mut file, &bytes) {
+                return RpcInnerResponse::err(500, format!("Failed to append import chunk: {e}"));
+            }
+            pending.total_bytes = pending.total_bytes.saturating_add(bytes.len() as u64);
+            RpcInnerResponse::ok(serde_json::json!({ "receivedBytes": pending.total_bytes }))
+        }
+        "project.importFinish" => {
+            if !user.is_server_admin {
+                return RpcInnerResponse::err(403, "Server Admin required.");
+            }
+            let upload_id = params["uploadId"].as_str().unwrap_or("");
+            let pw = params["password"].as_str();
+            let pending = {
+                let mut imports = state.pending_imports.write().await;
+                let Some(existing) = imports.get(upload_id) else {
+                    return RpcInnerResponse::err(404, "Upload session not found or expired.");
+                };
+                if existing.user_id != user.user_id {
+                    return RpcInnerResponse::err(403, "Forbidden: upload session belongs to another user.");
+                }
+                imports.remove(upload_id).unwrap()
+            };
+            let res = import_qone_project(
+                &state.db,
+                &state.keychain,
+                &state.project_locks,
+                &data_dir,
+                &pending.temp_path,
+                pw,
+                user,
+            )
+            .await;
+            let _ = std::fs::remove_file(&pending.temp_path);
+            match res {
+                Ok(pid) => RpcInnerResponse::ok(serde_json::json!({ "projectId": pid })),
+                Err(e) => RpcInnerResponse::err(400, e),
+            }
+        }
+        "project.importAbort" => {
+            if !user.is_server_admin {
+                return RpcInnerResponse::err(403, "Server Admin required.");
+            }
+            let upload_id = params["uploadId"].as_str().unwrap_or("");
+            let removed = {
+                let mut imports = state.pending_imports.write().await;
+                if imports.get(upload_id).is_some_and(|p| p.user_id == user.user_id) {
+                    imports.remove(upload_id)
+                } else {
+                    None
+                }
+            };
+            if let Some(p) = removed {
+                let _ = std::fs::remove_file(&p.temp_path);
+            }
+            RpcInnerResponse::ok(serde_json::json!({ "ok": true }))
         }
         "project.importQone" => {
             if !user.is_server_admin {
