@@ -15,13 +15,47 @@ const TOKEN_STORAGE_KEY = "qone_server_auth_token";
 
 type NavTab = "status" | "sessions" | "projects" | "users" | "settings";
 
+const VALID_TABS: NavTab[] = ["status", "sessions", "projects", "users", "settings"];
+
+function parseHashTab(): NavTab {
+  const raw = window.location.hash.replace(/^#\/?/, "").split("?")[0] as NavTab;
+  return VALID_TABS.includes(raw) ? raw : "status";
+}
+
 export function App() {
   const client = useMemo(() => new E2eeRpcClient(""), []);
   const [booting, setBooting] = useState(true);
   const [bootError, setBootError] = useState<string | null>(null);
   const [serverInfo, setServerInfo] = useState<ServerInfo | null>(null);
   const [user, setUser] = useState<AuthenticatedUser | null>(null);
-  const [activeTab, setActiveTab] = useState<NavTab>("status");
+  const [activeTab, setActiveTab] = useState<NavTab>(() => parseHashTab());
+
+  function navigateTab(tab: NavTab) {
+    setActiveTab(tab);
+    const nextHash = `#/${tab}`;
+    if (window.location.hash !== nextHash) {
+      window.location.hash = nextHash;
+    }
+  }
+
+  useEffect(() => {
+    const onHashChange = () => {
+      setActiveTab(parseHashTab());
+    };
+    window.addEventListener("hashchange", onHashChange);
+    return () => window.removeEventListener("hashchange", onHashChange);
+  }, []);
+
+  useEffect(() => {
+    if (!user) return;
+    if (!user.isServerAdmin && (activeTab === "users" || activeTab === "settings")) {
+      navigateTab("status");
+      return;
+    }
+    if (!window.location.hash || !window.location.hash.startsWith("#/")) {
+      window.location.hash = `#/${activeTab}`;
+    }
+  }, [user, activeTab]);
 
   const [changePwOpen, setChangePwOpen] = useState(false);
   const [oldPw, setOldPw] = useState("");
@@ -72,7 +106,7 @@ export function App() {
     sessionStorage.setItem(TOKEN_STORAGE_KEY, token);
     client.authToken = token;
     setUser(loggedUser);
-    setActiveTab("status");
+    navigateTab(parseHashTab());
   }
 
   async function handleSignOut() {
@@ -198,7 +232,7 @@ export function App() {
         <aside className="w-52 shrink-0 border-r border-border-subtle bg-surface-chrome p-3 space-y-1">
           <button
             type="button"
-            onClick={() => setActiveTab("status")}
+            onClick={() => navigateTab("status")}
             className={`flex w-full items-center gap-2 rounded-md px-3 py-2 text-xs font-medium cursor-pointer ${
               activeTab === "status"
                 ? "bg-surface-raised text-ink-primary"
@@ -209,7 +243,7 @@ export function App() {
           </button>
           <button
             type="button"
-            onClick={() => setActiveTab("sessions")}
+            onClick={() => navigateTab("sessions")}
             className={`flex w-full items-center gap-2 rounded-md px-3 py-2 text-xs font-medium cursor-pointer ${
               activeTab === "sessions"
                 ? "bg-surface-raised text-ink-primary"
@@ -220,7 +254,7 @@ export function App() {
           </button>
           <button
             type="button"
-            onClick={() => setActiveTab("projects")}
+            onClick={() => navigateTab("projects")}
             className={`flex w-full items-center gap-2 rounded-md px-3 py-2 text-xs font-medium cursor-pointer ${
               activeTab === "projects"
                 ? "bg-surface-raised text-ink-primary"
@@ -233,7 +267,7 @@ export function App() {
             <>
               <button
                 type="button"
-                onClick={() => setActiveTab("users")}
+                onClick={() => navigateTab("users")}
                 className={`flex w-full items-center gap-2 rounded-md px-3 py-2 text-xs font-medium cursor-pointer ${
                   activeTab === "users"
                     ? "bg-surface-raised text-ink-primary"
@@ -244,7 +278,7 @@ export function App() {
               </button>
               <button
                 type="button"
-                onClick={() => setActiveTab("settings")}
+                onClick={() => navigateTab("settings")}
                 className={`flex w-full items-center gap-2 rounded-md px-3 py-2 text-xs font-medium cursor-pointer ${
                   activeTab === "settings"
                     ? "bg-surface-raised text-ink-primary"

@@ -1,6 +1,6 @@
 use axum::body::Body;
 use axum::http::{header, StatusCode, Uri};
-use axum::response::{IntoResponse, Response};
+use axum::response::{IntoResponse, Redirect, Response};
 use rust_embed::RustEmbed;
 
 #[derive(RustEmbed)]
@@ -9,12 +9,17 @@ struct WebUiAssets;
 
 pub async fn webui_fallback(uri: Uri) -> Response {
     let raw_path = uri.path();
+    if raw_path == "/" || raw_path == "/web" {
+        return Redirect::temporary("/web/").into_response();
+    }
     if raw_path.starts_with("/api/") {
         return StatusCode::NOT_FOUND.into_response();
     }
 
-    let path = raw_path.trim_start_matches('/');
-    let target = if path.is_empty() { "index.html" } else { path };
+    let Some(rel) = raw_path.strip_prefix("/web/") else {
+        return StatusCode::NOT_FOUND.into_response();
+    };
+    let target = if rel.is_empty() { "index.html" } else { rel };
 
     if let Some(asset) = WebUiAssets::get(target) {
         let mime = mime_guess::from_path(target).first_or_octet_stream();

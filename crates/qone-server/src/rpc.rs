@@ -164,6 +164,7 @@ impl RpcInnerResponse {
 fn extract_client_info(
     headers: &HeaderMap,
     peer_ip: Option<String>,
+    explicit_client_type: Option<&str>,
 ) -> (Option<String>, Option<String>, String, String, String) {
     let forwarded = headers
         .get("x-forwarded-for")
@@ -189,7 +190,11 @@ fn extract_client_info(
         .unwrap_or("");
     let ua = user_agent.as_deref().unwrap_or("");
 
-    let client_type = if origin.starts_with("tauri://")
+    let client_type = if explicit_client_type == Some("desktop") {
+        "Q-One Desktop"
+    } else if explicit_client_type == Some("webui") {
+        "Web UI"
+    } else if origin.starts_with("tauri://")
         || origin.contains("tauri.localhost")
         || ua.contains("Q-One")
     {
@@ -272,7 +277,8 @@ pub async fn handshake_handler(
             .map_err(|e| (StatusCode::BAD_REQUEST, e.to_string()))?;
 
     let peer_ip = peer.map(|Extension(ConnectInfo(addr))| addr.ip().to_string());
-    let (remote_addr, user_agent, client_type, os, browser) = extract_client_info(&headers, peer_ip);
+    let (remote_addr, user_agent, client_type, os, browser) =
+        extract_client_info(&headers, peer_ip, req.client_type.as_deref());
     let now = Instant::now();
     let now_utc = Utc::now().to_rfc3339();
     let mut sessions = state.sessions.write().await;

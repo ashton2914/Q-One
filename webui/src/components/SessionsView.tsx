@@ -1,8 +1,8 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { Globe, Monitor, RefreshCw, Terminal, UserCheck, UserX } from "lucide-react";
 import { E2eeRpcClient } from "../lib/e2eeClient";
 import type { ActiveSessionInfo } from "../lib/types";
-import { Badge, Button } from "./ui";
+import { Badge, Button, Switch } from "./ui";
 
 function formatTimestamp(iso?: string | null): string {
   if (!iso) return "—";
@@ -21,12 +21,26 @@ function ClientIcon({ clientType }: { clientType: string }) {
   return <Terminal className="h-4 w-4 text-ink-secondary" />;
 }
 
+function ClientTypeBadge({ clientType }: { clientType: string }) {
+  if (clientType === "Q-One Desktop") {
+    return <Badge tone="blue">Desktop Client</Badge>;
+  }
+  if (clientType === "Web UI") {
+    return <Badge tone="neutral">Web UI</Badge>;
+  }
+  return <Badge tone="amber">{clientType}</Badge>;
+}
+
 export function SessionsView({ client }: { client: E2eeRpcClient }) {
   const [sessions, setSessions] = useState<ActiveSessionInfo[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
+  const [autoRefresh, setAutoRefresh] = useState(true);
+  const inFlightRef = useRef(false);
 
   async function loadSessions() {
+    if (inFlightRef.current) return;
+    inFlightRef.current = true;
     setError(null);
     try {
       const res = await client.call<ActiveSessionInfo[]>("server.sessions");
@@ -38,6 +52,7 @@ export function SessionsView({ client }: { client: E2eeRpcClient }) {
     } catch (err) {
       setError(err instanceof Error ? err.message : "Failed to fetch active sessions.");
     } finally {
+      inFlightRef.current = false;
       setLoading(false);
     }
   }
@@ -45,6 +60,14 @@ export function SessionsView({ client }: { client: E2eeRpcClient }) {
   useEffect(() => {
     void loadSessions();
   }, []);
+
+  useEffect(() => {
+    if (!autoRefresh) return;
+    const timer = window.setInterval(() => {
+      void loadSessions();
+    }, 1000);
+    return () => window.clearInterval(timer);
+  }, [autoRefresh]);
 
   return (
     <div className="space-y-5 max-w-4xl">
@@ -55,10 +78,14 @@ export function SessionsView({ client }: { client: E2eeRpcClient }) {
             Active E2EE sessions, client device information, and login state.
           </p>
         </div>
-        <div className="flex items-center gap-2">
+        <div className="flex items-center gap-3">
           <Badge tone="neutral">
             <span className="font-mono">{sessions.length}</span> active
           </Badge>
+          <label className="inline-flex items-center gap-1.5 text-xs text-ink-secondary select-none">
+            <Switch checked={autoRefresh} onChange={setAutoRefresh} label="Auto-refresh every 1s" />
+            <span>Auto (1s)</span>
+          </label>
           <Button type="button" variant="secondary" onClick={() => void loadSessions()}>
             <RefreshCw className="h-3.5 w-3.5" /> Refresh
           </Button>
@@ -90,6 +117,7 @@ export function SessionsView({ client }: { client: E2eeRpcClient }) {
                 <div className="flex flex-wrap items-center gap-2">
                   <ClientIcon clientType={s.clientType} />
                   <span className="text-xs font-medium text-ink-primary">{s.clientType}</span>
+                  <ClientTypeBadge clientType={s.clientType} />
                   <span className="text-xs text-ink-muted">
                     {s.os} · {s.browser}
                   </span>

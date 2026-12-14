@@ -193,6 +193,7 @@ fn main() {
             println!("Q-One Server v{}", qone_server::SERVER_VERSION);
             println!("Identity Fingerprint: {fp}");
             println!("Listening on http://{addr}");
+            println!("Web UI: http://{addr}/web/");
             println!(
                 "Keychain state: {}",
                 if state.keychain.is_unlocked() {

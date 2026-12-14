@@ -43,6 +43,7 @@ impl E2eeTestClient {
             client_nonce: B64.encode(client_nonce),
             client_version: "0.2.0-beta.2".to_string(),
             protocol_version: PROTOCOL_VERSION,
+            client_type: None,
         };
         let resp: HandshakeResponse = http
             .post(format!("{base_url}/api/v1/handshake"))
@@ -804,18 +805,23 @@ async fn embedded_webui_and_admin_project_rpcs_lifecycle() {
         axum::serve(listener, build_router(state)).await.unwrap();
     });
 
-    // 1. Embedded Web UI serves index.html on GET / and 404 on /api/v1/unknown
+    // 1. Embedded Web UI redirects / -> /web/, serves index.html on GET /web/, and 404 on /api/v1/unknown
     let http = reqwest::Client::new();
     let root_resp = http.get(format!("{base_url}/")).send().await.unwrap();
     assert_eq!(root_resp.status(), reqwest::StatusCode::OK);
-    let ct = root_resp
+    assert!(root_resp.url().path().starts_with("/web/"));
+
+    let web_resp = http.get(format!("{base_url}/web/")).send().await.unwrap();
+    assert_eq!(web_resp.status(), reqwest::StatusCode::OK);
+    let ct = web_resp
         .headers()
         .get(reqwest::header::CONTENT_TYPE)
         .and_then(|v| v.to_str().ok())
         .unwrap_or("");
     assert!(ct.contains("text/html"), "expected text/html, got {ct}");
-    let body = root_resp.text().await.unwrap();
+    let body = web_resp.text().await.unwrap();
     assert!(body.contains("Q-One Server"));
+    assert!(body.contains("/web/assets/"));
 
     let api_404 = http.get(format!("{base_url}/api/v1/unknown")).send().await.unwrap();
     assert_eq!(api_404.status(), reqwest::StatusCode::NOT_FOUND);

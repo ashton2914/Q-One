@@ -304,6 +304,7 @@ export class QOneServerClient {
         clientNonce: toBase64(clientNonce),
         clientVersion: CLIENT_VERSION,
         protocolVersion: PROTOCOL_VERSION,
+        clientType: "desktop",
       }),
     });
     if (!res.ok) {

@@ -11,6 +11,7 @@ export interface HandshakeRequest {
   clientNonce: string;
   clientVersion: string;
   protocolVersion: number;
+  clientType?: string;
 }
 
 export interface HandshakeResponse {
@@ -248,6 +249,7 @@ export class E2eeRpcClient {
       clientNonce: toBase64(clientNonce),
       clientVersion: CLIENT_VERSION,
       protocolVersion: PROTOCOL_VERSION,
+      clientType: "webui",
     };
 
     const res = await fetch(`${this.baseUrl}/api/v1/handshake`, {
