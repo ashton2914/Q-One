@@ -276,6 +276,8 @@ export class QOneServerClient {
   private keys: SessionKeys | null = null;
   private c2sSeq = 1;
   private minS2cSeq = 1;
+  private connectPromise: Promise<HandshakeResponse> | null = null;
+  private rpcQueue: Promise<unknown> = Promise.resolve();
   private ws: WebSocket | null = null;
   private wsC2sSeq = 1;
   private wsMinS2cSeq = 1;
@@ -288,54 +290,80 @@ export class QOneServerClient {
     this.expectedFingerprint = expectedFingerprint ?? null;
   }
 
+  async ensureConnected(overrideExpectedFingerprint?: string | null): Promise<void> {
+    if (overrideExpectedFingerprint !== undefined) {
+      this.expectedFingerprint = overrideExpectedFingerprint;
+    }
+    if (this.keys && this.sessionId) return;
+    await this.connect(overrideExpectedFingerprint);
+  }
+
   async connect(overrideExpectedFingerprint?: string | null): Promise<HandshakeResponse> {
     if (overrideExpectedFingerprint !== undefined) {
       this.expectedFingerprint = overrideExpectedFingerprint;
     }
-    const clientEphSk = x25519.utils.randomSecretKey();
-    const clientEphPub = x25519.getPublicKey(clientEphSk);
-    const clientNonce = randomBytes(16);
-
-    const res = await fetch(`${this.baseUrl}/api/v1/handshake`, {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({
-        clientEphemeralPub: toBase64(clientEphPub),
-        clientNonce: toBase64(clientNonce),
-        clientVersion: CLIENT_VERSION,
-        protocolVersion: PROTOCOL_VERSION,
-        clientType: "desktop",
-      }),
-    });
-    if (!res.ok) {
-      throw new Error(`Handshake failed (${res.status}): ${await res.text()}`);
+    if (this.connectPromise) {
+      return this.connectPromise;
     }
-    const hs = (await res.json()) as HandshakeResponse;
-    const { keys, fingerprint } = verifyHandshake(
-      clientEphSk,
-      clientEphPub,
-      clientNonce,
-      hs,
-      this.expectedFingerprint,
-    );
-    this.sessionId = hs.sessionId;
-    this.keys = keys;
-    this.c2sSeq = 1;
-    this.minS2cSeq = 1;
-    this.fingerprint = fingerprint;
-    this.expectedFingerprint = fingerprint;
-    this.serverLocked = hs.serverLocked;
-    return hs;
+    this.connectPromise = (async () => {
+      const clientEphSk = x25519.utils.randomSecretKey();
+      const clientEphPub = x25519.getPublicKey(clientEphSk);
+      const clientNonce = randomBytes(16);
+
+      const res = await fetch(`${this.baseUrl}/api/v1/handshake`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          clientEphemeralPub: toBase64(clientEphPub),
+          clientNonce: toBase64(clientNonce),
+          clientVersion: CLIENT_VERSION,
+          protocolVersion: PROTOCOL_VERSION,
+          clientType: "desktop",
+        }),
+      });
+      if (!res.ok) {
+        throw new Error(`Handshake failed (${res.status}): ${await res.text()}`);
+      }
+      const hs = (await res.json()) as HandshakeResponse;
+      const { keys, fingerprint } = verifyHandshake(
+        clientEphSk,
+        clientEphPub,
+        clientNonce,
+        hs,
+        this.expectedFingerprint,
+      );
+      this.sessionId = hs.sessionId;
+      this.keys = keys;
+      this.c2sSeq = 1;
+      this.minS2cSeq = 1;
+      this.fingerprint = fingerprint;
+      this.expectedFingerprint = fingerprint;
+      this.serverLocked = hs.serverLocked;
+      return hs;
+    })();
+    try {
+      return await this.connectPromise;
+    } finally {
+      this.connectPromise = null;
+    }
   }
 
-  async call<T = unknown>(
+  call<T = unknown>(
     method: string,
     params: Record<string, unknown> = {},
     allowReconnect = true,
   ): Promise<RpcResponse<T>> {
-    if (!this.keys || !this.sessionId) {
-      await this.connect();
-    }
+    const task = this.rpcQueue.then(() => this.callSerialized<T>(method, params, allowReconnect));
+    this.rpcQueue = task.catch(() => undefined);
+    return task;
+  }
+
+  private async callSerialized<T = unknown>(
+    method: string,
+    params: Record<string, unknown> = {},
+    allowReconnect = true,
+  ): Promise<RpcResponse<T>> {
+    await this.ensureConnected();
     const keys = this.keys!;
     const seq = this.c2sSeq;
     this.c2sSeq += 1;
@@ -358,8 +386,10 @@ export class QOneServerClient {
       body: JSON.stringify(env),
     });
     if (res.status === 401 && allowReconnect) {
+      this.keys = null;
+      this.sessionId = "";
       await this.connect();
-      return this.call<T>(method, params, false);
+      return this.callSerialized<T>(method, params, false);
     }
     if (!res.ok) {
       throw new Error(`RPC transport error (${res.status}): ${await res.text()}`);

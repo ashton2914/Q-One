@@ -43,6 +43,7 @@ interface CachedServerSession {
 }
 
 const sessionCache = new Map<string, CachedServerSession>();
+const clientPool = new Map<string, QOneServerClient>();
 
 type ModalStep = "servers" | "add" | "tofu" | "unlock" | "auth" | "changePw" | "projects";
 
@@ -190,8 +191,13 @@ export function ServerConnectModal({
         sessionCache.delete(conn.id);
       }
 
-      const c = new QOneServerClient(conn.url, conn.pinnedFingerprint ?? null);
-      await c.connect(conn.pinnedFingerprint ?? null);
+      const cleanUrl = conn.url.trim().replace(/\/$/, "");
+      let c = clientPool.get(conn.id);
+      if (!c || c.baseUrl !== cleanUrl) {
+        c = new QOneServerClient(conn.url, conn.pinnedFingerprint ?? null);
+        clientPool.set(conn.id, c);
+      }
+      await c.ensureConnected(conn.pinnedFingerprint ?? null);
       const infoRes = await c.call<ServerInfo>("server.info");
       if (infoRes.status !== 200 || !infoRes.result) {
         throw new Error(infoRes.error ?? "Failed to read server info.");
@@ -620,6 +626,9 @@ export function ServerConnectModal({
                               { title: t("common.delete"), kind: "warning" },
                             );
                             if (!confirmed) return;
+                            const pooled = clientPool.get(s.id);
+                            pooled?.disconnectWs();
+                            clientPool.delete(s.id);
                             sessionCache.delete(s.id);
                             void deleteServerSessionToken(s.id).catch(() => undefined);
                             void onSaveServers(savedServers.filter((x) => x.id !== s.id));
