@@ -18,9 +18,10 @@ use crate::project_store::{
 };
 use crate::ws::WsHub;
 use crate::SERVER_VERSION;
-use axum::extract::State;
-use axum::http::StatusCode;
+use axum::extract::{ConnectInfo, Extension, State};
+use axum::http::{HeaderMap, StatusCode};
 use axum::Json;
+use chrono::Utc;
 use base64::engine::general_purpose::STANDARD as B64;
 use base64::Engine;
 use ed25519_dalek::SigningKey;
@@ -51,6 +52,18 @@ pub struct E2eeSession {
     pub next_s2c_seq: u64,
     pub created_at: Instant,
     pub last_active: Instant,
+    pub created_at_utc: String,
+    pub last_active_utc: String,
+    pub remote_addr: Option<String>,
+    pub user_agent: Option<String>,
+    pub client_type: String,
+    pub os: String,
+    pub browser: String,
+    pub user_id: Option<String>,
+    pub username: Option<String>,
+    pub display_name: Option<String>,
+    pub is_server_admin: bool,
+    pub logged_in_at_utc: Option<String>,
 }
 
 impl E2eeSession {
@@ -148,8 +161,108 @@ impl RpcInnerResponse {
     }
 }
 
+fn extract_client_info(
+    headers: &HeaderMap,
+    peer_ip: Option<String>,
+) -> (Option<String>, Option<String>, String, String, String) {
+    let forwarded = headers
+        .get("x-forwarded-for")
+        .and_then(|v| v.to_str().ok())
+        .and_then(|s| s.split(',').next())
+        .map(|s| s.trim().to_string())
+        .filter(|s| !s.is_empty());
+    let real_ip = headers
+        .get("x-real-ip")
+        .and_then(|v| v.to_str().ok())
+        .map(|s| s.trim().to_string())
+        .filter(|s| !s.is_empty());
+    let remote_addr = forwarded.or(real_ip).or(peer_ip);
+
+    let user_agent = headers
+        .get(axum::http::header::USER_AGENT)
+        .and_then(|v| v.to_str().ok())
+        .map(|s| s.trim().to_string())
+        .filter(|s| !s.is_empty());
+    let origin = headers
+        .get(axum::http::header::ORIGIN)
+        .and_then(|v| v.to_str().ok())
+        .unwrap_or("");
+    let ua = user_agent.as_deref().unwrap_or("");
+
+    let client_type = if origin.starts_with("tauri://")
+        || origin.contains("tauri.localhost")
+        || ua.contains("Q-One")
+    {
+        "Q-One Desktop"
+    } else if ua.contains("Mozilla/") {
+        "Web UI"
+    } else {
+        "API Client"
+    }
+    .to_string();
+
+    let os = if ua.contains("Mac OS X") || ua.contains("Macintosh") {
+        "macOS"
+    } else if ua.contains("Windows") {
+        "Windows"
+    } else if ua.contains("Android") {
+        "Android"
+    } else if ua.contains("iPhone") || ua.contains("iPad") {
+        "iOS"
+    } else if ua.contains("Linux") {
+        "Linux"
+    } else {
+        "Unknown"
+    }
+    .to_string();
+
+    let browser = if ua.contains("Edg/") {
+        "Edge"
+    } else if ua.contains("Chrome/") {
+        "Chrome"
+    } else if ua.contains("Firefox/") {
+        "Firefox"
+    } else if ua.contains("Safari/") && !ua.contains("Chrome/") {
+        "Safari"
+    } else if ua.contains("AppleWebKit/") {
+        "WebKit"
+    } else {
+        "Unknown"
+    }
+    .to_string();
+
+    (remote_addr, user_agent, client_type, os, browser)
+}
+
+async fn record_session_user(state: &ServerState, session_id: &str, user: &AuthenticatedUser) {
+    let mut sessions = state.sessions.write().await;
+    if let Some(sess) = sessions.get_mut(session_id) {
+        let changed = sess.user_id.as_deref() != Some(user.user_id.as_str());
+        sess.user_id = Some(user.user_id.clone());
+        sess.username = Some(user.username.clone());
+        sess.display_name = Some(user.display_name.clone());
+        sess.is_server_admin = user.is_server_admin;
+        if changed || sess.logged_in_at_utc.is_none() {
+            sess.logged_in_at_utc = Some(Utc::now().to_rfc3339());
+        }
+    }
+}
+
+async fn clear_session_user(state: &ServerState, session_id: &str) {
+    let mut sessions = state.sessions.write().await;
+    if let Some(sess) = sessions.get_mut(session_id) {
+        sess.user_id = None;
+        sess.username = None;
+        sess.display_name = None;
+        sess.is_server_admin = false;
+        sess.logged_in_at_utc = None;
+    }
+}
+
 pub async fn handshake_handler(
     State(state): State<Arc<ServerState>>,
+    headers: HeaderMap,
+    peer: Option<Extension<ConnectInfo<std::net::SocketAddr>>>,
     Json(req): Json<HandshakeRequest>,
 ) -> Result<Json<HandshakeResponse>, (StatusCode, String)> {
     let session_id = Uuid::new_v4().to_string();
@@ -158,7 +271,10 @@ pub async fn handshake_handler(
         server_complete_handshake(&req, &state.identity_key, session_id.clone(), SERVER_VERSION, locked)
             .map_err(|e| (StatusCode::BAD_REQUEST, e.to_string()))?;
 
+    let peer_ip = peer.map(|Extension(ConnectInfo(addr))| addr.ip().to_string());
+    let (remote_addr, user_agent, client_type, os, browser) = extract_client_info(&headers, peer_ip);
     let now = Instant::now();
+    let now_utc = Utc::now().to_rfc3339();
     let mut sessions = state.sessions.write().await;
     sessions.retain(|_, s| !s.is_expired(now));
     if sessions.len() >= MAX_E2EE_SESSIONS {
@@ -178,6 +294,18 @@ pub async fn handshake_handler(
             next_s2c_seq: 1,
             created_at: now,
             last_active: now,
+            created_at_utc: now_utc.clone(),
+            last_active_utc: now_utc,
+            remote_addr,
+            user_agent,
+            client_type,
+            os,
+            browser,
+            user_id: None,
+            username: None,
+            display_name: None,
+            is_server_admin: false,
+            logged_in_at_utc: None,
         },
     );
     Ok(Json(resp))
@@ -210,6 +338,7 @@ pub async fn rpc_handler(
         sess.min_c2s_seq = next_min_c2s;
         sess.next_s2c_seq = next_s2c;
         sess.last_active = now;
+        sess.last_active_utc = Utc::now().to_rfc3339();
         (sess.keys.c2s_rpc, sess.keys.s2c_rpc, s2c_seq, plain)
     };
     let _ = c2s_key;
@@ -217,7 +346,7 @@ pub async fn rpc_handler(
     let req: RpcInnerRequest = serde_json::from_slice(&plain_bytes)
         .map_err(|e| (StatusCode::BAD_REQUEST, format!("Invalid RPC JSON: {e}")))?;
 
-    let resp = dispatch_rpc(state, req).await;
+    let resp = dispatch_rpc(state, &env.session_id, req).await;
     let resp_bytes = serde_json::to_vec(&resp)
         .map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))?;
     let sealed = seal_envelope(&s2c_key, &env.session_id, s2c_seq, &resp_bytes)
@@ -225,7 +354,11 @@ pub async fn rpc_handler(
     Ok(Json(sealed))
 }
 
-async fn dispatch_rpc(state: Arc<ServerState>, req: RpcInnerRequest) -> RpcInnerResponse {
+async fn dispatch_rpc(
+    state: Arc<ServerState>,
+    session_id: &str,
+    req: RpcInnerRequest,
+) -> RpcInnerResponse {
     match req.method.as_str() {
         "admin.unlock" => {
             let username = req.params["username"].as_str().unwrap_or("");
@@ -265,7 +398,10 @@ async fn dispatch_rpc(state: Arc<ServerState>, req: RpcInnerRequest) -> RpcInner
             let username = req.params["username"].as_str().unwrap_or("");
             let password = req.params["password"].as_str().unwrap_or("");
             match authenticate_user(&state.db, &state.keychain, username, password) {
-                Ok(login) => RpcInnerResponse::ok(serde_json::to_value(login).unwrap()),
+                Ok(login) => {
+                    record_session_user(&state, session_id, &login.user).await;
+                    RpcInnerResponse::ok(serde_json::to_value(login).unwrap())
+                }
                 Err(e) => RpcInnerResponse::err(401, e),
             }
         }
@@ -296,17 +432,22 @@ async fn dispatch_rpc(state: Arc<ServerState>, req: RpcInnerRequest) -> RpcInner
             };
             if req.method == "auth.logout" {
                 return match logout_session(&state.db, token) {
-                    Ok(_) => RpcInnerResponse::ok(serde_json::json!({ "ok": true })),
+                    Ok(_) => {
+                        clear_session_user(&state, session_id).await;
+                        RpcInnerResponse::ok(serde_json::json!({ "ok": true }))
+                    }
                     Err(e) => RpcInnerResponse::err(500, e),
                 };
             }
-            dispatch_authed_rpc(state, &user, &req.method, req.params).await
+            record_session_user(&state, session_id, &user).await;
+            dispatch_authed_rpc(state, session_id, &user, &req.method, req.params).await
         }
     }
 }
 
 async fn dispatch_authed_rpc(
     state: Arc<ServerState>,
+    session_id: &str,
     user: &AuthenticatedUser,
     method: &str,
     params: serde_json::Value,
@@ -812,6 +953,43 @@ async fn dispatch_authed_rpc(
                 "diskTotalBytes": disk_total,
                 "dataDirBytes": data_dir_bytes,
             }))
+        }
+        "server.sessions" => {
+            let now = Instant::now();
+            let sessions = state.sessions.read().await;
+            let mut items: Vec<_> = sessions
+                .iter()
+                .filter(|(id, s)| {
+                    !s.is_expired(now)
+                        && (user.is_server_admin
+                            || s.user_id.as_deref() == Some(user.user_id.as_str())
+                            || id.as_str() == session_id)
+                })
+                .map(|(id, s)| (s.last_active, id.clone(), s))
+                .collect();
+            items.sort_by(|a, b| b.0.cmp(&a.0));
+            let payload: Vec<serde_json::Value> = items
+                .into_iter()
+                .map(|(_, id, s)| {
+                    serde_json::json!({
+                        "sessionId": id,
+                        "isCurrent": id == session_id,
+                        "clientType": s.client_type,
+                        "os": s.os,
+                        "browser": s.browser,
+                        "userAgent": s.user_agent,
+                        "remoteAddr": s.remote_addr,
+                        "authenticated": s.user_id.is_some(),
+                        "username": s.username,
+                        "displayName": s.display_name,
+                        "isServerAdmin": s.is_server_admin,
+                        "createdAt": s.created_at_utc,
+                        "lastActiveAt": s.last_active_utc,
+                        "loggedInAt": s.logged_in_at_utc,
+                    })
+                })
+                .collect();
+            RpcInnerResponse::ok(serde_json::Value::Array(payload))
         }
         _ => RpcInnerResponse::err(404, format!("Unknown RPC method '{method}'")),
     }

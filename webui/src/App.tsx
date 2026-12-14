@@ -1,10 +1,11 @@
 import { useEffect, useMemo, useState, type FormEvent } from "react";
-import { Activity, FolderKanban, KeyRound, LogOut, Settings, ShieldCheck, Users } from "lucide-react";
+import { Activity, FolderKanban, KeyRound, LogOut, MonitorSmartphone, Settings, ShieldCheck, Users } from "lucide-react";
 import { E2eeRpcClient } from "./lib/e2eeClient";
 import type { AuthenticatedUser, ServerInfo } from "./lib/types";
 import { AuthScreen, ForcedPasswordChangeView, UnlockServerView } from "./components/AuthViews";
 import { ProjectsView } from "./components/ProjectsView";
 import { QOneLogo } from "./components/QOneLogo";
+import { SessionsView } from "./components/SessionsView";
 import { SettingsView } from "./components/SettingsView";
 import { StatusView } from "./components/StatusView";
 import { Badge, Button, Input, Modal } from "./components/ui";
@@ -12,7 +13,7 @@ import { UsersView } from "./components/UsersView";
 
 const TOKEN_STORAGE_KEY = "qone_server_auth_token";
 
-type NavTab = "status" | "projects" | "users" | "settings";
+type NavTab = "status" | "sessions" | "projects" | "users" | "settings";
 
 export function App() {
   const client = useMemo(() => new E2eeRpcClient(""), []);
@@ -208,6 +209,17 @@ export function App() {
           </button>
           <button
             type="button"
+            onClick={() => setActiveTab("sessions")}
+            className={`flex w-full items-center gap-2 rounded-md px-3 py-2 text-xs font-medium cursor-pointer ${
+              activeTab === "sessions"
+                ? "bg-surface-raised text-ink-primary"
+                : "text-ink-muted hover:bg-surface-canvas hover:text-ink-primary"
+            }`}
+          >
+            <MonitorSmartphone className="h-4 w-4" /> Sessions
+          </button>
+          <button
+            type="button"
             onClick={() => setActiveTab("projects")}
             className={`flex w-full items-center gap-2 rounded-md px-3 py-2 text-xs font-medium cursor-pointer ${
               activeTab === "projects"
@@ -247,6 +259,7 @@ export function App() {
 
         <main className="flex-1 overflow-y-auto p-6">
           {activeTab === "status" && <StatusView client={client} />}
+          {activeTab === "sessions" && <SessionsView client={client} />}
           {activeTab === "projects" && (
             <ProjectsView
               client={client}

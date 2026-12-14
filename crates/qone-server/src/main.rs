@@ -207,7 +207,10 @@ fn main() {
                 let listener = tokio::net::TcpListener::bind(&addr)
                     .await
                     .expect("bind failed");
-                axum::serve(listener, build_router(state))
+                axum::serve(
+                    listener,
+                    build_router(state).into_make_service_with_connect_info::<std::net::SocketAddr>(),
+                )
                     .await
                     .expect("serve failed");
             });

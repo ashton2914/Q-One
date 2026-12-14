@@ -867,6 +867,14 @@ async fn embedded_webui_and_admin_project_rpcs_lifecycle() {
     assert_eq!(status_res["result"]["running"], true);
     assert!(status_res["result"]["memoryTotalBytes"].as_u64().unwrap_or(0) > 0);
 
+    let (st, sessions_res) = admin_client.call("server.sessions", json!({})).await;
+    assert_eq!(st, 200);
+    let sess_arr = sessions_res["result"].as_array().unwrap();
+    assert!(!sess_arr.is_empty());
+    let cur = sess_arr.iter().find(|s| s["isCurrent"] == true).expect("current session");
+    assert_eq!(cur["username"], "root");
+    assert_eq!(cur["authenticated"], true);
+
     let (st, net_res) = admin_client
         .call("admin.updateNetworkConfig", json!({ "host": "0.0.0.0", "port": 9000 }))
         .await;

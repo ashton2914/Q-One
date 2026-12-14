@@ -66,6 +66,23 @@ export interface ServerStatus {
   dataDirBytes: number;
 }
 
+export interface ActiveSessionInfo {
+  sessionId: string;
+  isCurrent: boolean;
+  clientType: string;
+  os: string;
+  browser: string;
+  userAgent?: string | null;
+  remoteAddr?: string | null;
+  authenticated: boolean;
+  username?: string | null;
+  displayName?: string | null;
+  isServerAdmin: boolean;
+  createdAt: string;
+  lastActiveAt: string;
+  loggedInAt?: string | null;
+}
+
 export function formatBytes(bytes: number): string {
   if (bytes <= 0) return "0 B";
   const units = ["B", "KiB", "MiB", "GiB", "TiB"];
