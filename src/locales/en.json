@@ -1316,5 +1316,6 @@
   "server.confirmDeleteServer": "Delete Q-One Server \"{label}\"? This removes the saved connection and signs out on this device.",
   "server.confirmSwitchAccount": "Sign out of @{username} and switch account on \"{label}\"?",
   "server.confirmDisconnect": "Disconnect from \"{label}\" and close the remote project?",
-  "server.autoSaveActiveNotice": "Auto-save is enabled — changes are saved to the server automatically."
+  "server.autoSaveActiveNotice": "Auto-save is enabled — changes are saved to the server automatically.",
+  "metrology.toolTransform": "Move & Scale"
 }

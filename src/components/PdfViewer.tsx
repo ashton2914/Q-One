@@ -1112,9 +1112,32 @@ export const PdfViewer = memo(function PdfViewer({
       setReviewSession(null);
       if (pointEntrySession) onClosePointEntry?.();
       if (placingDimensionId) onCancelPlacing();
-      return { phase: "select", selectedIds: [] };
+      const preselected = new Set<string>();
+      if (selectedDimensionIds && selectedDimensionIds.length > 0) {
+        for (const id of selectedDimensionIds) preselected.add(id);
+      } else if (selectedDimensionId) {
+        preselected.add(selectedDimensionId);
+      }
+      const initialIds = dimensions
+        .filter(
+          (d) =>
+            preselected.has(d.id) &&
+            d.marker &&
+            d.marker.page === currentPage,
+        )
+        .map((d) => d.id);
+      return { phase: "select", selectedIds: initialIds };
     });
-  }, [pointEntrySession, placingDimensionId, onClosePointEntry, onCancelPlacing]);
+  }, [
+    pointEntrySession,
+    placingDimensionId,
+    onClosePointEntry,
+    onCancelPlacing,
+    selectedDimensionIds,
+    selectedDimensionId,
+    dimensions,
+    currentPage,
+  ]);
 
   const handleToggleReviewTool = useCallback(() => {
     setReviewSession((prev) => {
@@ -3587,7 +3610,9 @@ export const PdfViewer = memo(function PdfViewer({
                 }
                 displaySettings={displaySettings}
                 onToggleBatchMoveIds={handleToggleBatchMoveIds}
-                onBatchMoveMarkers={onBatchMoveMarkers}
+                onBatchMoveMarkers={
+                  batchMoveSession ? onBatchMoveMarkers : undefined
+                }
                 scrollContainer={containerRef.current}
                 registerPageEl={registerPageEl}
                 onPlaceMarker={onPlaceMarker}

@@ -1316,5 +1316,6 @@
   "server.confirmDeleteServer": "Q-One Server \"{label}\"을(를) 삭제하시겠습니까? 저장된 연결이 제거되고 이 기기에서 로그아웃됩니다.",
   "server.confirmSwitchAccount": "@{username}에서 로그아웃하고 \"{label}\"의 계정을 전환하시겠습니까?",
   "server.confirmDisconnect": "\"{label}\"과의 연결을 끊고 원격 프로젝트를 닫으시겠습니까?",
-  "server.autoSaveActiveNotice": "자동 저장이 활성화되어 있습니다 — 변경 사항이 서버에 자동으로 저장됩니다."
+  "server.autoSaveActiveNotice": "자동 저장이 활성화되어 있습니다 — 변경 사항이 서버에 자동으로 저장됩니다.",
+  "metrology.toolTransform": "크기 조절 및 이동"
 }

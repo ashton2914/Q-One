@@ -7353,7 +7353,11 @@ export default function App() {
                 onSelectDimension={handleSelectFromDrawing}
                 onClearSelection={clearSelection}
                 onMoveMarker={isActiveRevisionLocked ? noopVoid : handleMoveMarker}
-                onBatchMoveMarkers={isActiveRevisionLocked ? undefined : handleBatchMoveMarkers}
+                onBatchMoveMarkers={
+                  isActiveRevisionLocked || !canEditAnnotsets
+                    ? undefined
+                    : handleBatchMoveMarkers
+                }
                 reviewCount={activeReviewCount}
                 autoReviewCount={activeAutoReviewCount}
                 reviewRunning={reviewRunning}

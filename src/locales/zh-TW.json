@@ -1316,5 +1316,6 @@
   "server.confirmDeleteServer": "確定刪除 Q-One Server「{label}」嗎？此操作將移除已儲存的連線並在本機登出。",
   "server.confirmSwitchAccount": "確定登出 @{username} 並在「{label}」上切換帳號嗎？",
   "server.confirmDisconnect": "確定中斷與「{label}」的連線並關閉目前遠端專案嗎？",
-  "server.autoSaveActiveNotice": "自動儲存已開啟，變更已自動儲存到伺服器，無需手動儲存。"
+  "server.autoSaveActiveNotice": "自動儲存已開啟，變更已自動儲存到伺服器，無需手動儲存。",
+  "metrology.toolTransform": "縮放移動"
 }

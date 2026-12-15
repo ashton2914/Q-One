@@ -12,6 +12,14 @@ import {
 } from "../lib/coordinates";
 import { getAnnotationKind } from "../lib/annotations";
 import { formatTolerance } from "../lib/dimensions";
+import {
+  computeDrawingGroupBounds,
+  scaleDrawingMarkers,
+  translateDrawingMarkers,
+  type DrawingTransformItem,
+  type GroupBounds,
+  type ScaleHandle,
+} from "../lib/groupTransform";
 import { FloatingMenu } from "./ui";
 import { useI18n } from "../contexts/I18nContext";
 import type {
@@ -98,6 +106,20 @@ interface BoxDragState {
   previewHeight: number;
 }
 
+interface GroupTransformDragState {
+  mode: "move" | "scale";
+  handle?: ScaleHandle;
+  pointerId: number;
+  startX: number;
+  startY: number;
+  startClientX: number;
+  startClientY: number;
+  moved: boolean;
+  originBounds: GroupBounds;
+  originItems: DrawingTransformItem[];
+  previewById: Map<string, MarkerPosition>;
+}
+
 const DRAG_THRESHOLD_PX = 4;
 const DEFAULT_CLICK_BOX_W = 0.04;
 const DEFAULT_CLICK_BOX_H = 0.025;
@@ -140,6 +162,9 @@ export const BalloonOverlay = memo(function BalloonOverlay({
   const batchDragDeltaRef = useRef<{ dx: number; dy: number } | null>(null);
   const cleanupDrawListenersRef = useRef<(() => void) | null>(null);
   const [boxDrag, setBoxDrag] = useState<BoxDragState | null>(null);
+  const [groupTransformDrag, setGroupTransformDrag] =
+    useState<GroupTransformDragState | null>(null);
+  const groupTransformDragRef = useRef<GroupTransformDragState | null>(null);
   const [overlapPicker, setOverlapPicker] = useState<{
     x: number;
     y: number;
@@ -710,6 +735,173 @@ export const BalloonOverlay = memo(function BalloonOverlay({
     setBoxDrag(null);
   };
 
+  const batchSelectedTransformItems = useMemo<DrawingTransformItem[]>(() => {
+    if (!isBatchMoving || batchMoveSelectedSet.size === 0) return [];
+    return visibleDimensions
+      .filter((d) => batchMoveSelectedSet.has(d.id) && d.marker)
+      .map((d) => ({
+        id: d.id,
+        isPoint: getAnnotationKind(d) === "point",
+        marker: d.marker!,
+      }));
+  }, [isBatchMoving, batchMoveSelectedSet, visibleDimensions]);
+
+  const effectiveGroupBounds = useMemo(() => {
+    if (!isBatchMoving || !onBatchMoveMarkers) return null;
+    if (groupTransformDrag?.moved) {
+      const previewItems = groupTransformDrag.originItems.map((item) => ({
+        ...item,
+        marker: groupTransformDrag.previewById.get(item.id) ?? item.marker,
+      }));
+      return computeDrawingGroupBounds(previewItems);
+    }
+    if (batchDragDelta) {
+      const movedItems = batchSelectedTransformItems.map((item) => ({
+        ...item,
+        marker: {
+          ...item.marker,
+          x: Math.max(0, Math.min(1, item.marker.x + batchDragDelta.dx)),
+          y: Math.max(0, Math.min(1, item.marker.y + batchDragDelta.dy)),
+        },
+      }));
+      return computeDrawingGroupBounds(movedItems);
+    }
+    return computeDrawingGroupBounds(batchSelectedTransformItems);
+  }, [
+    isBatchMoving,
+    onBatchMoveMarkers,
+    groupTransformDrag,
+    batchDragDelta,
+    batchSelectedTransformItems,
+  ]);
+
+  const startGroupTransformDrag = (
+    e: React.PointerEvent<HTMLElement>,
+    mode: "move" | "scale",
+    handle?: ScaleHandle,
+  ) => {
+    if (
+      e.button !== 0 ||
+      !overlayRef.current ||
+      !onBatchMoveMarkers ||
+      !effectiveGroupBounds ||
+      batchSelectedTransformItems.length === 0
+    ) {
+      return;
+    }
+    e.preventDefault();
+    e.stopPropagation();
+    const norm = clientPointToNormalized(
+      e.clientX,
+      e.clientY,
+      overlayRef.current.getBoundingClientRect(),
+    );
+    if (!norm) return;
+    try {
+      e.currentTarget.setPointerCapture(e.pointerId);
+    } catch {
+      // ignore
+    }
+    const next: GroupTransformDragState = {
+      mode,
+      handle,
+      pointerId: e.pointerId,
+      startX: norm.x,
+      startY: norm.y,
+      startClientX: e.clientX,
+      startClientY: e.clientY,
+      moved: false,
+      originBounds: effectiveGroupBounds,
+      originItems: batchSelectedTransformItems,
+      previewById: new Map(),
+    };
+    groupTransformDragRef.current = next;
+    setGroupTransformDrag(next);
+  };
+
+  const handleGroupTransformPointerMove = (
+    e: React.PointerEvent<HTMLElement>,
+  ) => {
+    const drag = groupTransformDragRef.current;
+    if (!drag || drag.pointerId !== e.pointerId || !overlayRef.current) return;
+    e.stopPropagation();
+    const moved =
+      drag.moved ||
+      Math.hypot(
+        e.clientX - drag.startClientX,
+        e.clientY - drag.startClientY,
+      ) >= DRAG_THRESHOLD_PX;
+    if (!moved) return;
+    const norm = clientPointToNormalized(
+      e.clientX,
+      e.clientY,
+      overlayRef.current.getBoundingClientRect(),
+    );
+    if (!norm) return;
+    const updates =
+      drag.mode === "move"
+        ? translateDrawingMarkers(
+            drag.originItems,
+            norm.x - drag.startX,
+            norm.y - drag.startY,
+          )
+        : scaleDrawingMarkers(
+            drag.originItems,
+            drag.originBounds,
+            drag.handle!,
+            norm,
+          );
+    const previewById = new Map(updates.map((u) => [u.id, u.marker]));
+    const next: GroupTransformDragState = {
+      ...drag,
+      moved: true,
+      previewById,
+    };
+    groupTransformDragRef.current = next;
+    setGroupTransformDrag(next);
+  };
+
+  const handleGroupTransformPointerUp = (
+    e: React.PointerEvent<HTMLElement>,
+  ) => {
+    const drag = groupTransformDragRef.current;
+    if (!drag || drag.pointerId !== e.pointerId) return;
+    e.stopPropagation();
+    if (e.currentTarget.hasPointerCapture(e.pointerId)) {
+      try {
+        e.currentTarget.releasePointerCapture(e.pointerId);
+      } catch {
+        // ignore
+      }
+    }
+    groupTransformDragRef.current = null;
+    setGroupTransformDrag(null);
+    if (drag.moved && drag.previewById.size > 0 && onBatchMoveMarkers) {
+      onBatchMoveMarkers(
+        Array.from(drag.previewById.entries()).map(([id, marker]) => ({
+          id,
+          marker,
+        })),
+      );
+    }
+  };
+
+  const handleGroupTransformPointerCancel = (
+    e: React.PointerEvent<HTMLElement>,
+  ) => {
+    const drag = groupTransformDragRef.current;
+    if (!drag || drag.pointerId !== e.pointerId) return;
+    if (e.currentTarget.hasPointerCapture(e.pointerId)) {
+      try {
+        e.currentTarget.releasePointerCapture(e.pointerId);
+      } catch {
+        // ignore
+      }
+    }
+    groupTransformDragRef.current = null;
+    setGroupTransformDrag(null);
+  };
+
   const previewDrawBox =
     drawState &&
     drawState.dragged &&
@@ -746,7 +938,11 @@ export const BalloonOverlay = memo(function BalloonOverlay({
       computeNonOverlappingLabelOffsets(
         renderedMarkers.map((entry) => {
           const dim = entry.primary;
-          const marker = dim.marker!;
+          const baseMarker = dim.marker!;
+          const previewMarker = groupTransformDrag?.moved
+            ? groupTransformDrag.previewById.get(dim.id)
+            : undefined;
+          const marker = previewMarker ?? baseMarker;
           const isDraggingThis =
             boxDrag?.dimensionId === dim.id && boxDrag.moved;
           const x = isDraggingThis ? boxDrag.previewX : marker.x;
@@ -772,7 +968,7 @@ export const BalloonOverlay = memo(function BalloonOverlay({
         width,
         height,
       ),
-    [renderedMarkers, boxDrag, width, height, t],
+    [renderedMarkers, boxDrag, groupTransformDrag, width, height, t],
   );
 
   return (
@@ -809,7 +1005,11 @@ export const BalloonOverlay = memo(function BalloonOverlay({
     >
       {renderedMarkers.map((entry) => {
         const dim = entry.primary;
-        const marker = dim.marker!;
+        const baseMarker = dim.marker!;
+        const previewMarker = groupTransformDrag?.moved
+          ? groupTransformDrag.previewById.get(dim.id)
+          : undefined;
+        const marker = previewMarker ?? baseMarker;
         const isDraggingThis = boxDrag?.dimensionId === dim.id && boxDrag.moved;
         const isInBatchSelection =
           isBatchMoving &&
@@ -1098,6 +1298,56 @@ export const BalloonOverlay = memo(function BalloonOverlay({
               : "border-blue-400 bg-blue-500/15"
           }`}
         />
+      )}
+
+      {effectiveGroupBounds && isBatchMoving && onBatchMoveMarkers && (
+        <div
+          data-group-transform-box="true"
+          style={{
+            left: `${effectiveGroupBounds.x * 100}%`,
+            top: `${effectiveGroupBounds.y * 100}%`,
+            width: `${effectiveGroupBounds.width * 100}%`,
+            height: `${effectiveGroupBounds.height * 100}%`,
+            minWidth: 16,
+            minHeight: 16,
+          }}
+          onPointerDown={(e) => startGroupTransformDrag(e, "move")}
+          onPointerMove={handleGroupTransformPointerMove}
+          onPointerUp={handleGroupTransformPointerUp}
+          onPointerCancel={handleGroupTransformPointerCancel}
+          className="pointer-events-auto absolute z-35 cursor-move rounded-[2px] border-[1.5px] border-dashed border-blue-400 bg-blue-500/5"
+        >
+          {(
+            [
+              {
+                handle: "nw" as ScaleHandle,
+                posClass: "-left-1.5 -top-1.5 cursor-nwse-resize",
+              },
+              {
+                handle: "ne" as ScaleHandle,
+                posClass: "-right-1.5 -top-1.5 cursor-nesw-resize",
+              },
+              {
+                handle: "sw" as ScaleHandle,
+                posClass: "-bottom-1.5 -left-1.5 cursor-nesw-resize",
+              },
+              {
+                handle: "se" as ScaleHandle,
+                posClass: "-bottom-1.5 -right-1.5 cursor-nwse-resize",
+              },
+            ] as const
+          ).map(({ handle, posClass }) => (
+            <div
+              key={handle}
+              data-scale-handle={handle}
+              onPointerDown={(e) => startGroupTransformDrag(e, "scale", handle)}
+              onPointerMove={handleGroupTransformPointerMove}
+              onPointerUp={handleGroupTransformPointerUp}
+              onPointerCancel={handleGroupTransformPointerCancel}
+              className={`absolute h-3 w-3 rounded-[2px] border border-white bg-blue-500 shadow-sm hover:scale-110 ${posClass}`}
+            />
+          ))}
+        </div>
       )}
 
       {overlapPicker && (
