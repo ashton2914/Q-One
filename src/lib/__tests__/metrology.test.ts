@@ -4,6 +4,8 @@ import { SCOPE_UNASSIGNED_PAGE } from "../measurementScope";
 import {
   METROLOGY_CONSTRAINT_STATES,
   addDimensionsToMetrologyDesign,
+  addGagePlan,
+  addLabPlan,
   addMetrologyStep,
   applyMetrologyDesignDelete,
   applyMetrologyDesignUpdate,
@@ -38,6 +40,16 @@ import {
   parseBalloonRangeExpression,
   previewMetrologyDesignRebind,
   rebindMetrologyDesignToAnnotset,
+  removeGagePlan,
+  removeLabPlan,
+  renameGagePlan,
+  renameLabPlan,
+  resolveGagePlans,
+  resolveLabPlans,
+  toggleGagePlanSelected,
+  toggleLabPlanSelected,
+  updateGagePlan,
+  updateLabPlan,
   removeDimensionFromMetrologyDesign,
   removeDimensionsFromMetrologyDesign,
   replaceMetrologyFigureImage,
@@ -999,5 +1011,158 @@ describe("applyMetrologyDesignUpdate & applyMetrologyDesignDelete", () => {
     );
     expect(nextProject.assets).toEqual([newAsset]);
     expect(removedAssetIds).toEqual(["asset-old"]);
+  });
+
+  it("synthesizes a default selected plan from legacy lab and gage fields", () => {
+    const entry = createEmptyMetrologyDimensionEntry("d1");
+    entry.lab = {
+      equipmentName: "Zeiss CMM",
+      fixtureName: "Nest A",
+      outputType: "variable",
+      constraintState: "restrict",
+      steps: [{ id: "s1", text: "Probe datum A" }],
+    };
+    entry.gage = {
+      gageName: "Pin Gage 10mm",
+      inspectionFrequency: "5 pcs / shift",
+      outputType: "attribute",
+      constraintState: "free",
+      steps: [{ id: "s2", text: "Check go/no-go" }],
+    };
+
+    const labPlans = resolveLabPlans(entry);
+    expect(labPlans).toHaveLength(1);
+    expect(labPlans[0]).toMatchObject({
+      id: "lab-plan-1",
+      name: "Plan 1",
+      selected: true,
+      equipmentName: "Zeiss CMM",
+      fixtureName: "Nest A",
+      outputType: "variable",
+      constraintState: "restrict",
+    });
+
+    const gagePlans = resolveGagePlans(entry);
+    expect(gagePlans).toHaveLength(1);
+    expect(gagePlans[0]).toMatchObject({
+      id: "gage-plan-1",
+      name: "Plan 1",
+      selected: true,
+      gageName: "Pin Gage 10mm",
+      inspectionFrequency: "5 pcs / shift",
+      outputType: "attribute",
+      constraintState: "free",
+    });
+  });
+
+  it("supports adding, updating, renaming, multi-selecting, and removing lab & gage plans", () => {
+    let seq = 0;
+    const idFactory = (prefix: string) => `${prefix}-${++seq}`;
+
+    let entry = createEmptyMetrologyDimensionEntry("d1");
+    entry.lab = { equipmentName: "CMM-1", fixtureName: "Fix-1", steps: [] };
+    entry.gage = { gageName: "Calipers", inspectionFrequency: "100%", steps: [] };
+
+    // Add second lab plan (unselected by default)
+    const addedLab = addLabPlan(entry, idFactory);
+    entry = addedLab.entry;
+    expect(entry.labPlans).toHaveLength(2);
+    expect(entry.labPlans?.[0].selected).toBe(true);
+    expect(entry.labPlans?.[1]).toMatchObject({
+      id: addedLab.planId,
+      name: "Plan 2",
+      selected: false,
+      equipmentName: "",
+    });
+
+    // Update second lab plan
+    entry = updateLabPlan(entry, addedLab.planId, (p) => ({
+      ...p,
+      equipmentName: "Optical Comparator",
+      outputType: "attribute",
+    }));
+    // Legacy lab still reflects first selected plan
+    expect(entry.lab.equipmentName).toBe("CMM-1");
+
+    // Multi-select: select second plan too (both selected)
+    entry = toggleLabPlanSelected(entry, addedLab.planId);
+    expect(entry.labPlans?.filter((p) => p.selected)).toHaveLength(2);
+
+    // Unselect first plan -> legacy lab syncs to second (now only selected) plan
+    entry = toggleLabPlanSelected(entry, "lab-plan-1");
+    expect(entry.labPlans?.[0].selected).toBe(false);
+    expect(entry.labPlans?.[1].selected).toBe(true);
+    expect(entry.lab.equipmentName).toBe("Optical Comparator");
+    expect(entry.lab.outputType).toBe("attribute");
+
+    // Cannot unselect the last remaining selected plan
+    const beforeGuard = entry;
+    entry = toggleLabPlanSelected(entry, addedLab.planId);
+    expect(entry).toBe(beforeGuard);
+
+    // Rename plan (ignores blank)
+    entry = renameLabPlan(entry, addedLab.planId, "   ");
+    expect(entry.labPlans?.[1].name).toBe("Plan 2");
+    entry = renameLabPlan(entry, addedLab.planId, "Optical Alt");
+    expect(entry.labPlans?.[1].name).toBe("Optical Alt");
+
+    // Remove selected plan -> remaining plan auto-selected and legacy lab synced
+    entry = removeLabPlan(entry, addedLab.planId);
+    expect(entry.labPlans).toHaveLength(1);
+    expect(entry.labPlans?.[0].selected).toBe(true);
+    expect(entry.lab.equipmentName).toBe("CMM-1");
+
+    // Cannot remove the last remaining plan
+    expect(removeLabPlan(entry, "lab-plan-1")).toBe(entry);
+
+    // Gage plans work identically
+    const addedGage = addGagePlan(entry, idFactory, "Automated Probe");
+    entry = addedGage.entry;
+    expect(entry.gagePlans).toHaveLength(2);
+    expect(entry.gagePlans?.[1].name).toBe("Automated Probe");
+    entry = updateGagePlan(entry, addedGage.planId, (p) => ({
+      ...p,
+      gageName: "Air Gage",
+    }));
+    entry = toggleGagePlanSelected(entry, addedGage.planId);
+    expect(entry.gagePlans?.filter((p) => p.selected)).toHaveLength(2);
+    entry = renameGagePlan(entry, addedGage.planId, "Air Gage V2");
+    expect(entry.gagePlans?.[1].name).toBe("Air Gage V2");
+    entry = removeGagePlan(entry, "gage-plan-1");
+    expect(entry.gagePlans).toHaveLength(1);
+    expect(entry.gagePlans?.[0].selected).toBe(true);
+    expect(entry.gage.gageName).toBe("Air Gage");
+  });
+
+  it("reports entry status from secondary plans and preserves plans on design duplication", () => {
+    let seq = 0;
+    const idFactory = (prefix: string) => `${prefix}-${++seq}`;
+
+    let entry = createEmptyMetrologyDimensionEntry("d1");
+    const added = addLabPlan(entry, idFactory);
+    entry = updateLabPlan(added.entry, added.planId, (p) => ({
+      ...p,
+      equipmentName: "Secondary CMM",
+    }));
+    expect(getMetrologyEntryStatus(entry).hasLab).toBe(true);
+
+    const design = createMetrologyDesign({
+      partId: "part-1",
+      drawingId: "dwg-1",
+      annotsetId: "as-1",
+      existingDesigns: [],
+      idFactory,
+    });
+    design.entries["d1"] = entry;
+
+    const dup = duplicateMetrologyDesign({
+      source: design,
+      existingDesigns: [design],
+      idFactory,
+    });
+    const dupPlans = dup.entries["d1"]?.labPlans;
+    expect(dupPlans).toHaveLength(2);
+    expect(dupPlans?.[1].equipmentName).toBe("Secondary CMM");
+    expect(dupPlans?.[1].id).not.toBe(added.planId);
   });
 });

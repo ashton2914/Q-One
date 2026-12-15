@@ -571,6 +571,48 @@ pub struct MetrologyGageSpec {
     pub steps: Vec<MetrologyStep>,
 }
 
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Default)]
+#[serde(rename_all = "camelCase")]
+pub struct MetrologyLabPlan {
+    pub id: String,
+    #[serde(default)]
+    pub name: String,
+    #[serde(default)]
+    pub selected: bool,
+    #[serde(default)]
+    pub equipment_name: String,
+    #[serde(default)]
+    pub fixture_name: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub output_type: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub constraint_state: Option<String>,
+    #[serde(default)]
+    pub steps: Vec<MetrologyStep>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Default)]
+#[serde(rename_all = "camelCase")]
+pub struct MetrologyGagePlan {
+    pub id: String,
+    #[serde(default)]
+    pub name: String,
+    #[serde(default)]
+    pub selected: bool,
+    #[serde(default)]
+    pub gage_name: String,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub gage_type: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub inspection_frequency: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub output_type: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub constraint_state: Option<String>,
+    #[serde(default)]
+    pub steps: Vec<MetrologyStep>,
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 #[serde(rename_all = "camelCase")]
 pub struct MetrologyGrrStudySettings {
@@ -670,6 +712,10 @@ pub struct MetrologyDimensionEntry {
     pub lab: MetrologyLabSpec,
     #[serde(default)]
     pub gage: MetrologyGageSpec,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub lab_plans: Vec<MetrologyLabPlan>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub gage_plans: Vec<MetrologyGagePlan>,
     #[serde(default)]
     pub lab_figures: Vec<MetrologyFigure>,
     #[serde(default)]

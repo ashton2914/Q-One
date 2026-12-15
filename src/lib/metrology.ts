@@ -8,6 +8,10 @@ import type {
   MetrologyEllipse,
   MetrologyFigure,
   MetrologyFigureView,
+  MetrologyGagePlan,
+  MetrologyGageSpec,
+  MetrologyLabPlan,
+  MetrologyLabSpec,
   MetrologyPoint,
   MetrologyStep,
   MetrologyStepMention,
@@ -195,6 +199,24 @@ function cloneEntryWithFreshIds(
       ...(entry.gage.constraintState ? { constraintState: entry.gage.constraintState } : {}),
       steps: entry.gage.steps.map((s) => ({ ...s, id: idFactory("step") })),
     },
+    ...(entry.labPlans && entry.labPlans.length > 0
+      ? {
+          labPlans: entry.labPlans.map((p) => ({
+            ...p,
+            id: idFactory("lplan"),
+            steps: p.steps.map((s) => ({ ...s, id: idFactory("step") })),
+          })),
+        }
+      : {}),
+    ...(entry.gagePlans && entry.gagePlans.length > 0
+      ? {
+          gagePlans: entry.gagePlans.map((p) => ({
+            ...p,
+            id: idFactory("gplan"),
+            steps: p.steps.map((s) => ({ ...s, id: idFactory("step") })),
+          })),
+        }
+      : {}),
     labFigures: entry.labFigures.map((f) =>
       cloneFigureWithFreshIds(f, idFactory, entryPointIdMap),
     ),
@@ -493,19 +515,25 @@ export function getMetrologyEntryStatus(entry: MetrologyDimensionEntry | undefin
   if (!entry) {
     return { hasLab: false, hasGage: false, figureCount: 0, needsReviewCount: 0 };
   }
+  const labPlans = resolveLabPlans(entry);
+  const gagePlans = resolveGagePlans(entry);
   const hasLab =
-    entry.lab.equipmentName.trim().length > 0 ||
-    entry.lab.fixtureName.trim().length > 0 ||
-    Boolean(entry.lab.constraintState) ||
-    entry.lab.steps.length > 0 ||
-    entry.labFigures.length > 0;
+    labPlans.some(
+      (p) =>
+        p.equipmentName.trim().length > 0 ||
+        p.fixtureName.trim().length > 0 ||
+        Boolean(p.constraintState) ||
+        p.steps.length > 0,
+    ) || entry.labFigures.length > 0;
   const hasGage =
-    entry.gage.gageName.trim().length > 0 ||
-    (entry.gage.gageType ?? "").trim().length > 0 ||
-    (entry.gage.inspectionFrequency ?? "").trim().length > 0 ||
-    Boolean(entry.gage.constraintState) ||
-    entry.gage.steps.length > 0 ||
-    entry.gageFigures.length > 0;
+    gagePlans.some(
+      (p) =>
+        p.gageName.trim().length > 0 ||
+        (p.gageType ?? "").trim().length > 0 ||
+        (p.inspectionFrequency ?? "").trim().length > 0 ||
+        Boolean(p.constraintState) ||
+        p.steps.length > 0,
+    ) || entry.gageFigures.length > 0;
   const allFigs = [...entry.labFigures, ...entry.gageFigures];
   const needsReviewCount = allFigs.filter((f) => Boolean(f.needsReview)).length;
   return {
@@ -514,6 +542,252 @@ export function getMetrologyEntryStatus(entry: MetrologyDimensionEntry | undefin
     figureCount: allFigs.length,
     needsReviewCount,
   };
+}
+
+function toLabSpec(plan: MetrologyLabPlan): MetrologyLabSpec {
+  return {
+    equipmentName: plan.equipmentName,
+    fixtureName: plan.fixtureName,
+    ...(plan.outputType ? { outputType: plan.outputType } : {}),
+    ...(plan.constraintState ? { constraintState: plan.constraintState } : {}),
+    steps: [...plan.steps],
+  };
+}
+
+function toGageSpec(plan: MetrologyGagePlan): MetrologyGageSpec {
+  return {
+    gageName: plan.gageName,
+    ...(plan.gageType ? { gageType: plan.gageType } : {}),
+    ...(plan.inspectionFrequency !== undefined
+      ? { inspectionFrequency: plan.inspectionFrequency }
+      : {}),
+    ...(plan.outputType ? { outputType: plan.outputType } : {}),
+    ...(plan.constraintState ? { constraintState: plan.constraintState } : {}),
+    steps: [...plan.steps],
+  };
+}
+
+export function resolveLabPlans(entry: MetrologyDimensionEntry): MetrologyLabPlan[] {
+  if (entry.labPlans && entry.labPlans.length > 0) {
+    return entry.labPlans;
+  }
+  return [
+    {
+      id: "lab-plan-1",
+      name: "Plan 1",
+      selected: true,
+      equipmentName: entry.lab.equipmentName,
+      fixtureName: entry.lab.fixtureName,
+      ...(entry.lab.outputType ? { outputType: entry.lab.outputType } : {}),
+      ...(entry.lab.constraintState ? { constraintState: entry.lab.constraintState } : {}),
+      steps: [...entry.lab.steps],
+    },
+  ];
+}
+
+export function resolveGagePlans(entry: MetrologyDimensionEntry): MetrologyGagePlan[] {
+  if (entry.gagePlans && entry.gagePlans.length > 0) {
+    return entry.gagePlans;
+  }
+  return [
+    {
+      id: "gage-plan-1",
+      name: "Plan 1",
+      selected: true,
+      gageName: entry.gage.gageName,
+      ...(entry.gage.gageType ? { gageType: entry.gage.gageType } : {}),
+      ...(entry.gage.inspectionFrequency !== undefined
+        ? { inspectionFrequency: entry.gage.inspectionFrequency }
+        : {}),
+      ...(entry.gage.outputType ? { outputType: entry.gage.outputType } : {}),
+      ...(entry.gage.constraintState ? { constraintState: entry.gage.constraintState } : {}),
+      steps: [...entry.gage.steps],
+    },
+  ];
+}
+
+function ensureAtLeastOneSelected<T extends { selected: boolean }>(plans: readonly T[]): T[] {
+  if (plans.length === 0) return [];
+  if (plans.some((p) => p.selected)) return [...plans];
+  return plans.map((p, idx) => (idx === 0 ? { ...p, selected: true } : p));
+}
+
+export function applyLabPlans(
+  entry: MetrologyDimensionEntry,
+  plans: readonly MetrologyLabPlan[],
+): MetrologyDimensionEntry {
+  const normalized = ensureAtLeastOneSelected(plans);
+  const primary = normalized.find((p) => p.selected) ?? normalized[0];
+  return {
+    ...entry,
+    lab: primary ? toLabSpec(primary) : entry.lab,
+    labPlans: normalized,
+  };
+}
+
+export function applyGagePlans(
+  entry: MetrologyDimensionEntry,
+  plans: readonly MetrologyGagePlan[],
+): MetrologyDimensionEntry {
+  const normalized = ensureAtLeastOneSelected(plans);
+  const primary = normalized.find((p) => p.selected) ?? normalized[0];
+  return {
+    ...entry,
+    gage: primary ? toGageSpec(primary) : entry.gage,
+    gagePlans: normalized,
+  };
+}
+
+export function nextMetrologyPlanName(
+  plans: readonly { name: string }[],
+  prefix = "Plan",
+): string {
+  const used = new Set(plans.map((p) => p.name.trim().toLowerCase()));
+  for (let i = 1; i < 1000; i += 1) {
+    const candidate = `${prefix} ${i}`;
+    if (!used.has(candidate.toLowerCase())) {
+      return candidate;
+    }
+  }
+  return `${prefix} ${plans.length + 1}`;
+}
+
+export function addLabPlan(
+  entry: MetrologyDimensionEntry,
+  idFactory: (prefix: string) => string = makeFreshId,
+  name?: string,
+): { entry: MetrologyDimensionEntry; planId: string } {
+  const existing = resolveLabPlans(entry);
+  const planId = idFactory("lplan");
+  const newPlan: MetrologyLabPlan = {
+    id: planId,
+    name: name?.trim() || nextMetrologyPlanName(existing),
+    selected: false,
+    equipmentName: "",
+    fixtureName: "",
+    steps: [],
+  };
+  return {
+    entry: applyLabPlans(entry, [...existing, newPlan]),
+    planId,
+  };
+}
+
+export function addGagePlan(
+  entry: MetrologyDimensionEntry,
+  idFactory: (prefix: string) => string = makeFreshId,
+  name?: string,
+): { entry: MetrologyDimensionEntry; planId: string } {
+  const existing = resolveGagePlans(entry);
+  const planId = idFactory("gplan");
+  const newPlan: MetrologyGagePlan = {
+    id: planId,
+    name: name?.trim() || nextMetrologyPlanName(existing),
+    selected: false,
+    gageName: "",
+    inspectionFrequency: "",
+    steps: [],
+  };
+  return {
+    entry: applyGagePlans(entry, [...existing, newPlan]),
+    planId,
+  };
+}
+
+export function updateLabPlan(
+  entry: MetrologyDimensionEntry,
+  planId: string,
+  updater: (plan: MetrologyLabPlan) => MetrologyLabPlan,
+): MetrologyDimensionEntry {
+  const plans = resolveLabPlans(entry);
+  const next = plans.map((p) => (p.id === planId ? { ...updater(p), id: p.id } : p));
+  return applyLabPlans(entry, next);
+}
+
+export function updateGagePlan(
+  entry: MetrologyDimensionEntry,
+  planId: string,
+  updater: (plan: MetrologyGagePlan) => MetrologyGagePlan,
+): MetrologyDimensionEntry {
+  const plans = resolveGagePlans(entry);
+  const next = plans.map((p) => (p.id === planId ? { ...updater(p), id: p.id } : p));
+  return applyGagePlans(entry, next);
+}
+
+export function renameLabPlan(
+  entry: MetrologyDimensionEntry,
+  planId: string,
+  name: string,
+): MetrologyDimensionEntry {
+  const trimmed = name.trim();
+  if (!trimmed) return entry;
+  return updateLabPlan(entry, planId, (p) => ({ ...p, name: trimmed }));
+}
+
+export function renameGagePlan(
+  entry: MetrologyDimensionEntry,
+  planId: string,
+  name: string,
+): MetrologyDimensionEntry {
+  const trimmed = name.trim();
+  if (!trimmed) return entry;
+  return updateGagePlan(entry, planId, (p) => ({ ...p, name: trimmed }));
+}
+
+export function toggleLabPlanSelected(
+  entry: MetrologyDimensionEntry,
+  planId: string,
+): MetrologyDimensionEntry {
+  const plans = resolveLabPlans(entry);
+  const target = plans.find((p) => p.id === planId);
+  if (!target) return entry;
+  const selectedCount = plans.filter((p) => p.selected).length;
+  if (target.selected && selectedCount <= 1) {
+    return entry;
+  }
+  const next = plans.map((p) =>
+    p.id === planId ? { ...p, selected: !p.selected } : p,
+  );
+  return applyLabPlans(entry, next);
+}
+
+export function toggleGagePlanSelected(
+  entry: MetrologyDimensionEntry,
+  planId: string,
+): MetrologyDimensionEntry {
+  const plans = resolveGagePlans(entry);
+  const target = plans.find((p) => p.id === planId);
+  if (!target) return entry;
+  const selectedCount = plans.filter((p) => p.selected).length;
+  if (target.selected && selectedCount <= 1) {
+    return entry;
+  }
+  const next = plans.map((p) =>
+    p.id === planId ? { ...p, selected: !p.selected } : p,
+  );
+  return applyGagePlans(entry, next);
+}
+
+export function removeLabPlan(
+  entry: MetrologyDimensionEntry,
+  planId: string,
+): MetrologyDimensionEntry {
+  const plans = resolveLabPlans(entry);
+  if (plans.length <= 1) return entry;
+  const next = plans.filter((p) => p.id !== planId);
+  if (next.length === plans.length) return entry;
+  return applyLabPlans(entry, next);
+}
+
+export function removeGagePlan(
+  entry: MetrologyDimensionEntry,
+  planId: string,
+): MetrologyDimensionEntry {
+  const plans = resolveGagePlans(entry);
+  if (plans.length <= 1) return entry;
+  const next = plans.filter((p) => p.id !== planId);
+  if (next.length === plans.length) return entry;
+  return applyGagePlans(entry, next);
 }
 
 export function addMetrologyStep(
@@ -1215,6 +1489,24 @@ export function rebindMetrologyDesignToAnnotset(params: {
           : {}),
         steps: srcEntry.gage.steps.map((s) => ({ ...s, id: idFactory("step") })),
       },
+      ...(srcEntry.labPlans && srcEntry.labPlans.length > 0
+        ? {
+            labPlans: srcEntry.labPlans.map((p) => ({
+              ...p,
+              id: idFactory("lplan"),
+              steps: p.steps.map((s) => ({ ...s, id: idFactory("step") })),
+            })),
+          }
+        : {}),
+      ...(srcEntry.gagePlans && srcEntry.gagePlans.length > 0
+        ? {
+            gagePlans: srcEntry.gagePlans.map((p) => ({
+              ...p,
+              id: idFactory("gplan"),
+              steps: p.steps.map((s) => ({ ...s, id: idFactory("step") })),
+            })),
+          }
+        : {}),
       labFigures: srcEntry.labFigures.map((f) =>
         migrateFigureOnRebind(
           f,
