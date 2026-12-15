@@ -202,7 +202,7 @@ export const GDT_SYMBOL_OPTIONS: GdtSymbolOption[] = [
   },
   {
     value: "parallelism",
-    glyph: "∥",
+    glyph: "⫽",
     label: "Parallelism",
     group: "Orientation",
   },

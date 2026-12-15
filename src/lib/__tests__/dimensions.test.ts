@@ -191,6 +191,7 @@ describe("dimensions", () => {
       "Datum name is required.",
     );
     expect(getGdtSymbolGlyph("position")).toBe("⌖");
+    expect(getGdtSymbolGlyph("parallelism")).toBe("⫽");
     expect(createDefaultGdtSpec().datums).toHaveLength(3);
     expect(createDefaultPointSpec().datums).toHaveLength(3);
   });

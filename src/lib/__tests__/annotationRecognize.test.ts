@@ -213,6 +213,11 @@ describe("annotationRecognize", () => {
     expect(flat?.gdt?.tolerance).toBe("0.8");
     expect(flat?.gdt?.diameterZone).toBe(false);
 
+    // Parallelism should recognize slanted ⫽ (as well as ∥/‖)
+    const parallel = parseAnnotationFromRegionText("gdt", ["⫽ 0.05 A"]);
+    expect(parallel?.gdt?.symbol).toBe("parallelism");
+    expect(parallel?.gdt?.tolerance).toBe("0.05");
+
     // Leading balloon ID with CAD vector-drawn FCF glyph omitted from PDF text layer
     const leadingIdGdt = parseAnnotationFromRegionText("gdt", [
       "404 0.8",
