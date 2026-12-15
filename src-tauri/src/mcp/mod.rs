@@ -10,7 +10,7 @@ use crate::mcp::server::{
 };
 use crate::mcp::tools::{RenderPageRequest, RenderPageResult};
 use crate::mcp::validation::McpCreatedAnnotsetPayload;
-use crate::project::ProjectData;
+use crate::project::{ProjectData, WindowStateMap};
 use crate::settings::{load_app_settings, save_app_settings, McpSettings};
 use serde::Deserialize;
 use std::collections::{HashMap, HashSet};
@@ -19,6 +19,13 @@ use tauri::{AppHandle, Emitter};
 
 pub const MCP_ANNOTSET_CREATED_EVENT: &str = "mcp://annotset-created";
 pub const MCP_RENDER_PAGE_REQUEST_EVENT: &str = "mcp://render-page-request";
+
+#[derive(Debug, Clone)]
+pub struct McpWindowProjectEntry {
+    pub window_label: String,
+    pub project: ProjectData,
+    pub file_path: Option<String>,
+}
 
 struct McpRuntime {
     settings: McpSettings,
@@ -30,9 +37,9 @@ type PendingRenderMap =
     Arc<Mutex<HashMap<String, tokio::sync::oneshot::Sender<Result<RenderPageResult, String>>>>>;
 
 pub struct McpState {
-    project: Arc<RwLock<Option<ProjectData>>>,
-    drawings_bytes: Arc<Mutex<HashMap<String, Vec<u8>>>>,
-    pending_created: Arc<Mutex<Vec<(String, McpCreatedAnnotsetPayload)>>>,
+    projects: Arc<RwLock<HashMap<String, McpWindowProjectEntry>>>,
+    windows_map: WindowStateMap,
+    pending_created: Arc<Mutex<Vec<(String, String, McpCreatedAnnotsetPayload)>>>,
     pending_renders: PendingRenderMap,
     runtime: Mutex<McpRuntime>,
     reconfigure_lock: tokio::sync::Mutex<()>,
@@ -45,10 +52,10 @@ impl Default for McpState {
 }
 
 impl McpState {
-    pub fn new(drawings_bytes: Arc<Mutex<HashMap<String, Vec<u8>>>>) -> Self {
+    pub fn new(windows_map: WindowStateMap) -> Self {
         Self {
-            project: Arc::new(RwLock::new(None)),
-            drawings_bytes,
+            projects: Arc::new(RwLock::new(HashMap::new())),
+            windows_map,
             pending_created: Arc::new(Mutex::new(Vec::new())),
             pending_renders: Arc::new(Mutex::new(HashMap::new())),
             runtime: Mutex::new(McpRuntime {
@@ -59,8 +66,10 @@ impl McpState {
             reconfigure_lock: tokio::sync::Mutex::new(()),
         }
     }
+
     pub fn record_pending_created_annotset(
         &self,
+        window_label: &str,
         project_id: &str,
         payload: McpCreatedAnnotsetPayload,
     ) {
@@ -68,21 +77,52 @@ impl McpState {
             Ok(g) => g,
             Err(poisoned) => poisoned.into_inner(),
         };
-        pending.push((project_id.to_string(), payload));
+        pending.push((window_label.to_string(), project_id.to_string(), payload));
     }
 
-    pub fn sync_project_snapshot(&self, mut project: Option<ProjectData>) -> Result<(), String> {
+    pub fn remove_window(&self, window_label: &str) {
+        if let Ok(mut pending) = self.pending_created.lock() {
+            pending.retain(|(w, _, _)| w != window_label);
+        }
+        if let Ok(mut guard) = self.projects.write() {
+            guard.remove(window_label);
+        }
+    }
+
+    pub fn window_has_project(&self, window_label: &str) -> bool {
+        self.projects
+            .read()
+            .ok()
+            .is_some_and(|guard| guard.contains_key(window_label))
+    }
+
+    pub fn sync_project_snapshot(
+        &self,
+        window_label: &str,
+        mut project: Option<ProjectData>,
+        file_path: Option<String>,
+    ) -> Result<(), String> {
         let mut pending = match self.pending_created.lock() {
             Ok(g) => g,
             Err(poisoned) => poisoned.into_inner(),
         };
 
+        let mut other_windows_pending = Vec::new();
+        let mut this_window_pending = Vec::new();
+        for item in pending.drain(..) {
+            if item.0 == window_label {
+                this_window_pending.push(item);
+            } else {
+                other_windows_pending.push(item);
+            }
+        }
+
         if let Some(ref mut incoming) = project {
             let incoming_id = incoming.project_id.clone();
-            pending.retain(|(pid, _)| pid == &incoming_id);
+            this_window_pending.retain(|(_, pid, _)| pid == &incoming_id);
 
             let mut still_pending = Vec::new();
-            for (pid, payload) in pending.drain(..) {
+            for (wlabel, pid, payload) in this_window_pending.drain(..) {
                 let already_present = incoming
                     .drawings
                     .iter()
@@ -115,19 +155,32 @@ impl McpState {
                             incoming.point_groups.push(grp.clone());
                         }
                     }
-                    still_pending.push((pid, payload));
+                    still_pending.push((wlabel, pid, payload));
                 }
             }
-            *pending = still_pending;
-        } else {
-            pending.clear();
+            other_windows_pending.extend(still_pending);
         }
+        *pending = other_windows_pending;
 
         let mut guard = self
-            .project
+            .projects
             .write()
             .map_err(|_| "MCP project state lock poisoned.".to_string())?;
-        *guard = project;
+        match project {
+            Some(proj) => {
+                guard.insert(
+                    window_label.to_string(),
+                    McpWindowProjectEntry {
+                        window_label: window_label.to_string(),
+                        project: proj,
+                        file_path,
+                    },
+                );
+            }
+            None => {
+                guard.remove(window_label);
+            }
+        }
         Ok(())
     }
 
@@ -184,58 +237,61 @@ impl McpState {
 
         if normalized.enabled {
             let app_clone = app.clone();
-            let project_ref = self.project.clone();
+            let projects_ref = self.projects.clone();
             let pending_ref = self.pending_created.clone();
-            let hook = Arc::new(move |payload: McpCreatedAnnotsetPayload| {
-                let current_project_id = project_ref
+            let hook = Arc::new(move |window_label: String, payload: McpCreatedAnnotsetPayload| {
+                let current_project_id = projects_ref
                     .read()
                     .ok()
-                    .and_then(|g| g.as_ref().map(|p| p.project_id.clone()));
+                    .and_then(|g| g.get(&window_label).map(|e| e.project.project_id.clone()));
                 if let Some(pid) = current_project_id {
                     if let Ok(mut pending) = pending_ref.lock() {
-                        pending.push((pid, payload.clone()));
+                        pending.push((window_label.clone(), pid, payload.clone()));
                     }
                 }
-                let _ = app_clone.emit(MCP_ANNOTSET_CREATED_EVENT, payload);
+                let _ = app_clone.emit_to(&window_label, MCP_ANNOTSET_CREATED_EVENT, payload);
             });
 
             let render_app = app.clone();
             let pending_renders_ref = self.pending_renders.clone();
-            let render_hook: PageRenderHook = Arc::new(move |req: RenderPageRequest| {
-                let app_for_req = render_app.clone();
-                let pending_map = pending_renders_ref.clone();
-                Box::pin(async move {
-                    let req_id = req.request_id.clone();
-                    let (tx, rx) = tokio::sync::oneshot::channel();
-                    {
-                        let mut guard = pending_map
-                            .lock()
-                            .map_err(|_| "Render queue lock poisoned".to_string())?;
-                        guard.insert(req_id.clone(), tx);
-                    }
-                    if let Err(e) = app_for_req.emit(MCP_RENDER_PAGE_REQUEST_EVENT, req) {
-                        if let Ok(mut guard) = pending_map.lock() {
-                            guard.remove(&req_id);
+            let render_hook: PageRenderHook =
+                Arc::new(move |window_label: String, req: RenderPageRequest| {
+                    let app_for_req = render_app.clone();
+                    let pending_map = pending_renders_ref.clone();
+                    Box::pin(async move {
+                        let req_id = req.request_id.clone();
+                        let (tx, rx) = tokio::sync::oneshot::channel();
+                        {
+                            let mut guard = pending_map
+                                .lock()
+                                .map_err(|_| "Render queue lock poisoned".to_string())?;
+                            guard.insert(req_id.clone(), tx);
                         }
-                        return Err(format!("Failed to dispatch page render request: {e}"));
-                    }
-                    match tokio::time::timeout(std::time::Duration::from_secs(30), rx).await {
-                        Ok(Ok(result)) => result,
-                        Ok(Err(_)) => Err("Page render request was cancelled.".to_string()),
-                        Err(_) => {
+                        if let Err(e) =
+                            app_for_req.emit_to(&window_label, MCP_RENDER_PAGE_REQUEST_EVENT, req)
+                        {
                             if let Ok(mut guard) = pending_map.lock() {
                                 guard.remove(&req_id);
                             }
-                            Err("Timed out waiting for Q-One UI to render drawing page (30s). Ensure Q-One window is open.".to_string())
+                            return Err(format!("Failed to dispatch page render request: {e}"));
                         }
-                    }
-                })
-            });
+                        match tokio::time::timeout(std::time::Duration::from_secs(30), rx).await {
+                            Ok(Ok(result)) => result,
+                            Ok(Err(_)) => Err("Page render request was cancelled.".to_string()),
+                            Err(_) => {
+                                if let Ok(mut guard) = pending_map.lock() {
+                                    guard.remove(&req_id);
+                                }
+                                Err("Timed out waiting for Q-One UI to render drawing page (30s). Ensure Q-One window is open.".to_string())
+                            }
+                        }
+                    })
+                });
 
             match start_mcp_http_server(
                 &normalized,
-                self.project.clone(),
-                self.drawings_bytes.clone(),
+                self.projects.clone(),
+                self.windows_map.clone(),
                 hook,
                 render_hook,
             )
@@ -266,10 +322,12 @@ impl McpState {
 
 #[tauri::command]
 pub fn sync_mcp_project_state(
+    window: tauri::WebviewWindow,
     project: Option<ProjectData>,
+    file_path: Option<String>,
     state: tauri::State<'_, McpState>,
 ) -> Result<(), String> {
-    state.sync_project_snapshot(project)
+    state.sync_project_snapshot(window.label(), project, file_path)
 }
 
 #[tauri::command]
@@ -336,13 +394,13 @@ pub async fn apply_mcp_settings(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::mcp::tools::execute_tool;
+    use crate::mcp::tools::execute_tool_multi;
     use crate::project::{Annotset, DrawingEntry, CURRENT_SCHEMA_VERSION};
     use serde_json::json;
     use std::collections::HashMap;
 
     #[test]
-    fn sync_project_snapshot_preserves_unacknowledged_mcp_created_annotset() {
+    fn sync_project_snapshot_preserves_unacknowledged_mcp_created_annotset_per_window() {
         let base_project = ProjectData {
             schema_version: CURRENT_SCHEMA_VERSION,
             project_id: "proj-sync".to_string(),
@@ -383,36 +441,69 @@ mod tests {
             workspace_state: None,
         };
 
-        let state = McpState::default();
-        state.sync_project_snapshot(Some(base_project.clone())).unwrap();
+        let mut second_project = base_project.clone();
+        second_project.project_id = "proj-other".to_string();
+        second_project.name = "Other Window".to_string();
 
-        // Simulate create_annotset in Rust
-        let created = {
-            let mut guard = state.project.write().unwrap();
-            execute_tool(
+        let state = McpState::default();
+        state
+            .sync_project_snapshot(
+                "main",
+                Some(base_project.clone()),
+                Some("/tmp/sync.qone".to_string()),
+            )
+            .unwrap();
+        state
+            .sync_project_snapshot(
+                "project-1",
+                Some(second_project),
+                Some("/tmp/other.qone".to_string()),
+            )
+            .unwrap();
+
+        // Simulate create_annotset in Rust targeting "main"
+        let (target_label, created) = {
+            let mut guard = state.projects.write().unwrap();
+            let (_out, created_opt) = execute_tool_multi(
                 &mut guard,
                 "create_annotset",
                 json!({
+                    "projectId": "proj-sync",
                     "drawingId": "drw-1",
                     "title": "Race Pass",
                     "dimensions": [{ "kind": "datum", "name": "A" }]
                 }),
-            )
-            .created_annotset
-            .unwrap()
+            );
+            created_opt.unwrap()
         };
-        state.record_pending_created_annotset(&base_project.project_id, created.clone());
+        assert_eq!(target_label, "main");
+        state.record_pending_created_annotset("main", &base_project.project_id, created.clone());
 
-        // Now a stale frontend snapshot arrives BEFORE frontend merged mcp://annotset-created
-        state.sync_project_snapshot(Some(base_project)).unwrap();
-        let guard = state.project.read().unwrap();
-        let proj = guard.as_ref().unwrap();
-        assert_eq!(proj.drawings[0].annotsets.len(), 2);
-        assert!(proj
-            .drawings[0]
-            .annotsets
-            .iter()
-            .any(|r| r.id == created.annotset.id));
-        assert_eq!(proj.dimensions.len(), 1);
+        // Now a stale frontend snapshot arrives for "main" BEFORE frontend merged mcp://annotset-created
+        state
+            .sync_project_snapshot(
+                "main",
+                Some(base_project),
+                Some("/tmp/sync.qone".to_string()),
+            )
+            .unwrap();
+        {
+            let guard = state.projects.read().unwrap();
+            let proj = &guard.get("main").unwrap().project;
+            assert_eq!(proj.drawings[0].annotsets.len(), 2);
+            assert!(proj
+                .drawings[0]
+                .annotsets
+                .iter()
+                .any(|r| r.id == created.annotset.id));
+            assert_eq!(proj.dimensions.len(), 1);
+            // Second window remains completely isolated
+            assert_eq!(guard.get("project-1").unwrap().project.drawings[0].annotsets.len(), 1);
+        }
+
+        // Closing "main" removes only "main"
+        state.remove_window("main");
+        assert!(!state.window_has_project("main"));
+        assert!(state.window_has_project("project-1"));
     }
 }

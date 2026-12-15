@@ -34,6 +34,7 @@
   "dialog.saveProjectTitle": "儲存 Q-One 專案",
   "dialog.projectFilter": "Q-One 專案",
   "menu.file": "檔案",
+  "menu.newWindow": "新增視窗",
   "menu.newProject": "新增專案",
   "menu.openProject": "開啟專案…",
   "menu.save": "儲存",

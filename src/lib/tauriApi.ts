@@ -493,6 +493,34 @@ export async function takeStartupProjectPath(): Promise<string | null> {
   }
 }
 
+export async function createNewWindow(): Promise<string | null> {
+  if (!isTauriRuntime()) return null;
+  return await invoke<string>("create_new_window");
+}
+
+export async function openProjectInNewWindow(path: string): Promise<string | null> {
+  if (!isTauriRuntime()) return null;
+  return await invoke<string>("open_project_in_new_window", { path });
+}
+
+export async function focusProjectWindowIfOpen(path: string): Promise<boolean> {
+  if (!isTauriRuntime()) return false;
+  try {
+    return await invoke<boolean>("focus_project_window_if_open", { path });
+  } catch {
+    return false;
+  }
+}
+
+export async function setWindowTitle(projectName: string | null): Promise<void> {
+  if (!isTauriRuntime()) return;
+  try {
+    await invoke<void>("set_window_title", { projectName });
+  } catch {
+    // Ignore outside Tauri runtime
+  }
+}
+
 export async function loadAppSettings(): Promise<AppSettings> {
   try {
     const raw = await invoke<Partial<AppSettings>>("load_app_settings");
@@ -618,9 +646,13 @@ export async function applyUiZoom(scaleFactor: number): Promise<number> {
 
 export async function syncMcpProjectState(
   project: ProjectData | null,
+  filePath?: string | null,
 ): Promise<void> {
   try {
-    await invoke<void>("sync_mcp_project_state", { project });
+    await invoke<void>("sync_mcp_project_state", {
+      project,
+      filePath: filePath ?? null,
+    });
   } catch {
     // Ignore outside Tauri runtime
   }

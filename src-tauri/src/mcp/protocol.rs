@@ -1,7 +1,9 @@
-use crate::mcp::tools::{execute_tool, list_tool_definitions};
+use crate::mcp::tools::{execute_tool, execute_tool_multi, list_tool_definitions, ToolExecutionOutcome};
 use crate::mcp::validation::McpCreatedAnnotsetPayload;
+use crate::mcp::McpWindowProjectEntry;
 use crate::project::ProjectData;
 use serde_json::{json, Value};
+use std::collections::HashMap;
 
 pub const MCP_PROTOCOL_VERSION: &str = "2025-03-26";
 
@@ -13,11 +15,12 @@ Data Model:
 - Each Annotset owns isolated Dimensions (6 kinds: 'linear', 'gdt', 'requirement', 'note', 'point', 'datum'), optional PointGroups, per-page Grid configurations (pageGrids), and Discussion threads (discussions).
 
 Recommended Workflow:
-1. Call 'get_project_overview' to inspect the open project and obtain valid drawingId and pageCount values.
-2. Call 'get_drawing_pdf' to export the original PDF file (or base64) for local analysis, or 'render_drawing_page' to view a drawing page as a PNG image (when annotsetId/annotsetName is provided, overlays markers/balloons and page Grid lines/zone labels, and returns page annotations with grid zones, pageGrid, and annotset discussions).
-3. Call 'list_annotsets', 'get_annotset', or 'search_annotsets' to inspect existing annotsets, annotations, pageGrids, and discussions.
-4. Call 'compare_annotsets' to diff any two Annotsets (same drawing or cross-drawing) and obtain same/modified/added/removed rows.
-5. Call 'create_annotset' to create a brand-new Annotset (with optional discussions), or 'add_annotset_discussions' to clone an existing Annotset into a new 'AI Generate - ' copy with new Discussions (e.g. compliance findings).
+1. When multiple Q-One project windows may be open, call 'list_open_projects' first to obtain 'projectId' (or 'windowLabel'), and pass 'projectId' to subsequent tools. If only one project is open, 'projectId' is optional.
+2. Call 'get_project_overview' to inspect the target project and obtain valid drawingId and pageCount values.
+3. Call 'get_drawing_pdf' to export the original PDF file (or base64) for local analysis, or 'render_drawing_page' to view a drawing page as a PNG image (when annotsetId/annotsetName is provided, overlays markers/balloons and page Grid lines/zone labels, and returns page annotations with grid zones, pageGrid, and annotset discussions).
+4. Call 'list_annotsets', 'get_annotset', or 'search_annotsets' to inspect existing annotsets, annotations, pageGrids, and discussions.
+5. Call 'compare_annotsets' to diff any two Annotsets (same drawing or cross-drawing) and obtain same/modified/added/removed rows.
+6. Call 'create_annotset' to create a brand-new Annotset (with optional discussions), or 'add_annotset_discussions' to clone an existing Annotset into a new 'AI Generate - ' copy with new Discussions (e.g. compliance findings).
 
 Strict Immutability Rules:
 - You CANNOT modify, rename, append to, or delete ANY existing annotset (locked or unlocked, user-created or previously AI-created), nor change the drawing's Selected annotset.
@@ -49,10 +52,13 @@ fn jsonrpc_error(id: Value, code: i64, message: impl Into<String>) -> Value {
     })
 }
 
-pub fn handle_jsonrpc_message(
-    project: &mut Option<ProjectData>,
+fn handle_jsonrpc_message_with<T, F>(
     raw_body: &[u8],
-) -> (JsonRpcOutcome, Option<McpCreatedAnnotsetPayload>) {
+    run_tool: F,
+) -> (JsonRpcOutcome, Option<T>)
+where
+    F: FnOnce(&str, Value) -> (ToolExecutionOutcome, Option<T>),
+{
     let value: Value = match serde_json::from_slice(raw_body) {
         Ok(v) => v,
         Err(e) => {
@@ -154,7 +160,7 @@ pub fn handle_jsonrpc_message(
                 .get("arguments")
                 .cloned()
                 .unwrap_or_else(|| json!({}));
-            let outcome = execute_tool(project, tool_name, arguments);
+            let (outcome, extra) = run_tool(tool_name, arguments);
             let result = json!({
                 "content": [
                     {
@@ -164,10 +170,7 @@ pub fn handle_jsonrpc_message(
                 ],
                 "isError": outcome.is_error
             });
-            (
-                JsonRpcOutcome::Response(jsonrpc_result(id, result)),
-                outcome.created_annotset,
-            )
+            (JsonRpcOutcome::Response(jsonrpc_result(id, result)), extra)
         }
         other => (
             JsonRpcOutcome::Response(jsonrpc_error(
@@ -178,6 +181,26 @@ pub fn handle_jsonrpc_message(
             None,
         ),
     }
+}
+
+pub fn handle_jsonrpc_message(
+    project: &mut Option<ProjectData>,
+    raw_body: &[u8],
+) -> (JsonRpcOutcome, Option<McpCreatedAnnotsetPayload>) {
+    handle_jsonrpc_message_with(raw_body, |tool_name, arguments| {
+        let outcome = execute_tool(project, tool_name, arguments);
+        let created = outcome.created_annotset.clone();
+        (outcome, created)
+    })
+}
+
+pub fn handle_jsonrpc_message_multi(
+    projects: &mut HashMap<String, McpWindowProjectEntry>,
+    raw_body: &[u8],
+) -> (JsonRpcOutcome, Option<(String, McpCreatedAnnotsetPayload)>) {
+    handle_jsonrpc_message_with(raw_body, |tool_name, arguments| {
+        execute_tool_multi(projects, tool_name, arguments)
+    })
 }
 
 #[cfg(test)]

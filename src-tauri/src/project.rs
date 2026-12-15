@@ -21,18 +21,18 @@ pub struct OpenArchiveHandle {
     pub asset_paths: HashMap<String, String>,
 }
 
-pub struct AppState {
+pub struct WindowProjectState {
     pub drawings: Arc<Mutex<HashMap<String, Vec<u8>>>>,
     pub assets: Arc<Mutex<HashMap<String, Vec<u8>>>>,
     pub drawing_cache: Mutex<BoundedByteLru>,
     pub asset_cache: Mutex<BoundedByteLru>,
     pub open_archive: Mutex<Option<OpenArchiveHandle>>,
-    pub disk_cache: DiskBlobCache,
     pub active_lock: Mutex<Option<ActiveProjectLock>>,
     pub active_password: Mutex<Option<String>>,
+    pub project_path: Mutex<Option<PathBuf>>,
 }
 
-impl Default for AppState {
+impl Default for WindowProjectState {
     fn default() -> Self {
         Self {
             drawings: Arc::new(Mutex::new(HashMap::new())),
@@ -40,20 +40,123 @@ impl Default for AppState {
             drawing_cache: Mutex::new(BoundedByteLru::new(DEFAULT_DRAWING_RAM_CACHE_BYTES)),
             asset_cache: Mutex::new(BoundedByteLru::new(DEFAULT_ASSET_RAM_CACHE_BYTES)),
             open_archive: Mutex::new(None),
-            disk_cache: DiskBlobCache::default(),
             active_lock: Mutex::new(None),
             active_password: Mutex::new(None),
+            project_path: Mutex::new(None),
         }
     }
 }
 
-impl AppState {
+impl WindowProjectState {
     pub fn release_active_lock(&self) {
         if let Ok(mut guard) = self.active_lock.lock() {
             if let Some(mut lock) = guard.take() {
                 lock.release();
             }
         }
+        self.set_project_path(None);
+    }
+
+    pub fn set_project_path(&self, path: Option<PathBuf>) {
+        if let Ok(mut guard) = self.project_path.lock() {
+            *guard = path;
+        }
+    }
+
+    pub fn current_project_path(&self) -> Option<PathBuf> {
+        self.project_path
+            .lock()
+            .ok()
+            .and_then(|guard| guard.clone())
+    }
+}
+
+pub type WindowStateMap = Arc<Mutex<HashMap<String, Arc<WindowProjectState>>>>;
+
+#[derive(Default)]
+pub struct AppState {
+    windows: WindowStateMap,
+    pub disk_cache: DiskBlobCache,
+}
+
+impl AppState {
+    pub fn windows_map(&self) -> WindowStateMap {
+        self.windows.clone()
+    }
+
+    pub fn window_state(&self, label: &str) -> Arc<WindowProjectState> {
+        let mut guard = match self.windows.lock() {
+            Ok(g) => g,
+            Err(poisoned) => poisoned.into_inner(),
+        };
+        guard
+            .entry(label.to_string())
+            .or_insert_with(|| Arc::new(WindowProjectState::default()))
+            .clone()
+    }
+
+    pub fn get_window_state(&self, label: &str) -> Option<Arc<WindowProjectState>> {
+        let guard = match self.windows.lock() {
+            Ok(g) => g,
+            Err(poisoned) => poisoned.into_inner(),
+        };
+        guard.get(label).cloned()
+    }
+
+    pub fn remove_window(&self, label: &str) {
+        let removed = {
+            let mut guard = match self.windows.lock() {
+                Ok(g) => g,
+                Err(poisoned) => poisoned.into_inner(),
+            };
+            guard.remove(label)
+        };
+        if let Some(win_state) = removed {
+            win_state.release_active_lock();
+        }
+    }
+
+    pub fn release_all_locks(&self) {
+        let states: Vec<Arc<WindowProjectState>> = {
+            let guard = match self.windows.lock() {
+                Ok(g) => g,
+                Err(poisoned) => poisoned.into_inner(),
+            };
+            guard.values().cloned().collect()
+        };
+        for win_state in states {
+            win_state.release_active_lock();
+        }
+    }
+
+    pub fn find_window_by_project_path(&self, target: &Path) -> Option<String> {
+        let target_canon = canonical_project_path(target);
+        let guard = match self.windows.lock() {
+            Ok(g) => g,
+            Err(poisoned) => poisoned.into_inner(),
+        };
+        for (label, win_state) in guard.iter() {
+            if win_state
+                .current_project_path()
+                .is_some_and(|p| p == target_canon)
+            {
+                return Some(label.clone());
+            }
+            if let Ok(lock_guard) = win_state.active_lock.lock() {
+                if lock_guard
+                    .as_ref()
+                    .is_some_and(|lock| lock.project_path() == target_canon)
+                {
+                    return Some(label.clone());
+                }
+            }
+        }
+        None
+    }
+
+    pub fn window_has_project_path(&self, label: &str) -> bool {
+        self.get_window_state(label)
+            .is_some_and(|win_state| win_state.current_project_path().is_some())
     }
 }
 
@@ -78,8 +181,10 @@ pub struct OpenedProjectPayload {
 #[tauri::command]
 pub fn import_pdf(
     path: String,
+    window: tauri::WebviewWindow,
     state: tauri::State<'_, AppState>,
 ) -> Result<ImportedPdfPayload, String> {
+    let win_state = state.window_state(window.label());
     let pdf_path = Path::new(&path);
     let pdf_bytes = fs::read(pdf_path)
         .map_err(|e| format!("Failed to read PDF '{}': {}", pdf_path.display(), e))?;
@@ -93,7 +198,7 @@ pub fn import_pdf(
     let drawing_id = Uuid::new_v4().to_string();
 
     {
-        let mut guard = state
+        let mut guard = win_state
             .drawings
             .lock()
             .map_err(|_| "Internal state lock poisoned.".to_string())?;
@@ -107,7 +212,10 @@ pub fn import_pdf(
     })
 }
 
-pub fn get_drawing_bytes_inner(drawing_id: &str, state: &AppState) -> Result<Vec<u8>, String> {
+pub fn get_drawing_bytes_inner(
+    drawing_id: &str,
+    state: &WindowProjectState,
+) -> Result<Vec<u8>, String> {
     {
         let guard = state
             .drawings
@@ -150,43 +258,52 @@ pub fn get_drawing_bytes_inner(drawing_id: &str, state: &AppState) -> Result<Vec
 #[tauri::command]
 pub fn get_drawing_bytes(
     drawing_id: String,
+    window: tauri::WebviewWindow,
     state: tauri::State<'_, AppState>,
 ) -> Result<tauri::ipc::Response, String> {
-    let bytes = get_drawing_bytes_inner(&drawing_id, &state)?;
+    let win_state = state.window_state(window.label());
+    let bytes = get_drawing_bytes_inner(&drawing_id, &win_state)?;
     Ok(tauri::ipc::Response::new(bytes))
 }
 
 #[tauri::command]
 pub fn remove_drawing_bytes(
     drawing_id: String,
+    window: tauri::WebviewWindow,
     state: tauri::State<'_, AppState>,
 ) -> Result<(), String> {
-    if let Ok(mut guard) = state.drawings.lock() {
+    let win_state = state.window_state(window.label());
+    if let Ok(mut guard) = win_state.drawings.lock() {
         guard.remove(&drawing_id);
     }
-    if let Ok(mut cache) = state.drawing_cache.lock() {
+    if let Ok(mut cache) = win_state.drawing_cache.lock() {
         cache.remove(&drawing_id);
     }
     Ok(())
 }
 
 #[tauri::command]
-pub fn clear_drawings(state: tauri::State<'_, AppState>) -> Result<(), String> {
-    if let Ok(mut guard) = state.drawings.lock() {
+pub fn clear_drawings(
+    window: tauri::WebviewWindow,
+    state: tauri::State<'_, AppState>,
+) -> Result<(), String> {
+    let win_state = state.window_state(window.label());
+    if let Ok(mut guard) = win_state.drawings.lock() {
         guard.clear();
     }
-    if let Ok(mut cache) = state.drawing_cache.lock() {
+    if let Ok(mut cache) = win_state.drawing_cache.lock() {
         cache.clear();
     }
-    if let Ok(mut guard) = state.assets.lock() {
+    if let Ok(mut guard) = win_state.assets.lock() {
         guard.clear();
     }
-    if let Ok(mut cache) = state.asset_cache.lock() {
+    if let Ok(mut cache) = win_state.asset_cache.lock() {
         cache.clear();
     }
-    if let Ok(mut oa) = state.open_archive.lock() {
+    if let Ok(mut oa) = win_state.open_archive.lock() {
         *oa = None;
     }
+    win_state.set_project_path(None);
     Ok(())
 }
 
@@ -195,11 +312,13 @@ pub fn import_project_asset_bytes(
     filename: String,
     mime_type: String,
     bytes: Vec<u8>,
+    window: tauri::WebviewWindow,
     state: tauri::State<'_, AppState>,
 ) -> Result<ProjectAssetEntry, String> {
     if bytes.is_empty() {
         return Err("Image asset cannot be empty.".to_string());
     }
+    let win_state = state.window_state(window.label());
     let ext = asset_extension_for_mime(&mime_type, &filename)?;
     let asset_id = Uuid::new_v4().to_string();
     let archive_path = format!("assets/{}.{}", asset_id, ext);
@@ -210,7 +329,7 @@ pub fn import_project_asset_bytes(
     };
 
     {
-        let mut guard = state
+        let mut guard = win_state
             .assets
             .lock()
             .map_err(|_| "Internal state lock poisoned.".to_string())?;
@@ -225,7 +344,10 @@ pub fn import_project_asset_bytes(
     })
 }
 
-pub fn get_project_asset_bytes_inner(asset_id: &str, state: &AppState) -> Result<Vec<u8>, String> {
+pub fn get_project_asset_bytes_inner(
+    asset_id: &str,
+    state: &WindowProjectState,
+) -> Result<Vec<u8>, String> {
     {
         let guard = state
             .assets
@@ -267,47 +389,59 @@ pub fn get_project_asset_bytes_inner(asset_id: &str, state: &AppState) -> Result
 #[tauri::command]
 pub fn get_project_asset_bytes(
     asset_id: String,
+    window: tauri::WebviewWindow,
     state: tauri::State<'_, AppState>,
 ) -> Result<tauri::ipc::Response, String> {
-    let bytes = get_project_asset_bytes_inner(&asset_id, &state)?;
+    let win_state = state.window_state(window.label());
+    let bytes = get_project_asset_bytes_inner(&asset_id, &win_state)?;
     Ok(tauri::ipc::Response::new(bytes))
 }
 
 #[tauri::command]
 pub fn remove_project_asset_bytes(
     asset_id: String,
+    window: tauri::WebviewWindow,
     state: tauri::State<'_, AppState>,
 ) -> Result<(), String> {
-    if let Ok(mut guard) = state.assets.lock() {
+    let win_state = state.window_state(window.label());
+    if let Ok(mut guard) = win_state.assets.lock() {
         guard.remove(&asset_id);
     }
-    if let Ok(mut cache) = state.asset_cache.lock() {
+    if let Ok(mut cache) = win_state.asset_cache.lock() {
         cache.remove(&asset_id);
     }
     Ok(())
 }
 
 #[tauri::command]
-pub fn clear_project_assets(state: tauri::State<'_, AppState>) -> Result<(), String> {
-    if let Ok(mut guard) = state.assets.lock() {
+pub fn clear_project_assets(
+    window: tauri::WebviewWindow,
+    state: tauri::State<'_, AppState>,
+) -> Result<(), String> {
+    let win_state = state.window_state(window.label());
+    if let Ok(mut guard) = win_state.assets.lock() {
         guard.clear();
     }
-    if let Ok(mut cache) = state.asset_cache.lock() {
+    if let Ok(mut cache) = win_state.asset_cache.lock() {
         cache.clear();
     }
     Ok(())
 }
 
 #[tauri::command]
-pub fn release_project_lock(state: tauri::State<'_, AppState>) -> Result<(), String> {
-    state.release_active_lock();
+pub fn release_project_lock(
+    window: tauri::WebviewWindow,
+    state: tauri::State<'_, AppState>,
+) -> Result<(), String> {
+    let win_state = state.window_state(window.label());
+    win_state.release_active_lock();
     Ok(())
 }
 
 pub fn save_project_inner(
     target_path: &Path,
     project: ProjectData,
-    state: &AppState,
+    state: &WindowProjectState,
 ) -> Result<(), String> {
     let target_canon = canonical_project_path(target_path);
 
@@ -412,6 +546,7 @@ pub fn save_project_inner(
             guard.clear();
         }
     }
+    state.set_project_path(Some(target_canon));
 
     Ok(())
 }
@@ -420,9 +555,11 @@ pub fn save_project_inner(
 pub fn save_project(
     path: String,
     project: ProjectData,
+    window: tauri::WebviewWindow,
     state: tauri::State<'_, AppState>,
 ) -> Result<(), String> {
-    save_project_inner(Path::new(&path), project, &state)
+    let win_state = state.window_state(window.label());
+    save_project_inner(Path::new(&path), project, &win_state)
 }
 
 fn format_qone_open_error(err: QoneOpenError) -> String {
@@ -437,7 +574,7 @@ pub fn open_project_inner(
     target_path: &Path,
     force_unlock: Option<bool>,
     password: Option<String>,
-    state: &AppState,
+    state: &WindowProjectState,
 ) -> Result<OpenedProjectPayload, String> {
     let target_canon = canonical_project_path(target_path);
     let force = force_unlock.unwrap_or(false);
@@ -531,6 +668,7 @@ pub fn open_project_inner(
     if let Some(new_lock) = acquired_new_lock {
         *lock_guard = Some(new_lock);
     }
+    state.set_project_path(Some(target_canon));
 
     Ok(OpenedProjectPayload {
         project,
@@ -545,16 +683,18 @@ pub fn open_project(
     path: String,
     force_unlock: Option<bool>,
     password: Option<String>,
+    window: tauri::WebviewWindow,
     state: tauri::State<'_, AppState>,
 ) -> Result<OpenedProjectPayload, String> {
-    open_project_inner(Path::new(&path), force_unlock, password, &state)
+    let win_state = state.window_state(window.label());
+    open_project_inner(Path::new(&path), force_unlock, password, &win_state)
 }
 
 pub fn set_project_password_inner(
     path: Option<&Path>,
     current_password: Option<&str>,
     new_password: Option<&str>,
-    state: &AppState,
+    state: &WindowProjectState,
 ) -> Result<bool, String> {
     let normalized_new = match new_password {
         Some(pw) if pw.trim().is_empty() => {
@@ -613,17 +753,19 @@ pub fn set_project_password(
     path: Option<String>,
     current_password: Option<String>,
     new_password: Option<String>,
+    window: tauri::WebviewWindow,
     state: tauri::State<'_, AppState>,
 ) -> Result<bool, String> {
+    let win_state = state.window_state(window.label());
     set_project_password_inner(
         path.as_deref().map(Path::new),
         current_password.as_deref(),
         new_password.as_deref(),
-        &state,
+        &win_state,
     )
 }
 
-pub fn clear_project_password_inner(state: &AppState) -> Result<(), String> {
+pub fn clear_project_password_inner(state: &WindowProjectState) -> Result<(), String> {
     let mut guard = state
         .active_password
         .lock()
@@ -633,8 +775,12 @@ pub fn clear_project_password_inner(state: &AppState) -> Result<(), String> {
 }
 
 #[tauri::command]
-pub fn clear_project_password(state: tauri::State<'_, AppState>) -> Result<(), String> {
-    clear_project_password_inner(&state)
+pub fn clear_project_password(
+    window: tauri::WebviewWindow,
+    state: tauri::State<'_, AppState>,
+) -> Result<(), String> {
+    let win_state = state.window_state(window.label());
+    clear_project_password_inner(&win_state)
 }
 
 #[cfg(test)]
@@ -1762,7 +1908,7 @@ mod tests {
         let dir = tempdir().unwrap();
         let path = dir.path().join("encrypted.qone");
         let (project, drawings_map) = sample_multi_drawing_project();
-        let state = AppState::default();
+        let state = WindowProjectState::default();
         *state.drawings.lock().unwrap() = drawings_map;
         *state.active_password.lock().unwrap() = Some("secret-pw".to_string());
 
@@ -1812,7 +1958,7 @@ mod tests {
         )
         .unwrap();
 
-        let state = AppState::default();
+        let state = WindowProjectState::default();
         let opened = open_project_inner(&path, None, Some("mig-pw".to_string()), &state).unwrap();
         assert!(opened.is_encrypted);
         assert_eq!(opened.project.dimensions.last().unwrap().kind, "requirement");
@@ -1827,7 +1973,7 @@ mod tests {
         let dir = tempdir().unwrap();
         let path = dir.path().join("rekey.qone");
         let (project, drawings_map) = sample_multi_drawing_project();
-        let state = AppState::default();
+        let state = WindowProjectState::default();
         *state.drawings.lock().unwrap() = drawings_map;
         save_project_inner(&path, project, &state).unwrap();
 
@@ -1858,7 +2004,7 @@ mod tests {
         let dir = tempdir().unwrap();
         let path = dir.path().join("displaced.qone");
         let (project, drawings_map) = sample_multi_drawing_project();
-        let state = AppState::default();
+        let state = WindowProjectState::default();
         *state.drawings.lock().unwrap() = drawings_map;
         save_project_inner(&path, project, &state).unwrap();
 
@@ -1874,5 +2020,49 @@ mod tests {
             inspect_qone_file(&path).unwrap(),
             qone_core::crypto::QoneContainerFormat::PlainZip
         );
+    }
+
+    #[test]
+    fn app_state_isolates_windows_and_resolves_project_path() {
+        let dir = tempdir().unwrap();
+        let path_a = dir.path().join("project-a.qone");
+        let path_b = dir.path().join("project-b.qone");
+        let (mut proj_a, map_a) = sample_multi_drawing_project();
+        proj_a.project_id = "proj-a".to_string();
+        let (mut proj_b, map_b) = sample_multi_drawing_project();
+        proj_b.project_id = "proj-b".to_string();
+
+        let app_state = AppState::default();
+        let win_main = app_state.window_state("main");
+        let win_second = app_state.window_state("project-1");
+
+        *win_main.drawings.lock().unwrap() = map_a;
+        *win_second.drawings.lock().unwrap() = map_b;
+        *win_main.active_password.lock().unwrap() = Some("pw-a".to_string());
+
+        save_project_inner(&path_a, proj_a, &win_main).unwrap();
+        save_project_inner(&path_b, proj_b, &win_second).unwrap();
+
+        assert_eq!(
+            app_state.find_window_by_project_path(&path_a).as_deref(),
+            Some("main")
+        );
+        assert_eq!(
+            app_state.find_window_by_project_path(&path_b).as_deref(),
+            Some("project-1")
+        );
+        assert!(app_state.window_has_project_path("main"));
+        assert!(app_state.window_has_project_path("project-1"));
+        assert!(win_second.active_password.lock().unwrap().is_none());
+
+        app_state.remove_window("project-1");
+        assert!(app_state.find_window_by_project_path(&path_b).is_none());
+        assert_eq!(
+            app_state.find_window_by_project_path(&path_a).as_deref(),
+            Some("main")
+        );
+
+        app_state.release_all_locks();
+        assert!(app_state.find_window_by_project_path(&path_a).is_none());
     }
 }
