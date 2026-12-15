@@ -59,6 +59,7 @@ import {
   diffDirtyUnits,
   extractUnitsFromProject,
   type ServerConflictPayload,
+  type ServerPartCapabilities,
   type ServerPresenceEntry,
   type ServerProjectOutline,
   type ServerUnitEnvelope,
@@ -362,6 +363,9 @@ export default function App() {
   const [serverConnectOpen, setServerConnectOpen] = useState(false);
   const [remoteSession, setRemoteSession] =
     useState<ConnectedServerContext | null>(null);
+  const [remotePartCaps, setRemotePartCaps] = useState<
+    Record<string, ServerPartCapabilities>
+  >({});
   const [remotePresence, setRemotePresence] = useState<ServerPresenceEntry[]>([]);
   const [remoteConflict, setRemoteConflict] =
     useState<ServerConflictPayload | null>(null);
@@ -825,6 +829,30 @@ export default function App() {
     [project?.parts, activePartId],
   );
 
+  const activePartCaps = useMemo<ServerPartCapabilities | null>(() => {
+    if (!remoteSession) return null;
+    if (activePartId && remotePartCaps[activePartId]) {
+      return remotePartCaps[activePartId];
+    }
+    if (remoteSession.projectSummary.isProjectAdmin) {
+      return {
+        canView: true,
+        canManageParts: true,
+        canManageDrawings: true,
+        canManageAnnotsets: true,
+        canManageMetrology: true,
+        canManageMeasurements: true,
+        canEditContents: true,
+      };
+    }
+    return null;
+  }, [remoteSession, activePartId, remotePartCaps]);
+
+  const canEditDrawings = !remoteSession || Boolean(activePartCaps?.canManageDrawings);
+  const canEditAnnotsets = !remoteSession || Boolean(activePartCaps?.canManageAnnotsets);
+  const canEditMetrology = !remoteSession || Boolean(activePartCaps?.canManageMetrology);
+  const canEditMeasurements = !remoteSession || Boolean(activePartCaps?.canManageMeasurements);
+
   const activePartDrawings = useMemo<DrawingEntry[]>(() => {
     if (!project?.drawings || !activePart) return [];
     const byId = new Map(project.drawings.map((d) => [d.id, d]));
@@ -960,6 +988,7 @@ export default function App() {
       dimensions: project?.dimensions,
       pointGroups: project?.pointGroups,
     };
+    if (!canEditAnnotsets || applyingRemoteRef.current) return;
     if (!scopeKey || prev.scopeKey !== scopeKey) return;
     if (
       prev.dimensions === project?.dimensions &&
@@ -1775,12 +1804,50 @@ export default function App() {
     }
     remoteSyncInFlightRef.current = true;
     try {
+      const canCommitUnitKey = (unitKey: string): boolean => {
+        if (remoteSession.projectSummary.isProjectAdmin) return true;
+        const resolveDrawingOwnerPartId = (drwId: string): string | null =>
+          project.parts.find((p) => p.drawingIds.includes(drwId))?.id ?? null;
+
+        if (unitKey.startsWith("drawing:")) {
+          const pid = resolveDrawingOwnerPartId(unitKey.slice("drawing:".length));
+          return pid ? Boolean(remotePartCaps[pid]?.canManageDrawings) : false;
+        }
+        if (unitKey.startsWith("annotset:")) {
+          const drwId = unitKey.split(":")[1] ?? "";
+          const pid = resolveDrawingOwnerPartId(drwId);
+          return pid ? Boolean(remotePartCaps[pid]?.canManageAnnotsets) : false;
+        }
+        if (unitKey.startsWith("metrology:")) {
+          const desId = unitKey.slice("metrology:".length);
+          const des = (project.metrologyDesigns ?? []).find((d) => d.id === desId);
+          const pid =
+            des?.partId ??
+            (des?.drawingId ? resolveDrawingOwnerPartId(des.drawingId) : null) ??
+            activePartId;
+          return pid ? Boolean(remotePartCaps[pid]?.canManageMetrology) : false;
+        }
+        if (unitKey.startsWith("measurement:")) {
+          const dsId = unitKey.slice("measurement:".length);
+          const ds = (project.measurements ?? []).find((m) => m.id === dsId);
+          const pid =
+            ds?.partId ??
+            (ds?.drawingId ? resolveDrawingOwnerPartId(ds.drawingId) : null) ??
+            activePartId;
+          return pid ? Boolean(remotePartCaps[pid]?.canManageMeasurements) : false;
+        }
+        if (unitKey.startsWith("asset:")) {
+          return Object.values(remotePartCaps).some((c) => c.canEditContents);
+        }
+        return false;
+      };
+
       const nextUnits = extractUnitsFromProject(project);
       const dirtyKeys = diffDirtyUnits(lastSyncedUnitsRef.current, nextUnits).filter(
-        (k) => k !== "part_tree",
+        (k) => k !== "part_tree" && canCommitUnitKey(k),
       );
-      const deletedKeys = diffDeletedUnits(lastSyncedUnitsRef.current, nextUnits).filter((k) =>
-        loadedUnitKeysRef.current.has(k),
+      const deletedKeys = diffDeletedUnits(lastSyncedUnitsRef.current, nextUnits).filter(
+        (k) => loadedUnitKeysRef.current.has(k) && canCommitUnitKey(k),
       );
       if (dirtyKeys.length === 0 && deletedKeys.length === 0) {
         setIsDirty(false);
@@ -1905,6 +1972,7 @@ export default function App() {
 
       remoteUnitVersionsRef.current = versions;
       lastSyncedUnitsRef.current = extractUnitsFromProject(assembled);
+      setRemotePartCaps(outline.partCapabilities ?? {});
       setRemoteConflict(null);
       setRemotePresence([]);
       setRemoteSession(ctx);
@@ -2029,6 +2097,7 @@ export default function App() {
     loadedUnitKeysRef.current.clear();
     remoteProjectRef.current = null;
     clearRemoteCachedBlobs();
+    setRemotePartCaps({});
     setRemoteSession(null);
     setRemotePresence([]);
     setRemoteConflict(null);
@@ -6594,7 +6663,7 @@ export default function App() {
             >
               <AnnotationsWorkspace
                 isActive={activeModule === "annotations"}
-                readOnly={isActiveRevisionLocked}
+                readOnly={isActiveRevisionLocked || !canEditAnnotsets}
                 onDuplicateToEdit={handleDuplicateActiveRevisionToEdit}
                 activeDrawing={activeDrawing}
                 drawingOptions={drawingSwitchOptions}
@@ -6625,6 +6694,7 @@ export default function App() {
             >
               <MetrologyWorkspace
                 activePart={activePart}
+                readOnly={!canEditMetrology}
                 drawings={project.drawings}
                 dimensions={project.dimensions}
                 pointGroups={project.pointGroups ?? EMPTY_POINT_GROUPS}
@@ -6657,6 +6727,7 @@ export default function App() {
             >
               <MeasurementWorkspace
                 isActive={activeModule === "measurement"}
+                readOnly={!canEditMeasurements}
                 activePart={activePart}
                 drawings={project.drawings}
                 dimensions={project.dimensions}
@@ -6879,7 +6950,7 @@ export default function App() {
                             !isComparing &&
                             isShowingDimensions
                           }
-                          readOnly={isActiveRevisionLocked}
+                          readOnly={isActiveRevisionLocked || !canEditAnnotsets}
                           pageGrids={activePageGrids}
                           annotsetMode={drawingAnnotsetMode}
                           onSelectAnnotsetMode={handleSelectAnnotsetMode}
@@ -6951,6 +7022,8 @@ export default function App() {
                       >
                         <DrawingListSidebar
                           activePart={activePart}
+                          canManageDrawings={canEditDrawings}
+                          canManageAnnotsets={canEditAnnotsets}
                           drawings={activePartDrawings}
                           activeDrawingId={activeDrawingId}
                           activeAnnotsetId={resolvedActiveRevisionId}
@@ -7030,13 +7103,25 @@ export default function App() {
                 onPageChange={handlePdfPageChange}
                 onZoomChange={setZoom}
                 onFitToView={handleFitToView}
-                onPlaceMarker={isActiveRevisionLocked ? noopVoid : handlePlaceMarker}
+                onPlaceMarker={
+                  isActiveRevisionLocked || !canEditAnnotsets
+                    ? noopVoid
+                    : handlePlaceMarker
+                }
                 onAddPointCaptureRegion={handleAddPointCaptureRegion}
                 onAdvancePointCaptureStep={handleAdvancePointCaptureStep}
                 onApplyPointCapture={handleApplyPointCaptureCb}
                 onCancelPointCapture={handleCancelPointCapture}
-                pointEntrySession={isActiveRevisionLocked ? null : pointEntrySession}
-                onTogglePointEntry={isActiveRevisionLocked ? undefined : handleTogglePointEntry}
+                pointEntrySession={
+                  isActiveRevisionLocked || !canEditAnnotsets
+                    ? null
+                    : pointEntrySession
+                }
+                onTogglePointEntry={
+                  isActiveRevisionLocked || !canEditAnnotsets
+                    ? undefined
+                    : handleTogglePointEntry
+                }
                 onUpdatePointEntry={handleUpdatePointEntry}
                 onUpdatePointEntryCalibration={
                   handleUpdatePointEntryCalibration

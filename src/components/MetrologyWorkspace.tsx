@@ -97,6 +97,7 @@ import {
 
 export interface MetrologyWorkspaceProps {
   activePart: Part | null;
+  readOnly?: boolean;
   drawings: DrawingEntry[];
   dimensions: Dimension[];
   pointGroups: PointGroup[];
@@ -130,6 +131,7 @@ export interface MetrologyWorkspaceProps {
 
 export const MetrologyWorkspace = memo(function MetrologyWorkspace({
   activePart,
+  readOnly = false,
   drawings,
   dimensions,
   pointGroups,
@@ -1106,6 +1108,7 @@ export const MetrologyWorkspace = memo(function MetrologyWorkspace({
                       </div>
                       {activeDesign &&
                         activeSubModule === "design" &&
+                        !readOnly &&
                         !activeDesign.locked && (
                           <IconButton
                             variant="ghost"
@@ -1371,8 +1374,9 @@ export const MetrologyWorkspace = memo(function MetrologyWorkspace({
                       <div className="space-y-1.5">
                         <button
                           type="button"
+                          disabled={readOnly}
                           onClick={openCreateModal}
-                          className="flex w-full items-center justify-center gap-1.5 rounded-md border border-dashed border-border-control bg-surface-canvas/70 px-3 py-2 text-xs font-medium text-ink-primary transition-colors hover:border-ink-subtle hover:bg-surface-raised hover:text-white"
+                          className="flex w-full items-center justify-center gap-1.5 rounded-md border border-dashed border-border-control bg-surface-canvas/70 px-3 py-2 text-xs font-medium text-ink-primary transition-colors hover:border-ink-subtle hover:bg-surface-raised hover:text-white disabled:cursor-not-allowed disabled:opacity-40"
                         >
                           <Plus className="h-3.5 w-3.5" />
                           {t("metrology.newDesign")}
@@ -1613,7 +1617,7 @@ export const MetrologyWorkspace = memo(function MetrologyWorkspace({
                   ref={labProcessRef}
                   key={`${activeDesign.id}:${activeDimension.id}:lab`}
                   mode="lab"
-                  readOnly={Boolean(activeDesign.locked)}
+                  readOnly={readOnly || Boolean(activeDesign.locked)}
                   value={currentEntry.lab}
                   mentionCandidates={mentionCandidates}
                   onStepEditingChange={handleLabStepEditingChange}
@@ -1629,7 +1633,7 @@ export const MetrologyWorkspace = memo(function MetrologyWorkspace({
                   ref={gageProcessRef}
                   key={`${activeDesign.id}:${activeDimension.id}:gage`}
                   mode="gage"
-                  readOnly={Boolean(activeDesign.locked)}
+                  readOnly={readOnly || Boolean(activeDesign.locked)}
                   value={currentEntry.gage}
                   mentionCandidates={mentionCandidates}
                   onStepEditingChange={handleGageStepEditingChange}
@@ -1644,7 +1648,7 @@ export const MetrologyWorkspace = memo(function MetrologyWorkspace({
                 <MetrologyFigureQuadrant
                   key={`${activeDesign.id}:lab-fig`}
                   mode="lab"
-                  readOnly={Boolean(activeDesign.locked)}
+                  readOnly={readOnly || Boolean(activeDesign.locked)}
                   figures={currentEntry.labFigures}
                   allEntryFigures={allEntryFigures}
                   dimension={activeDimension}
@@ -1662,7 +1666,7 @@ export const MetrologyWorkspace = memo(function MetrologyWorkspace({
                       : null
                   }
                   pickPointActive={
-                    activeStepEditorMode !== null && !activeDesign.locked
+                    activeStepEditorMode !== null && !readOnly && !activeDesign.locked
                   }
                   onPickPoint={handlePickPointForStep}
                   onChangeFigures={(nextFigs) =>
@@ -1679,7 +1683,7 @@ export const MetrologyWorkspace = memo(function MetrologyWorkspace({
                 <MetrologyFigureQuadrant
                   key={`${activeDesign.id}:gage-fig`}
                   mode="gage"
-                  readOnly={Boolean(activeDesign.locked)}
+                  readOnly={readOnly || Boolean(activeDesign.locked)}
                   figures={currentEntry.gageFigures}
                   allEntryFigures={allEntryFigures}
                   dimension={activeDimension}
@@ -1697,7 +1701,7 @@ export const MetrologyWorkspace = memo(function MetrologyWorkspace({
                       : null
                   }
                   pickPointActive={
-                    activeStepEditorMode !== null && !activeDesign.locked
+                    activeStepEditorMode !== null && !readOnly && !activeDesign.locked
                   }
                   onPickPoint={handlePickPointForStep}
                   onChangeFigures={(nextFigs) =>

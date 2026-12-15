@@ -40,6 +40,8 @@ import { FloatingMenu } from "./ui/FloatingMenu";
 
 export interface DrawingListSidebarProps {
   activePart: Part | null;
+  canManageDrawings?: boolean;
+  canManageAnnotsets?: boolean;
   drawings: DrawingEntry[];
   activeDrawingId: string | null;
   activeAnnotsetId: string | null;
@@ -81,6 +83,8 @@ export interface DrawingListSidebarProps {
 
 export const DrawingListSidebar = memo(function DrawingListSidebar({
   activePart,
+  canManageDrawings = true,
+  canManageAnnotsets = true,
   drawings,
   activeDrawingId,
   activeAnnotsetId,
@@ -521,8 +525,9 @@ export const DrawingListSidebar = memo(function DrawingListSidebar({
           <div className="space-y-1.5">
             <button
               type="button"
+              disabled={!canManageDrawings}
               onClick={onUploadPdf}
-              className="flex w-full items-center justify-center gap-1.5 rounded-md border border-dashed border-neutral-700 bg-neutral-900/70 px-3 py-2 text-xs font-medium text-neutral-200 transition-colors hover:border-neutral-500 hover:bg-neutral-800 hover:text-white"
+              className="flex w-full items-center justify-center gap-1.5 rounded-md border border-dashed border-neutral-700 bg-neutral-900/70 px-3 py-2 text-xs font-medium text-neutral-200 transition-colors hover:border-neutral-500 hover:bg-neutral-800 hover:text-white disabled:cursor-not-allowed disabled:opacity-40 disabled:hover:border-neutral-700 disabled:hover:bg-neutral-900/70"
             >
               <FilePlus2 className="h-3.5 w-3.5" />
               {t("drawings.uploadPdfDrawing")}
@@ -1007,11 +1012,12 @@ export const DrawingListSidebar = memo(function DrawingListSidebar({
                           <div className="mt-1.5 flex items-center gap-1.5">
                             <button
                               type="button"
+                              disabled={!canManageAnnotsets}
                               title={t("drawings.newAnnotsetTooltip")}
                               onClick={() =>
                                 onCreateBlankAnnotationRevision(drw.id)
                               }
-                              className="flex flex-1 items-center justify-center gap-1 rounded border border-dashed border-neutral-800 bg-neutral-900/50 px-2 py-1 text-[10px] font-medium text-neutral-400 transition-colors hover:border-neutral-600 hover:bg-neutral-800/70 hover:text-neutral-100"
+                              className="flex flex-1 items-center justify-center gap-1 rounded border border-dashed border-neutral-800 bg-neutral-900/50 px-2 py-1 text-[10px] font-medium text-neutral-400 transition-colors hover:border-neutral-600 hover:bg-neutral-800/70 hover:text-neutral-100 disabled:cursor-not-allowed disabled:opacity-40"
                             >
                               <Plus className="h-3 w-3" />
                               {t("drawings.newAnnotset")}
@@ -1019,13 +1025,14 @@ export const DrawingListSidebar = memo(function DrawingListSidebar({
                             {copiedAnnotsetName && (
                               <button
                                 type="button"
+                                disabled={!canManageAnnotsets}
                                 title={t("drawings.pasteAnnotsetTooltip", {
                                   name: copiedAnnotsetName,
                                 })}
                                 onClick={() =>
                                   onPasteAnnotationRevision(drw.id)
                                 }
-                                className="flex shrink-0 items-center justify-center gap-1 rounded border border-blue-500/40 bg-blue-500/10 px-2 py-1 text-[10px] font-medium text-blue-300 transition-colors hover:border-blue-400/60 hover:bg-blue-500/20 hover:text-blue-200"
+                                className="flex shrink-0 items-center justify-center gap-1 rounded border border-blue-500/40 bg-blue-500/10 px-2 py-1 text-[10px] font-medium text-blue-300 transition-colors hover:border-blue-400/60 hover:bg-blue-500/20 hover:text-blue-200 disabled:cursor-not-allowed disabled:opacity-40"
                               >
                                 <ClipboardPaste className="h-3 w-3" />
                                 {t("drawings.paste")}
@@ -1082,11 +1089,12 @@ export const DrawingListSidebar = memo(function DrawingListSidebar({
                 <button
                   type="button"
                   role="menuitem"
+                  disabled={!canManageAnnotsets}
                   onClick={() => {
                     setContextMenu(null);
                     onDuplicateAnnotationRevision(target.id, rev.id);
                   }}
-                  className="flex w-full items-center gap-2 px-3 py-1.5 text-left text-neutral-200 hover:bg-neutral-800 hover:text-white"
+                  className="flex w-full items-center gap-2 px-3 py-1.5 text-left text-neutral-200 hover:bg-neutral-800 hover:text-white disabled:cursor-not-allowed disabled:opacity-40"
                 >
                   <CopyPlus className="h-3.5 w-3.5 text-neutral-400" />
                   {t("drawings.duplicateAnnotset")}
@@ -1094,10 +1102,11 @@ export const DrawingListSidebar = memo(function DrawingListSidebar({
                 <button
                   type="button"
                   role="menuitem"
+                  disabled={!canManageAnnotsets}
                   onClick={() =>
                     startEditingRevision(target.id, rev.id, rev.name)
                   }
-                  className="flex w-full items-center gap-2 px-3 py-1.5 text-left text-neutral-200 hover:bg-neutral-800 hover:text-white"
+                  className="flex w-full items-center gap-2 px-3 py-1.5 text-left text-neutral-200 hover:bg-neutral-800 hover:text-white disabled:cursor-not-allowed disabled:opacity-40"
                 >
                   <Pencil className="h-3.5 w-3.5 text-neutral-400" />
                   {t("drawings.rename")}
@@ -1106,11 +1115,12 @@ export const DrawingListSidebar = memo(function DrawingListSidebar({
                   <button
                     type="button"
                     role="menuitem"
+                    disabled={!canManageAnnotsets}
                     onClick={() => {
                       setContextMenu(null);
                       onLockAnnotationRevision(target.id, rev.id);
                     }}
-                    className="flex w-full items-center gap-2 px-3 py-1.5 text-left text-neutral-200 hover:bg-neutral-800 hover:text-amber-300"
+                    className="flex w-full items-center gap-2 px-3 py-1.5 text-left text-neutral-200 hover:bg-neutral-800 hover:text-amber-300 disabled:cursor-not-allowed disabled:opacity-40"
                   >
                     <Lock className="h-3.5 w-3.5 text-amber-400" />
                     {t("drawings.lockAnnotset")}
@@ -1120,11 +1130,12 @@ export const DrawingListSidebar = memo(function DrawingListSidebar({
                   <button
                     type="button"
                     role="menuitem"
+                    disabled={!canManageAnnotsets}
                     onClick={() => {
                       setContextMenu(null);
                       onMarkLatestAnnotationRevision(target.id, rev.id);
                     }}
-                    className="flex w-full items-center gap-2 px-3 py-1.5 text-left text-neutral-200 hover:bg-neutral-800 hover:text-emerald-300"
+                    className="flex w-full items-center gap-2 px-3 py-1.5 text-left text-neutral-200 hover:bg-neutral-800 hover:text-emerald-300 disabled:cursor-not-allowed disabled:opacity-40"
                   >
                     <Check className="h-3.5 w-3.5 text-emerald-400" />
                     {t("drawings.markAsSelected")}
@@ -1136,11 +1147,12 @@ export const DrawingListSidebar = memo(function DrawingListSidebar({
                     <button
                       type="button"
                       role="menuitem"
+                      disabled={!canManageAnnotsets}
                       onClick={() => {
                         setContextMenu(null);
                         onDeleteAnnotationRevision(target.id, rev.id);
                       }}
-                      className="flex w-full items-center gap-2 px-3 py-1.5 text-left text-rose-400 hover:bg-rose-950/60 hover:text-rose-300"
+                      className="flex w-full items-center gap-2 px-3 py-1.5 text-left text-rose-400 hover:bg-rose-950/60 hover:text-rose-300 disabled:cursor-not-allowed disabled:opacity-40"
                     >
                       <Trash2 className="h-3.5 w-3.5" />
                       {t("drawings.deleteAnnotset")}
@@ -1166,12 +1178,13 @@ export const DrawingListSidebar = memo(function DrawingListSidebar({
                   <button
                     type="button"
                     role="menuitem"
+                    disabled={!canManageAnnotsets}
                     onClick={() => {
                       setContextMenu(null);
                       ensureDrawingExpanded(target.id);
                       onPasteAnnotationRevision(target.id);
                     }}
-                    className="flex w-full items-center gap-2 px-3 py-1.5 text-left text-blue-300 hover:bg-blue-500/15 hover:text-blue-200"
+                    className="flex w-full items-center gap-2 px-3 py-1.5 text-left text-blue-300 hover:bg-blue-500/15 hover:text-blue-200 disabled:cursor-not-allowed disabled:opacity-40"
                   >
                     <ClipboardPaste className="h-3.5 w-3.5 shrink-0" />
                     <span className="truncate">
@@ -1186,8 +1199,9 @@ export const DrawingListSidebar = memo(function DrawingListSidebar({
               <button
                 type="button"
                 role="menuitem"
+                disabled={!canManageDrawings}
                 onClick={() => startEditingVersion(target)}
-                className="flex w-full items-center gap-2 px-3 py-1.5 text-left text-neutral-200 hover:bg-neutral-800 hover:text-white"
+                className="flex w-full items-center gap-2 px-3 py-1.5 text-left text-neutral-200 hover:bg-neutral-800 hover:text-white disabled:cursor-not-allowed disabled:opacity-40"
               >
                 <Pencil className="h-3.5 w-3.5 text-neutral-400" />
                 {t("drawings.editVersion")}
@@ -1196,11 +1210,12 @@ export const DrawingListSidebar = memo(function DrawingListSidebar({
                 <button
                   type="button"
                   role="menuitem"
+                  disabled={!canManageDrawings}
                   onClick={() => {
                     setContextMenu(null);
                     onMarkLatest(target.id);
                   }}
-                  className="flex w-full items-center gap-2 px-3 py-1.5 text-left text-neutral-200 hover:bg-neutral-800 hover:text-amber-300"
+                  className="flex w-full items-center gap-2 px-3 py-1.5 text-left text-neutral-200 hover:bg-neutral-800 hover:text-amber-300 disabled:cursor-not-allowed disabled:opacity-40"
                 >
                   <Star className="h-3.5 w-3.5 text-amber-400" />
                   {t("drawings.setAsLatest")}
@@ -1209,12 +1224,13 @@ export const DrawingListSidebar = memo(function DrawingListSidebar({
               <button
                 type="button"
                 role="menuitem"
+                disabled={!canManageAnnotsets}
                 onClick={() => {
                   setContextMenu(null);
                   ensureDrawingExpanded(target.id);
                   onCreateBlankAnnotationRevision(target.id);
                 }}
-                className="flex w-full items-center gap-2 px-3 py-1.5 text-left text-neutral-200 hover:bg-neutral-800 hover:text-white"
+                className="flex w-full items-center gap-2 px-3 py-1.5 text-left text-neutral-200 hover:bg-neutral-800 hover:text-white disabled:cursor-not-allowed disabled:opacity-40"
               >
                 <Plus className="h-3.5 w-3.5 text-neutral-400" />
                 {t("drawings.newAnnotset")}
@@ -1223,11 +1239,12 @@ export const DrawingListSidebar = memo(function DrawingListSidebar({
               <button
                 type="button"
                 role="menuitem"
+                disabled={!canManageDrawings}
                 onClick={() => {
                   setContextMenu(null);
                   onRemoveDrawing(target.id);
                 }}
-                className="flex w-full items-center gap-2 px-3 py-1.5 text-left text-rose-400 hover:bg-rose-950/60 hover:text-rose-300"
+                className="flex w-full items-center gap-2 px-3 py-1.5 text-left text-rose-400 hover:bg-rose-950/60 hover:text-rose-300 disabled:cursor-not-allowed disabled:opacity-40"
               >
                 <Trash2 className="h-3.5 w-3.5" />
                 {t("drawings.deleteDrawing")}
