@@ -55,6 +55,13 @@ Nuestra misión es brindar a los profesionales de la calidad en manufactura de t
 
 **Q-One** es software libre (libre software) y seguirá siendo de código abierto bajo la licencia MIT. **Q-One Server** mantendrá su funcionalidad principal como código abierto, con planes de ofrecer licencias empresariales de pago en el futuro. **Q-One SFC** está diseñado para uso empresarial y requiere una licencia comercial.
 
+## Documentación
+
+Explora el centro de documentación pública para guías de usuario e instrucciones de despliegue:
+
+- **[Documentación de Q-One](../guide/README.md)** — Centro de documentación para Q-One Desktop, Q-One Server y Q-One SFC.
+- **[Guía de despliegue de Q-One Server](../guide/qone-server-deployment.md)** — Scripts de instalación en un clic (Linux, macOS, Windows, Docker Compose) y configuración inicial.
+
 ## Licencia
 
 Este proyecto se distribuye bajo la [MIT License](../../LICENSE).
