@@ -47,10 +47,6 @@ fn default_ui_zoom() -> f64 {
     DEFAULT_UI_ZOOM
 }
 
-fn default_auto_save_delay_seconds() -> u32 {
-    5
-}
-
 fn default_mcp_enabled() -> bool {
     true
 }
@@ -117,8 +113,6 @@ pub struct AppSettings {
     pub drawing_sort_mode: String,
     #[serde(default)]
     pub auto_save_enabled: bool,
-    #[serde(default = "default_auto_save_delay_seconds")]
-    pub auto_save_delay_seconds: u32,
     #[serde(default)]
     pub receive_pre_releases: bool,
     #[serde(default = "default_language")]
@@ -137,7 +131,6 @@ impl Default for AppSettings {
             pdf_display: PdfDisplaySettings::default(),
             drawing_sort_mode: default_drawing_sort_mode(),
             auto_save_enabled: false,
-            auto_save_delay_seconds: default_auto_save_delay_seconds(),
             receive_pre_releases: false,
             language: default_language(),
             ui_zoom: default_ui_zoom(),
@@ -242,7 +235,6 @@ mod tests {
             },
             drawing_sort_mode: "alpha_desc".to_string(),
             auto_save_enabled: true,
-            auto_save_delay_seconds: 10,
             receive_pre_releases: true,
             language: "zh-CN".to_string(),
             ui_zoom: 1.25,
@@ -291,6 +283,7 @@ mod tests {
         let loaded = load_settings_from_path(&path).unwrap();
         assert_eq!(loaded.mcp, McpSettings::default());
         assert_eq!(loaded.drawing_sort_mode, "alpha_asc");
+        assert!(loaded.auto_save_enabled);
         assert_eq!(loaded.language, "auto");
         assert_eq!(loaded.ui_zoom, DEFAULT_UI_ZOOM);
         let _ = fs::remove_dir_all(path.parent().unwrap().parent().unwrap().parent().unwrap());

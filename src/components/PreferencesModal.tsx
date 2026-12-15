@@ -67,13 +67,6 @@ export interface PreferencesModalProps {
   onClose: () => void;
 }
 
-const AUTO_SAVE_DELAY_OPTIONS = [
-  { label: "3s", seconds: 3 },
-  { label: "5s", seconds: 5 },
-  { label: "10s", seconds: 10 },
-  { label: "30s", seconds: 30 },
-] as const;
-
 export function PreferencesModal({
   open,
   settings,
@@ -323,47 +316,6 @@ export function PreferencesModal({
                       className="mt-0.5"
                     />
                   </div>
-
-                  {settings.autoSaveEnabled && (
-                    <div className="mt-3 flex items-center justify-between border-t border-neutral-800/90 pt-3">
-                      <div>
-                        <div className="text-[11px] font-medium text-neutral-300">
-                          {t("preferences.saving.delayTitle")}
-                        </div>
-                        <div className="text-[10px] text-neutral-500">
-                          {t("preferences.saving.delayDesc")}
-                        </div>
-                      </div>
-                      <div
-                        role="group"
-                        aria-label={t("preferences.saving.delayAria")}
-                        className="inline-flex items-center rounded border border-neutral-800 bg-neutral-950 p-0.5 font-mono text-[11px]"
-                      >
-                        {AUTO_SAVE_DELAY_OPTIONS.map((opt) => {
-                          const selected =
-                            settings.autoSaveDelaySeconds === opt.seconds;
-                          return (
-                            <button
-                              key={opt.seconds}
-                              type="button"
-                              onClick={() =>
-                                onUpdateSettings({
-                                  autoSaveDelaySeconds: opt.seconds,
-                                })
-                              }
-                              className={`rounded px-2 py-0.5 transition-colors ${
-                                selected
-                                  ? "bg-neutral-700 text-white"
-                                  : "text-neutral-400 hover:text-neutral-200"
-                              }`}
-                            >
-                              {opt.label}
-                            </button>
-                          );
-                        })}
-                      </div>
-                    </div>
-                  )}
                 </div>
               </div>
             )}

@@ -558,7 +558,6 @@ export default function App() {
     pdfDisplay: { ...DEFAULT_PDF_DISPLAY_SETTINGS },
     drawingSortMode: "custom",
     autoSaveEnabled: false,
-    autoSaveDelaySeconds: 5,
     receivePreReleases: false,
     language: DEFAULT_LANGUAGE_PREFERENCE,
     uiZoom: DEFAULT_UI_ZOOM,

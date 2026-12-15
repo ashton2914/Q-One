@@ -43,7 +43,6 @@ export interface AppSettings {
   pdfDisplay: PdfDisplaySettings;
   drawingSortMode: DrawingSortMode;
   autoSaveEnabled: boolean;
-  autoSaveDelaySeconds: number;
   receivePreReleases: boolean;
   language: LanguagePreference;
   uiZoom: number;
@@ -71,12 +70,6 @@ function normalizeDrawingSortMode(value: unknown): DrawingSortMode {
     return value;
   }
   return "custom";
-}
-
-function normalizeAutoSaveDelaySeconds(value: unknown): number {
-  const num = typeof value === "number" ? Math.round(value) : 5;
-  if (!Number.isFinite(num)) return 5;
-  return Math.max(1, Math.min(300, num));
 }
 
 const LOCAL_SETTINGS_STORAGE_KEY = "qone.appSettings.v1";
@@ -650,9 +643,6 @@ export async function loadAppSettings(): Promise<AppSettings> {
       pdfDisplay: normalizePdfDisplaySettings(raw?.pdfDisplay),
       drawingSortMode: normalizeDrawingSortMode(raw?.drawingSortMode),
       autoSaveEnabled: Boolean(raw?.autoSaveEnabled),
-      autoSaveDelaySeconds: normalizeAutoSaveDelaySeconds(
-        raw?.autoSaveDelaySeconds,
-      ),
       receivePreReleases: Boolean(raw?.receivePreReleases),
       language: normalizeLanguagePreference(raw?.language),
       uiZoom: normalizeUiZoom(raw?.uiZoom),
@@ -668,9 +658,6 @@ export async function loadAppSettings(): Promise<AppSettings> {
           pdfDisplay: normalizePdfDisplaySettings(parsed?.pdfDisplay),
           drawingSortMode: normalizeDrawingSortMode(parsed?.drawingSortMode),
           autoSaveEnabled: Boolean(parsed?.autoSaveEnabled),
-          autoSaveDelaySeconds: normalizeAutoSaveDelaySeconds(
-            parsed?.autoSaveDelaySeconds,
-          ),
           receivePreReleases: Boolean(parsed?.receivePreReleases),
           language: normalizeLanguagePreference(parsed?.language),
           uiZoom: normalizeUiZoom(parsed?.uiZoom),
@@ -685,7 +672,6 @@ export async function loadAppSettings(): Promise<AppSettings> {
       pdfDisplay: { ...DEFAULT_PDF_DISPLAY_SETTINGS },
       drawingSortMode: "custom",
       autoSaveEnabled: false,
-      autoSaveDelaySeconds: 5,
       receivePreReleases: false,
       language: DEFAULT_LANGUAGE_PREFERENCE,
       uiZoom: DEFAULT_UI_ZOOM,
@@ -711,10 +697,6 @@ export async function saveAppSettings(
       patch.autoSaveEnabled !== undefined
         ? Boolean(patch.autoSaveEnabled)
         : existing.autoSaveEnabled,
-    autoSaveDelaySeconds:
-      patch.autoSaveDelaySeconds !== undefined
-        ? normalizeAutoSaveDelaySeconds(patch.autoSaveDelaySeconds)
-        : existing.autoSaveDelaySeconds,
     receivePreReleases:
       patch.receivePreReleases !== undefined
         ? Boolean(patch.receivePreReleases)
