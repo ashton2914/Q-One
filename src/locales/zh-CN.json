@@ -1313,5 +1313,6 @@
   "server.confirmDeleteServer": "确定删除 Q-One Server“{label}”吗？此操作将移除已保存的连接并在本机退出登录。",
   "server.confirmSwitchAccount": "确定退出 @{username} 并在“{label}”上切换账户吗？",
   "server.confirmDisconnect": "确定断开与“{label}”的连接并关闭当前远程项目吗？",
-  "server.autoSaveActiveNotice": "自动保存已开启，更改已自动保存到服务器，无需手动保存。"
+  "server.autoSaveActiveNotice": "自动保存已开启，更改已自动保存到服务器，无需手动保存。",
+  "metrology.toolTransform": "缩放移动"
 }
