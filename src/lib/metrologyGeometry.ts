@@ -796,3 +796,44 @@ export function computeFocusViewForNormalizedPoints(params: {
     panY: viewportSize.height / 2 - cy * nextEff,
   };
 }
+
+/**
+ * Computes a MetrologyFigureView that centers and fits a normalized [0, 1]
+ * region (such as `computeFocusTargetRegion(target)`) inside the viewport.
+ */
+export function computeFocusViewForNormalizedRegion(params: {
+  region: { x: number; y: number; width: number; height: number };
+  contentSize: { width: number; height: number };
+  viewportSize: { width: number; height: number };
+  baseScale: number;
+  minZoom: number;
+  maxZoom: number;
+}): MetrologyFigureView | null {
+  const { region, contentSize, viewportSize, baseScale, minZoom, maxZoom } =
+    params;
+  if (
+    contentSize.width <= 0 ||
+    contentSize.height <= 0 ||
+    viewportSize.width <= 0 ||
+    viewportSize.height <= 0 ||
+    baseScale <= 0
+  ) {
+    return null;
+  }
+
+  const regionW = Math.max(1, region.width * contentSize.width);
+  const regionH = Math.max(1, region.height * contentSize.height);
+  const targetEff = Math.min(
+    viewportSize.width / regionW,
+    viewportSize.height / regionH,
+  );
+  const nextZoom = Math.max(minZoom, Math.min(maxZoom, targetEff / baseScale));
+  const eff = baseScale * nextZoom;
+  const cx = (region.x + region.width / 2) * contentSize.width;
+  const cy = (region.y + region.height / 2) * contentSize.height;
+  return {
+    zoomFactor: nextZoom,
+    panX: viewportSize.width / 2 - cx * eff,
+    panY: viewportSize.height / 2 - cy * eff,
+  };
+}

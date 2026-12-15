@@ -48,8 +48,13 @@ import {
 } from "../lib/metrology";
 import type { MetrologyClickedFigureElement } from "../lib/metrologyMentions";
 import {
+  buildFigureFocusTargets,
+  computeFocusTargetRegion,
+} from "../lib/cpkDistribution";
+import {
   adjustMidlineEndpointOffset,
   computeFocusViewForNormalizedPoints,
+  computeFocusViewForNormalizedRegion,
   constructMidlineFromLines,
   constructMidlineFromPoints,
   fitCircleFromPoints,
@@ -227,6 +232,7 @@ export function MetrologyFigureCanvas({
   >([]);
   const [transientFocusView, setTransientFocusView] =
     useState<MetrologyFigureView | null>(null);
+  const [focusIndex, setFocusIndex] = useState<number | null>(null);
   const lastHighlightKeyRef = useRef<number | null>(null);
   const allDrawingPointsRef = useRef(allDrawingPoints);
   allDrawingPointsRef.current = allDrawingPoints;
@@ -238,7 +244,8 @@ export function MetrologyFigureCanvas({
 
   useEffect(() => {
     setTransientFocusView(null);
-  }, [figure.id, dimension?.id]);
+    setFocusIndex(null);
+  }, [figure.id, figure.drawingId, figure.page, dimension?.id]);
 
   useEffect(() => {
     if (!highlightRequest) {
@@ -673,7 +680,34 @@ export function MetrologyFigureCanvas({
   const updateViewRef = useRef(updateView);
   updateViewRef.current = updateView;
 
+  const focusTargets = useMemo(
+    () =>
+      figure.sourceKind === "pdf"
+        ? buildFigureFocusTargets({
+            dimension,
+            linkedPoints,
+            linkedNotes,
+            drawingId: figure.drawingId,
+            page: figure.page,
+          })
+        : [],
+    [
+      dimension,
+      figure.drawingId,
+      figure.page,
+      figure.sourceKind,
+      linkedNotes,
+      linkedPoints,
+    ],
+  );
+
+  const activeFocusTarget =
+    focusIndex !== null && focusTargets.length > 0
+      ? (focusTargets[focusIndex % focusTargets.length] ?? null)
+      : null;
+
   const handleResetView = useCallback(() => {
+    setFocusIndex(null);
     if (!contentSize || viewportSize.width <= 0 || viewportSize.height <= 0) {
       return;
     }
@@ -691,41 +725,39 @@ export function MetrologyFigureCanvas({
       !contentSize ||
       viewportSize.width <= 0 ||
       viewportSize.height <= 0 ||
-      !dimension?.marker ||
-      figure.sourceKind !== "pdf"
+      figure.sourceKind !== "pdf" ||
+      focusTargets.length === 0
     ) {
       return;
     }
-    const m = dimension.marker;
-    const padX = Math.max(0.06, m.width * 1.4);
-    const padY = Math.max(0.06, m.height * 1.8);
-    const regionW = Math.min(1, m.width + padX * 2) * contentSize.width;
-    const regionH = Math.min(1, m.height + padY * 2) * contentSize.height;
-    const targetEff =
-      Math.min(
-        viewportSize.width / Math.max(1, regionW),
-        viewportSize.height / Math.max(1, regionH),
-      ) * 0.85;
-    const nextZoom = Math.max(
-      MIN_ZOOM_FACTOR,
-      Math.min(MAX_ZOOM_FACTOR, targetEff / baseScale),
-    );
-    const eff = baseScale * nextZoom;
-    const cx = (m.x + m.width / 2) * contentSize.width;
-    const cy = (m.y + m.height / 2) * contentSize.height;
-    updateView({
-      zoomFactor: nextZoom,
-      panX: viewportSize.width / 2 - cx * eff,
-      panY: viewportSize.height / 2 - cy * eff,
+    const nextIndex =
+      focusIndex === null ? 0 : (focusIndex + 1) % focusTargets.length;
+    const target = focusTargets[nextIndex];
+    if (!target) return;
+    const region = computeFocusTargetRegion(target);
+    const nextView = computeFocusViewForNormalizedRegion({
+      region,
+      contentSize,
+      viewportSize,
+      baseScale,
+      minZoom: MIN_ZOOM_FACTOR,
+      maxZoom: MAX_ZOOM_FACTOR,
     });
+    if (!nextView) return;
+    setFocusIndex(nextIndex);
+    if (figureRef.current.locked) {
+      setTransientFocusView(nextView);
+    } else {
+      updateView(nextView);
+    }
   }, [
     baseScale,
     contentSize,
-    dimension?.marker,
     figure.sourceKind,
+    focusIndex,
+    focusTargets,
     updateView,
-    viewportSize.height,
-    viewportSize.width,
+    viewportSize,
   ]);
 
   const applyZoomAtPoint = useCallback(
@@ -3381,17 +3413,39 @@ export function MetrologyFigureCanvas({
           </div>
 
           <div className="flex items-center gap-0.5">
-            {figure.sourceKind === "pdf" && dimension?.marker && (
-              <button
-                type="button"
-                aria-label={t("metrology.focusDimension")}
-                title={`${t("metrology.focusDimension")} (F)`}
-                onClick={handleFocusDimension}
-                className="inline-flex items-center gap-0.5 rounded px-1.5 py-1 text-ink-muted transition-colors hover:bg-surface-raised hover:text-ink-primary"
-              >
-                <Focus className="h-3.5 w-3.5" />
-                <span className="font-mono text-[9px] text-ink-subtle">F</span>
-              </button>
+            {figure.sourceKind === "pdf" && focusTargets.length > 0 && (
+              <>
+                {activeFocusTarget && focusTargets.length > 1 && (
+                  <span className="max-w-[110px] truncate rounded border border-blue-500/40 bg-blue-500/10 px-1.5 py-0.5 font-mono text-[10px] text-blue-300">
+                    {((focusIndex ?? 0) % focusTargets.length) + 1}/
+                    {focusTargets.length}
+                    {" · "}
+                    {activeFocusTarget.label}
+                  </span>
+                )}
+                <button
+                  type="button"
+                  aria-label={
+                    focusTargets.length > 1
+                      ? `${t("measurement.detailSidebar.cycleFocus")} (F)`
+                      : `${t("metrology.focusDimension")} (F)`
+                  }
+                  title={
+                    focusTargets.length > 1
+                      ? `${t("measurement.detailSidebar.cycleFocus")} (F)`
+                      : `${t("metrology.focusDimension")} (F)`
+                  }
+                  onClick={handleFocusDimension}
+                  className="inline-flex items-center gap-0.5 rounded px-1.5 py-1 text-ink-muted transition-colors hover:bg-surface-raised hover:text-ink-primary"
+                >
+                  <Focus
+                    className={`h-3.5 w-3.5 ${
+                      focusIndex !== null ? "text-blue-400" : ""
+                    }`}
+                  />
+                  <span className="font-mono text-[9px] text-ink-subtle">F</span>
+                </button>
+              </>
             )}
             <button
               type="button"
