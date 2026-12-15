@@ -34,6 +34,7 @@
   "dialog.saveProjectTitle": "Q-Oneプロジェクトを保存",
   "dialog.projectFilter": "Q-Oneプロジェクト",
   "menu.file": "ファイル",
+  "menu.newWindow": "新しいウィンドウ",
   "menu.newProject": "新規プロジェクト",
   "menu.openProject": "プロジェクトを開く…",
   "menu.save": "保存",

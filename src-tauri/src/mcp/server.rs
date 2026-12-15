@@ -1,10 +1,12 @@
 use crate::mcp::grid::format_marker_location;
-use crate::mcp::protocol::{handle_jsonrpc_message, JsonRpcOutcome};
+use crate::mcp::protocol::{handle_jsonrpc_message_multi, JsonRpcOutcome};
 use crate::mcp::tools::{
-    execute_get_drawing_pdf, prepare_render_page_request, RenderPageRequest, RenderPageResult,
+    execute_get_drawing_pdf_with_lookup, prepare_render_page_request, resolve_target_window_label,
+    RenderPageRequest, RenderPageResult,
 };
 use crate::mcp::validation::McpCreatedAnnotsetPayload;
-use crate::project::ProjectData;
+use crate::mcp::McpWindowProjectEntry;
+use crate::project::{get_drawing_bytes_inner, WindowStateMap};
 use crate::settings::McpSettings;
 use axum::body::Bytes;
 use axum::extract::State;
@@ -32,10 +34,10 @@ pub struct McpServerStatus {
     pub last_error: Option<String>,
 }
 
-pub type AnnotsetCreatedHook = Arc<dyn Fn(McpCreatedAnnotsetPayload) + Send + Sync>;
+pub type AnnotsetCreatedHook = Arc<dyn Fn(String, McpCreatedAnnotsetPayload) + Send + Sync>;
 
 pub type PageRenderFuture = Pin<Box<dyn Future<Output = Result<RenderPageResult, String>> + Send>>;
-pub type PageRenderHook = Arc<dyn Fn(RenderPageRequest) -> PageRenderFuture + Send + Sync>;
+pub type PageRenderHook = Arc<dyn Fn(String, RenderPageRequest) -> PageRenderFuture + Send + Sync>;
 
 pub fn ct_eq(a: &[u8], b: &[u8]) -> bool {
     if a.len() != b.len() {
@@ -109,8 +111,8 @@ impl RunningMcpServer {
 
 #[derive(Clone)]
 struct HttpHandlerState {
-    project: Arc<RwLock<Option<ProjectData>>>,
-    drawings_bytes: Arc<Mutex<HashMap<String, Vec<u8>>>>,
+    projects: Arc<RwLock<HashMap<String, McpWindowProjectEntry>>>,
+    windows_map: WindowStateMap,
     api_key: String,
     on_annotset_created: AnnotsetCreatedHook,
     on_render_page: PageRenderHook,
@@ -216,8 +218,8 @@ async fn handle_post_mcp(
                 .unwrap_or_else(|| json!({}));
 
             if tool_name == "get_drawing_pdf" {
-                let outcome = {
-                    let proj_guard = match state.project.read() {
+                let target_res: Result<(String, crate::project::ProjectData), (StatusCode, Value)> = {
+                    let proj_guard = match state.projects.read() {
                         Ok(g) => g,
                         Err(_) => {
                             let mut resp = (
@@ -229,7 +231,46 @@ async fn handle_post_mcp(
                             return resp;
                         }
                     };
-                    let bytes_guard = match state.drawings_bytes.lock() {
+                    match resolve_target_window_label(&proj_guard, &args) {
+                        Ok(label) => match proj_guard.get(&label) {
+                            Some(entry) => Ok((label, entry.project.clone())),
+                            None => Err((
+                                StatusCode::OK,
+                                json!({
+                                    "jsonrpc": "2.0",
+                                    "id": id,
+                                    "result": {
+                                        "content": [{ "type": "text", "text": "No project is currently open in Q-One. Open a .qone project in Q-One first." }],
+                                        "isError": true
+                                    }
+                                }),
+                            )),
+                        },
+                        Err(msg) => Err((
+                            StatusCode::OK,
+                            json!({
+                                "jsonrpc": "2.0",
+                                "id": id,
+                                "result": {
+                                    "content": [{ "type": "text", "text": msg }],
+                                    "isError": true
+                                }
+                            }),
+                        )),
+                    }
+                };
+
+                let (window_label, project_snapshot) = match target_res {
+                    Ok(pair) => pair,
+                    Err((status, payload)) => {
+                        let mut resp = (status, axum::Json(payload)).into_response();
+                        attach_cors_headers(&mut resp, origin.as_deref());
+                        return resp;
+                    }
+                };
+
+                let win_state = {
+                    let map_guard = match state.windows_map.lock() {
                         Ok(g) => g,
                         Err(_) => {
                             let mut resp = (
@@ -241,8 +282,19 @@ async fn handle_post_mcp(
                             return resp;
                         }
                     };
-                    execute_get_drawing_pdf(proj_guard.as_ref(), &bytes_guard, args)
+                    map_guard.get(&window_label).cloned()
                 };
+
+                let outcome = execute_get_drawing_pdf_with_lookup(
+                    Some(&project_snapshot),
+                    |drawing_id| match win_state.as_ref() {
+                        Some(ws) => get_drawing_bytes_inner(drawing_id, ws),
+                        None => Err(format!(
+                            "PDF bytes for drawing '{drawing_id}' are not currently loaded in memory."
+                        )),
+                    },
+                    args,
+                );
                 let mut resp = (
                     StatusCode::OK,
                     axum::Json(json!({
@@ -261,7 +313,7 @@ async fn handle_post_mcp(
 
             if tool_name == "render_drawing_page" {
                 let prepared = {
-                    let proj_guard = match state.project.read() {
+                    let proj_guard = match state.projects.read() {
                         Ok(g) => g,
                         Err(_) => {
                             let mut resp = (
@@ -273,7 +325,13 @@ async fn handle_post_mcp(
                             return resp;
                         }
                     };
-                    prepare_render_page_request(proj_guard.as_ref(), args)
+                    match resolve_target_window_label(&proj_guard, &args) {
+                        Ok(label) => {
+                            let entry_proj = proj_guard.get(&label).map(|e| &e.project);
+                            prepare_render_page_request(entry_proj, args).map(|prep| (label, prep))
+                        }
+                        Err(msg) => Err(msg),
+                    }
                 };
 
                 let result_val = match prepared {
@@ -281,7 +339,7 @@ async fn handle_post_mcp(
                         "content": [{ "type": "text", "text": msg }],
                         "isError": true
                     }),
-                    Ok(prep) => {
+                    Ok((window_label, prep)) => {
                         let meta_drawing_id = prep.request.drawing_id.clone();
                         let meta_page = prep.request.page;
                         let meta_annotset_id = prep.request.annotset_id.clone();
@@ -292,7 +350,7 @@ async fn handle_post_mcp(
                         let meta_discussions = prep.discussions;
                         let meta_include_all = prep.include_all_annotset_annotations;
                         let meta_total_dims = prep.total_annotset_dimensions;
-                        match (state.on_render_page)(prep.request).await {
+                        match (state.on_render_page)(window_label, prep.request).await {
                             Ok(rendered) => {
                                 let mut meta_obj = json!({
                                     "drawingId": meta_drawing_id,
@@ -361,7 +419,7 @@ async fn handle_post_mcp(
     }
 
     let (outcome, created_payload) = {
-        let mut guard = match state.project.write() {
+        let mut guard = match state.projects.write() {
             Ok(g) => g,
             Err(_) => {
                 let mut resp = (
@@ -373,11 +431,11 @@ async fn handle_post_mcp(
                 return resp;
             }
         };
-        handle_jsonrpc_message(&mut guard, &body)
+        handle_jsonrpc_message_multi(&mut guard, &body)
     };
 
-    if let Some(payload) = created_payload {
-        (state.on_annotset_created)(payload);
+    if let Some((window_label, payload)) = created_payload {
+        (state.on_annotset_created)(window_label, payload);
     }
 
     let mut resp = match outcome {
@@ -433,8 +491,8 @@ async fn handle_options_mcp(headers: HeaderMap) -> Response {
 
 pub async fn start_mcp_http_server(
     settings: &McpSettings,
-    project: Arc<RwLock<Option<ProjectData>>>,
-    drawings_bytes: Arc<Mutex<HashMap<String, Vec<u8>>>>,
+    projects: Arc<RwLock<HashMap<String, McpWindowProjectEntry>>>,
+    windows_map: WindowStateMap,
     on_annotset_created: AnnotsetCreatedHook,
     on_render_page: PageRenderHook,
 ) -> Result<RunningMcpServer, String> {
@@ -454,8 +512,8 @@ pub async fn start_mcp_http_server(
         .map_err(|e| format!("Failed to read MCP bound address: {e}"))?;
 
     let handler_state = HttpHandlerState {
-        project,
-        drawings_bytes,
+        projects,
+        windows_map,
         api_key: settings.api_key.clone(),
         on_annotset_created,
         on_render_page,
@@ -490,7 +548,7 @@ pub async fn start_mcp_http_server(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::project::{Annotset, DrawingEntry, CURRENT_SCHEMA_VERSION};
+    use crate::project::{Annotset, DrawingEntry, ProjectData, WindowProjectState, CURRENT_SCHEMA_VERSION};
     use serde_json::json;
     use std::collections::HashMap;
     use std::sync::atomic::{AtomicUsize, Ordering};
@@ -549,7 +607,7 @@ mod tests {
     }
 
     fn noop_renderer() -> PageRenderHook {
-        Arc::new(|req| {
+        Arc::new(|_window_label, req| {
             Box::pin(async move {
                 Ok(RenderPageResult {
                     png_base64: "iVBORw0KGgo=".to_string(),
@@ -603,7 +661,14 @@ mod tests {
             metrology_designs: vec![],
             workspace_state: None,
         };
-        let shared = Arc::new(RwLock::new(Some(project)));
+        let shared = Arc::new(RwLock::new(HashMap::from([(
+            "main".to_string(),
+            McpWindowProjectEntry {
+                window_label: "main".to_string(),
+                project,
+                file_path: None,
+            },
+        )])));
         let callback_hits = Arc::new(AtomicUsize::new(0));
         let cb_clone = callback_hits.clone();
         let settings = McpSettings {
@@ -613,15 +678,18 @@ mod tests {
             api_key: "top-secret".to_string(),
         };
 
-        let drawings_bytes = Arc::new(Mutex::new(HashMap::from([(
+        let win_state = Arc::new(WindowProjectState::default());
+        *win_state.drawings.lock().unwrap() = HashMap::from([(
             "drw-1".to_string(),
             b"%PDF-1.7\n% test\n%%EOF\n".to_vec(),
-        )])));
+        )]);
+        let windows_map: WindowStateMap =
+            Arc::new(Mutex::new(HashMap::from([("main".to_string(), win_state)])));
         let mut server = start_mcp_http_server(
             &settings,
             shared.clone(),
-            drawings_bytes,
-            Arc::new(move |_| {
+            windows_map,
+            Arc::new(move |_, _| {
                 cb_clone.fetch_add(1, Ordering::SeqCst);
             }),
             noop_renderer(),
@@ -761,9 +829,9 @@ mod tests {
         };
         let res = start_mcp_http_server(
             &settings,
-            Arc::new(RwLock::new(None)),
+            Arc::new(RwLock::new(HashMap::new())),
             Arc::new(Mutex::new(HashMap::new())),
-            Arc::new(|_| {}),
+            Arc::new(|_, _| {}),
             noop_renderer(),
         )
         .await;
@@ -773,7 +841,7 @@ mod tests {
 
     #[tokio::test]
     async fn hot_restart_on_same_port_succeeds_with_updated_api_key() {
-        let shared = Arc::new(RwLock::new(None));
+        let shared = Arc::new(RwLock::new(HashMap::new()));
         let bytes = Arc::new(Mutex::new(HashMap::new()));
         let initial = McpSettings {
             enabled: true,
@@ -785,7 +853,7 @@ mod tests {
             &initial,
             shared.clone(),
             bytes.clone(),
-            Arc::new(|_| {}),
+            Arc::new(|_, _| {}),
             noop_renderer(),
         )
         .await
@@ -804,7 +872,7 @@ mod tests {
             &restarted,
             shared,
             bytes,
-            Arc::new(|_| {}),
+            Arc::new(|_, _| {}),
             noop_renderer(),
         )
         .await
@@ -842,9 +910,9 @@ mod tests {
         };
         let mut server = start_mcp_http_server(
             &settings,
-            Arc::new(RwLock::new(None)),
+            Arc::new(RwLock::new(HashMap::new())),
             Arc::new(Mutex::new(HashMap::new())),
-            Arc::new(|_| {}),
+            Arc::new(|_, _| {}),
             noop_renderer(),
         )
         .await
@@ -861,6 +929,166 @@ mod tests {
         let raw_resp = String::from_utf8_lossy(&buf).to_lowercase();
         assert!(raw_resp.contains("mcp-protocol-version"));
         assert!(raw_resp.contains("accept"));
+        server.shutdown().await;
+    }
+
+    #[tokio::test]
+    async fn multi_window_http_server_routes_by_project_id_and_tracks_window_labels() {
+        let mk_proj = |pid: &str, name: &str, did: &str| ProjectData {
+            schema_version: CURRENT_SCHEMA_VERSION,
+            project_id: pid.to_string(),
+            name: name.to_string(),
+            created_at: "2026-11-30T00:00:00Z".to_string(),
+            updated_at: "2026-11-30T00:00:00Z".to_string(),
+            parts: vec![],
+            drawings: vec![DrawingEntry {
+                id: did.to_string(),
+                version: "Rev A".to_string(),
+                filename: format!("{did}.pdf"),
+                archive_path: format!("drawings/{did}.pdf"),
+                page_count: 1,
+                annotsets: vec![],
+                latest_annotset_id: None,
+                created_by: None,
+                created_at: None,
+                updated_by: None,
+                updated_at: None,
+            }],
+            dimensions: vec![],
+            point_groups: vec![],
+            measurements: vec![],
+            assets: vec![],
+            metrology_designs: vec![],
+            workspace_state: None,
+        };
+
+        let projects = Arc::new(RwLock::new(HashMap::from([
+            (
+                "main".to_string(),
+                McpWindowProjectEntry {
+                    window_label: "main".to_string(),
+                    project: mk_proj("proj-1", "Project One", "drw-1"),
+                    file_path: Some("/tmp/one.qone".to_string()),
+                },
+            ),
+            (
+                "project-1".to_string(),
+                McpWindowProjectEntry {
+                    window_label: "project-1".to_string(),
+                    project: mk_proj("proj-2", "Project Two", "drw-2"),
+                    file_path: Some("/tmp/two.qone".to_string()),
+                },
+            ),
+        ])));
+
+        let ws1 = Arc::new(WindowProjectState::default());
+        *ws1.drawings.lock().unwrap() =
+            HashMap::from([("drw-1".to_string(), b"%PDF-1.7\n% one\n%%EOF\n".to_vec())]);
+        let ws2 = Arc::new(WindowProjectState::default());
+        *ws2.drawings.lock().unwrap() =
+            HashMap::from([("drw-2".to_string(), b"%PDF-1.7\n% two\n%%EOF\n".to_vec())]);
+        let windows_map: WindowStateMap = Arc::new(Mutex::new(HashMap::from([
+            ("main".to_string(), ws1),
+            ("project-1".to_string(), ws2),
+        ])));
+
+        let created_labels = Arc::new(Mutex::new(Vec::<String>::new()));
+        let created_labels_ref = created_labels.clone();
+        let rendered_labels = Arc::new(Mutex::new(Vec::<String>::new()));
+        let rendered_labels_ref = rendered_labels.clone();
+
+        let settings = McpSettings {
+            enabled: true,
+            host: "127.0.0.1".to_string(),
+            port: 0,
+            api_key: String::new(),
+        };
+        let mut server = start_mcp_http_server(
+            &settings,
+            projects,
+            windows_map,
+            Arc::new(move |label, _| {
+                created_labels_ref.lock().unwrap().push(label);
+            }),
+            Arc::new(move |label, req| {
+                rendered_labels_ref.lock().unwrap().push(label);
+                Box::pin(async move {
+                    Ok(RenderPageResult {
+                        png_base64: "iVBORw0KGgo=".to_string(),
+                        width: 100,
+                        height: 100,
+                        rendered_marker_count: req.dimensions.len(),
+                        rendered_grid: false,
+                    })
+                })
+            }),
+        )
+        .await
+        .unwrap();
+
+        let list_req = json!({
+            "jsonrpc": "2.0",
+            "id": 1,
+            "method": "tools/call",
+            "params": { "name": "list_open_projects", "arguments": {} }
+        })
+        .to_string();
+        let (st, body) = raw_http(
+            server.local_addr,
+            "POST",
+            &[("Content-Type", "application/json")],
+            &list_req,
+        )
+        .await;
+        assert_eq!(st, 200);
+        assert!(body.contains("proj-1"));
+        assert!(body.contains("proj-2"));
+
+        let render_req = json!({
+            "jsonrpc": "2.0",
+            "id": 2,
+            "method": "tools/call",
+            "params": {
+                "name": "render_drawing_page",
+                "arguments": { "projectId": "proj-2", "drawingId": "drw-2", "page": 1 }
+            }
+        })
+        .to_string();
+        let (st2, _) = raw_http(
+            server.local_addr,
+            "POST",
+            &[("Content-Type", "application/json")],
+            &render_req,
+        )
+        .await;
+        assert_eq!(st2, 200);
+        assert_eq!(*rendered_labels.lock().unwrap(), vec!["project-1".to_string()]);
+
+        let create_req = json!({
+            "jsonrpc": "2.0",
+            "id": 3,
+            "method": "tools/call",
+            "params": {
+                "name": "create_annotset",
+                "arguments": {
+                    "projectId": "proj-2",
+                    "drawingId": "drw-2",
+                    "title": "Second Window",
+                    "dimensions": [{ "kind": "datum", "name": "A" }]
+                }
+            }
+        })
+        .to_string();
+        let (st3, _) = raw_http(
+            server.local_addr,
+            "POST",
+            &[("Content-Type", "application/json")],
+            &create_req,
+        )
+        .await;
+        assert_eq!(st3, 200);
+        assert_eq!(*created_labels.lock().unwrap(), vec!["project-1".to_string()]);
+
         server.shutdown().await;
     }
 }

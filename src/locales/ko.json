@@ -34,6 +34,7 @@
   "dialog.saveProjectTitle": "Q-One 프로젝트 저장",
   "dialog.projectFilter": "Q-One 프로젝트",
   "menu.file": "파일",
+  "menu.newWindow": "새 창",
   "menu.newProject": "새 프로젝트",
   "menu.openProject": "프로젝트 열기…",
   "menu.save": "저장",

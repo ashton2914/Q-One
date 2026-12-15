@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import {
+  AppWindow,
   Download,
   FolderOpen,
   FolderPlus,
@@ -23,6 +24,7 @@ export interface MenuBarProps {
   isDirty: boolean;
   isEncrypted?: boolean;
   hasProject: boolean;
+  onNewWindow?: () => void;
   onNewProject: () => void;
   onOpenProject: () => void;
   onConnectServer?: () => void;
@@ -52,6 +54,7 @@ export function MenuBar({
   isDirty,
   isEncrypted = false,
   hasProject,
+  onNewWindow,
   onNewProject,
   onOpenProject,
   onConnectServer,
@@ -122,6 +125,26 @@ export function MenuBar({
               role="menu"
               className="absolute left-0 top-full mt-1 w-56 rounded-md border border-neutral-700/90 bg-neutral-900 py-1 shadow-2xl"
             >
+              {onNewWindow && (
+                <>
+                  <button
+                    type="button"
+                    role="menuitem"
+                    onClick={() => runAction(onNewWindow)}
+                    className="flex w-full items-center justify-between px-3 py-1.5 text-left text-xs text-neutral-200 hover:bg-neutral-800 hover:text-white"
+                  >
+                    <span className="inline-flex items-center gap-2">
+                      <AppWindow className="h-3.5 w-3.5 text-neutral-400" />
+                      {t("menu.newWindow")}
+                    </span>
+                    <span className="font-mono text-[10px] text-neutral-500">
+                      ⌘/Ctrl+Shift+N
+                    </span>
+                  </button>
+                  <div className="my-1 border-t border-neutral-800" />
+                </>
+              )}
+
               <button
                 type="button"
                 role="menuitem"

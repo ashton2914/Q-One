@@ -1,4 +1,3 @@
-use std::sync::Mutex;
 use tauri::Manager;
 
 pub mod blob_cache;
@@ -9,14 +8,10 @@ pub mod project_lock;
 pub mod releases;
 pub mod server_auth;
 pub mod settings;
+pub mod windows;
 pub mod workspace_state;
 
 pub const WINDOW_TITLE_ENV: &str = "QONE_WINDOW_TITLE";
-
-/// Holds a `.qone` file path passed via CLI arguments (e.g. Windows file association open)
-/// until the frontend consumes it on initial mount.
-#[derive(Default)]
-pub struct StartupProjectPath(Mutex<Option<String>>);
 
 /// Resolves an optional custom window title from a raw environment variable value.
 pub fn resolve_window_title(raw: Option<&str>) -> Option<String> {
@@ -31,25 +26,15 @@ where
     I: IntoIterator<Item = S>,
     S: AsRef<str>,
 {
-    args.into_iter()
-        .skip(1)
-        .map(|arg| arg.as_ref().trim().trim_matches('"').to_string())
-        .find(|arg| {
-            !arg.is_empty()
-                && !arg.starts_with('-')
-                && arg.to_ascii_lowercase().ends_with(".qone")
-        })
-}
-
-#[tauri::command]
-fn take_startup_project_path(state: tauri::State<'_, StartupProjectPath>) -> Option<String> {
-    state.0.lock().ok().and_then(|mut guard| guard.take())
+    windows::resolve_qone_paths_from_args(args)
+        .into_iter()
+        .next()
 }
 
 #[tauri::command]
 fn set_ui_zoom(app: tauri::AppHandle, scale_factor: f64) -> Result<f64, String> {
     let normalized = settings::normalize_ui_zoom(scale_factor);
-    if let Some(window) = app.get_webview_window("main") {
+    for window in app.webview_windows().values() {
         window
             .set_zoom(normalized)
             .map_err(|e| format!("Failed to set UI zoom: {e}"))?;
@@ -60,17 +45,40 @@ fn set_ui_zoom(app: tauri::AppHandle, scale_factor: f64) -> Result<f64, String> 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     let project_state = project::AppState::default();
-    let mcp_state = mcp::McpState::new(project_state.drawings.clone());
-    let startup_project = StartupProjectPath(Mutex::new(resolve_startup_project_path(
-        std::env::args(),
-    )));
+    let mcp_state = mcp::McpState::new(project_state.windows_map());
+    let window_registry = windows::WindowRegistry::new();
+    let initial_paths = windows::resolve_qone_paths_from_args(std::env::args());
+    let mut initial_paths_iter = initial_paths.into_iter();
+    if let Some(first_path) = initial_paths_iter.next() {
+        window_registry.set_pending_path("main", first_path);
+    }
+    let extra_startup_paths: Vec<String> = initial_paths_iter.collect();
 
-    tauri::Builder::default()
+    let mut builder = tauri::Builder::default();
+    #[cfg(not(any(target_os = "android", target_os = "ios")))]
+    {
+        builder = builder.plugin(tauri_plugin_single_instance::init(|app, argv, _cwd| {
+            let paths = windows::resolve_qone_paths_from_args(argv);
+            if !paths.is_empty() {
+                for path in paths {
+                    let _ = windows::open_file_in_appropriate_window(app, &path);
+                }
+            } else if app.get_webview_window("main").is_some() {
+                windows::focus_window(app, "main");
+            } else if let Some(first_label) = app.webview_windows().keys().next().cloned() {
+                windows::focus_window(app, &first_label);
+            } else {
+                let _ = windows::spawn_project_window(app, None);
+            }
+        }));
+    }
+
+    builder
         .plugin(tauri_plugin_dialog::init())
         .manage(project_state)
         .manage(mcp_state)
-        .manage(startup_project)
-        .setup(|app| {
+        .manage(window_registry)
+        .setup(move |app| {
             let initial_settings = settings::load_app_settings().unwrap_or_default();
             if let Some(window) = app.get_webview_window("main") {
                 if let Some(title) =
@@ -80,6 +88,9 @@ pub fn run() {
                 }
                 let _ = window.set_zoom(settings::normalize_ui_zoom(initial_settings.ui_zoom));
             }
+            for extra_path in extra_startup_paths {
+                let _ = windows::spawn_project_window(app.handle(), Some(extra_path));
+            }
             let app_handle = app.handle().clone();
             let initial_mcp = initial_settings.mcp;
             tauri::async_runtime::spawn(async move {
@@ -87,6 +98,18 @@ pub fn run() {
                 let _ = state.reconfigure(app_handle.clone(), initial_mcp).await;
             });
             Ok(())
+        })
+        .on_window_event(|window, event| {
+            if let tauri::WindowEvent::Destroyed = event {
+                let label = window.label().to_string();
+                let app = window.app_handle();
+                app.state::<project::AppState>().remove_window(&label);
+                app.state::<mcp::McpState>().remove_window(&label);
+                app.state::<windows::WindowRegistry>().remove_window(&label);
+                if app.webview_windows().is_empty() {
+                    app.exit(0);
+                }
+            }
         })
         .invoke_handler(tauri::generate_handler![
             project::import_pdf,
@@ -118,15 +141,35 @@ pub fn run() {
             mcp::complete_mcp_render_request,
             releases::fetch_github_releases,
             external_url::open_external_url,
-            take_startup_project_path
+            windows::take_startup_project_path,
+            windows::create_new_window,
+            windows::open_project_in_new_window,
+            windows::focus_project_window_if_open,
+            windows::set_window_title
         ])
         .build(tauri::generate_context!())
         .expect("error while building Q-One application")
-        .run(|app_handle, event| {
-            if let tauri::RunEvent::Exit = event {
-                let state = app_handle.state::<project::AppState>();
-                state.release_active_lock();
+        .run(|app_handle, event| match event {
+            #[cfg(any(target_os = "macos", target_os = "ios"))]
+            tauri::RunEvent::Opened { urls } => {
+                for url in urls {
+                    if let Ok(path) = url.to_file_path() {
+                        if path
+                            .extension()
+                            .and_then(|ext| ext.to_str())
+                            .is_some_and(|ext| ext.eq_ignore_ascii_case("qone"))
+                        {
+                            let path_str = path.to_string_lossy().to_string();
+                            let _ = windows::open_file_in_appropriate_window(app_handle, &path_str);
+                        }
+                    }
+                }
             }
+            tauri::RunEvent::Exit => {
+                let state = app_handle.state::<project::AppState>();
+                state.release_all_locks();
+            }
+            _ => {}
         });
 }
 

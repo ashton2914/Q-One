@@ -34,6 +34,7 @@
   "dialog.saveProjectTitle": "Guardar proyecto Q-One",
   "dialog.projectFilter": "Proyecto Q-One",
   "menu.file": "Archivo",
+  "menu.newWindow": "Nueva ventana",
   "menu.newProject": "Nuevo proyecto",
   "menu.openProject": "Abrir proyecto…",
   "menu.save": "Guardar",

@@ -5,6 +5,7 @@ use crate::mcp::validation::{
     AddAnnotsetDiscussionsInput, CreateAnnotsetInput, McpCreatedAnnotsetPayload, AI_ANNOTSET_PREFIX,
     VALID_ANNOTATION_KINDS, VALID_GDT_SYMBOLS, VALID_MATERIAL_CONDITIONS, VALID_UNITS,
 };
+use crate::mcp::McpWindowProjectEntry;
 use crate::project::{Dimension, DiscussionThread, DrawingEntry, PageGridConfig, ProjectData};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
@@ -223,8 +224,40 @@ fn dimension_item_schema() -> Value {
     })
 }
 
+fn with_project_id_prop(mut tool_def: Value) -> Value {
+    if let Some(props) = tool_def
+        .pointer_mut("/inputSchema/properties")
+        .and_then(|v| v.as_object_mut())
+    {
+        props.insert(
+            "projectId".to_string(),
+            json!({
+                "type": "string",
+                "description": "Optional projectId or windowLabel to target when multiple Q-One project windows are open. Call list_open_projects to discover open projects. Optional when only one project is open."
+            }),
+        );
+    }
+    tool_def
+}
+
 pub fn list_tool_definitions() -> Vec<Value> {
-    vec![
+    let mut tools = vec![json!({
+        "name": "list_open_projects",
+        "description": "List all Q-One projects currently open across desktop windows, including windowLabel, projectId, projectName, filePath, and counts. Call this first when multiple Q-One windows may be open to obtain projectId values.",
+        "inputSchema": {
+            "type": "object",
+            "properties": {},
+            "additionalProperties": false
+        },
+        "annotations": {
+            "readOnlyHint": true,
+            "destructiveHint": false,
+            "idempotentHint": true,
+            "openWorldHint": false
+        }
+    })];
+
+    let project_tools = vec![
         json!({
             "name": "get_project_overview",
             "description": "Return metadata for the currently open Q-One project, including its BOM parts hierarchy and all attached drawings with page counts and annotset counts. Call this first to obtain valid drawingId values.",
@@ -547,7 +580,9 @@ pub fn list_tool_definitions() -> Vec<Value> {
                 "openWorldHint": false
             }
         }),
-    ]
+    ];
+    tools.extend(project_tools.into_iter().map(with_project_id_prop));
+    tools
 }
 
 fn dim_drawing_id(dim: &Dimension) -> Option<&str> {
@@ -665,11 +700,14 @@ struct CompareAnnotsetsArgs {
     status_filter: Vec<String>,
 }
 
-pub fn execute_get_drawing_pdf(
+pub fn execute_get_drawing_pdf_with_lookup<F>(
     project_opt: Option<&ProjectData>,
-    drawings_bytes: &HashMap<String, Vec<u8>>,
+    mut lookup_bytes: F,
     args: Value,
-) -> ToolExecutionOutcome {
+) -> ToolExecutionOutcome
+where
+    F: FnMut(&str) -> Result<Vec<u8>, String>,
+{
     let Some(project) = project_opt else {
         return ToolExecutionOutcome::err(
             "No project is currently open in Q-One. Open a .qone project in Q-One first.",
@@ -685,11 +723,9 @@ pub fn execute_get_drawing_pdf(
             parsed.drawing_id
         ));
     };
-    let Some(bytes) = drawings_bytes.get(&drawing.id) else {
-        return ToolExecutionOutcome::err(format!(
-            "PDF bytes for drawing '{}' ({}) are not currently loaded in memory.",
-            drawing.filename, drawing.id
-        ));
+    let bytes = match lookup_bytes(&drawing.id) {
+        Ok(b) => b,
+        Err(err) => return ToolExecutionOutcome::err(err),
     };
 
     let export_dir = std::env::temp_dir().join("q-one-mcp-exports");
@@ -700,7 +736,7 @@ pub fn execute_get_drawing_pdf(
     }
     let safe_name = sanitize_export_filename(&drawing.filename);
     let file_path = export_dir.join(format!("{}-{safe_name}", drawing.id));
-    if let Err(e) = fs::write(&file_path, bytes) {
+    if let Err(e) = fs::write(&file_path, &bytes) {
         return ToolExecutionOutcome::err(format!("Failed to export drawing PDF: {e}"));
     }
 
@@ -714,9 +750,25 @@ pub fn execute_get_drawing_pdf(
         "mimeType": "application/pdf"
     });
     if parsed.include_base64 {
-        payload["pdfBase64"] = Value::String(encode_base64(bytes));
+        payload["pdfBase64"] = Value::String(encode_base64(&bytes));
     }
     ToolExecutionOutcome::ok_json(payload)
+}
+
+pub fn execute_get_drawing_pdf(
+    project_opt: Option<&ProjectData>,
+    drawings_bytes: &HashMap<String, Vec<u8>>,
+    args: Value,
+) -> ToolExecutionOutcome {
+    execute_get_drawing_pdf_with_lookup(
+        project_opt,
+        |drawing_id| {
+            drawings_bytes.get(drawing_id).cloned().ok_or_else(|| {
+                format!("PDF bytes for drawing '{drawing_id}' are not currently loaded in memory.")
+            })
+        },
+        args,
+    )
 }
 
 pub fn prepare_render_page_request(
@@ -843,6 +895,152 @@ pub fn prepare_render_page_request(
     }
 }
 
+fn format_open_projects_summary(projects: &HashMap<String, McpWindowProjectEntry>) -> String {
+    let mut items: Vec<&McpWindowProjectEntry> = projects.values().collect();
+    items.sort_by(|a, b| a.window_label.cmp(&b.window_label));
+    items
+        .into_iter()
+        .map(|entry| {
+            format!(
+                "- {} (projectId='{}', windowLabel='{}')",
+                entry.project.name, entry.project.project_id, entry.window_label
+            )
+        })
+        .collect::<Vec<_>>()
+        .join("\n")
+}
+
+pub fn resolve_target_window_label(
+    projects: &HashMap<String, McpWindowProjectEntry>,
+    args: &Value,
+) -> Result<String, String> {
+    if projects.is_empty() {
+        return Err(
+            "No project is currently open in Q-One. Open a .qone project in Q-One first."
+                .to_string(),
+        );
+    }
+
+    let explicit_target = args
+        .get("projectId")
+        .or_else(|| args.get("windowLabel"))
+        .and_then(|v| v.as_str())
+        .map(str::trim)
+        .filter(|s| !s.is_empty());
+
+    if let Some(target) = explicit_target {
+        if let Some((label, _)) = projects
+            .iter()
+            .find(|(_, entry)| entry.project.project_id == target)
+        {
+            return Ok(label.clone());
+        }
+        if let Some((label, _)) = projects
+            .iter()
+            .find(|(label, _)| label.as_str() == target)
+        {
+            return Ok(label.clone());
+        }
+        let name_matches: Vec<String> = projects
+            .iter()
+            .filter(|(_, entry)| entry.project.name.eq_ignore_ascii_case(target))
+            .map(|(label, _)| label.clone())
+            .collect();
+        if name_matches.len() == 1 {
+            return Ok(name_matches[0].clone());
+        }
+        return Err(format!(
+            "Project '{target}' not found among open Q-One windows. Open projects:\n{}",
+            format_open_projects_summary(projects)
+        ));
+    }
+
+    if projects.len() == 1 {
+        if let Some(only_label) = projects.keys().next() {
+            return Ok(only_label.clone());
+        }
+    }
+
+    // Best-effort disambiguation by drawingId when multiple windows are open
+    if let Some(drawing_id) = args
+        .get("drawingId")
+        .or_else(|| args.get("baseDrawingId"))
+        .and_then(|v| v.as_str())
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+    {
+        let drawing_matches: Vec<String> = projects
+            .iter()
+            .filter(|(_, entry)| entry.project.drawings.iter().any(|d| d.id == drawing_id))
+            .map(|(label, _)| label.clone())
+            .collect();
+        if drawing_matches.len() == 1 {
+            return Ok(drawing_matches[0].clone());
+        }
+    }
+
+    Err(format!(
+        "Multiple Q-One project windows are currently open. Specify 'projectId' (or call 'list_open_projects' first). Open projects:\n{}",
+        format_open_projects_summary(projects)
+    ))
+}
+
+pub fn execute_list_open_projects(
+    projects: &HashMap<String, McpWindowProjectEntry>,
+) -> ToolExecutionOutcome {
+    let mut entries: Vec<&McpWindowProjectEntry> = projects.values().collect();
+    entries.sort_by(|a, b| a.window_label.cmp(&b.window_label));
+    let items: Vec<Value> = entries
+        .into_iter()
+        .map(|entry| {
+            json!({
+                "windowLabel": entry.window_label,
+                "projectId": entry.project.project_id,
+                "projectName": entry.project.name,
+                "filePath": entry.file_path,
+                "partCount": entry.project.parts.len(),
+                "drawingCount": entry.project.drawings.len(),
+                "dimensionCount": entry.project.dimensions.len(),
+                "updatedAt": entry.project.updated_at
+            })
+        })
+        .collect();
+    ToolExecutionOutcome::ok_json(json!({
+        "count": items.len(),
+        "projects": items
+    }))
+}
+
+pub fn execute_tool_multi(
+    projects: &mut HashMap<String, McpWindowProjectEntry>,
+    name: &str,
+    args: Value,
+) -> (ToolExecutionOutcome, Option<(String, McpCreatedAnnotsetPayload)>) {
+    if name == "list_open_projects" {
+        return (execute_list_open_projects(projects), None);
+    }
+
+    let window_label = match resolve_target_window_label(projects, &args) {
+        Ok(label) => label,
+        Err(msg) => return (ToolExecutionOutcome::err(msg), None),
+    };
+    let Some(entry) = projects.get_mut(&window_label) else {
+        return (
+            ToolExecutionOutcome::err(
+                "No project is currently open in Q-One. Open a .qone project in Q-One first.",
+            ),
+            None,
+        );
+    };
+
+    let outcome = execute_tool_on_project(&mut entry.project, Some(&window_label), name, args);
+    let created = outcome
+        .created_annotset
+        .clone()
+        .map(|payload| (window_label, payload));
+    (outcome, created)
+}
+
 pub fn execute_tool(
     project_opt: &mut Option<ProjectData>,
     name: &str,
@@ -853,7 +1051,15 @@ pub fn execute_tool(
             "No project is currently open in Q-One. Open a .qone project in Q-One first.",
         );
     };
+    execute_tool_on_project(project, None, name, args)
+}
 
+fn execute_tool_on_project(
+    project: &mut ProjectData,
+    window_label: Option<&str>,
+    name: &str,
+    args: Value,
+) -> ToolExecutionOutcome {
     match name {
         "get_project_overview" => {
             let drawings: Vec<Value> = project
@@ -870,14 +1076,18 @@ pub fn execute_tool(
                     })
                 })
                 .collect();
-            ToolExecutionOutcome::ok_json(json!({
+            let mut payload = json!({
                 "projectId": project.project_id,
                 "name": project.name,
                 "createdAt": project.created_at,
                 "updatedAt": project.updated_at,
                 "parts": project.parts,
                 "drawings": drawings
-            }))
+            });
+            if let Some(label) = window_label {
+                payload["windowLabel"] = Value::String(label.to_string());
+            }
+            ToolExecutionOutcome::ok_json(payload)
         }
         "list_annotsets" => {
             let parsed: ListAnnotsetsArgs = match serde_json::from_value(args) {
@@ -1423,7 +1633,7 @@ mod tests {
     }
 
     #[test]
-    fn exposes_all_nine_mcp_tools() {
+    fn exposes_all_mcp_tools() {
         let defs = list_tool_definitions();
         let names: Vec<&str> = defs
             .iter()
@@ -1432,6 +1642,7 @@ mod tests {
         assert_eq!(
             names,
             vec![
+                "list_open_projects",
                 "get_project_overview",
                 "list_annotsets",
                 "get_annotset",
@@ -1776,5 +1987,78 @@ mod tests {
             p.drawings[0].latest_annotset_id.as_deref(),
             Some("rev-1")
         );
+    }
+
+    #[test]
+    fn multi_project_tools_list_disambiguate_and_route_writes() {
+        let mut p1 = sample_project();
+        p1.project_id = "proj-alpha".to_string();
+        p1.name = "Alpha Bracket".to_string();
+        p1.drawings[0].id = "drw-alpha".to_string();
+
+        let mut p2 = sample_project();
+        p2.project_id = "proj-beta".to_string();
+        p2.name = "Beta Housing".to_string();
+        p2.drawings[0].id = "drw-beta".to_string();
+
+        let mut map = HashMap::new();
+        map.insert(
+            "main".to_string(),
+            McpWindowProjectEntry {
+                window_label: "main".to_string(),
+                project: p1,
+                file_path: Some("/tmp/alpha.qone".to_string()),
+            },
+        );
+        map.insert(
+            "project-1".to_string(),
+            McpWindowProjectEntry {
+                window_label: "project-1".to_string(),
+                project: p2,
+                file_path: Some("/tmp/beta.qone".to_string()),
+            },
+        );
+
+        let (listed, created) = execute_tool_multi(&mut map, "list_open_projects", json!({}));
+        assert!(!listed.is_error);
+        assert!(created.is_none());
+        let listed_val: Value = serde_json::from_str(&listed.text).unwrap();
+        assert_eq!(listed_val["count"], 2);
+        assert_eq!(listed_val["projects"][0]["windowLabel"], "main");
+        assert_eq!(listed_val["projects"][1]["windowLabel"], "project-1");
+
+        // Ambiguous call without projectId fails with helpful listing
+        let (ambig, _) = execute_tool_multi(&mut map, "get_project_overview", json!({}));
+        assert!(ambig.is_error);
+        assert!(ambig.text.contains("proj-alpha"));
+        assert!(ambig.text.contains("proj-beta"));
+
+        // Explicit projectId targets Beta Housing
+        let (beta_overview, _) = execute_tool_multi(
+            &mut map,
+            "get_project_overview",
+            json!({ "projectId": "proj-beta" }),
+        );
+        assert!(!beta_overview.is_error);
+        let beta_val: Value = serde_json::from_str(&beta_overview.text).unwrap();
+        assert_eq!(beta_val["projectId"], "proj-beta");
+        assert_eq!(beta_val["windowLabel"], "project-1");
+
+        // Unique drawingId also disambiguates automatically
+        let (create_out, created_info) = execute_tool_multi(
+            &mut map,
+            "create_annotset",
+            json!({
+                "drawingId": "drw-beta",
+                "title": "Beta Pass",
+                "dimensions": [{ "kind": "datum", "name": "A" }]
+            }),
+        );
+        assert!(!create_out.is_error, "create failed: {}", create_out.text);
+        let (target_label, payload) = created_info.unwrap();
+        assert_eq!(target_label, "project-1");
+        assert_eq!(payload.drawing_id, "drw-beta");
+        assert_eq!(map["main"].project.drawings[0].annotsets.len(), 1);
+        assert_eq!(map["project-1"].project.drawings[0].annotsets.len(), 2);
     }
 }

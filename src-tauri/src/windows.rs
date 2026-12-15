@@ -1,0 +1,352 @@
+use crate::mcp::McpState;
+use crate::project::AppState;
+use crate::project_lock::canonical_project_path;
+use crate::{resolve_window_title, settings, WINDOW_TITLE_ENV};
+use std::collections::HashMap;
+use std::path::Path;
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::Mutex;
+use tauri::{AppHandle, Emitter, Manager, WebviewUrl, WebviewWindow, WebviewWindowBuilder};
+
+pub const OPEN_PROJECT_FILE_EVENT: &str = "qone://open-project-file";
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum OpenFileRoute {
+    FocusExisting(String),
+    ReuseEmptyWindow(String),
+    CreateNewWindow,
+}
+
+pub fn decide_open_file_route(
+    existing_owner: Option<String>,
+    empty_window: Option<String>,
+) -> OpenFileRoute {
+    if let Some(label) = existing_owner {
+        return OpenFileRoute::FocusExisting(label);
+    }
+    if let Some(label) = empty_window {
+        return OpenFileRoute::ReuseEmptyWindow(label);
+    }
+    OpenFileRoute::CreateNewWindow
+}
+
+pub fn format_window_title(base_title: &str, project_name: Option<&str>) -> String {
+    let base = base_title.trim();
+    let effective_base = if base.is_empty() { "Q-One" } else { base };
+    match project_name.map(str::trim).filter(|s| !s.is_empty()) {
+        Some(name) => format!("{name} — {effective_base}"),
+        None => effective_base.to_string(),
+    }
+}
+
+pub fn resolve_qone_paths_from_args<I, S>(args: I) -> Vec<String>
+where
+    I: IntoIterator<Item = S>,
+    S: AsRef<str>,
+{
+    args.into_iter()
+        .skip(1)
+        .map(|arg| arg.as_ref().trim().trim_matches('"').to_string())
+        .filter(|arg| {
+            !arg.is_empty()
+                && !arg.starts_with('-')
+                && arg.to_ascii_lowercase().ends_with(".qone")
+        })
+        .collect()
+}
+
+pub fn base_window_title() -> String {
+    resolve_window_title(std::env::var(WINDOW_TITLE_ENV).ok().as_deref())
+        .unwrap_or_else(|| "Q-One".to_string())
+}
+
+pub struct WindowRegistry {
+    next_seq: AtomicU64,
+    pending_startup_paths: Mutex<HashMap<String, String>>,
+}
+
+impl Default for WindowRegistry {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+impl WindowRegistry {
+    pub fn new() -> Self {
+        Self {
+            next_seq: AtomicU64::new(1),
+            pending_startup_paths: Mutex::new(HashMap::new()),
+        }
+    }
+
+    pub fn allocate_label(&self) -> String {
+        let id = self.next_seq.fetch_add(1, Ordering::Relaxed);
+        format!("project-{id}")
+    }
+
+    pub fn set_pending_path(&self, label: &str, path: String) {
+        if let Ok(mut guard) = self.pending_startup_paths.lock() {
+            guard.insert(label.to_string(), path);
+        }
+    }
+
+    pub fn take_pending_path(&self, label: &str) -> Option<String> {
+        self.pending_startup_paths
+            .lock()
+            .ok()
+            .and_then(|mut guard| guard.remove(label))
+    }
+
+    pub fn remove_window(&self, label: &str) {
+        if let Ok(mut guard) = self.pending_startup_paths.lock() {
+            guard.remove(label);
+        }
+    }
+
+    pub fn has_pending_path(&self, label: &str) -> bool {
+        self.pending_startup_paths
+            .lock()
+            .ok()
+            .is_some_and(|guard| guard.contains_key(label))
+    }
+
+    pub fn find_pending_window_by_path(&self, target: &Path) -> Option<String> {
+        let target_canon = canonical_project_path(target);
+        let guard = self.pending_startup_paths.lock().ok()?;
+        for (label, raw_path) in guard.iter() {
+            if canonical_project_path(Path::new(raw_path)) == target_canon {
+                return Some(label.clone());
+            }
+        }
+        None
+    }
+}
+
+pub fn focus_window(app: &AppHandle, label: &str) {
+    if let Some(window) = app.get_webview_window(label) {
+        let _ = window.unminimize();
+        let _ = window.show();
+        let _ = window.set_focus();
+    }
+}
+
+pub fn spawn_project_window(
+    app: &AppHandle,
+    initial_path: Option<String>,
+) -> Result<String, String> {
+    let registry = app.state::<WindowRegistry>();
+    let label = registry.allocate_label();
+    if let Some(path) = initial_path {
+        registry.set_pending_path(&label, path);
+    }
+
+    let title = base_window_title();
+    let window = WebviewWindowBuilder::new(app, &label, WebviewUrl::App("index.html".into()))
+        .title(&title)
+        .inner_size(1280.0, 820.0)
+        .min_inner_size(960.0, 640.0)
+        .resizable(true)
+        .build()
+        .map_err(|e| {
+            registry.remove_window(&label);
+            format!("Failed to create Q-One window: {e}")
+        })?;
+
+    let zoom = settings::normalize_ui_zoom(settings::load_app_settings().unwrap_or_default().ui_zoom);
+    let _ = window.set_zoom(zoom);
+    focus_window(app, &label);
+    Ok(label)
+}
+
+fn find_empty_window(app: &AppHandle) -> Option<String> {
+    let app_state = app.state::<AppState>();
+    let mcp_state = app.state::<McpState>();
+    let registry = app.state::<WindowRegistry>();
+
+    let mut labels: Vec<String> = app.webview_windows().keys().cloned().collect();
+    labels.sort_by(|a, b| {
+        if a == "main" {
+            std::cmp::Ordering::Less
+        } else if b == "main" {
+            std::cmp::Ordering::Greater
+        } else {
+            a.cmp(b)
+        }
+    });
+
+    labels.into_iter().find(|label| {
+        !app_state.window_has_project_path(label)
+            && !mcp_state.window_has_project(label)
+            && !registry.has_pending_path(label)
+    })
+}
+
+fn find_existing_project_owner(app: &AppHandle, target_path: &Path) -> Option<String> {
+    let app_state = app.state::<AppState>();
+    let registry = app.state::<WindowRegistry>();
+
+    if let Some(label) = app_state.find_window_by_project_path(target_path) {
+        if app.get_webview_window(&label).is_some() {
+            return Some(label);
+        }
+    }
+    if let Some(label) = registry.find_pending_window_by_path(target_path) {
+        if app.get_webview_window(&label).is_some() {
+            return Some(label);
+        }
+    }
+    None
+}
+
+pub fn open_file_in_appropriate_window(
+    app: &AppHandle,
+    raw_path: &str,
+) -> Result<String, String> {
+    let target = Path::new(raw_path);
+    let existing = find_existing_project_owner(app, target);
+    let empty = if existing.is_some() {
+        None
+    } else {
+        find_empty_window(app)
+    };
+
+    match decide_open_file_route(existing, empty) {
+        OpenFileRoute::FocusExisting(label) => {
+            focus_window(app, &label);
+            Ok(label)
+        }
+        OpenFileRoute::ReuseEmptyWindow(label) => {
+            app.emit_to(&label, OPEN_PROJECT_FILE_EVENT, raw_path.to_string())
+                .map_err(|e| format!("Failed to route project file to window '{label}': {e}"))?;
+            focus_window(app, &label);
+            Ok(label)
+        }
+        OpenFileRoute::CreateNewWindow => spawn_project_window(app, Some(raw_path.to_string())),
+    }
+}
+
+#[tauri::command]
+pub fn create_new_window(app: AppHandle) -> Result<String, String> {
+    spawn_project_window(&app, None)
+}
+
+#[tauri::command]
+pub fn open_project_in_new_window(app: AppHandle, path: String) -> Result<String, String> {
+    let target = Path::new(&path);
+    if let Some(label) = find_existing_project_owner(&app, target) {
+        focus_window(&app, &label);
+        return Ok(label);
+    }
+    spawn_project_window(&app, Some(path))
+}
+
+#[tauri::command]
+pub fn focus_project_window_if_open(
+    app: AppHandle,
+    window: WebviewWindow,
+    path: String,
+) -> Result<bool, String> {
+    let target = Path::new(&path);
+    if let Some(owner_label) = find_existing_project_owner(&app, target) {
+        if owner_label != window.label() {
+            focus_window(&app, &owner_label);
+            return Ok(true);
+        }
+    }
+    Ok(false)
+}
+
+#[tauri::command]
+pub fn take_startup_project_path(
+    window: WebviewWindow,
+    registry: tauri::State<'_, WindowRegistry>,
+) -> Option<String> {
+    registry.take_pending_path(window.label())
+}
+
+#[tauri::command]
+pub fn set_window_title(
+    window: WebviewWindow,
+    project_name: Option<String>,
+) -> Result<(), String> {
+    let title = format_window_title(&base_window_title(), project_name.as_deref());
+    window
+        .set_title(&title)
+        .map_err(|e| format!("Failed to set window title: {e}"))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use tempfile::tempdir;
+
+    #[test]
+    fn decide_open_file_route_prefers_existing_then_empty_then_new() {
+        assert_eq!(
+            decide_open_file_route(Some("main".to_string()), Some("project-1".to_string())),
+            OpenFileRoute::FocusExisting("main".to_string())
+        );
+        assert_eq!(
+            decide_open_file_route(None, Some("main".to_string())),
+            OpenFileRoute::ReuseEmptyWindow("main".to_string())
+        );
+        assert_eq!(
+            decide_open_file_route(None, None),
+            OpenFileRoute::CreateNewWindow
+        );
+    }
+
+    #[test]
+    fn format_window_title_preserves_base_and_project_name() {
+        assert_eq!(
+            format_window_title("Q-One [Issue #151]", None),
+            "Q-One [Issue #151]"
+        );
+        assert_eq!(
+            format_window_title("Q-One [Issue #151]", Some("   ")),
+            "Q-One [Issue #151]"
+        );
+        assert_eq!(
+            format_window_title("Q-One [Issue #151]", Some("Bracket-RevA")),
+            "Bracket-RevA — Q-One [Issue #151]"
+        );
+    }
+
+    #[test]
+    fn resolve_qone_paths_from_args_extracts_all_qone_files() {
+        let paths = resolve_qone_paths_from_args([
+            "q-one",
+            "--flag",
+            "\"/tmp/a.qone\"",
+            "notes.pdf",
+            "/tmp/B.QONE",
+        ]);
+        assert_eq!(
+            paths,
+            vec!["/tmp/a.qone".to_string(), "/tmp/B.QONE".to_string()]
+        );
+    }
+
+    #[test]
+    fn window_registry_tracks_and_clears_pending_paths() {
+        let dir = tempdir().unwrap();
+        let file = dir.path().join("demo.qone");
+        std::fs::write(&file, b"stub").unwrap();
+
+        let registry = WindowRegistry::new();
+        assert_eq!(registry.allocate_label(), "project-1");
+        assert_eq!(registry.allocate_label(), "project-2");
+
+        registry.set_pending_path("project-1", file.to_string_lossy().to_string());
+        assert!(registry.has_pending_path("project-1"));
+        assert_eq!(
+            registry.find_pending_window_by_path(&file).as_deref(),
+            Some("project-1")
+        );
+
+        let taken = registry.take_pending_path("project-1");
+        assert!(taken.is_some());
+        assert!(!registry.has_pending_path("project-1"));
+        assert!(registry.find_pending_window_by_path(&file).is_none());
+    }
+}

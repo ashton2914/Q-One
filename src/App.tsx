@@ -1,6 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Util, getDocument, type PDFDocumentProxy } from "pdfjs-dist";
-import { listen } from "@tauri-apps/api/event";
 import { getCurrentWebview } from "@tauri-apps/api/webview";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import {
@@ -225,6 +224,8 @@ import {
   clearDrawings,
   clearProjectPassword,
   completeMcpRenderRequest,
+  createNewWindow,
+  focusProjectWindowIfOpen,
   getDrawingBytes,
   getMcpStatus,
   importPdf,
@@ -240,6 +241,7 @@ import {
   saveAppSettings,
   saveProject,
   setProjectPassword,
+  setWindowTitle,
   syncMcpProjectState,
   takeStartupProjectPath,
   type AppSettings,
@@ -644,14 +646,18 @@ export default function App() {
     const currentId = project?.projectId ?? null;
     if (!project || currentId !== lastSyncedMcpProjectIdRef.current) {
       lastSyncedMcpProjectIdRef.current = currentId;
-      void syncMcpProjectState(project);
+      void syncMcpProjectState(project, projectFilePath);
       return;
     }
     const timer = window.setTimeout(() => {
-      void syncMcpProjectState(project);
+      void syncMcpProjectState(project, projectFilePath);
     }, 150);
     return () => window.clearTimeout(timer);
-  }, [project]);
+  }, [project, projectFilePath]);
+
+  useEffect(() => {
+    void setWindowTitle(project?.name ?? null);
+  }, [project?.name]);
   const [pdfBytes, setPdfBytes] = useState<Uint8Array | null>(null);
   const [currentPage, setCurrentPage] = useState<number>(1);
   const [zoom, setZoom] = useState<number>(1);
@@ -753,32 +759,37 @@ export default function App() {
     let unlisten: (() => void) | null = null;
     let disposed = false;
 
-    void listen<McpCreatedAnnotsetPayload>("mcp://annotset-created", (event) => {
-      const payload = event.payload;
-      if (!payload) return;
-      const preview = mergeMcpCreatedAnnotset(mcpProjectRef.current, payload);
-      if (!preview || !preview.merged) return;
-      setProject((prev) => {
-        const res = mergeMcpCreatedAnnotset(prev, payload);
-        return res && res.merged ? res.project : prev;
-      });
-      markDirty();
-      const count = payload.dimensions.length;
-      setStatus({
-        kind: "info",
-        text: `AI created annotset "${payload.annotset.name}" (${count} ${count === 1 ? "annotation" : "annotations"})`,
-      });
-    })
-      .then((fn) => {
-        if (disposed) {
-          fn();
-        } else {
-          unlisten = fn;
-        }
-      })
-      .catch(() => {
-        // Ignore outside Tauri runtime
-      });
+    try {
+      void getCurrentWindow()
+        .listen<McpCreatedAnnotsetPayload>("mcp://annotset-created", (event) => {
+          const payload = event.payload;
+          if (!payload) return;
+          const preview = mergeMcpCreatedAnnotset(mcpProjectRef.current, payload);
+          if (!preview || !preview.merged) return;
+          setProject((prev) => {
+            const res = mergeMcpCreatedAnnotset(prev, payload);
+            return res && res.merged ? res.project : prev;
+          });
+          markDirty();
+          const count = payload.dimensions.length;
+          setStatus({
+            kind: "info",
+            text: `AI created annotset "${payload.annotset.name}" (${count} ${count === 1 ? "annotation" : "annotations"})`,
+          });
+        })
+        .then((fn) => {
+          if (disposed) {
+            fn();
+          } else {
+            unlisten = fn;
+          }
+        })
+        .catch(() => {
+          // Ignore outside Tauri runtime
+        });
+    } catch {
+      // Ignore outside Tauri runtime
+    }
 
     return () => {
       disposed = true;
@@ -790,40 +801,45 @@ export default function App() {
     let unlisten: (() => void) | null = null;
     let disposed = false;
 
-    void listen<McpRenderPageRequest>(
-      "mcp://render-page-request",
-      (event) => {
-        const req = event.payload;
-        if (!req?.requestId) return;
-        void renderDrawingPageToPng(req)
-          .then((result) =>
-            completeMcpRenderRequest({
-              requestId: req.requestId,
-              pngBase64: result.pngBase64,
-              width: result.width,
-              height: result.height,
-              renderedMarkerCount: result.renderedMarkerCount,
-              renderedGrid: result.renderedGrid,
-            }),
-          )
-          .catch((err) =>
-            completeMcpRenderRequest({
-              requestId: req.requestId,
-              error: err instanceof Error ? err.message : String(err),
-            }),
-          );
-      },
-    )
-      .then((fn) => {
-        if (disposed) {
-          fn();
-        } else {
-          unlisten = fn;
-        }
-      })
-      .catch(() => {
-        // Ignore outside Tauri runtime
-      });
+    try {
+      void getCurrentWindow()
+        .listen<McpRenderPageRequest>(
+          "mcp://render-page-request",
+          (event) => {
+            const req = event.payload;
+            if (!req?.requestId) return;
+            void renderDrawingPageToPng(req)
+              .then((result) =>
+                completeMcpRenderRequest({
+                  requestId: req.requestId,
+                  pngBase64: result.pngBase64,
+                  width: result.width,
+                  height: result.height,
+                  renderedMarkerCount: result.renderedMarkerCount,
+                  renderedGrid: result.renderedGrid,
+                }),
+              )
+              .catch((err) =>
+                completeMcpRenderRequest({
+                  requestId: req.requestId,
+                  error: err instanceof Error ? err.message : String(err),
+                }),
+              );
+          },
+        )
+        .then((fn) => {
+          if (disposed) {
+            fn();
+          } else {
+            unlisten = fn;
+          }
+        })
+        .catch(() => {
+          // Ignore outside Tauri runtime
+        });
+    } catch {
+      // Ignore outside Tauri runtime
+    }
 
     return () => {
       disposed = true;
@@ -1235,6 +1251,9 @@ export default function App() {
       options?: { forceUnlock?: boolean; password?: string },
     ): Promise<boolean> => {
       try {
+        if (await focusProjectWindowIfOpen(path)) {
+          return true;
+        }
         await latestWorkspaceFlushRef.current?.();
         const opened = await openProject(path, options);
         setIsProjectEncrypted(Boolean(opened.isEncrypted));
@@ -1547,6 +1566,37 @@ export default function App() {
         void openProjectFromPath(startupPath);
       }
     });
+  }, [openProjectFromPath]);
+
+  useEffect(() => {
+    let unlisten: (() => void) | null = null;
+    let disposed = false;
+
+    try {
+      void getCurrentWindow()
+        .listen<string>("qone://open-project-file", (event) => {
+          const targetPath = event.payload;
+          if (!targetPath) return;
+          void openProjectFromPath(targetPath);
+        })
+        .then((fn) => {
+          if (disposed) {
+            fn();
+          } else {
+            unlisten = fn;
+          }
+        })
+        .catch(() => {
+          // Ignore outside Tauri runtime
+        });
+    } catch {
+      // Ignore outside Tauri runtime
+    }
+
+    return () => {
+      disposed = true;
+      if (unlisten) unlisten();
+    };
   }, [openProjectFromPath]);
 
   handleDroppedProjectPathsRef.current = async (paths: string[]) => {
@@ -5431,6 +5481,26 @@ export default function App() {
       } else if ((e.metaKey || e.ctrlKey) && e.key === ",") {
         e.preventDefault();
         setPreferencesOpen(true);
+      } else if (
+        (e.metaKey || e.ctrlKey) &&
+        e.shiftKey &&
+        !e.altKey &&
+        !e.isComposing &&
+        e.key.toLowerCase() === "n"
+      ) {
+        const target = e.target as HTMLElement | null;
+        const tag = target?.tagName;
+        if (
+          tag !== "INPUT" &&
+          tag !== "TEXTAREA" &&
+          tag !== "SELECT" &&
+          !target?.isContentEditable
+        ) {
+          e.preventDefault();
+          void createNewWindow().catch((err) =>
+            showStatus("error", err instanceof Error ? err.message : String(err)),
+          );
+        }
       } else if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "s") {
         if (project) {
           e.preventDefault();
@@ -6645,6 +6715,11 @@ export default function App() {
         isDirty={isDirty}
         isEncrypted={isProjectEncrypted}
         hasProject={project !== null}
+        onNewWindow={() =>
+          void createNewWindow().catch((err) =>
+            showStatus("error", err instanceof Error ? err.message : String(err)),
+          )
+        }
         onNewProject={() => void handleNewProject()}
         onOpenProject={() => void handleOpenProject()}
         onConnectServer={() => setServerConnectOpen(true)}
