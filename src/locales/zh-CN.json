@@ -609,6 +609,8 @@
   "dimensions.noPointsOnPage": "第 {page} 页暂无点位标注",
   "dimensions.togglePointGroupTitle": "点击全选/取消全部 {count} 个点，或拖入联合定义组",
   "dimensions.togglePointDragTitle": "{tip} — 点击切换，拖入联合定义组",
+  "dimensions.pointAssignedToJointSetTitle": "{tip} — 已分配至组 {index}",
+  "dimensions.pointGroupAllAssignedTitle": "点击全选/取消全部 {count} 个点（均已分配至联合定义组）",
   "dimensions.jointDefinitionSets": "联合定义组",
   "dimensions.onePerSet": "1 / 组",
   "dimensions.newJointSetTitle": "创建联合定义组 — 组内点位合并计为 1 个",
@@ -1098,6 +1100,7 @@
   "metrology.resetView": "重置视图",
   "metrology.lockFigure": "锁定",
   "metrology.unlockFigure": "解锁",
+  "metrology.unlockedFigure": "未锁定图面",
   "metrology.locked": "已锁定",
   "metrology.rebindNeedsReview": "重绑图面：请核对对齐后锁定",
   "metrology.duplicatePointName": "点位编号 “{name}” 在当前尺寸中已存在。",
@@ -1320,5 +1323,6 @@
   "server.confirmDeleteServer": "确定删除 Q-One Server“{label}”吗？此操作将移除已保存的连接并在本机退出登录。",
   "server.confirmSwitchAccount": "确定退出 @{username} 并在“{label}”上切换账户吗？",
   "server.confirmDisconnect": "确定断开与“{label}”的连接并关闭当前远程项目吗？",
-  "server.autoSaveActiveNotice": "自动保存已开启，更改已自动保存到服务器，无需手动保存。"
+  "server.autoSaveActiveNotice": "自动保存已开启，更改已自动保存到服务器，无需手动保存。",
+  "metrology.toolTransform": "缩放移动"
 }

@@ -609,6 +609,8 @@
   "dimensions.noPointsOnPage": "Aucune annotation de point sur P{page} pour l'instant",
   "dimensions.togglePointGroupTitle": "Cliquer pour basculer tous les {count} points, ou glisser dans un ensemble d'assemblage",
   "dimensions.togglePointDragTitle": "{tip} — Cliquer pour basculer, glisser dans un ensemble d'assemblage",
+  "dimensions.pointAssignedToJointSetTitle": "{tip} — Assigné à l’Ensemble {index}",
+  "dimensions.pointGroupAllAssignedTitle": "Cliquer pour basculer les {count} points (tous déjà assignés à des Ensembles)",
   "dimensions.jointDefinitionSets": "Ensembles de définition d'assemblage",
   "dimensions.onePerSet": "1 / ens.",
   "dimensions.newJointSetTitle": "Créer un ensemble de définition d'assemblage — les points à l'intérieur comptent ensemble pour 1",
@@ -1091,6 +1093,7 @@
   "metrology.resetView": "Réinitialiser la vue",
   "metrology.lockFigure": "Verrouiller",
   "metrology.unlockFigure": "Déverrouiller",
+  "metrology.unlockedFigure": "Figure déverrouillée",
   "metrology.locked": "Verrouillé",
   "metrology.rebindNeedsReview": "Relié : vérifier l’alignement et verrouiller",
   "metrology.duplicatePointName": "Le nom de point « {name} » est déjà utilisé dans cette dimension.",
@@ -1320,5 +1323,6 @@
   "metrology.planRename": "Rename plan",
   "metrology.planDelete": "Delete plan",
   "metrology.planDeleteConfirm": "Delete measurement plan \"{name}\"?",
-  "metrology.planAtLeastOneSelected": "At least one measurement plan must remain selected"
+  "metrology.planAtLeastOneSelected": "At least one measurement plan must remain selected",
+  "metrology.toolTransform": "Redimensionner et déplacer"
 }

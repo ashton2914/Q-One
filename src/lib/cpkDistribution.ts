@@ -1029,3 +1029,80 @@ export function buildMultiPreviewFocusTargets(
 
   return targets;
 }
+
+/**
+ * Builds deduplicated focus targets for a single MTD PDF figure (filtered to
+ * `drawingId` and `page`) in order: primary dimension marker -> individual
+ * linked points -> individual linked notes.
+ */
+export function buildFigureFocusTargets(params: {
+  dimension: Dimension | null;
+  linkedPoints?: readonly Dimension[];
+  linkedNotes?: readonly Dimension[];
+  drawingId?: string | null;
+  page?: number | null;
+}): PreviewFocusTarget[] {
+  const { dimension, linkedPoints = [], linkedNotes = [], drawingId, page } =
+    params;
+  if (!drawingId) return [];
+  const targetPage = page ?? 1;
+  const targets: PreviewFocusTarget[] = [];
+  const seenIds = new Set<string>();
+
+  const matchesFigure = (
+    marker: MarkerPosition | null | undefined,
+  ): marker is MarkerPosition =>
+    Boolean(
+      marker && marker.drawingId === drawingId && marker.page === targetPage,
+    );
+
+  if (dimension && matchesFigure(dimension.marker)) {
+    seenIds.add(dimension.id);
+    const dimKind = getAnnotationKind(dimension);
+    targets.push({
+      id: dimension.id,
+      kind: dimKind === "point" ? "point" : "dimension",
+      label: dimension.name.trim() || `#${dimension.balloonNumber}`,
+      page: dimension.marker.page,
+      markers: [dimension.marker],
+    });
+  }
+
+  for (const pt of linkedPoints) {
+    if (
+      seenIds.has(pt.id) ||
+      getAnnotationKind(pt) !== "point" ||
+      !matchesFigure(pt.marker)
+    ) {
+      continue;
+    }
+    seenIds.add(pt.id);
+    targets.push({
+      id: `pt:${pt.id}`,
+      kind: "point",
+      label: pt.name.trim() || `#${pt.balloonNumber}`,
+      page: pt.marker.page,
+      markers: [pt.marker],
+    });
+  }
+
+  for (const note of linkedNotes) {
+    if (
+      seenIds.has(note.id) ||
+      getAnnotationKind(note) !== "note" ||
+      !matchesFigure(note.marker)
+    ) {
+      continue;
+    }
+    seenIds.add(note.id);
+    targets.push({
+      id: `note:${note.id}`,
+      kind: "note",
+      label: note.name.trim() || `#${note.balloonNumber}`,
+      page: note.marker.page,
+      markers: [note.marker],
+    });
+  }
+
+  return targets;
+}

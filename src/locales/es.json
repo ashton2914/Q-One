@@ -609,6 +609,8 @@
   "dimensions.noPointsOnPage": "Aún no hay anotaciones de puntos en P{page}",
   "dimensions.togglePointGroupTitle": "Haz clic para alternar los {count} puntos, o arrastra a un conjunto de unión",
   "dimensions.togglePointDragTitle": "{tip} — Haz clic para alternar, arrastra a un conjunto de unión",
+  "dimensions.pointAssignedToJointSetTitle": "{tip} — Asignado al Conjunto {index}",
+  "dimensions.pointGroupAllAssignedTitle": "Clic para alternar los {count} puntos (todos ya asignados a Conjuntos)",
   "dimensions.jointDefinitionSets": "Conjuntos de definición de unión",
   "dimensions.onePerSet": "1 / conj.",
   "dimensions.newJointSetTitle": "Crear un conjunto de definición de unión — los puntos dentro cuentan juntos como 1",
@@ -1091,6 +1093,7 @@
   "metrology.resetView": "Restablecer vista",
   "metrology.lockFigure": "Bloquear",
   "metrology.unlockFigure": "Desbloquear",
+  "metrology.unlockedFigure": "Figura desbloqueada",
   "metrology.locked": "Bloqueado",
   "metrology.rebindNeedsReview": "Rebound: verify alignment & lock",
   "metrology.duplicatePointName": "Point name \"{name}\" is already used in this dimension.",
@@ -1320,5 +1323,6 @@
   "metrology.planRename": "Rename plan",
   "metrology.planDelete": "Delete plan",
   "metrology.planDeleteConfirm": "Delete measurement plan \"{name}\"?",
-  "metrology.planAtLeastOneSelected": "At least one measurement plan must remain selected"
+  "metrology.planAtLeastOneSelected": "At least one measurement plan must remain selected",
+  "metrology.toolTransform": "Escalar y mover"
 }

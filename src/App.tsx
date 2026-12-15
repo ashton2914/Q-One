@@ -2565,10 +2565,10 @@ export default function App() {
   );
 
   const handleDuplicateAnnotationRevision = useCallback(
-    (drawingId: string, sourceRevisionId: string) => {
-      if (!project) return;
+    (drawingId: string, sourceRevisionId: string): string | null => {
+      if (!project) return null;
       const drawing = project.drawings.find((d) => d.id === drawingId);
-      if (!drawing) return;
+      if (!drawing) return null;
       const revisions = drawing.annotsets ?? [];
       const sourceRev = revisions.find((r) => r.id === sourceRevisionId);
       const newRev = {
@@ -2624,6 +2624,7 @@ export default function App() {
         "info",
         `Duplicated "${sourceRev?.name ?? "Review"}" → "${newRev.name}" (${clonedDimensions.length} annotations)`,
       );
+      return newRev.id;
     },
     [project, markDirty, showStatus],
   );
@@ -6374,11 +6375,17 @@ export default function App() {
   );
   const handleDuplicateActiveRevisionToEdit = useMemo(() => {
     if (!activeDrawingId || !resolvedActiveRevisionId) return undefined;
-    return () =>
-      handleDuplicateAnnotationRevision(
+    return () => {
+      const nextRevId = handleDuplicateAnnotationRevision(
         activeDrawingId,
         resolvedActiveRevisionId,
       );
+      if (nextRevId) {
+        setActiveAnnotsetId(nextRevId);
+        setSelectedDimensionId(null);
+        setPlacingDimensionId(null);
+      }
+    };
   }, [
     activeDrawingId,
     resolvedActiveRevisionId,
@@ -6924,6 +6931,7 @@ export default function App() {
                 onImportImageFile={handleImportMetrologyImageFile}
                 onGoToProject={handleGoToProject}
                 onGoToDrawing={handleMeasurementGoToDrawing}
+                onLocateDimensionInDrawing={handleMeasurementLocateInDrawing}
                 onNotify={showStatus}
               />
             </div>
@@ -7345,7 +7353,11 @@ export default function App() {
                 onSelectDimension={handleSelectFromDrawing}
                 onClearSelection={clearSelection}
                 onMoveMarker={isActiveRevisionLocked ? noopVoid : handleMoveMarker}
-                onBatchMoveMarkers={isActiveRevisionLocked ? undefined : handleBatchMoveMarkers}
+                onBatchMoveMarkers={
+                  isActiveRevisionLocked || !canEditAnnotsets
+                    ? undefined
+                    : handleBatchMoveMarkers
+                }
                 reviewCount={activeReviewCount}
                 autoReviewCount={activeAutoReviewCount}
                 reviewRunning={reviewRunning}

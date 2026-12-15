@@ -283,7 +283,7 @@ const GDT_GLYPH_MAP: Array<{ pattern: RegExp; symbol: GdtSymbol }> = [
   { pattern: /⌓/, symbol: "profile_surface" },
   { pattern: /[⊥⟂]/, symbol: "perpendicularity" },
   { pattern: /∠/, symbol: "angularity" },
-  { pattern: /[∥‖]/, symbol: "parallelism" },
+  { pattern: /[∥‖⫽]/, symbol: "parallelism" },
   { pattern: /[⌖⊕]/, symbol: "position" },
   { pattern: /◎/, symbol: "concentricity" },
   { pattern: /⌯/, symbol: "symmetry" },

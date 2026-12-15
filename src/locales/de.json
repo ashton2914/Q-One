@@ -609,6 +609,8 @@
   "dimensions.noPointsOnPage": "Noch keine Punkt-Anmerkungen auf S{page}",
   "dimensions.togglePointGroupTitle": "Klicken zum Umschalten aller {count} Punkte oder in einen Verbund ziehen",
   "dimensions.togglePointDragTitle": "{tip} — Klicken zum Umschalten, in einen Verbund ziehen",
+  "dimensions.pointAssignedToJointSetTitle": "{tip} — Set {index} zugewiesen",
+  "dimensions.pointGroupAllAssignedTitle": "Alle {count} Punkte umschalten (alle bereits Joint-Sets zugewiesen)",
   "dimensions.jointDefinitionSets": "Punktverbund-Definitionen",
   "dimensions.onePerSet": "1 / Set",
   "dimensions.newJointSetTitle": "Punktverbund-Set erstellen — enthaltene Punkte zählen gemeinsam als 1",
@@ -1091,6 +1093,7 @@
   "metrology.resetView": "Ansicht zurücksetzen",
   "metrology.lockFigure": "Sperren",
   "metrology.unlockFigure": "Entsperren",
+  "metrology.unlockedFigure": "Entsperrte Abbildung",
   "metrology.locked": "Gesperrt",
   "metrology.rebindNeedsReview": "Rebound: verify alignment & lock",
   "metrology.duplicatePointName": "Point name \"{name}\" is already used in this dimension.",
@@ -1320,5 +1323,6 @@
   "metrology.planRename": "Rename plan",
   "metrology.planDelete": "Delete plan",
   "metrology.planDeleteConfirm": "Delete measurement plan \"{name}\"?",
-  "metrology.planAtLeastOneSelected": "At least one measurement plan must remain selected"
+  "metrology.planAtLeastOneSelected": "At least one measurement plan must remain selected",
+  "metrology.toolTransform": "Skalieren & Verschieben"
 }

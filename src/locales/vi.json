@@ -609,6 +609,8 @@
   "dimensions.noPointsOnPage": "Chưa có chú thích Điểm trên P{page}",
   "dimensions.togglePointGroupTitle": "Nhấp để chuyển đổi tất cả {count} điểm, hoặc kéo vào Tập hợp liên kết",
   "dimensions.togglePointDragTitle": "{tip} — Nhấp để chuyển đổi, kéo vào Tập hợp liên kết",
+  "dimensions.pointAssignedToJointSetTitle": "{tip} — Đã gán vào Tập hợp {index}",
+  "dimensions.pointGroupAllAssignedTitle": "Nhấp để bật/tắt cả {count} điểm (tất cả đã được gán vào Tập hợp)",
   "dimensions.jointDefinitionSets": "Tập hợp định nghĩa liên kết",
   "dimensions.onePerSet": "1 / tập",
   "dimensions.newJointSetTitle": "Tạo tập hợp định nghĩa liên kết — các điểm bên trong tính gộp là 1",
@@ -1091,6 +1093,7 @@
   "metrology.resetView": "Reset view",
   "metrology.lockFigure": "Lock",
   "metrology.unlockFigure": "Unlock",
+  "metrology.unlockedFigure": "Hình chưa khóa",
   "metrology.locked": "Locked",
   "metrology.rebindNeedsReview": "Rebound: verify alignment & lock",
   "metrology.duplicatePointName": "Point name \"{name}\" is already used in this dimension.",
@@ -1320,5 +1323,6 @@
   "metrology.planRename": "Rename plan",
   "metrology.planDelete": "Delete plan",
   "metrology.planDeleteConfirm": "Delete measurement plan \"{name}\"?",
-  "metrology.planAtLeastOneSelected": "At least one measurement plan must remain selected"
+  "metrology.planAtLeastOneSelected": "At least one measurement plan must remain selected",
+  "metrology.toolTransform": "Thu phóng & Di chuyển"
 }

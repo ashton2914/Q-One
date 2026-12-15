@@ -55,6 +55,7 @@ import {
   compareAnnotationId,
   computePointDragGhostPosition,
   countEffectiveLinkedPoints,
+  findPointLinkedSet,
   findTypeCompletion,
   formatScopedAnnotationLabel,
   formatTolerance,
@@ -436,12 +437,17 @@ function InlineEditCard({
   };
 
   const handleAddPointsToJointSet = useCallback(
-    (targetSetId: string, pointIds: readonly string[]) => {
+    (
+      targetSetId: string,
+      pointIds: readonly string[],
+      options?: { allowReassign?: boolean },
+    ) => {
       const result = assignPointsToLinkedSet(
         dimension.linkedPointIds ?? [],
         dimension.linkedPointSets ?? [],
         targetSetId,
         pointIds,
+        options,
       );
       onUpdate(dimension.id, result);
     },
@@ -512,7 +518,9 @@ function InlineEditCard({
 
       const targetSetId = findTargetSetId(e.clientX, e.clientY);
       if (targetSetId) {
-        handleAddPointsToJointSet(targetSetId, cur.pointIds);
+        handleAddPointsToJointSet(targetSetId, cur.pointIds, {
+          allowReassign: Boolean(cur.fromSetId),
+        });
       } else if (cur.fromSetId) {
         // Dropped outside any joint set -> return point(s) to standalone
         onUpdate(dimension.id, {
@@ -1557,28 +1565,38 @@ function InlineEditCard({
                           const someSelected =
                             !allSelected &&
                             memberIds.some((id) => linkedPointIds.includes(id));
+                          const unassignedMemberIds = memberIds.filter(
+                            (id) => !findPointLinkedSet(linkedPointSets, id),
+                          );
+                          const canDragGroupToSet =
+                            linkedPointSets.length > 0 &&
+                            unassignedMemberIds.length > 0;
                           return (
                             <button
                               key={group.id}
                               type="button"
                               tabIndex={-1}
                               title={`${group.name} — ${t(
-                                "dimensions.togglePointGroupTitle",
+                                linkedPointSets.length > 0 &&
+                                  unassignedMemberIds.length === 0
+                                  ? "dimensions.pointGroupAllAssignedTitle"
+                                  : "dimensions.togglePointGroupTitle",
                                 {
                                   count: memberIds.length,
                                 },
                               )}`}
                               onPointerDown={(e) => {
-                                if (
-                                  e.button !== 0 ||
-                                  linkedPointSets.length === 0
-                                ) {
+                                if (e.button !== 0 || !canDragGroupToSet) {
                                   return;
                                 }
                                 e.preventDefault();
                                 const nextDrag = {
-                                  pointIds: memberIds,
-                                  label: `${group.name} (${memberIds.length})`,
+                                  pointIds: unassignedMemberIds,
+                                  label:
+                                    unassignedMemberIds.length ===
+                                    memberIds.length
+                                      ? `${group.name} (${memberIds.length})`
+                                      : `${group.name} (${unassignedMemberIds.length}/${memberIds.length})`,
                                   pointerId: e.pointerId,
                                   startX: e.clientX,
                                   startY: e.clientY,
@@ -1595,7 +1613,7 @@ function InlineEditCard({
                                 toggleLinkedPointGroup(memberIds);
                               }}
                               className={`inline-flex max-w-full min-w-0 select-none items-center gap-1 rounded px-1.5 py-0.5 font-mono text-[10px] font-medium transition-colors ${
-                                linkedPointSets.length > 0 ? "cursor-grab" : ""
+                                canDragGroupToSet ? "cursor-grab" : ""
                               } ${
                                 allSelected
                                   ? "bg-purple-500/25 text-purple-100 ring-1 ring-purple-400/80"
@@ -1616,85 +1634,84 @@ function InlineEditCard({
                       </div>
                     )}
                     <div className="flex flex-wrap gap-1">
-                      {(() => {
-                        const setIndexByPointId = new Map<string, number>();
-                        linkedPointSets.forEach((s, idx) => {
-                          for (const pid of s.pointIds) {
-                            if (!setIndexByPointId.has(pid)) {
-                              setIndexByPointId.set(pid, idx + 1);
-                            }
-                          }
-                        });
-                        return availablePoints.map((pt) => {
-                          const selected = linkedPointIds.includes(pt.id);
-                          const setNum = setIndexByPointId.get(pt.id);
-                          const ptLabel = formatScopedAnnotationLabel(
-                            pt,
-                            allDimensions,
-                          );
-                          const ptTip = pt.point
-                            ? `${ptLabel} (${pt.point.x || "—"}, ${pt.point.y || "—"}, ${pt.point.z || "—"})${pt.notes ? ` — ${pt.notes}` : ""}`
-                            : ptLabel;
-                          return (
-                            <button
-                              key={pt.id}
-                              type="button"
-                              tabIndex={-1}
-                              title={
-                                linkedPointSets.length > 0
+                      {availablePoints.map((pt) => {
+                        const selected = linkedPointIds.includes(pt.id);
+                        const assignedSet = findPointLinkedSet(
+                          linkedPointSets,
+                          pt.id,
+                        );
+                        const setNum = assignedSet?.index;
+                        const canDragToSet =
+                          linkedPointSets.length > 0 && setNum === undefined;
+                        const ptLabel = formatScopedAnnotationLabel(
+                          pt,
+                          allDimensions,
+                        );
+                        const ptTip = pt.point
+                          ? `${ptLabel} (${pt.point.x || "—"}, ${pt.point.y || "—"}, ${pt.point.z || "—"})${pt.notes ? ` — ${pt.notes}` : ""}`
+                          : ptLabel;
+                        return (
+                          <button
+                            key={pt.id}
+                            type="button"
+                            tabIndex={-1}
+                            title={
+                              setNum !== undefined
+                                ? t(
+                                    "dimensions.pointAssignedToJointSetTitle",
+                                    {
+                                      tip: ptTip,
+                                      index: setNum,
+                                    },
+                                  )
+                                : linkedPointSets.length > 0
                                   ? t("dimensions.togglePointDragTitle", {
                                       tip: ptTip,
                                     })
                                   : ptTip
+                            }
+                            onPointerDown={(e) => {
+                              if (e.button !== 0 || !canDragToSet) {
+                                return;
                               }
-                              onPointerDown={(e) => {
-                                if (
-                                  e.button !== 0 ||
-                                  linkedPointSets.length === 0
-                                ) {
-                                  return;
-                                }
-                                e.preventDefault();
-                                const nextDrag = {
-                                  pointIds: [pt.id],
-                                  label: ptLabel,
-                                  pointerId: e.pointerId,
-                                  startX: e.clientX,
-                                  startY: e.clientY,
-                                  clientX: e.clientX,
-                                  clientY: e.clientY,
-                                  active: false,
-                                  hoverSetId: null,
-                                };
-                                pointSetDragRef.current = nextDrag;
-                                setPointSetDrag(nextDrag);
-                              }}
-                              onClick={() => {
-                                if (justDraggedPointRef.current) return;
-                                toggleLinkedPoint(pt.id);
-                              }}
-                              className={`inline-flex max-w-full min-w-0 select-none items-center gap-1 rounded px-1.5 py-0.5 font-mono text-[10px] font-medium transition-colors ${
-                                linkedPointSets.length > 0 ? "cursor-grab" : ""
-                              } ${
-                                selected
-                                  ? setNum !== undefined
-                                    ? "bg-purple-500/10 text-purple-300/90 ring-1 ring-purple-500/40"
-                                    : "bg-purple-500/20 text-purple-200 ring-1 ring-purple-400/70"
-                                  : "bg-neutral-950 text-neutral-400 ring-1 ring-neutral-800 hover:text-neutral-200 hover:ring-neutral-600"
-                              }`}
-                            >
-                              <span className="min-w-0 truncate">
-                                {ptLabel}
+                              e.preventDefault();
+                              const nextDrag = {
+                                pointIds: [pt.id],
+                                label: ptLabel,
+                                pointerId: e.pointerId,
+                                startX: e.clientX,
+                                startY: e.clientY,
+                                clientX: e.clientX,
+                                clientY: e.clientY,
+                                active: false,
+                                hoverSetId: null,
+                              };
+                              pointSetDragRef.current = nextDrag;
+                              setPointSetDrag(nextDrag);
+                            }}
+                            onClick={() => {
+                              if (justDraggedPointRef.current) return;
+                              toggleLinkedPoint(pt.id);
+                            }}
+                            className={`inline-flex max-w-full min-w-0 select-none items-center gap-1 rounded px-1.5 py-0.5 font-mono text-[10px] font-medium transition-colors ${
+                              canDragToSet ? "cursor-grab" : ""
+                            } ${
+                              selected
+                                ? setNum !== undefined
+                                  ? "bg-purple-500/10 text-purple-300/90 ring-1 ring-purple-500/40"
+                                  : "bg-purple-500/20 text-purple-200 ring-1 ring-purple-400/70"
+                                : "bg-neutral-950 text-neutral-400 ring-1 ring-neutral-800 hover:text-neutral-200 hover:ring-neutral-600"
+                            }`}
+                          >
+                            <span className="min-w-0 truncate">{ptLabel}</span>
+                            {setNum !== undefined && (
+                              <span className="shrink-0 rounded bg-purple-500/30 px-1 text-[8px] text-purple-100">
+                                S{setNum}
                               </span>
-                              {selected && setNum !== undefined && (
-                                <span className="shrink-0 rounded bg-purple-500/30 px-1 text-[8px] text-purple-100">
-                                  S{setNum}
-                                </span>
-                              )}
-                            </button>
-                          );
-                        });
-                      })()}
+                            )}
+                          </button>
+                        );
+                      })}
                     </div>
                   </div>
 

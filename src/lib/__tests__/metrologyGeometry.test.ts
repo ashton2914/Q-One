@@ -3,6 +3,7 @@ import type { MetrologyFigure } from "../../types/project";
 import {
   adjustMidlineEndpointOffset,
   computeFocusViewForNormalizedPoints,
+  computeFocusViewForNormalizedRegion,
   constructMidlineFromLines,
   constructMidlineFromPoints,
   fitCircleFromPoints,
@@ -389,5 +390,34 @@ describe("metrology CAD geometry engine", () => {
     const outEff = baseScale * zoomedOut!.zoomFactor;
     expect(zoomedOut!.panX + 0.5 * contentSize.width * outEff).toBeCloseTo(250, 4);
     expect(zoomedOut!.panY + 0.5 * contentSize.height * outEff).toBeCloseTo(200, 4);
+  });
+
+  it("computeFocusViewForNormalizedRegion fits and centers a normalized focus region", () => {
+    const view = computeFocusViewForNormalizedRegion({
+      region: { x: 0.4, y: 0.2, width: 0.2, height: 0.1 },
+      contentSize: { width: 1000, height: 800 },
+      viewportSize: { width: 500, height: 400 },
+      baseScale: 0.5,
+      minZoom: 0.25,
+      maxZoom: 8,
+    });
+    expect(view).not.toBeNull();
+    // regionW = 200, regionH = 80 -> min(500/200, 400/80) = 2.5 -> zoomFactor = 2.5 / 0.5 = 5
+    expect(view!.zoomFactor).toBeCloseTo(5, 4);
+    const eff = 0.5 * view!.zoomFactor;
+    // Center of region (0.5, 0.25) maps to viewport center (250, 200)
+    expect(view!.panX + 0.5 * 1000 * eff).toBeCloseTo(250, 4);
+    expect(view!.panY + 0.25 * 800 * eff).toBeCloseTo(200, 4);
+
+    expect(
+      computeFocusViewForNormalizedRegion({
+        region: { x: 0, y: 0, width: 0.1, height: 0.1 },
+        contentSize: { width: 0, height: 800 },
+        viewportSize: { width: 500, height: 400 },
+        baseScale: 0.5,
+        minZoom: 0.25,
+        maxZoom: 8,
+      }),
+    ).toBeNull();
   });
 });

@@ -781,25 +781,69 @@ export function getLinkedPointCountMismatch(
 }
 
 /**
- * Moves one or more point IDs into a target joint definition set (removing them
- * from any other set so each point belongs to at most one joint set), and ensures
+ * Returns the Joint Definition Set (and 1-based set index) that contains `pointId`,
+ * or `null` if the point is not assigned to any Joint Definition Set.
+ */
+export function findPointLinkedSet(
+  linkedPointSets: readonly LinkedPointSet[],
+  pointId: string,
+): { set: LinkedPointSet; index: number } | null {
+  for (let i = 0; i < linkedPointSets.length; i += 1) {
+    if (linkedPointSets[i].pointIds.includes(pointId)) {
+      return { set: linkedPointSets[i], index: i + 1 };
+    }
+  }
+  return null;
+}
+
+/**
+ * Adds one or more point IDs into a target joint definition set and ensures
  * those point IDs are also present in `linkedPointIds`.
+ *
+ * By default (`allowReassign: false`), points that already belong to another
+ * Joint Definition Set are skipped so each point remains in at most one set.
+ * Pass `{ allowReassign: true }` when explicitly moving points from another set.
  */
 export function assignPointsToLinkedSet(
   linkedPointIds: readonly string[],
   linkedPointSets: readonly LinkedPointSet[],
   targetSetId: string,
   pointIdsToAdd: readonly string[],
+  options?: { allowReassign?: boolean },
 ): { linkedPointIds: string[]; linkedPointSets: LinkedPointSet[] } {
-  const addSet = new Set(pointIdsToAdd);
-  if (addSet.size === 0) {
+  if (
+    pointIdsToAdd.length === 0 ||
+    !linkedPointSets.some((set) => set.id === targetSetId)
+  ) {
     return {
       linkedPointIds: [...linkedPointIds],
       linkedPointSets: [...linkedPointSets],
     };
   }
-  const nextLinkedIds = [...linkedPointIds];
+
+  const allowReassign = options?.allowReassign ?? false;
+  const eligibleIds: string[] = [];
+  const seenEligible = new Set<string>();
+
   for (const pid of pointIdsToAdd) {
+    if (seenEligible.has(pid)) continue;
+    if (!allowReassign) {
+      const existing = findPointLinkedSet(linkedPointSets, pid);
+      if (existing && existing.set.id !== targetSetId) continue;
+    }
+    seenEligible.add(pid);
+    eligibleIds.push(pid);
+  }
+
+  if (eligibleIds.length === 0) {
+    return {
+      linkedPointIds: [...linkedPointIds],
+      linkedPointSets: [...linkedPointSets],
+    };
+  }
+
+  const nextLinkedIds = [...linkedPointIds];
+  for (const pid of eligibleIds) {
     if (!nextLinkedIds.includes(pid)) {
       nextLinkedIds.push(pid);
     }
@@ -807,14 +851,15 @@ export function assignPointsToLinkedSet(
   const nextSets = linkedPointSets.map((set) => {
     if (set.id === targetSetId) {
       const merged = [...set.pointIds];
-      for (const pid of pointIdsToAdd) {
+      for (const pid of eligibleIds) {
         if (!merged.includes(pid)) merged.push(pid);
       }
       return { ...set, pointIds: merged };
     }
+    if (!allowReassign) return set;
     return {
       ...set,
-      pointIds: set.pointIds.filter((pid) => !addSet.has(pid)),
+      pointIds: set.pointIds.filter((pid) => !seenEligible.has(pid)),
     };
   });
   return { linkedPointIds: nextLinkedIds, linkedPointSets: nextSets };

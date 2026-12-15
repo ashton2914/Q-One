@@ -609,6 +609,8 @@
   "dimensions.noPointsOnPage": "No Point annotations on P{page} yet",
   "dimensions.togglePointGroupTitle": "Click to toggle all {count} points, or drag into a Joint Set",
   "dimensions.togglePointDragTitle": "{tip} — Click to toggle, drag into a Joint Set",
+  "dimensions.pointAssignedToJointSetTitle": "{tip} — Assigned to Set {index}",
+  "dimensions.pointGroupAllAssignedTitle": "Click to toggle all {count} points (all already assigned to Joint Sets)",
   "dimensions.jointDefinitionSets": "Joint Definition Sets",
   "dimensions.onePerSet": "1 / set",
   "dimensions.newJointSetTitle": "Create a joint definition set — points inside count together as 1",
@@ -1098,6 +1100,7 @@
   "metrology.resetView": "Reset view",
   "metrology.lockFigure": "Lock",
   "metrology.unlockFigure": "Unlock",
+  "metrology.unlockedFigure": "Unlocked figure",
   "metrology.locked": "Locked",
   "metrology.rebindNeedsReview": "Rebound: verify alignment & lock",
   "metrology.duplicatePointName": "Point name \"{name}\" is already used in this dimension.",
@@ -1320,5 +1323,6 @@
   "server.confirmDeleteServer": "Delete Q-One Server \"{label}\"? This removes the saved connection and signs out on this device.",
   "server.confirmSwitchAccount": "Sign out of @{username} and switch account on \"{label}\"?",
   "server.confirmDisconnect": "Disconnect from \"{label}\" and close the remote project?",
-  "server.autoSaveActiveNotice": "Auto-save is enabled — changes are saved to the server automatically."
+  "server.autoSaveActiveNotice": "Auto-save is enabled — changes are saved to the server automatically.",
+  "metrology.toolTransform": "Move & Scale"
 }
