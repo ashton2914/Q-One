@@ -1,0 +1,14 @@
+services:
+  qone-server:
+    build:
+      context: ../..
+      dockerfile: deploy/qone-server/Dockerfile
+    container_name: qone-server
+    restart: unless-stopped
+    ports:
+      - "8742:8742"
+    volumes:
+      - qone_server_data:/data
+
+volumes:
+  qone_server_data:

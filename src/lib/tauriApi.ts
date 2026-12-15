@@ -25,6 +25,7 @@ import type {
   OpenedProjectPayload,
   ProjectAssetEntry,
   ProjectData,
+  ProjectWorkspaceState,
 } from "../types/project";
 import type { GithubReleaseItem } from "./releaseVersion";
 import { openExternalUrlWithAdapter } from "./externalUrl";
@@ -198,6 +199,52 @@ function putDiskCachedBlob(cacheKey: string, bytes: Uint8Array): void {
   void invoke<void>("put_cached_blob", bytes, {
     headers: { "x-cache-key": cacheKey },
   }).catch(() => undefined);
+}
+
+const FALLBACK_WORKSPACE_STATE_PREFIX = "qone.workspaceState.v1.";
+
+export async function loadLocalWorkspaceState(
+  projectKey: string,
+): Promise<ProjectWorkspaceState | null> {
+  if (!projectKey.trim()) return null;
+  if (!isTauriRuntime()) {
+    try {
+      const raw = window.localStorage.getItem(
+        `${FALLBACK_WORKSPACE_STATE_PREFIX}${projectKey}`,
+      );
+      return raw ? (JSON.parse(raw) as ProjectWorkspaceState) : null;
+    } catch {
+      return null;
+    }
+  }
+  try {
+    return await invoke<ProjectWorkspaceState | null>("load_workspace_state", {
+      projectKey,
+    });
+  } catch {
+    return null;
+  }
+}
+
+export async function saveLocalWorkspaceState(
+  projectKey: string,
+  state: ProjectWorkspaceState,
+): Promise<void> {
+  if (!projectKey.trim()) return;
+  if (!isTauriRuntime()) {
+    try {
+      window.localStorage.setItem(
+        `${FALLBACK_WORKSPACE_STATE_PREFIX}${projectKey}`,
+        JSON.stringify(state),
+      );
+    } catch {
+      // ignore storage quota errors
+    }
+    return;
+  }
+  await invoke<void>("save_workspace_state", { projectKey, state }).catch(
+    () => undefined,
+  );
 }
 
 const FALLBACK_SERVER_TOKEN_PREFIX = "qone.serverSessionToken.";

@@ -878,6 +878,7 @@ mod tests {
             }],
             workspace_state: Some(ProjectWorkspaceState {
                 active_module: Some("drawing".to_string()),
+                selected_part_id: None,
                 active_part_id: Some("part-root".to_string()),
                 active_drawing_id: Some("drw-1".to_string()),
                 active_annotset_id: Some("rev-drw-1-1".to_string()),
