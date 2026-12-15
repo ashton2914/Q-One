@@ -16,7 +16,6 @@ import {
   Search,
   Settings2,
   Trash2,
-  X,
 } from "lucide-react";
 import type {
   Dimension,
@@ -1226,10 +1225,6 @@ export const MetrologyWorkspace = memo(function MetrologyWorkspace({
                               const kind = getAnnotationKind(dim);
                               const entry = activeDesign?.entries[dim.id];
                               const status = getMetrologyEntryStatus(entry);
-                              const canRemoveDim =
-                                Boolean(activeDesign) &&
-                                activeSubModule === "design" &&
-                                !activeDesign?.locked;
                               const chOutput = getMetrologyChannelOutputType(
                                 entry,
                                 activeChannel,
@@ -1306,27 +1301,6 @@ export const MetrologyWorkspace = memo(function MetrologyWorkspace({
                                             title="Gage"
                                             className="h-1.5 w-1.5 rounded-full bg-sky-400"
                                           />
-                                        )}
-                                        {canRemoveDim && (
-                                          <IconButton
-                                            variant="ghost"
-                                            size="xs"
-                                            aria-label={t(
-                                              "metrology.removeDimensionFromReport",
-                                            )}
-                                            title={t(
-                                              "metrology.removeDimensionFromReport",
-                                            )}
-                                            onClick={(e) => {
-                                              e.stopPropagation();
-                                              void handleConfirmRemoveDimensions([
-                                                dim.id,
-                                              ]);
-                                            }}
-                                            className="opacity-0 group-hover:opacity-100 focus:opacity-100"
-                                          >
-                                            <X className="h-3 w-3" />
-                                          </IconButton>
                                         )}
                                       </>
                                     )}
