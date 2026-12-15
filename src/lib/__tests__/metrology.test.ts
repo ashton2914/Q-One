@@ -7,6 +7,7 @@ import {
   addMetrologyStep,
   applyMetrologyDesignDelete,
   applyMetrologyDesignUpdate,
+  buildMetrologyDimensionHeaderInfo,
   buildPointReferenceCandidates,
   clampNormalizedCoord,
   collectEntryLines,
@@ -1056,5 +1057,105 @@ describe("applyMetrologyDesignUpdate & applyMetrologyDesignDelete", () => {
     );
     expect(nextProject.assets).toEqual([newAsset]);
     expect(removedAssetIds).toEqual(["asset-old"]);
+  });
+});
+
+describe("buildMetrologyDimensionHeaderInfo", () => {
+  it("formats linear dimension with name, balloon, tolerance, location grid zone, drawing version, and notes", () => {
+    const dim: Dimension = {
+      id: "d-lin",
+      drawingId: "drw-1",
+      annotsetId: "rev-1",
+      page: 1,
+      kind: "linear",
+      balloonNumber: 4,
+      dimensionType: "Diameter",
+      name: "DIM-04",
+      quantity: 2,
+      nominal: "25.00",
+      upperTol: "0.05",
+      lowerTol: "0.02",
+      unit: "mm",
+      notes: "Critical bore",
+      marker: {
+        drawingId: "drw-1",
+        page: 2,
+        x: 0.75,
+        y: 0.25,
+        width: 0.05,
+        height: 0.05,
+      },
+    };
+    const info = buildMetrologyDimensionHeaderInfo({
+      dimension: dim,
+      drawing: {
+        id: "drw-1",
+        filename: "housing.pdf",
+        version: "Rev B",
+        archivePath: "drawings/housing.pdf",
+        pageCount: 2,
+      },
+      pageGrids: [{ page: 2, xLines: [0.5], yLines: [0.5] }],
+    });
+
+    expect(info.idLabel).toBe("DIM-04");
+    expect(info.balloonLabel).toBe("#4");
+    expect(info.showBalloonBadge).toBe(true);
+    expect(info.categoryLabel).toBe("LINEAR");
+    expect(info.dimensionType).toBe("Diameter");
+    expect(info.quantity).toBe(2);
+    expect(info.specPrimary).toBe("25.00 mm");
+    expect(info.specSecondary).toBe("+0.05 / -0.02");
+    expect(info.locationLabel).toBe("P2-A2");
+    expect(info.drawingLabel).toBe("Rev B");
+    expect(info.notes).toBe("Critical bore");
+  });
+
+  it("formats GD&T feature control frame and falls back to balloon number & page when unnamed/unmarked", () => {
+    const dim: Dimension = {
+      id: "d-gdt",
+      drawingId: "drw-1",
+      annotsetId: "rev-1",
+      page: 3,
+      kind: "gdt",
+      balloonNumber: 12,
+      dimensionType: "Position",
+      name: "",
+      quantity: 1,
+      nominal: "",
+      upperTol: "",
+      lowerTol: "",
+      unit: "mm",
+      notes: "",
+      gdt: {
+        symbol: "position",
+        diameterZone: true,
+        tolerance: "0.10",
+        materialCondition: "MMC",
+        datums: [
+          { datum: "A", materialCondition: "" },
+          { datum: "B", materialCondition: "MMC" },
+        ],
+      },
+      marker: null,
+    };
+    const info = buildMetrologyDimensionHeaderInfo({
+      dimension: dim,
+      drawing: {
+        id: "drw-1",
+        filename: "bracket.pdf",
+        version: "",
+        archivePath: "drawings/bracket.pdf",
+        pageCount: 3,
+      },
+    });
+
+    expect(info.idLabel).toBe("#12");
+    expect(info.showBalloonBadge).toBe(false);
+    expect(info.categoryLabel).toBe("GD&T");
+    expect(info.specPrimary).toBe("⌖ Ø0.10Ⓜ");
+    expect(info.specSecondary).toBe("A | BⓂ");
+    expect(info.locationLabel).toBe("P3");
+    expect(info.drawingLabel).toBe("bracket.pdf");
   });
 });

@@ -1,5 +1,7 @@
 import type {
+  AnnotationKind,
   Dimension,
+  DrawingEntry,
   MetrologyAuxLine,
   MetrologyCircle,
   MetrologyConstraintState,
@@ -11,10 +13,16 @@ import type {
   MetrologyPoint,
   MetrologyStep,
   MetrologyStepMention,
+  PageGridConfig,
   ProjectData,
 } from "../types/project";
-import { getAnnotationKind } from "./annotations";
-import { getAnnotationPage } from "./dimensions";
+import {
+  getAnnotationKind,
+  getGdtSymbolGlyph,
+  getMaterialConditionGlyph,
+} from "./annotations";
+import { formatTolerance, getAnnotationPage } from "./dimensions";
+import { formatMarkerLocation } from "./drawingGrid";
 import {
   SCOPE_UNASSIGNED_PAGE,
   type PrimaryMeasurableKind,
@@ -1375,5 +1383,122 @@ export function applyMetrologyDesignDelete(
       assets: nextAssets,
     },
     removedAssetIds,
+  };
+}
+
+export interface MetrologyDimensionHeaderInfo {
+  idLabel: string;
+  balloonLabel: string;
+  showBalloonBadge: boolean;
+  kind: AnnotationKind;
+  categoryLabel: "LINEAR" | "GD&T" | "DATUM" | "POINT" | "NOTE" | "REQ";
+  dimensionType: string;
+  quantity: number;
+  specPrimary: string;
+  specSecondary: string;
+  locationLabel: string;
+  drawingLabel: string;
+  notes: string;
+}
+
+const KIND_CATEGORY_LABELS: Record<
+  AnnotationKind,
+  MetrologyDimensionHeaderInfo["categoryLabel"]
+> = {
+  linear: "LINEAR",
+  gdt: "GD&T",
+  datum: "DATUM",
+  point: "POINT",
+  note: "NOTE",
+  requirement: "REQ",
+};
+
+/**
+ * Formats all key metadata for the active dimension in the MTD Design top
+ * header bar (ID/balloon, category, type, specification, location, and notes).
+ */
+export function buildMetrologyDimensionHeaderInfo(params: {
+  dimension: Dimension;
+  drawing?: DrawingEntry | null;
+  pageGrids?: readonly PageGridConfig[];
+}): MetrologyDimensionHeaderInfo {
+  const { dimension, drawing, pageGrids } = params;
+  const kind = getAnnotationKind(dimension);
+  const trimmedName = dimension.name.trim();
+  const balloonLabel = `#${dimension.balloonNumber}`;
+  const idLabel = trimmedName || balloonLabel;
+  const showBalloonBadge = trimmedName.length > 0 && dimension.balloonNumber > 0;
+  const dimensionType = (dimension.dimensionType ?? "").trim();
+  const quantity = Math.max(1, Math.floor(dimension.quantity || 1));
+
+  let specPrimary = "";
+  let specSecondary = "";
+
+  if (kind === "linear") {
+    const nominal = dimension.nominal.trim();
+    const unit = dimension.unit ? ` ${dimension.unit}` : "";
+    specPrimary = nominal ? `${nominal}${unit}` : "";
+    const tol = formatTolerance(dimension.upperTol, dimension.lowerTol);
+    specSecondary = tol === "—" ? "" : tol;
+  } else if (kind === "gdt") {
+    if (dimension.gdt) {
+      const sym = getGdtSymbolGlyph(dimension.gdt.symbol);
+      const dia = dimension.gdt.diameterZone ? "Ø" : "";
+      const tol = dimension.gdt.tolerance.trim() || "—";
+      const mc = getMaterialConditionGlyph(dimension.gdt.materialCondition);
+      specPrimary = `${sym} ${dia}${tol}${mc}`.trim();
+      specSecondary = dimension.gdt.datums
+        .filter((d) => d.datum.trim().length > 0)
+        .map(
+          (d) =>
+            `${d.datum.trim()}${getMaterialConditionGlyph(d.materialCondition)}`,
+        )
+        .join(" | ");
+    } else if (dimension.nominal.trim()) {
+      specPrimary = dimension.nominal.trim();
+    }
+  } else if (kind === "point") {
+    if (dimension.point) {
+      const coords = [
+        dimension.point.x.trim(),
+        dimension.point.y.trim(),
+        dimension.point.z.trim(),
+      ].filter(Boolean);
+      specPrimary =
+        coords.length > 0
+          ? `(${dimension.point.x.trim() || "—"}, ${dimension.point.y.trim() || "—"}, ${dimension.point.z.trim() || "—"})`
+          : dimension.nominal.trim();
+      if (dimension.point.datums.length > 0) {
+        specSecondary = dimension.point.datums.join(" | ");
+      }
+    } else {
+      specPrimary = dimension.nominal.trim();
+    }
+  } else {
+    specPrimary = dimension.nominal.trim();
+  }
+
+  const markerLocation = formatMarkerLocation(dimension.marker, pageGrids);
+  const fallbackPage = getAnnotationPage(dimension);
+  const locationLabel =
+    markerLocation || (fallbackPage !== null ? `P${fallbackPage}` : "");
+  const drawingLabel = drawing
+    ? drawing.version?.trim() || drawing.filename
+    : "";
+  const notes = dimension.notes.trim();
+
+  return {
+    idLabel,
+    balloonLabel,
+    showBalloonBadge,
+    kind,
+    categoryLabel: KIND_CATEGORY_LABELS[kind],
+    dimensionType,
+    quantity,
+    specPrimary,
+    specSecondary,
+    locationLabel,
+    drawingLabel,
+    notes,
   };
 }
