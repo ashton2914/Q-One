@@ -6924,6 +6924,7 @@ export default function App() {
                 onImportImageFile={handleImportMetrologyImageFile}
                 onGoToProject={handleGoToProject}
                 onGoToDrawing={handleMeasurementGoToDrawing}
+                onLocateDimensionInDrawing={handleMeasurementLocateInDrawing}
                 onNotify={showStatus}
               />
             </div>
