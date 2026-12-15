@@ -1091,6 +1091,7 @@
   "metrology.resetView": "重置视图",
   "metrology.lockFigure": "锁定",
   "metrology.unlockFigure": "解锁",
+  "metrology.unlockedFigure": "未锁定图面",
   "metrology.locked": "已锁定",
   "metrology.rebindNeedsReview": "重绑图面：请核对对齐后锁定",
   "metrology.duplicatePointName": "点位编号 “{name}” 在当前尺寸中已存在。",

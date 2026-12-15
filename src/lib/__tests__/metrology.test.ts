@@ -303,6 +303,7 @@ describe("metrology domain helpers", () => {
       hasLab: true,
       hasGage: true,
       figureCount: 2,
+      unlockedFigureCount: 1,
       needsReviewCount: 1,
     });
 
@@ -556,6 +557,62 @@ describe("metrology domain helpers", () => {
       hasLab: false,
       hasGage: false,
       figureCount: 0,
+      unlockedFigureCount: 0,
+      needsReviewCount: 0,
+    });
+    expect(getMetrologyEntryStatus(undefined)).toEqual({
+      hasLab: false,
+      hasGage: false,
+      figureCount: 0,
+      unlockedFigureCount: 0,
+      needsReviewCount: 0,
+    });
+
+    const withUnlockedFigures = {
+      ...createEmptyMetrologyDimensionEntry("dim-unlocked"),
+      labFigures: [
+        createPdfMetrologyFigure({
+          drawingId: "drw-1",
+          page: 1,
+          idFactory: () => "fig-lab-1",
+        }),
+      ],
+      gageFigures: [
+        toggleMetrologyFigureLock(
+          createImageMetrologyFigure({
+            assetId: "asset-1",
+            idFactory: () => "fig-gage-1",
+          }),
+          true,
+        ),
+        createImageMetrologyFigure({
+          assetId: "asset-2",
+          idFactory: () => "fig-gage-2",
+        }),
+      ],
+    };
+    expect(getMetrologyEntryStatus(withUnlockedFigures)).toEqual({
+      hasLab: true,
+      hasGage: true,
+      figureCount: 3,
+      unlockedFigureCount: 2,
+      needsReviewCount: 0,
+    });
+
+    const withAllLockedFigures = {
+      ...withUnlockedFigures,
+      labFigures: withUnlockedFigures.labFigures.map((f) =>
+        toggleMetrologyFigureLock(f, true),
+      ),
+      gageFigures: withUnlockedFigures.gageFigures.map((f) =>
+        toggleMetrologyFigureLock(f, true),
+      ),
+    };
+    expect(getMetrologyEntryStatus(withAllLockedFigures)).toEqual({
+      hasLab: true,
+      hasGage: true,
+      figureCount: 3,
+      unlockedFigureCount: 0,
       needsReviewCount: 0,
     });
 

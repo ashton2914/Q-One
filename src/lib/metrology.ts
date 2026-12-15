@@ -488,10 +488,17 @@ export function getMetrologyEntryStatus(entry: MetrologyDimensionEntry | undefin
   hasLab: boolean;
   hasGage: boolean;
   figureCount: number;
+  unlockedFigureCount: number;
   needsReviewCount: number;
 } {
   if (!entry) {
-    return { hasLab: false, hasGage: false, figureCount: 0, needsReviewCount: 0 };
+    return {
+      hasLab: false,
+      hasGage: false,
+      figureCount: 0,
+      unlockedFigureCount: 0,
+      needsReviewCount: 0,
+    };
   }
   const hasLab =
     entry.lab.equipmentName.trim().length > 0 ||
@@ -507,11 +514,13 @@ export function getMetrologyEntryStatus(entry: MetrologyDimensionEntry | undefin
     entry.gage.steps.length > 0 ||
     entry.gageFigures.length > 0;
   const allFigs = [...entry.labFigures, ...entry.gageFigures];
+  const unlockedFigureCount = allFigs.filter((f) => !f.locked).length;
   const needsReviewCount = allFigs.filter((f) => Boolean(f.needsReview)).length;
   return {
     hasLab,
     hasGage,
     figureCount: allFigs.length,
+    unlockedFigureCount,
     needsReviewCount,
   };
 }

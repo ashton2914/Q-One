@@ -1282,11 +1282,13 @@ export const MetrologyWorkspace = memo(function MetrologyWorkspace({
                                       </Badge>
                                     ) : (
                                       <>
-                                        {status.needsReviewCount > 0 && (
+                                        {status.unlockedFigureCount > 0 && (
                                           <span
-                                            title={t(
-                                              "metrology.rebindNeedsReview",
-                                            )}
+                                            title={
+                                              status.needsReviewCount > 0
+                                                ? t("metrology.rebindNeedsReview")
+                                                : t("metrology.unlockedFigure")
+                                            }
                                             className="h-2 w-2 rounded-full bg-amber-400"
                                           />
                                         )}

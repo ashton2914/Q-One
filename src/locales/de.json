@@ -1091,6 +1091,7 @@
   "metrology.resetView": "Ansicht zurücksetzen",
   "metrology.lockFigure": "Sperren",
   "metrology.unlockFigure": "Entsperren",
+  "metrology.unlockedFigure": "Entsperrte Abbildung",
   "metrology.locked": "Gesperrt",
   "metrology.rebindNeedsReview": "Rebound: verify alignment & lock",
   "metrology.duplicatePointName": "Point name \"{name}\" is already used in this dimension.",
