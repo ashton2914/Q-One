@@ -108,8 +108,8 @@ export const MetrologyProcessQuadrant = forwardRef<
   const { t } = useI18n();
   const [draftStep, setDraftStep] = useState("");
   const [draftMentions, setDraftMentions] = useState<MetrologyStepMention[]>([]);
-  const draftInputRef = useRef<HTMLInputElement>(null);
-  const stepEditInputRef = useRef<HTMLInputElement>(null);
+  const draftInputRef = useRef<HTMLTextAreaElement>(null);
+  const stepEditInputRef = useRef<HTMLTextAreaElement>(null);
   const focusedTargetRef = useRef<MentionTarget | null>(null);
 
   const [editingStepId, setEditingStepId] = useState<string | null>(null);
@@ -199,8 +199,14 @@ export const MetrologyProcessQuadrant = forwardRef<
     draftInputRef.current?.focus();
   };
 
+  const autoResizeTextarea = (el: HTMLTextAreaElement | null) => {
+    if (!el) return;
+    el.style.height = "auto";
+    el.style.height = `${el.scrollHeight}px`;
+  };
+
   const syncMentionState = (
-    inputEl: HTMLInputElement | null,
+    inputEl: HTMLTextAreaElement | null,
     text: string,
     target: MentionTarget,
   ) => {
@@ -273,7 +279,7 @@ export const MetrologyProcessQuadrant = forwardRef<
   };
 
   const handleMentionKeyDown = (
-    e: React.KeyboardEvent<HTMLInputElement>,
+    e: React.KeyboardEvent<HTMLTextAreaElement>,
   ): boolean => {
     if (!mentionPopup || orderedMatches.length === 0) return false;
     if (e.key === "ArrowDown") {
@@ -332,6 +338,14 @@ export const MetrologyProcessQuadrant = forwardRef<
       onStepEditingChangeRef.current?.(false);
     }
   }, [editingStepId]);
+
+  useEffect(() => {
+    autoResizeTextarea(draftInputRef.current);
+  }, [draftStep]);
+
+  useEffect(() => {
+    autoResizeTextarea(stepEditInputRef.current);
+  }, [editingStepId, editingStepValue]);
 
   useImperativeHandle(
     ref,
@@ -688,10 +702,10 @@ export const MetrologyProcessQuadrant = forwardRef<
                 </span>
 
                 {isEditing ? (
-                  <input
+                  <textarea
                     ref={stepEditInputRef}
                     autoFocus
-                    type="text"
+                    rows={1}
                     value={editingStepValue}
                     onFocus={() => {
                       focusedTargetRef.current = { kind: "step", stepId: step.id };
@@ -700,6 +714,7 @@ export const MetrologyProcessQuadrant = forwardRef<
                     onChange={(e) => {
                       const val = e.target.value;
                       setEditingStepValue(val);
+                      autoResizeTextarea(e.currentTarget);
                       syncMentionState(e.currentTarget, val, {
                         kind: "step",
                         stepId: step.id,
@@ -727,7 +742,7 @@ export const MetrologyProcessQuadrant = forwardRef<
                         setMentionPopup(null);
                       }
                     }}
-                    className="min-w-0 flex-1 rounded border border-border-focus bg-surface-chrome px-1.5 py-0.5 text-xs text-ink-primary outline-none"
+                    className="min-w-0 flex-1 resize-none overflow-hidden rounded border border-border-focus bg-surface-chrome px-1.5 py-0.5 text-xs leading-4 text-ink-primary outline-none"
                   />
                 ) : (
                   <div
@@ -843,10 +858,10 @@ export const MetrologyProcessQuadrant = forwardRef<
 
         {/* Add Next Step Input */}
         {!props.readOnly && (
-          <div className="mt-2 flex items-center gap-1.5">
-            <Input
+          <div className="mt-2 flex items-start gap-1.5">
+            <textarea
               ref={draftInputRef}
-              surface="on-chrome"
+              rows={1}
               value={draftStep}
               placeholder={t("metrology.addStepPlaceholder")}
               onFocus={() => {
@@ -862,6 +877,7 @@ export const MetrologyProcessQuadrant = forwardRef<
               onChange={(e) => {
                 const val = e.target.value;
                 setDraftStep(val);
+                autoResizeTextarea(e.currentTarget);
                 syncMentionState(e.currentTarget, val, { kind: "draft" });
               }}
               onKeyDown={(e) => {
@@ -872,6 +888,7 @@ export const MetrologyProcessQuadrant = forwardRef<
                   handleAddStep();
                 }
               }}
+              className="min-w-0 flex-1 resize-none overflow-hidden rounded border border-border-control bg-surface-canvas px-2 py-1 text-xs leading-4 text-ink-primary placeholder:text-ink-disabled focus:border-border-focus focus:outline-none"
             />
             <Button
               variant="secondary"
