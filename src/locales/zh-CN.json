@@ -609,6 +609,8 @@
   "dimensions.noPointsOnPage": "第 {page} 页暂无点位标注",
   "dimensions.togglePointGroupTitle": "点击全选/取消全部 {count} 个点，或拖入联合定义组",
   "dimensions.togglePointDragTitle": "{tip} — 点击切换，拖入联合定义组",
+  "dimensions.pointAssignedToJointSetTitle": "{tip} — 已分配至组 {index}",
+  "dimensions.pointGroupAllAssignedTitle": "点击全选/取消全部 {count} 个点（均已分配至联合定义组）",
   "dimensions.jointDefinitionSets": "联合定义组",
   "dimensions.onePerSet": "1 / 组",
   "dimensions.newJointSetTitle": "创建联合定义组 — 组内点位合并计为 1 个",

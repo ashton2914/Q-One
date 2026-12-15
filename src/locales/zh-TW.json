@@ -609,6 +609,8 @@
   "dimensions.noPointsOnPage": "第 {page} 頁尚無點標註",
   "dimensions.togglePointGroupTitle": "點擊以切換全部 {count} 個點，或拖曳至聯合定義組",
   "dimensions.togglePointDragTitle": "{tip} — 點擊以切換，拖曳至聯合定義組",
+  "dimensions.pointAssignedToJointSetTitle": "{tip} — 已指派至組 {index}",
+  "dimensions.pointGroupAllAssignedTitle": "點擊全選/取消全部 {count} 個點（均已指派至聯合定義組）",
   "dimensions.jointDefinitionSets": "聯合定義組",
   "dimensions.onePerSet": "1 / 組",
   "dimensions.newJointSetTitle": "建立聯合定義組 — 組內的點合計視為 1 個",

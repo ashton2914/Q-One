@@ -7,6 +7,7 @@ import {
   createProjectFromPdf,
   duplicateDimension,
   duplicateDimensionsBatch,
+  findPointLinkedSet,
   findTypeCompletion,
   formatScopedAnnotationLabel,
   formatTolerance,
@@ -667,15 +668,29 @@ describe("dimensions", () => {
       ),
     ).toBeNull();
 
-    // Moving a point from set s1 to set s2 removes it from s1 and ensures linkedPointIds includes it
+    // findPointLinkedSet returns the owning set & 1-based index, or null when unassigned
+    const sets = [
+      { id: "s1", pointIds: ["p1", "p2"] },
+      { id: "s2", pointIds: [] },
+    ];
+    expect(findPointLinkedSet(sets, "p1")).toEqual({ set: sets[0], index: 1 });
+    expect(findPointLinkedSet(sets, "p3")).toBeNull();
+
+    // By default, adding a point already assigned to another set skips it (enforces uniqueness)
+    const guarded = assignPointsToLinkedSet(["p1", "p2"], sets, "s2", ["p2", "p3"]);
+    expect(guarded.linkedPointIds).toEqual(["p1", "p2", "p3"]);
+    expect(guarded.linkedPointSets).toEqual([
+      { id: "s1", pointIds: ["p1", "p2"] },
+      { id: "s2", pointIds: ["p3"] },
+    ]);
+
+    // With allowReassign: true (explicit chip-to-set drag), moving p2 from s1 to s2 removes it from s1
     const moved = assignPointsToLinkedSet(
       ["p1", "p2"],
-      [
-        { id: "s1", pointIds: ["p1", "p2"] },
-        { id: "s2", pointIds: [] },
-      ],
+      sets,
       "s2",
       ["p2", "p3"],
+      { allowReassign: true },
     );
     expect(moved.linkedPointIds).toEqual(["p1", "p2", "p3"]);
     expect(moved.linkedPointSets).toEqual([
