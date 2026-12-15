@@ -298,7 +298,7 @@ export function MetrologyFigureQuadrant({
                 {fig.locked && (
                   <Lock className="h-2.5 w-2.5 shrink-0 text-emerald-400" />
                 )}
-                {!fig.locked && (
+                {(fig.needsReview || !fig.locked) && (
                   <span
                     title={
                       fig.needsReview
@@ -400,6 +400,7 @@ export function MetrologyFigureQuadrant({
         {activeFigure ? (
           <MetrologyFigureCanvas
             figure={readOnly ? { ...activeFigure, locked: true } : activeFigure}
+            readOnly={readOnly}
             dimension={dimension}
             linkedPoints={linkedPoints}
             linkedNotes={linkedNotes}
