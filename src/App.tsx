@@ -70,7 +70,10 @@ import {
   saveLocalWorkspaceState,
   setRemoteBlobResolver,
 } from "./lib/tauriApi";
-import { buildWorkspaceStateKey } from "./lib/workspaceStateKey";
+import {
+  buildWorkspaceStateKey,
+  resolveRestoredPartAndDrawing,
+} from "./lib/workspaceStateKey";
 import { parseQonePasswordError } from "./lib/projectSecurity";
 import { I18nProvider } from "./contexts/I18nContext";
 import {
@@ -1232,6 +1235,7 @@ export default function App() {
       options?: { forceUnlock?: boolean; password?: string },
     ): Promise<boolean> => {
       try {
+        await latestWorkspaceFlushRef.current?.();
         const opened = await openProject(path, options);
         setIsProjectEncrypted(Boolean(opened.isEncrypted));
         setPasswordModalState(null);
@@ -1241,12 +1245,18 @@ export default function App() {
       );
       const ws = localWs ?? normalized.workspaceState ?? null;
 
-      // Resolve remembered drawing & load its PDF bytes if different from backend default
+      // Resolve remembered part & drawing consistently
       const validDrawingIds = new Set(normalized.drawings.map((d) => d.id));
-      const restoredDrawingId =
-        ws?.activeDrawingId && validDrawingIds.has(ws.activeDrawingId)
-          ? ws.activeDrawingId
-          : opened.activeDrawingId;
+      const {
+        activePartId: initialPartId,
+        selectedPartId: initialSelectedPartId,
+        activeDrawingId: restoredDrawingId,
+      } = resolveRestoredPartAndDrawing({
+        parts: normalized.parts,
+        drawings: normalized.drawings,
+        workspaceState: ws,
+        fallbackDrawingId: opened.activeDrawingId,
+      });
 
       const restoredPdfBytes: Uint8Array | null = opened.pdfBytes ?? null;
 
@@ -1260,15 +1270,6 @@ export default function App() {
         )
           ? ws.activeAnnotsetId
           : resolveLatestAnnotsetId(restoredDrawing);
-
-      const validPartIds = new Set(normalized.parts.map((p) => p.id));
-      const ownerPart = restoredDrawingId
-        ? normalized.parts.find((p) => p.drawingIds.includes(restoredDrawingId))
-        : undefined;
-      const initialPartId =
-        ws?.activePartId && validPartIds.has(ws.activePartId)
-          ? ws.activePartId
-          : ownerPart?.id ?? normalized.parts[0]?.id ?? null;
 
       const restoredModule: ActiveModule =
         ws?.activeModule === "drawing" ||
@@ -1307,11 +1308,7 @@ export default function App() {
       drawingLoadSeqRef.current += 1;
       setProject(normalized);
       setProjectFilePath(path);
-      setSelectedPartId(
-        ws?.selectedPartId && validPartIds.has(ws.selectedPartId)
-          ? ws.selectedPartId
-          : initialPartId,
-      );
+      setSelectedPartId(initialSelectedPartId);
       setActivePartId(initialPartId);
       setDrawingSidebarView(restoredSidebarView);
       setDrawingAnnotsetMode(restoredReviewMode);
@@ -1789,13 +1786,17 @@ export default function App() {
       const appWindow = getCurrentWindow();
       void appWindow
         .onCloseRequested(async (event) => {
-          if (!shouldBlockWindowClose(isDirtyRef.current)) return;
+          if (!shouldBlockWindowClose(isDirtyRef.current)) {
+            await latestWorkspaceFlushRef.current?.();
+            return;
+          }
           event.preventDefault();
           const discard = await confirmAction(
             t("app.confirmDiscardClose"),
             { title: t("app.unsavedChangesTitle"), kind: "warning" },
           );
           if (discard) {
+            await latestWorkspaceFlushRef.current?.();
             isDirtyRef.current = false;
             await appWindow.destroy();
           }
@@ -1997,6 +1998,18 @@ export default function App() {
     activeMetrologyDimensionId,
   ]);
 
+  const latestWorkspaceFlushRef = useRef<(() => Promise<void>) | null>(null);
+  latestWorkspaceFlushRef.current = project
+    ? () =>
+        saveLocalWorkspaceState(
+          buildWorkspaceStateKey({
+            projectId: project.projectId,
+            remoteServerFingerprint: remoteSession?.serverInfo.fingerprint ?? null,
+          }),
+          buildCurrentWorkspaceState(),
+        )
+    : null;
+
   useEffect(() => {
     if (!project) return;
     const key = buildWorkspaceStateKey({
@@ -2020,6 +2033,7 @@ export default function App() {
 
   const handleOpenRemoteProject = useCallback(
     async (ctx: ConnectedServerContext) => {
+      await latestWorkspaceFlushRef.current?.();
       const hydrationSeq = ++remoteHydrationSeqRef.current;
       const outlineRes = await ctx.client.call<ServerProjectOutline>("project.outline", {
         projectId: ctx.projectSummary.id,
@@ -2064,6 +2078,14 @@ export default function App() {
           remoteProjectRef.current?.assets?.find((a) => a.id === assetId)?.archivePath ?? null,
       });
 
+      const remoteWs = await loadLocalWorkspaceState(
+        buildWorkspaceStateKey({
+          projectId: outline.id,
+          remoteServerFingerprint: ctx.serverInfo.fingerprint,
+        }),
+      );
+      restoredRemoteWsRef.current = remoteWs;
+
       remoteUnitVersionsRef.current = versions;
       lastSyncedUnitsRef.current = extractUnitsFromProject(assembled);
       setRemotePartCaps(outline.partCapabilities ?? {});
@@ -2074,33 +2096,19 @@ export default function App() {
       setProjectFilePath(null);
       setIsProjectEncrypted(ctx.serverInfo.encryptedMode);
 
-      const remoteWs = await loadLocalWorkspaceState(
-        buildWorkspaceStateKey({
-          projectId: outline.id,
-          remoteServerFingerprint: ctx.serverInfo.fingerprint,
-        }),
-      );
-      restoredRemoteWsRef.current = remoteWs;
-      const validPartIds = new Set(assembled.parts.map((p) => p.id));
       const validDrwIds = new Set(assembled.drawings.map((d) => d.id));
-      const restoredDrwId =
-        remoteWs?.activeDrawingId && validDrwIds.has(remoteWs.activeDrawingId)
-          ? remoteWs.activeDrawingId
-          : assembled.drawings[0]?.id ?? null;
+      const {
+        activePartId: restoredActivePart,
+        selectedPartId: restoredSelectedPart,
+        activeDrawingId: restoredDrwId,
+      } = resolveRestoredPartAndDrawing({
+        parts: assembled.parts,
+        drawings: assembled.drawings,
+        workspaceState: remoteWs,
+      });
       const restoredDrw = restoredDrwId
         ? assembled.drawings.find((d) => d.id === restoredDrwId) ?? null
         : null;
-      const ownerPart = restoredDrwId
-        ? assembled.parts.find((p) => p.drawingIds.includes(restoredDrwId))
-        : undefined;
-      const restoredActivePart =
-        remoteWs?.activePartId && validPartIds.has(remoteWs.activePartId)
-          ? remoteWs.activePartId
-          : ownerPart?.id ?? assembled.parts[0]?.id ?? null;
-      const restoredSelectedPart =
-        remoteWs?.selectedPartId && validPartIds.has(remoteWs.selectedPartId)
-          ? remoteWs.selectedPartId
-          : restoredActivePart;
       const restoredMod: ActiveModule =
         remoteWs?.activeModule === "drawing" ||
         remoteWs?.activeModule === "annotations" ||
@@ -2281,13 +2289,7 @@ export default function App() {
   const handleCloseProject = useCallback(async () => {
     if (!project) return;
     if (!(await confirmDiscardIfDirty())) return;
-    await saveLocalWorkspaceState(
-      buildWorkspaceStateKey({
-        projectId: project.projectId,
-        remoteServerFingerprint: remoteSession?.serverInfo.fingerprint ?? null,
-      }),
-      buildCurrentWorkspaceState(),
-    );
+    await latestWorkspaceFlushRef.current?.();
     restoredRemoteWsRef.current = null;
     try {
       await clearDrawings();
@@ -2324,7 +2326,7 @@ export default function App() {
     setActiveMetrologyDimensionId(null);
     setIsDirty(false);
     showStatus("info", t("app.statusProjectClosed"));
-  }, [project, confirmDiscardIfDirty, showStatus, t]);
+  }, [project, remoteSession, buildCurrentWorkspaceState, confirmDiscardIfDirty, showStatus, t]);
 
   // Project / BOM handlers
   const handleRenameProject = useCallback(
@@ -4052,6 +4054,10 @@ export default function App() {
           : preferredLatestId;
 
       if (targetDrawingId !== activeDrawingId || !pdfBytes) {
+        if (targetDrawingId !== activeDrawingId) {
+          setActiveDrawingId(targetDrawingId);
+          setPdfBytes(null);
+        }
         const seq = ++drawingLoadSeqRef.current;
         try {
           const bytes = await getDrawingBytes(targetDrawingId);
