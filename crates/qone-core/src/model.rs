@@ -367,6 +367,8 @@ pub struct MeasurementDataset {
 #[serde(rename_all = "camelCase", default)]
 pub struct ProjectWorkspaceState {
     pub active_module: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub selected_part_id: Option<String>,
     pub active_part_id: Option<String>,
     pub active_drawing_id: Option<String>,
     #[serde(alias = "activeAnnotationRevisionId")]

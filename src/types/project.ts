@@ -517,6 +517,7 @@ export interface PointGroup {
 
 export interface ProjectWorkspaceState {
   activeModule?: ActiveModule;
+  selectedPartId?: string | null;
   activePartId?: string | null;
   activeDrawingId?: string | null;
   activeAnnotsetId?: string | null;
