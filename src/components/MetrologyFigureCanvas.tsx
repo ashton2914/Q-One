@@ -32,6 +32,7 @@ import type {
 import {
   buildPointReferenceCandidates,
   clampNormalizedCoord,
+  dismissMetrologyFigureReview,
   filterPointReferenceCandidates,
   findOverlaysInNormalizedRect,
   isMetrologyCircleNameTaken,
@@ -149,6 +150,7 @@ export interface MetrologyFigureCanvasProps {
     key: number;
   } | null;
   onChangeFigure: (next: MetrologyFigure) => void;
+  readOnly?: boolean;
   onPasteImageFile?: (file: File) => void;
   onNotify?: (kind: "info" | "error", text: string) => void;
   pickPointActive?: boolean;
@@ -174,6 +176,7 @@ export function MetrologyFigureCanvas({
   pointFigureTitleById,
   highlightRequest,
   onChangeFigure,
+  readOnly = false,
   onPasteImageFile,
   onNotify,
   pickPointActive = false,
@@ -3177,13 +3180,24 @@ export function MetrologyFigureCanvas({
         })}
 
       {/* Needs Review Banner */}
-      {figure.needsReview && !figure.locked && (
+      {figure.needsReview && (
         <div
           data-canvas-ui="true"
           className="absolute top-2 left-2 z-30 flex items-center gap-1.5 rounded border border-amber-500/40 bg-amber-950/90 px-2 py-1 text-[11px] text-amber-200"
         >
           <span className="h-1.5 w-1.5 rounded-full bg-amber-400" />
           <span>{t("metrology.rebindNeedsReview")}</span>
+          {!readOnly && (
+            <button
+              type="button"
+              onClick={() => onChangeFigure(dismissMetrologyFigureReview(figure))}
+              title={t("metrology.dismissReviewReminder")}
+              aria-label={t("metrology.dismissReviewReminder")}
+              className="ml-0.5 flex h-4 w-4 items-center justify-center rounded text-amber-300 transition-colors hover:bg-amber-500/25 hover:text-amber-100"
+            >
+              <Check className="h-3 w-3" />
+            </button>
+          )}
         </div>
       )}
 

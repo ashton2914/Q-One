@@ -994,6 +994,16 @@ export function toggleMetrologyFigureLock(
   };
 }
 
+export function dismissMetrologyFigureReview(
+  figure: MetrologyFigure,
+): MetrologyFigure {
+  if (!figure.needsReview) return figure;
+  return {
+    ...figure,
+    needsReview: false,
+  };
+}
+
 export function ensureDefaultLabDrawingFigures(params: {
   figures: readonly MetrologyFigure[];
   dimension: Dimension | null;
@@ -1162,7 +1172,6 @@ function migrateFigureOnRebind(
       ...cloned,
       drawingId: targetDrawingId,
       page: nextPage,
-      locked: false,
       needsReview: true,
     };
   }

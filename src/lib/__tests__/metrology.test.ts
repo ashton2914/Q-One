@@ -45,6 +45,7 @@ import {
   resolveMetrologyPointDisplayName,
   resolvePointRenameInput,
   toggleMetrologyFigureLock,
+  dismissMetrologyFigureReview,
   updateMetrologyDimensionEntry,
   updateMetrologyStep,
 } from "../metrology";
@@ -179,6 +180,19 @@ describe("metrology domain helpers", () => {
     expect(unlocked.locked).toBe(false);
   });
 
+  it("dismisses needsReview without unlocking a locked figure", () => {
+    const fig = createPdfMetrologyFigure({
+      drawingId: "drw-1",
+      page: 1,
+      idFactory: () => "fig-review",
+    });
+    const lockedWithReview = { ...fig, locked: true, needsReview: true };
+    const dismissed = dismissMetrologyFigureReview(lockedWithReview);
+    expect(dismissed.locked).toBe(true);
+    expect(dismissed.needsReview).toBe(false);
+    expect(dismissMetrologyFigureReview(dismissed)).toBe(dismissed);
+  });
+
   it("rebinds to a new locked annotset using Option A (remaps PDF figures unlocked+needsReview, keeps images intact)", () => {
     const sourceDims: Dimension[] = [
       makeDim({ id: "dim-a1", drawingId: "drw-1", annotsetId: "as-1", balloonNumber: 1, name: "Width" }),
@@ -281,14 +295,14 @@ describe("metrology domain helpers", () => {
     expect(migratedEntry.gage.inspectionFrequency).toBe("5 pcs / shift");
     expect(migratedEntry.gage.constraintState).toBe("free");
 
-    // PDF figure migrated per Option A: targetDrawingId, page clamped to 3, view & P1/L1 preserved, unlocked + needsReview
+    // PDF figure migrated: targetDrawingId, page clamped to 3, view & P1/L1 preserved, lock state preserved + needsReview
     const migratedPdf = migratedEntry.labFigures[0];
     expect(migratedPdf.drawingId).toBe("drw-2");
     expect(migratedPdf.page).toBe(3);
     expect(migratedPdf.view).toEqual({ zoomFactor: 2.2, panX: -40, panY: 25 });
     expect(migratedPdf.points).toHaveLength(1);
     expect(migratedPdf.lines).toHaveLength(1);
-    expect(migratedPdf.locked).toBe(false);
+    expect(migratedPdf.locked).toBe(true);
     expect(migratedPdf.needsReview).toBe(true);
 
     // Pasted image figure preserved intact
