@@ -1,5 +1,6 @@
 import { invoke } from "@tauri-apps/api/core";
 import { open, save } from "@tauri-apps/plugin-dialog";
+import { ByteLruCache } from "./blobLru";
 import {
   DEFAULT_PDF_DISPLAY_SETTINGS,
   normalizePdfDisplaySettings,
@@ -144,19 +145,59 @@ export async function importPdf(path: string): Promise<ImportedPdfPayload> {
   };
 }
 
-const fallbackDrawingMemory = new Map<string, Uint8Array>();
+const remoteDrawingLru = new ByteLruCache(256 * 1024 * 1024);
+const remoteAssetLru = new ByteLruCache(64 * 1024 * 1024);
+const inflightBlobFetches = new Map<string, Promise<Uint8Array>>();
+
+export interface RemoteBlobResolver {
+  cacheNamespace: string;
+  fetchBlob: (archivePath: string) => Promise<Uint8Array>;
+  resolveDrawingPath: (drawingId: string) => string | null;
+  resolveAssetPath: (assetId: string) => string | null;
+}
+
+let activeRemoteResolver: RemoteBlobResolver | null = null;
+
+export function setRemoteBlobResolver(resolver: RemoteBlobResolver | null): void {
+  activeRemoteResolver = resolver;
+  if (!resolver) {
+    inflightBlobFetches.clear();
+  }
+}
 
 export function setRemoteCachedDrawingBytes(drawingId: string, bytes: Uint8Array): void {
-  fallbackDrawingMemory.set(drawingId, bytes);
+  remoteDrawingLru.set(drawingId, bytes);
 }
 
 export function setRemoteCachedAssetBytes(assetId: string, bytes: Uint8Array): void {
-  fallbackAssetMemory.set(assetId, bytes);
+  remoteAssetLru.set(assetId, bytes);
 }
 
 export function clearRemoteCachedBlobs(): void {
-  fallbackDrawingMemory.clear();
-  fallbackAssetMemory.clear();
+  activeRemoteResolver = null;
+  remoteDrawingLru.clear();
+  remoteAssetLru.clear();
+  inflightBlobFetches.clear();
+}
+
+async function getDiskCachedBlob(cacheKey: string): Promise<Uint8Array | null> {
+  if (!isTauriRuntime()) return null;
+  try {
+    const buf = await invoke<ArrayBuffer>("get_cached_blob", { cacheKey });
+    if (buf && buf.byteLength > 0) {
+      return new Uint8Array(buf);
+    }
+  } catch {
+    // Ignore disk cache miss/error
+  }
+  return null;
+}
+
+function putDiskCachedBlob(cacheKey: string, bytes: Uint8Array): void {
+  if (!isTauriRuntime() || bytes.byteLength === 0) return;
+  void invoke<void>("put_cached_blob", bytes, {
+    headers: { "x-cache-key": cacheKey },
+  }).catch(() => undefined);
 }
 
 const FALLBACK_SERVER_TOKEN_PREFIX = "qone.serverSessionToken.";
@@ -200,23 +241,50 @@ export async function deleteServerSessionToken(serverId: string): Promise<void> 
 }
 
 export async function getDrawingBytes(drawingId: string): Promise<Uint8Array> {
-  const remoteCached = fallbackDrawingMemory.get(drawingId);
+  const remoteCached = remoteDrawingLru.get(drawingId);
   if (remoteCached) {
     return remoteCached;
   }
-  const raw = await invoke<number[]>("get_drawing_bytes", { drawingId });
-  return new Uint8Array(raw);
+  const resolver = activeRemoteResolver;
+  if (resolver) {
+    const archivePath = resolver.resolveDrawingPath(drawingId);
+    if (!archivePath) {
+      throw new Error(`Drawing '${drawingId}' has no archive path.`);
+    }
+    const inflightKey = `drw:${drawingId}`;
+    const existing = inflightBlobFetches.get(inflightKey);
+    if (existing) return existing;
+    const task = (async () => {
+      const diskKey = `${resolver.cacheNamespace}|${archivePath}`;
+      const diskHit = await getDiskCachedBlob(diskKey);
+      if (diskHit) {
+        remoteDrawingLru.set(drawingId, diskHit);
+        return diskHit;
+      }
+      const bytes = await resolver.fetchBlob(archivePath);
+      remoteDrawingLru.set(drawingId, bytes);
+      putDiskCachedBlob(diskKey, bytes);
+      return bytes;
+    })().finally(() => {
+      inflightBlobFetches.delete(inflightKey);
+    });
+    inflightBlobFetches.set(inflightKey, task);
+    return task;
+  }
+  const buf = await invoke<ArrayBuffer>("get_drawing_bytes", { drawingId });
+  return new Uint8Array(buf);
 }
 
 export async function removeDrawingBytes(drawingId: string): Promise<void> {
+  remoteDrawingLru.delete(drawingId);
   await invoke<void>("remove_drawing_bytes", { drawingId });
 }
 
 export async function clearDrawings(): Promise<void> {
+  remoteDrawingLru.clear();
+  remoteAssetLru.clear();
   await invoke<void>("clear_drawings");
 }
-
-const fallbackAssetMemory = new Map<string, Uint8Array>();
 
 function inferImageExtension(mimeType: string, filename: string): string {
   const mime = mimeType.trim().toLowerCase();
@@ -256,7 +324,7 @@ export async function importProjectAssetBytes(params: {
   if (!isTauriRuntime()) {
     const ext = inferImageExtension(params.mimeType, params.filename);
     const id = `asset-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
-    fallbackAssetMemory.set(id, params.bytes);
+    remoteAssetLru.set(id, params.bytes);
     return {
       id,
       filename: params.filename || `image.${ext}`,
@@ -272,28 +340,54 @@ export async function importProjectAssetBytes(params: {
 }
 
 export async function getProjectAssetBytes(assetId: string): Promise<Uint8Array> {
-  const remoteCached = fallbackAssetMemory.get(assetId);
+  const remoteCached = remoteAssetLru.get(assetId);
   if (remoteCached) {
     return remoteCached;
+  }
+  const resolver = activeRemoteResolver;
+  if (resolver) {
+    const archivePath = resolver.resolveAssetPath(assetId);
+    if (!archivePath) {
+      throw new Error(`Asset '${assetId}' has no archive path.`);
+    }
+    const inflightKey = `ast:${assetId}`;
+    const existing = inflightBlobFetches.get(inflightKey);
+    if (existing) return existing;
+    const task = (async () => {
+      const diskKey = `${resolver.cacheNamespace}|${archivePath}`;
+      const diskHit = await getDiskCachedBlob(diskKey);
+      if (diskHit) {
+        remoteAssetLru.set(assetId, diskHit);
+        return diskHit;
+      }
+      const bytes = await resolver.fetchBlob(archivePath);
+      remoteAssetLru.set(assetId, bytes);
+      putDiskCachedBlob(diskKey, bytes);
+      return bytes;
+    })().finally(() => {
+      inflightBlobFetches.delete(inflightKey);
+    });
+    inflightBlobFetches.set(inflightKey, task);
+    return task;
   }
   if (!isTauriRuntime()) {
     throw new Error(`Asset '${assetId}' is not loaded in memory.`);
   }
-  const raw = await invoke<number[]>("get_project_asset_bytes", { assetId });
-  return new Uint8Array(raw);
+  const buf = await invoke<ArrayBuffer>("get_project_asset_bytes", { assetId });
+  return new Uint8Array(buf);
 }
 
 export async function removeProjectAssetBytes(assetId: string): Promise<void> {
+  remoteAssetLru.delete(assetId);
   if (!isTauriRuntime()) {
-    fallbackAssetMemory.delete(assetId);
     return;
   }
   await invoke<void>("remove_project_asset_bytes", { assetId });
 }
 
 export async function clearProjectAssets(): Promise<void> {
+  remoteAssetLru.clear();
   if (!isTauriRuntime()) {
-    fallbackAssetMemory.clear();
     return;
   }
   await invoke<void>("clear_project_assets");

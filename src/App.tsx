@@ -65,8 +65,7 @@ import {
 } from "./lib/serverSync";
 import {
   clearRemoteCachedBlobs,
-  setRemoteCachedAssetBytes,
-  setRemoteCachedDrawingBytes,
+  setRemoteBlobResolver,
 } from "./lib/tauriApi";
 import { parseQonePasswordError } from "./lib/projectSecurity";
 import { I18nProvider } from "./contexts/I18nContext";
@@ -371,6 +370,9 @@ export default function App() {
   const [remoteExportOpen, setRemoteExportOpen] = useState(false);
   const remoteUnitVersionsRef = useRef<Record<string, number>>({});
   const lastSyncedUnitsRef = useRef<Record<string, unknown>>({});
+  const loadedUnitKeysRef = useRef<Set<string>>(new Set());
+  const remoteHydrationSeqRef = useRef(0);
+  const remoteProjectRef = useRef<ProjectData | null>(null);
   const applyingRemoteRef = useRef(false);
   const localAutoSaveInFlightRef = useRef(false);
   const localAutoSavePendingRef = useRef(false);
@@ -1210,14 +1212,7 @@ export default function App() {
           ? ws.activeDrawingId
           : opened.activeDrawingId;
 
-      let restoredPdfBytes = opened.pdfBytes;
-      if (restoredDrawingId && restoredDrawingId !== opened.activeDrawingId) {
-        try {
-          restoredPdfBytes = await getDrawingBytes(restoredDrawingId);
-        } catch {
-          restoredPdfBytes = opened.pdfBytes;
-        }
-      }
+      const restoredPdfBytes: Uint8Array | null = opened.pdfBytes ?? null;
 
       const restoredDrawing = restoredDrawingId
         ? normalized.drawings.find((d) => d.id === restoredDrawingId) ?? null
@@ -1784,7 +1779,9 @@ export default function App() {
       const dirtyKeys = diffDirtyUnits(lastSyncedUnitsRef.current, nextUnits).filter(
         (k) => k !== "part_tree",
       );
-      const deletedKeys = diffDeletedUnits(lastSyncedUnitsRef.current, nextUnits);
+      const deletedKeys = diffDeletedUnits(lastSyncedUnitsRef.current, nextUnits).filter((k) =>
+        loadedUnitKeysRef.current.has(k),
+      );
       if (dirtyKeys.length === 0 && deletedKeys.length === 0) {
         setIsDirty(false);
         return;
@@ -1802,6 +1799,7 @@ export default function App() {
         if (res.status === 200 && res.result) {
           remoteUnitVersionsRef.current[unitKey] = res.result.version;
           lastSyncedUnitsRef.current[unitKey] = nextUnits[unitKey];
+          loadedUnitKeysRef.current.add(unitKey);
           setRemoteConflict((prev) => (prev?.unitKey === unitKey ? null : prev));
         } else if (res.status === 409 && res.result) {
           setRemoteConflict(res.result as unknown as ServerConflictPayload);
@@ -1861,6 +1859,7 @@ export default function App() {
 
   const handleOpenRemoteProject = useCallback(
     async (ctx: ConnectedServerContext) => {
+      const hydrationSeq = ++remoteHydrationSeqRef.current;
       const outlineRes = await ctx.client.call<ServerProjectOutline>("project.outline", {
         projectId: ctx.projectSummary.id,
       });
@@ -1868,48 +1867,41 @@ export default function App() {
         throw new Error(outlineRes.error ?? "Failed to load remote project outline.");
       }
       const outline = outlineRes.result;
-      const envelopes: ServerUnitEnvelope[] = [];
-      for (const u of outline.units) {
-        const uRes = await ctx.client.call<ServerUnitEnvelope>("project.getUnit", {
-          projectId: outline.id,
-          unitKey: u.unitKey,
-        });
-        if (uRes.status === 200 && uRes.result) {
-          envelopes.push(uRes.result);
-        }
-      }
 
-      const { project: assembled, versions } = assembleProjectFromUnits(outline, envelopes);
+      // Stage 1: Fetch structural units (part_tree + drawing/asset metadata) in 1 batch RPC for instant open
+      const stage1Res = await ctx.client.call<{ units: ServerUnitEnvelope[] }>(
+        "project.getUnitsBatch",
+        {
+          projectId: outline.id,
+          prefixes: ["part_tree", "drawing:", "asset:"],
+        },
+      );
+      if (stage1Res.status !== 200 || !stage1Res.result) {
+        throw new Error(stage1Res.error ?? "Failed to load project structure.");
+      }
+      const stage1Envelopes = stage1Res.result.units;
+      const { project: assembled, versions } = assembleProjectFromUnits(outline, stage1Envelopes);
+
       clearRemoteCachedBlobs();
-      let initialPdf: Uint8Array | null = null;
-      for (const drw of assembled.drawings) {
-        try {
+      loadedUnitKeysRef.current = new Set(stage1Envelopes.map((u) => u.unitKey));
+      remoteProjectRef.current = assembled;
+      setRemoteBlobResolver({
+        cacheNamespace: `${ctx.serverInfo.fingerprint}|${outline.id}`,
+        fetchBlob: async (archivePath: string) => {
           const bRes = await ctx.client.call<{ bytesBase64: string }>("project.getBlob", {
             projectId: outline.id,
-            archivePath: drw.archivePath,
+            archivePath,
           });
-          if (bRes.status === 200 && bRes.result) {
-            const bytes = fromBase64(bRes.result.bytesBase64);
-            setRemoteCachedDrawingBytes(drw.id, bytes);
-            if (!initialPdf) initialPdf = bytes;
+          if (bRes.status !== 200 || !bRes.result) {
+            throw new Error(bRes.error ?? `Failed to load blob ${archivePath}`);
           }
-        } catch {
-          // Blob may not exist yet for empty drawings
-        }
-      }
-      for (const ast of assembled.assets ?? []) {
-        try {
-          const bRes = await ctx.client.call<{ bytesBase64: string }>("project.getBlob", {
-            projectId: outline.id,
-            archivePath: ast.archivePath,
-          });
-          if (bRes.status === 200 && bRes.result) {
-            setRemoteCachedAssetBytes(ast.id, fromBase64(bRes.result.bytesBase64));
-          }
-        } catch {
-          // Ignore missing asset blob
-        }
-      }
+          return fromBase64(bRes.result.bytesBase64);
+        },
+        resolveDrawingPath: (drawingId: string) =>
+          remoteProjectRef.current?.drawings.find((d) => d.id === drawingId)?.archivePath ?? null,
+        resolveAssetPath: (assetId: string) =>
+          remoteProjectRef.current?.assets?.find((a) => a.id === assetId)?.archivePath ?? null,
+      });
 
       remoteUnitVersionsRef.current = versions;
       lastSyncedUnitsRef.current = extractUnitsFromProject(assembled);
@@ -1926,8 +1918,54 @@ export default function App() {
       setActiveAnnotsetId(
         firstDrw?.latestAnnotsetId ?? firstDrw?.annotsets?.[0]?.id ?? null,
       );
-      setPdfBytes(initialPdf);
+      setPdfBytes(null);
       setIsDirty(false);
+
+      // Stage 2: Hydrate remaining units (annotsets, metrology, measurements) in background chunks
+      const remainingKeys = outline.units
+        .map((u) => u.unitKey)
+        .filter((k) => !loadedUnitKeysRef.current.has(k));
+      if (remainingKeys.length > 0) {
+        void (async () => {
+          const CHUNK_SIZE = 50;
+          for (let i = 0; i < remainingKeys.length; i += CHUNK_SIZE) {
+            if (remoteHydrationSeqRef.current !== hydrationSeq) return;
+            const chunk = remainingKeys.slice(i, i + CHUNK_SIZE);
+            try {
+              const res = await ctx.client.call<{ units: ServerUnitEnvelope[] }>(
+                "project.getUnitsBatch",
+                {
+                  projectId: outline.id,
+                  unitKeys: chunk,
+                },
+              );
+              if (remoteHydrationSeqRef.current !== hydrationSeq) return;
+              if (res.status !== 200 || !res.result) continue;
+              const batch = res.result.units;
+              for (const env of batch) {
+                remoteUnitVersionsRef.current[env.unitKey] = env.version;
+                lastSyncedUnitsRef.current[env.unitKey] = env.payload;
+                loadedUnitKeysRef.current.add(env.unitKey);
+              }
+              applyingRemoteRef.current = true;
+              setProject((prev) => {
+                if (!prev) return prev;
+                let next = prev;
+                for (const env of batch) {
+                  next = applyRemoteUnitUpdate(next, env.unitKey, env.payload);
+                }
+                remoteProjectRef.current = next;
+                return next;
+              });
+              window.setTimeout(() => {
+                applyingRemoteRef.current = false;
+              }, 0);
+            } catch {
+              // Best-effort background hydration
+            }
+          }
+        })();
+      }
 
       ctx.client.connectWs(outline.id, (ev) => {
         if (ev.type === "unitUpdated" && ev.project_id === outline.id) {
@@ -1987,6 +2025,9 @@ export default function App() {
       // ignore outside Tauri
     }
     remoteSession?.client.disconnectWs();
+    remoteHydrationSeqRef.current += 1;
+    loadedUnitKeysRef.current.clear();
+    remoteProjectRef.current = null;
     clearRemoteCachedBlobs();
     setRemoteSession(null);
     setRemotePresence([]);
@@ -5936,6 +5977,23 @@ export default function App() {
     },
     [project, activeDrawingId, pdfBytes, showStatus],
   );
+
+  // Keep remoteProjectRef in sync & lazily load active drawing PDF when entering Drawing/Annotations
+  remoteProjectRef.current = project;
+  useEffect(() => {
+    if (!project || !activeDrawingId || pdfBytes) return;
+    if (activeModule !== "drawing" && activeModule !== "annotations") return;
+    const seq = ++drawingLoadSeqRef.current;
+    void getDrawingBytes(activeDrawingId)
+      .then((bytes) => {
+        if (drawingLoadSeqRef.current === seq) {
+          setPdfBytes(bytes);
+        }
+      })
+      .catch(() => {
+        // Drawing may be empty or missing
+      });
+  }, [project, activeDrawingId, activeModule, pdfBytes]);
 
   const handleLocateAnnotationOnDrawing = useCallback(
     (dimensionId: string) => {

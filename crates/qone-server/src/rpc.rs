@@ -22,9 +22,9 @@ use crate::part_rbac::{
 use crate::project_store::{
     commit_unit, create_empty_project, delete_project, delete_unit, disable_encrypted_mode,
     enable_encrypted_mode, export_qone_project, get_audit_logs, get_blob, get_project_outline,
-    get_unit, import_qone_project, list_project_members, list_projects, load_all_parts, put_blob,
-    remove_project_member, rename_project, set_part_drawing_admin, set_project_member,
-    set_resource_acl, update_part_tree_for_user, CommitError, ProjectLocks,
+    get_unit, get_units_batch, import_qone_project, list_project_members, list_projects,
+    load_all_parts, put_blob, remove_project_member, rename_project, set_part_drawing_admin,
+    set_project_member, set_resource_acl, update_part_tree_for_user, CommitError, ProjectLocks,
 };
 use crate::ws::WsHub;
 use crate::SERVER_VERSION;
@@ -1236,6 +1236,26 @@ async fn dispatch_authed_rpc(
             let unit_key = params["unitKey"].as_str().unwrap_or("");
             match get_unit(&state.db, &state.keychain, project_id, unit_key, user) {
                 Ok(unit) => RpcInnerResponse::ok(serde_json::to_value(unit).unwrap()),
+                Err(e) => RpcInnerResponse::err(403, e),
+            }
+        }
+        "project.getUnitsBatch" => {
+            let project_id = params["projectId"].as_str().unwrap_or("");
+            let unit_keys: Option<Vec<String>> = params
+                .get("unitKeys")
+                .and_then(|v| serde_json::from_value(v.clone()).ok());
+            let prefixes: Option<Vec<String>> = params
+                .get("prefixes")
+                .and_then(|v| serde_json::from_value(v.clone()).ok());
+            match get_units_batch(
+                &state.db,
+                &state.keychain,
+                project_id,
+                unit_keys.as_deref(),
+                prefixes.as_deref(),
+                user,
+            ) {
+                Ok(units) => RpcInnerResponse::ok(serde_json::json!({ "units": units })),
                 Err(e) => RpcInnerResponse::err(403, e),
             }
         }

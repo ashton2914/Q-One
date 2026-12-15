@@ -1,3 +1,6 @@
+use crate::blob_cache::{
+    BoundedByteLru, DiskBlobCache, DEFAULT_ASSET_RAM_CACHE_BYTES, DEFAULT_DRAWING_RAM_CACHE_BYTES,
+};
 use crate::project_lock::{
     acquire_project_lock, canonical_project_path, ActiveProjectLock,
 };
@@ -6,16 +9,42 @@ pub use qone_core::model::*;
 use serde::Serialize;
 use std::collections::HashMap;
 use std::fs;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 use uuid::Uuid;
 
-#[derive(Default)]
+#[derive(Clone, Debug)]
+pub struct OpenArchiveHandle {
+    pub path: PathBuf,
+    pub password: Option<String>,
+    pub drawing_paths: HashMap<String, String>,
+    pub asset_paths: HashMap<String, String>,
+}
+
 pub struct AppState {
     pub drawings: Arc<Mutex<HashMap<String, Vec<u8>>>>,
     pub assets: Arc<Mutex<HashMap<String, Vec<u8>>>>,
+    pub drawing_cache: Mutex<BoundedByteLru>,
+    pub asset_cache: Mutex<BoundedByteLru>,
+    pub open_archive: Mutex<Option<OpenArchiveHandle>>,
+    pub disk_cache: DiskBlobCache,
     pub active_lock: Mutex<Option<ActiveProjectLock>>,
     pub active_password: Mutex<Option<String>>,
+}
+
+impl Default for AppState {
+    fn default() -> Self {
+        Self {
+            drawings: Arc::new(Mutex::new(HashMap::new())),
+            assets: Arc::new(Mutex::new(HashMap::new())),
+            drawing_cache: Mutex::new(BoundedByteLru::new(DEFAULT_DRAWING_RAM_CACHE_BYTES)),
+            asset_cache: Mutex::new(BoundedByteLru::new(DEFAULT_ASSET_RAM_CACHE_BYTES)),
+            open_archive: Mutex::new(None),
+            disk_cache: DiskBlobCache::default(),
+            active_lock: Mutex::new(None),
+            active_password: Mutex::new(None),
+        }
+    }
 }
 
 impl AppState {
@@ -78,19 +107,53 @@ pub fn import_pdf(
     })
 }
 
+pub fn get_drawing_bytes_inner(drawing_id: &str, state: &AppState) -> Result<Vec<u8>, String> {
+    {
+        let guard = state
+            .drawings
+            .lock()
+            .map_err(|_| "Internal state lock poisoned.".to_string())?;
+        if let Some(bytes) = guard.get(drawing_id) {
+            return Ok(bytes.clone());
+        }
+    }
+    {
+        let mut cache = state
+            .drawing_cache
+            .lock()
+            .map_err(|_| "Internal state lock poisoned.".to_string())?;
+        if let Some(bytes) = cache.get(drawing_id) {
+            return Ok(bytes);
+        }
+    }
+    let handle = {
+        let guard = state
+            .open_archive
+            .lock()
+            .map_err(|_| "Internal state lock poisoned.".to_string())?;
+        guard.clone()
+    };
+    if let Some(h) = handle {
+        if let Some(entry_path) = h.drawing_paths.get(drawing_id) {
+            let bytes = read_qone_entry(&h.path, h.password.as_deref(), entry_path)
+                .map_err(format_qone_open_error)?;
+            validate_pdf_bytes(&bytes)?;
+            if let Ok(mut cache) = state.drawing_cache.lock() {
+                cache.insert(drawing_id.to_string(), bytes.clone());
+            }
+            return Ok(bytes);
+        }
+    }
+    Err(format!("Drawing '{}' is not loaded in memory.", drawing_id))
+}
+
 #[tauri::command]
 pub fn get_drawing_bytes(
     drawing_id: String,
     state: tauri::State<'_, AppState>,
-) -> Result<Vec<u8>, String> {
-    let guard = state
-        .drawings
-        .lock()
-        .map_err(|_| "Internal state lock poisoned.".to_string())?;
-    guard
-        .get(&drawing_id)
-        .cloned()
-        .ok_or_else(|| format!("Drawing '{}' is not loaded in memory.", drawing_id))
+) -> Result<tauri::ipc::Response, String> {
+    let bytes = get_drawing_bytes_inner(&drawing_id, &state)?;
+    Ok(tauri::ipc::Response::new(bytes))
 }
 
 #[tauri::command]
@@ -98,29 +161,31 @@ pub fn remove_drawing_bytes(
     drawing_id: String,
     state: tauri::State<'_, AppState>,
 ) -> Result<(), String> {
-    let mut guard = state
-        .drawings
-        .lock()
-        .map_err(|_| "Internal state lock poisoned.".to_string())?;
-    guard.remove(&drawing_id);
+    if let Ok(mut guard) = state.drawings.lock() {
+        guard.remove(&drawing_id);
+    }
+    if let Ok(mut cache) = state.drawing_cache.lock() {
+        cache.remove(&drawing_id);
+    }
     Ok(())
 }
 
 #[tauri::command]
 pub fn clear_drawings(state: tauri::State<'_, AppState>) -> Result<(), String> {
-    {
-        let mut guard = state
-            .drawings
-            .lock()
-            .map_err(|_| "Internal state lock poisoned.".to_string())?;
+    if let Ok(mut guard) = state.drawings.lock() {
         guard.clear();
     }
-    {
-        let mut guard = state
-            .assets
-            .lock()
-            .map_err(|_| "Internal state lock poisoned.".to_string())?;
+    if let Ok(mut cache) = state.drawing_cache.lock() {
+        cache.clear();
+    }
+    if let Ok(mut guard) = state.assets.lock() {
         guard.clear();
+    }
+    if let Ok(mut cache) = state.asset_cache.lock() {
+        cache.clear();
+    }
+    if let Ok(mut oa) = state.open_archive.lock() {
+        *oa = None;
     }
     Ok(())
 }
@@ -160,19 +225,52 @@ pub fn import_project_asset_bytes(
     })
 }
 
+pub fn get_project_asset_bytes_inner(asset_id: &str, state: &AppState) -> Result<Vec<u8>, String> {
+    {
+        let guard = state
+            .assets
+            .lock()
+            .map_err(|_| "Internal state lock poisoned.".to_string())?;
+        if let Some(bytes) = guard.get(asset_id) {
+            return Ok(bytes.clone());
+        }
+    }
+    {
+        let mut cache = state
+            .asset_cache
+            .lock()
+            .map_err(|_| "Internal state lock poisoned.".to_string())?;
+        if let Some(bytes) = cache.get(asset_id) {
+            return Ok(bytes);
+        }
+    }
+    let handle = {
+        let guard = state
+            .open_archive
+            .lock()
+            .map_err(|_| "Internal state lock poisoned.".to_string())?;
+        guard.clone()
+    };
+    if let Some(h) = handle {
+        if let Some(entry_path) = h.asset_paths.get(asset_id) {
+            let bytes = read_qone_entry(&h.path, h.password.as_deref(), entry_path)
+                .map_err(format_qone_open_error)?;
+            if let Ok(mut cache) = state.asset_cache.lock() {
+                cache.insert(asset_id.to_string(), bytes.clone());
+            }
+            return Ok(bytes);
+        }
+    }
+    Err(format!("Asset '{}' is not loaded in memory.", asset_id))
+}
+
 #[tauri::command]
 pub fn get_project_asset_bytes(
     asset_id: String,
     state: tauri::State<'_, AppState>,
-) -> Result<Vec<u8>, String> {
-    let guard = state
-        .assets
-        .lock()
-        .map_err(|_| "Internal state lock poisoned.".to_string())?;
-    guard
-        .get(&asset_id)
-        .cloned()
-        .ok_or_else(|| format!("Asset '{}' is not loaded in memory.", asset_id))
+) -> Result<tauri::ipc::Response, String> {
+    let bytes = get_project_asset_bytes_inner(&asset_id, &state)?;
+    Ok(tauri::ipc::Response::new(bytes))
 }
 
 #[tauri::command]
@@ -180,21 +278,23 @@ pub fn remove_project_asset_bytes(
     asset_id: String,
     state: tauri::State<'_, AppState>,
 ) -> Result<(), String> {
-    let mut guard = state
-        .assets
-        .lock()
-        .map_err(|_| "Internal state lock poisoned.".to_string())?;
-    guard.remove(&asset_id);
+    if let Ok(mut guard) = state.assets.lock() {
+        guard.remove(&asset_id);
+    }
+    if let Ok(mut cache) = state.asset_cache.lock() {
+        cache.remove(&asset_id);
+    }
     Ok(())
 }
 
 #[tauri::command]
 pub fn clear_project_assets(state: tauri::State<'_, AppState>) -> Result<(), String> {
-    let mut guard = state
-        .assets
-        .lock()
-        .map_err(|_| "Internal state lock poisoned.".to_string())?;
-    guard.clear();
+    if let Ok(mut guard) = state.assets.lock() {
+        guard.clear();
+    }
+    if let Ok(mut cache) = state.asset_cache.lock() {
+        cache.clear();
+    }
     Ok(())
 }
 
@@ -240,6 +340,14 @@ pub fn save_project_inner(
         guard.clone()
     };
 
+    let source_handle = {
+        let guard = state
+            .open_archive
+            .lock()
+            .map_err(|_| "Internal state lock poisoned.".to_string())?;
+        guard.clone()
+    };
+
     let already_holds_target = lock_guard
         .as_ref()
         .map(|lock| lock.project_path() == target_canon)
@@ -249,20 +357,25 @@ pub fn save_project_inner(
         if let Some(ref existing) = *lock_guard {
             existing.verify_ownership()?;
         }
-        write_qone_atomic_with_password(
+        write_qone_atomic_streaming(
             target_path,
+            source_handle
+                .as_ref()
+                .map(|h| (h.path.as_path(), h.password.as_deref())),
             &project,
             &snapshot,
             &assets_snapshot,
             active_password.as_deref(),
         )?;
-        Ok(())
     } else {
         // First Save of a new project or Save As to a different file:
         // acquire lock on target first so we never overwrite a project open elsewhere.
         let new_lock = acquire_project_lock(target_path, false)?;
-        write_qone_atomic_with_password(
+        write_qone_atomic_streaming(
             target_path,
+            source_handle
+                .as_ref()
+                .map(|h| (h.path.as_path(), h.password.as_deref())),
             &project,
             &snapshot,
             &assets_snapshot,
@@ -270,8 +383,37 @@ pub fn save_project_inner(
         )?;
         // Swap to the new lock (dropping and cleaning up the previous project's lock).
         *lock_guard = Some(new_lock);
-        Ok(())
     }
+
+    // Update open_archive handle to the saved file and clear dirty blobs from RAM so memory stays bounded.
+    {
+        let drawing_paths = project
+            .drawings
+            .iter()
+            .map(|d| (d.id.clone(), d.archive_path.clone()))
+            .collect();
+        let asset_paths = project
+            .assets
+            .iter()
+            .map(|a| (a.id.clone(), a.archive_path.clone()))
+            .collect();
+        if let Ok(mut oa) = state.open_archive.lock() {
+            *oa = Some(OpenArchiveHandle {
+                path: target_path.to_path_buf(),
+                password: active_password.clone(),
+                drawing_paths,
+                asset_paths,
+            });
+        }
+        if let Ok(mut guard) = state.drawings.lock() {
+            guard.clear();
+        }
+        if let Ok(mut guard) = state.assets.lock() {
+            guard.clear();
+        }
+    }
+
+    Ok(())
 }
 
 #[tauri::command]
@@ -323,40 +465,59 @@ pub fn open_project_inner(
         qone_core::crypto::QoneContainerFormat::Encrypted(_)
     );
 
-    let (project, drawings_map, assets_map, needs_migration) =
-        read_qone_with_password(target_path, normalized_pw.as_deref())
+    let (project, needs_migration) =
+        read_qone_metadata_only(target_path, normalized_pw.as_deref())
             .map_err(format_qone_open_error)?;
 
     let effective_password = if is_encrypted { normalized_pw } else { None };
     if needs_migration {
-        // Best-effort auto-migration of legacy keys on open, preserving encryption.
-        let _ = write_qone_atomic_with_password(
+        // Best-effort auto-migration of legacy keys on open, preserving encryption via streaming copy.
+        let empty_map = HashMap::new();
+        let _ = write_qone_atomic_streaming(
             target_path,
+            Some((target_path, effective_password.as_deref())),
             &project,
-            &drawings_map,
-            &assets_map,
+            &empty_map,
+            &empty_map,
             effective_password.as_deref(),
         );
     }
     let active_drawing_id = project.drawings.first().map(|d| d.id.clone());
-    let pdf_bytes = active_drawing_id
-        .as_ref()
-        .and_then(|id| drawings_map.get(id).cloned());
 
-    {
-        let mut guard = state
-            .drawings
-            .lock()
-            .map_err(|_| "Internal state lock poisoned.".to_string())?;
-        *guard = drawings_map;
+    let drawing_paths = project
+        .drawings
+        .iter()
+        .map(|d| (d.id.clone(), d.archive_path.clone()))
+        .collect();
+    let asset_paths = project
+        .assets
+        .iter()
+        .map(|a| (a.id.clone(), a.archive_path.clone()))
+        .collect();
+
+    if let Ok(mut guard) = state.drawings.lock() {
+        guard.clear();
     }
-
+    if let Ok(mut guard) = state.assets.lock() {
+        guard.clear();
+    }
+    if let Ok(mut cache) = state.drawing_cache.lock() {
+        cache.clear();
+    }
+    if let Ok(mut cache) = state.asset_cache.lock() {
+        cache.clear();
+    }
     {
-        let mut guard = state
-            .assets
+        let mut oa = state
+            .open_archive
             .lock()
             .map_err(|_| "Internal state lock poisoned.".to_string())?;
-        *guard = assets_map;
+        *oa = Some(OpenArchiveHandle {
+            path: target_path.to_path_buf(),
+            password: effective_password.clone(),
+            drawing_paths,
+            asset_paths,
+        });
     }
 
     {
@@ -374,7 +535,7 @@ pub fn open_project_inner(
     Ok(OpenedProjectPayload {
         project,
         active_drawing_id,
-        pdf_bytes,
+        pdf_bytes: None,
         is_encrypted,
     })
 }
@@ -436,6 +597,13 @@ pub fn set_project_password_inner(
     }
 
     let is_encrypted = normalized_new.is_some();
+    if let Ok(mut oa) = state.open_archive.lock() {
+        if let Some(ref mut handle) = *oa {
+            if path.map(|p| p == handle.path).unwrap_or(true) {
+                handle.password = normalized_new.clone();
+            }
+        }
+    }
     *pw_guard = normalized_new;
     Ok(is_encrypted)
 }
