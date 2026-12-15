@@ -55,6 +55,13 @@ Q-One 生态由三个核心部分共同构成完整的服务体系：
 
 **Q-One** 桌面程序是一款自由软件（Libre Software），将在 MIT 协议下持续保持开源；**Q-One Server** 的核心功能将保持开源，并计划在未来推出面向企业的商业授权服务；**Q-One SFC** 面向企业场景开发，需获取商业授权后使用。
 
+## 文档与部署
+
+访问公开文档中心获取使用指南、部署说明与平台参考：
+
+- **[Q-One 文档中心](../guide/README.md)** — Q-One Desktop、Q-One Server 与 Q-One SFC 公开文档入口。
+- **[Q-One Server 部署指南](../guide/qone-server-deployment.md)** — Linux、macOS、Windows 与 Docker Compose 一键部署及初始化说明。
+
 ## 开源协议
 
 本项目基于 [MIT License](../../LICENSE) 开源。
