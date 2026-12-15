@@ -1,8 +1,10 @@
 import { describe, expect, it } from "vitest";
 import {
   buildDetachedWindowLabel,
+  buildPartWindowLabel,
   isDetachableModule,
   parseDetachedWindowContext,
+  parsePartWindowContext,
   resolveModuleNavigationTarget,
 } from "../detachedModules";
 
@@ -93,5 +95,17 @@ describe("detachedModules", () => {
         hostDetachedModules: detached,
       }),
     ).toBe("noop");
+  });
+
+  it("parses part window context and builds deterministic part window labels", () => {
+    expect(
+      parsePartWindowContext("?partWindow=1&hostWindow=main&partId=part-42"),
+    ).toEqual({
+      hostWindowLabel: "main",
+      partId: "part-42",
+    });
+    expect(parsePartWindowContext("?partWindow=1&hostWindow=main")).toBeNull();
+    expect(parsePartWindowContext("?detachedModule=drawing&hostWindow=main")).toBeNull();
+    expect(buildPartWindowLabel("main", "part:42/a")).toBe("part-main-part_42_a");
   });
 });

@@ -1339,5 +1339,10 @@
   "metrology.planDeleteConfirm": "Delete measurement plan \"{name}\"?",
   "metrology.planAtLeastOneSelected": "At least one measurement plan must remain selected",
   "metrology.toolTransform": "Skalieren & Verschieben",
-  "dimensions.openTableView": "Tabellenansicht"
+  "dimensions.openTableView": "Tabellenansicht",
+  "project.activateInThisWindow": "In diesem Fenster aktivieren",
+  "project.activateInNewWindow": "In neuem Fenster aktivieren",
+  "project.focusPartWindow": "Teilfenster fokussieren",
+  "project.activateOptionsTooltip": "Aktivierungsoptionen",
+  "project.openInNewWindowBadge": "In separatem Fenster aktiv (klicken zum Fokussieren)"
 }

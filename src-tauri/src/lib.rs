@@ -165,6 +165,7 @@ pub fn run() {
             windows::focus_project_window_if_open,
             windows::set_window_title,
             windows::open_module_window,
+            windows::open_part_window,
             windows::close_module_window,
             windows::close_all_detached_windows,
             windows::focus_host_window,

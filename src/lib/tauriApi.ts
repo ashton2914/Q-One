@@ -536,6 +536,19 @@ export async function openModuleWindow(params: {
   });
 }
 
+export async function openPartWindow(params: {
+  partId: string;
+  projectName?: string | null;
+  partName?: string | null;
+}): Promise<string | null> {
+  if (!isTauriRuntime()) return null;
+  return await invoke<string>("open_part_window", {
+    partId: params.partId,
+    projectName: params.projectName ?? null,
+    partName: params.partName ?? null,
+  });
+}
+
 export async function closeModuleWindow(
   module: string,
   tabId?: string | null,

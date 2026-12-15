@@ -1339,5 +1339,10 @@
   "metrology.planDeleteConfirm": "Delete measurement plan \"{name}\"?",
   "metrology.planAtLeastOneSelected": "At least one measurement plan must remain selected",
   "metrology.toolTransform": "拡大縮小・移動",
-  "dimensions.openTableView": "テーブル表示"
+  "dimensions.openTableView": "テーブル表示",
+  "project.activateInThisWindow": "このウィンドウで有効化",
+  "project.activateInNewWindow": "新しいウィンドウで有効化",
+  "project.focusPartWindow": "パーツウィンドウを表示",
+  "project.activateOptionsTooltip": "有効化オプション",
+  "project.openInNewWindowBadge": "別ウィンドウで有効化中（クリックで表示）"
 }

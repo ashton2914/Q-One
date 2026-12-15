@@ -1339,5 +1339,10 @@
   "server.confirmDisconnect": "Disconnect from \"{label}\" and close the remote project?",
   "server.autoSaveActiveNotice": "Auto-save is enabled — changes are saved to the server automatically.",
   "metrology.toolTransform": "Move & Scale",
-  "dimensions.openTableView": "Table View"
+  "dimensions.openTableView": "Table View",
+  "project.activateInThisWindow": "Activate in This Window",
+  "project.activateInNewWindow": "Activate in New Window",
+  "project.focusPartWindow": "Focus Part Window",
+  "project.activateOptionsTooltip": "Activation options",
+  "project.openInNewWindowBadge": "Activated in separate window (click to focus)"
 }
