@@ -47,6 +47,41 @@ pub fn detached_tab_window_label(host_label: &str, module: &str, tab_id: &str) -
     format!("panel-{host_label}-{module}-{safe_tab_id}")
 }
 
+pub fn part_window_label(host_label: &str, part_id: &str) -> String {
+    let safe_part_id: String = part_id
+        .chars()
+        .map(|c| {
+            if c.is_ascii_alphanumeric() || c == '-' || c == '_' {
+                c
+            } else {
+                '_'
+            }
+        })
+        .collect();
+    format!("part-{host_label}-{safe_part_id}")
+}
+
+pub fn part_window_title(
+    base_title: &str,
+    project_name: Option<&str>,
+    part_name: &str,
+) -> String {
+    let base = base_title.trim();
+    let effective_base = if base.is_empty() { "Q-One" } else { base };
+    let part_label = {
+        let trimmed = part_name.trim();
+        if trimmed.is_empty() {
+            "Part"
+        } else {
+            trimmed
+        }
+    };
+    match project_name.map(str::trim).filter(|s| !s.is_empty()) {
+        Some(name) => format!("{part_label} — {name} — {effective_base}"),
+        None => format!("{part_label} — {effective_base}"),
+    }
+}
+
 pub fn detached_module_title(
     base_title: &str,
     project_name: Option<&str>,
@@ -439,6 +474,59 @@ pub fn open_module_window(
 }
 
 #[tauri::command]
+pub fn open_part_window(
+    app: AppHandle,
+    window: WebviewWindow,
+    part_id: String,
+    project_name: Option<String>,
+    part_name: Option<String>,
+) -> Result<String, String> {
+    let normalized_part_id = part_id.trim().to_string();
+    if normalized_part_id.is_empty() {
+        return Err("Part ID cannot be empty.".to_string());
+    }
+    let registry = app.state::<WindowRegistry>();
+    let host_label = registry.owner_label_for(window.label());
+    let child_label = part_window_label(&host_label, &normalized_part_id);
+
+    if app.get_webview_window(&child_label).is_some() {
+        focus_window(&app, &child_label);
+        return Ok(child_label);
+    }
+
+    registry.register_detached(
+        &child_label,
+        &host_label,
+        "part",
+        Some(normalized_part_id.clone()),
+    );
+    let title = part_window_title(
+        &base_window_title(),
+        project_name.as_deref(),
+        part_name.as_deref().unwrap_or("Part"),
+    );
+    let url = format!(
+        "index.html?partWindow=1&hostWindow={host_label}&partId={normalized_part_id}"
+    );
+    let child = WebviewWindowBuilder::new(&app, &child_label, WebviewUrl::App(url.into()))
+        .title(&title)
+        .inner_size(1280.0, 820.0)
+        .min_inner_size(900.0, 600.0)
+        .resizable(true)
+        .build()
+        .map_err(|e| {
+            registry.remove_window(&child_label);
+            format!("Failed to open part window: {e}")
+        })?;
+
+    let zoom =
+        settings::normalize_ui_zoom(settings::load_app_settings().unwrap_or_default().ui_zoom);
+    let _ = child.set_zoom(zoom);
+    focus_window(&app, &child_label);
+    Ok(child_label)
+}
+
+#[tauri::command]
 pub fn close_module_window(
     app: AppHandle,
     window: WebviewWindow,
@@ -607,6 +695,14 @@ mod tests {
         assert_eq!(
             detached_tab_window_label("main", "measurement", "tab-1"),
             "panel-main-measurement-tab-1"
+        );
+        assert_eq!(
+            part_window_label("main", "part:1/a"),
+            "part-main-part_1_a"
+        );
+        assert_eq!(
+            part_window_title("Q-One [Issue #151]", Some("Demo"), "Bracket"),
+            "Bracket — Demo — Q-One [Issue #151]"
         );
 
         registry.register_detached(&child, "main", "metrology", Some("tab-9".to_string()));

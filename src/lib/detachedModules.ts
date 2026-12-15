@@ -160,3 +160,32 @@ export function parseDetachedWindowContext(
     tabId,
   };
 }
+
+export interface PartWindowContext {
+  hostWindowLabel: string;
+  partId: string;
+}
+
+export function buildPartWindowLabel(
+  hostLabel: string,
+  partId: string,
+): string {
+  const safePartId = partId.replace(/[^a-zA-Z0-9_-]/g, "_");
+  return `part-${hostLabel}-${safePartId}`;
+}
+
+export function parsePartWindowContext(
+  search: string,
+): PartWindowContext | null {
+  const params = new URLSearchParams(
+    search.startsWith("?") ? search.slice(1) : search,
+  );
+  if (params.get("partWindow") !== "1") return null;
+  const host = params.get("hostWindow")?.trim();
+  const partId = params.get("partId")?.trim();
+  if (!host || !partId) return null;
+  return {
+    hostWindowLabel: host,
+    partId,
+  };
+}

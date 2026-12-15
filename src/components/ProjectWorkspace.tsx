@@ -3,6 +3,7 @@ import {
   ArrowUpToLine,
   Box,
   Check,
+  ChevronDown,
   ExternalLink,
   FilePlus2,
   FileText,
@@ -25,6 +26,7 @@ import {
 } from "../lib/partTree";
 import { useI18n } from "../contexts/I18nContext";
 import type { DrawingEntry, Part, ProjectData } from "../types/project";
+import { FloatingMenu } from "./ui";
 
 export interface ProjectWorkspaceProps {
   project: ProjectData;
@@ -33,6 +35,8 @@ export interface ProjectWorkspaceProps {
   activePartId: string | null;
   onSelectPart: (partId: string | null) => void;
   onActivatePart: (partId: string) => void;
+  onActivatePartInNewWindow?: (partId: string) => void;
+  openPartWindowIds?: ReadonlySet<string>;
   onRenameProject: (name: string) => void;
   onAddPart: (parentId: string | null) => void;
   onUpdatePart: (partId: string, patch: Partial<Part>) => void;
@@ -85,15 +89,180 @@ type PointerDragState =
 const CARD_DRAG_THRESHOLD_PX = 6;
 const EMPTY_COLLAPSED = new Set<string>();
 
+interface ActivatePartButtonProps {
+  isActive: boolean;
+  isOpenInNewWindow?: boolean;
+  onActivate: () => void;
+  onActivateInNewWindow?: () => void;
+  compact?: boolean;
+  tabIndex?: number;
+}
+
+function ActivatePartButton({
+  isActive,
+  isOpenInNewWindow = false,
+  onActivate,
+  onActivateInNewWindow,
+  compact = false,
+  tabIndex,
+}: ActivatePartButtonProps) {
+  const { t } = useI18n();
+  const [menuPos, setMenuPos] = useState<{ x: number; y: number } | null>(null);
+
+  useEffect(() => {
+    if (!menuPos) return;
+    const handlePointerDown = (e: MouseEvent) => {
+      const target = e.target as HTMLElement | null;
+      if (target?.closest('[data-floating-menu="true"]')) return;
+      setMenuPos(null);
+    };
+    const handleKeyDown = (e: KeyboardEvent) => {
+      if (e.key === "Escape") {
+        setMenuPos(null);
+      }
+    };
+    window.addEventListener("mousedown", handlePointerDown);
+    window.addEventListener("keydown", handleKeyDown);
+    return () => {
+      window.removeEventListener("mousedown", handlePointerDown);
+      window.removeEventListener("keydown", handleKeyDown);
+    };
+  }, [menuPos]);
+
+  const toneClasses = isActive
+    ? "bg-emerald-500/15 text-emerald-300 ring-1 ring-emerald-500/40"
+    : "bg-neutral-800/90 text-neutral-300 ring-1 ring-neutral-700/80";
+
+  return (
+    <div
+      className="inline-flex items-center gap-1"
+      onPointerDown={(e) => e.stopPropagation()}
+    >
+      {isOpenInNewWindow && onActivateInNewWindow && (
+        <button
+          type="button"
+          tabIndex={tabIndex}
+          title={t("project.openInNewWindowBadge")}
+          aria-label={t("project.openInNewWindowBadge")}
+          onClick={(e) => {
+            e.stopPropagation();
+            onActivateInNewWindow();
+          }}
+          className="inline-flex items-center justify-center rounded-full bg-blue-500/15 p-1 text-blue-300 ring-1 ring-blue-500/35 transition-colors hover:bg-blue-500/25 hover:text-blue-200"
+        >
+          <ExternalLink className="h-2.5 w-2.5" />
+        </button>
+      )}
+      <div
+        className={`inline-flex items-center overflow-hidden rounded-full text-[10px] font-medium transition-colors ${toneClasses}`}
+      >
+        <button
+          type="button"
+          tabIndex={tabIndex}
+          title={
+            isActive
+              ? t("project.activePartTooltip")
+              : t("project.activatePartTooltip")
+          }
+          onClick={(e) => {
+            e.stopPropagation();
+            onActivate();
+          }}
+          className={`inline-flex items-center gap-1 py-0.5 transition-colors ${
+            compact ? "pl-1.5 pr-1.5" : "pl-2 pr-1.5"
+          } ${
+            isActive
+              ? ""
+              : "hover:bg-emerald-500/15 hover:text-emerald-300"
+          }`}
+        >
+          {isActive ? (
+            <span className="h-1.5 w-1.5 rounded-full bg-emerald-400" />
+          ) : (
+            <Power className="h-2.5 w-2.5" />
+          )}
+          {isActive ? t("project.active") : t("project.activate")}
+        </button>
+        {onActivateInNewWindow && (
+          <button
+            type="button"
+            tabIndex={tabIndex}
+            title={t("project.activateOptionsTooltip")}
+            aria-label={t("project.activateOptionsTooltip")}
+            aria-haspopup="menu"
+            aria-expanded={menuPos !== null}
+            onClick={(e) => {
+              e.stopPropagation();
+              const rect = e.currentTarget.getBoundingClientRect();
+              setMenuPos((prev) =>
+                prev
+                  ? null
+                  : { x: Math.max(8, rect.right - 176), y: rect.bottom + 4 },
+              );
+            }}
+            className={`inline-flex items-center justify-center border-l py-0.5 px-1 transition-colors hover:bg-emerald-500/20 hover:text-emerald-200 ${
+              isActive ? "border-emerald-500/30" : "border-neutral-700/80"
+            }`}
+          >
+            <ChevronDown className="h-2.5 w-2.5" />
+          </button>
+        )}
+      </div>
+      {menuPos && onActivateInNewWindow && (
+        <FloatingMenu
+          x={menuPos.x}
+          y={menuPos.y}
+          className="min-w-[176px] rounded-lg border border-border-default bg-surface-chrome p-1 shadow-xl"
+        >
+          {!isActive && (
+            <button
+              type="button"
+              role="menuitem"
+              onClick={(e) => {
+                e.stopPropagation();
+                setMenuPos(null);
+                onActivate();
+              }}
+              className="flex w-full items-center gap-2 rounded px-2.5 py-1.5 text-left text-xs text-ink-primary transition-colors hover:bg-surface-hover"
+            >
+              <Power className="h-3.5 w-3.5 text-emerald-400" />
+              <span>{t("project.activateInThisWindow")}</span>
+            </button>
+          )}
+          <button
+            type="button"
+            role="menuitem"
+            onClick={(e) => {
+              e.stopPropagation();
+              setMenuPos(null);
+              onActivateInNewWindow();
+            }}
+            className="flex w-full items-center gap-2 rounded px-2.5 py-1.5 text-left text-xs text-ink-primary transition-colors hover:bg-surface-hover"
+          >
+            <ExternalLink className="h-3.5 w-3.5 text-blue-400" />
+            <span>
+              {isOpenInNewWindow
+                ? t("project.focusPartWindow")
+                : t("project.activateInNewWindow")}
+            </span>
+          </button>
+        </FloatingMenu>
+      )}
+    </div>
+  );
+}
+
 interface InPlacePartEditorProps {
   part: Part;
   isActive: boolean;
+  isOpenInNewWindow?: boolean;
   parentName: string | null;
   attachedDrawings: DrawingEntry[];
   dimCountByDrawing: Map<string, number>;
   x: number;
   y: number;
   onActivate: () => void;
+  onActivateInNewWindow?: () => void;
   onUpdate: (patch: Partial<Part>) => void;
   onDone: () => void;
   onUnlink: () => void;
@@ -106,12 +275,14 @@ interface InPlacePartEditorProps {
 function InPlacePartEditor({
   part,
   isActive,
+  isOpenInNewWindow = false,
   parentName,
   attachedDrawings,
   dimCountByDrawing,
   x,
   y,
   onActivate,
+  onActivateInNewWindow,
   onUpdate,
   onDone,
   onUnlink,
@@ -164,28 +335,13 @@ function InPlacePartEditor({
         </div>
 
         <div className="flex items-center gap-1.5">
-          <button
-            type="button"
+          <ActivatePartButton
+            isActive={isActive}
+            isOpenInNewWindow={isOpenInNewWindow}
+            onActivate={onActivate}
+            onActivateInNewWindow={onActivateInNewWindow}
             tabIndex={-1}
-            title={
-              isActive
-                ? t("project.activePartTooltip")
-                : t("project.activatePartTooltip")
-            }
-            onClick={onActivate}
-            className={`inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-[10px] font-medium transition-colors ${
-              isActive
-                ? "bg-emerald-500/15 text-emerald-300 ring-1 ring-emerald-500/40"
-                : "bg-neutral-800 text-neutral-300 ring-1 ring-neutral-700 hover:bg-emerald-500/15 hover:text-emerald-300 hover:ring-emerald-500/40"
-            }`}
-          >
-            {isActive ? (
-              <span className="h-1.5 w-1.5 rounded-full bg-emerald-400" />
-            ) : (
-              <Power className="h-2.5 w-2.5" />
-            )}
-            {isActive ? t("project.active") : t("project.activate")}
-          </button>
+          />
 
           {parentName && (
             <button
@@ -362,6 +518,8 @@ export const ProjectWorkspace = memo(function ProjectWorkspace({
   activePartId,
   onSelectPart,
   onActivatePart,
+  onActivatePartInNewWindow,
+  openPartWindowIds,
   onRenameProject,
   onAddPart,
   onUpdatePart,
@@ -1083,12 +1241,18 @@ export const ProjectWorkspace = memo(function ProjectWorkspace({
                         key={part.id}
                         part={part}
                         isActive={part.id === activePartId}
+                        isOpenInNewWindow={Boolean(openPartWindowIds?.has(part.id))}
                         parentName={parentName}
                         attachedDrawings={attachedDrawings}
                         dimCountByDrawing={dimCountByDrawing}
                         x={node.x}
                         y={node.y}
                         onActivate={() => onActivatePart(part.id)}
+                        onActivateInNewWindow={
+                          onActivatePartInNewWindow
+                            ? () => onActivatePartInNewWindow(part.id)
+                            : undefined
+                        }
                         onUpdate={(patch) => onUpdatePart(part.id, patch)}
                         onDone={() => setEditingPartId(null)}
                         onUnlink={() => onReparentPart(part.id, null)}
@@ -1215,32 +1379,19 @@ export const ProjectWorkspace = memo(function ProjectWorkspace({
                               <Pencil className="h-3 w-3" />
                             </button>
                           )}
-                          <button
-                            type="button"
-                            title={
-                              isActive
-                                ? t("project.activePartTooltip")
-                                : t("project.activatePartTooltip")
-                            }
-                            onClick={(e) => {
-                              e.stopPropagation();
-                              onActivatePart(part.id);
-                            }}
-                            className={`inline-flex items-center gap-1 rounded-full px-1.5 py-0.5 text-[10px] font-medium transition-colors ${
-                              isActive
-                                ? "bg-emerald-500/15 text-emerald-300 ring-1 ring-emerald-500/40"
-                                : "bg-neutral-800/90 text-neutral-400 ring-1 ring-neutral-700/80 hover:bg-emerald-500/15 hover:text-emerald-300 hover:ring-emerald-500/40"
-                            }`}
-                          >
-                            {isActive ? (
-                              <span className="h-1.5 w-1.5 rounded-full bg-emerald-400" />
-                            ) : (
-                              <Power className="h-2.5 w-2.5" />
+                          <ActivatePartButton
+                            compact
+                            isActive={isActive}
+                            isOpenInNewWindow={Boolean(
+                              openPartWindowIds?.has(part.id),
                             )}
-                            {isActive
-                              ? t("project.active")
-                              : t("project.activate")}
-                          </button>
+                            onActivate={() => onActivatePart(part.id)}
+                            onActivateInNewWindow={
+                              onActivatePartInNewWindow
+                                ? () => onActivatePartInNewWindow(part.id)
+                                : undefined
+                            }
+                          />
                         </div>
                       </div>
 

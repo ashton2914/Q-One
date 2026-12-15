@@ -1339,5 +1339,10 @@
   "metrology.planDeleteConfirm": "Delete measurement plan \"{name}\"?",
   "metrology.planAtLeastOneSelected": "At least one measurement plan must remain selected",
   "metrology.toolTransform": "Thu phóng & Di chuyển",
-  "dimensions.openTableView": "Chế độ xem bảng"
+  "dimensions.openTableView": "Chế độ xem bảng",
+  "project.activateInThisWindow": "Kích hoạt trong cửa sổ này",
+  "project.activateInNewWindow": "Kích hoạt trong cửa sổ mới",
+  "project.focusPartWindow": "Chuyển tới cửa sổ chi tiết",
+  "project.activateOptionsTooltip": "Tùy chọn kích hoạt",
+  "project.openInNewWindowBadge": "Đang kích hoạt ở cửa sổ riêng (nhấn để chuyển tới)"
 }

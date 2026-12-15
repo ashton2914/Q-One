@@ -1339,5 +1339,10 @@
   "metrology.planDeleteConfirm": "Delete measurement plan \"{name}\"?",
   "metrology.planAtLeastOneSelected": "At least one measurement plan must remain selected",
   "metrology.toolTransform": "크기 조절 및 이동",
-  "dimensions.openTableView": "테이블 보기"
+  "dimensions.openTableView": "테이블 보기",
+  "project.activateInThisWindow": "현재 창에서 활성화",
+  "project.activateInNewWindow": "새 창에서 활성화",
+  "project.focusPartWindow": "파트 창으로 이동",
+  "project.activateOptionsTooltip": "활성화 옵션",
+  "project.openInNewWindowBadge": "새 창에서 활성화됨 (클릭하여 이동)"
 }

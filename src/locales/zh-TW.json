@@ -1339,5 +1339,10 @@
   "metrology.planDeleteConfirm": "Delete measurement plan \"{name}\"?",
   "metrology.planAtLeastOneSelected": "At least one measurement plan must remain selected",
   "metrology.toolTransform": "縮放移動",
-  "dimensions.openTableView": "列表檢視"
+  "dimensions.openTableView": "列表檢視",
+  "project.activateInThisWindow": "在目前視窗中啟用",
+  "project.activateInNewWindow": "在新視窗中啟用",
+  "project.focusPartWindow": "聚焦零件視窗",
+  "project.activateOptionsTooltip": "啟用選項",
+  "project.openInNewWindowBadge": "已在新視窗中啟用（點擊聚焦）"
 }
