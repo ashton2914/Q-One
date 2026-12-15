@@ -4,6 +4,10 @@ use crate::keychain::{
     generate_project_qone_password, hash_password, is_encrypted_mode, smk_decrypt, smk_encrypt,
     verify_password, KeychainState,
 };
+use crate::part_rbac::{
+    filter_parts_rooted_subtree, is_effective_project_admin, project_has_part_acls,
+    resolve_project_part_caps, user_has_any_part_access, EffectivePartCaps,
+};
 use chrono::Utc;
 use qone_core::archive::{stream_assemble_qone_from_blobs, stream_extract_qone_to_blobs};
 use qone_core::crypto::{encrypt_qone_stream, EncryptedSeekableReader, QONE_ENC_MAGIC};
@@ -187,6 +191,7 @@ pub struct ProjectOutline {
     pub id: String,
     pub name: String,
     pub units: Vec<UnitSummary>,
+    pub part_capabilities: HashMap<String, EffectivePartCaps>,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -807,6 +812,62 @@ pub fn load_permission_context(
     })
 }
 
+fn build_drawing_part_map(parts: &[Part]) -> HashMap<String, String> {
+    let mut map = HashMap::new();
+    for p in parts {
+        for drw_id in &p.drawing_ids {
+            map.insert(drw_id.clone(), p.id.clone());
+        }
+    }
+    map
+}
+
+pub fn load_all_parts(
+    db: &Db,
+    keychain: &KeychainState,
+    project_id: &str,
+) -> Result<(u64, Vec<Part>), String> {
+    let row: Option<(u64, Vec<u8>, bool)> = {
+        let conn = db.conn.lock().map_err(|_| "DB lock poisoned".to_string())?;
+        conn.query_row(
+            "SELECT version, payload_json, is_smk_encrypted
+             FROM project_units WHERE project_id = ?1 AND unit_key = 'part_tree'",
+            params![project_id],
+            |r| Ok((r.get::<_, i64>(0)? as u64, r.get(1)?, r.get::<_, i64>(2)? != 0)),
+        )
+        .optional()
+        .map_err(|e| e.to_string())?
+    };
+    let Some((ver, blob, is_enc)) = row else {
+        return Ok((0, Vec::new()));
+    };
+    let val = decode_unit_payload(keychain, &blob, is_enc)?;
+    let parts: Vec<Part> = serde_json::from_value(val).unwrap_or_default();
+    Ok((ver, parts))
+}
+
+fn resolve_unit_part_id(
+    unit_key: &str,
+    payload: Option<&serde_json::Value>,
+    drawing_part_map: &HashMap<String, String>,
+) -> Option<String> {
+    if let Some(drw_id) = unit_key.strip_prefix("drawing:") {
+        return drawing_part_map.get(drw_id).cloned();
+    }
+    let p = payload?;
+    if let Some(pid) = p.get("partId").and_then(|v| v.as_str()) {
+        if !pid.is_empty() {
+            return Some(pid.to_string());
+        }
+    }
+    if let Some(drw_id) = p.get("drawingId").and_then(|v| v.as_str()) {
+        if let Some(pid) = drawing_part_map.get(drw_id) {
+            return Some(pid.clone());
+        }
+    }
+    None
+}
+
 pub fn get_unit(
     db: &Db,
     keychain: &KeychainState,
@@ -814,8 +875,20 @@ pub fn get_unit(
     unit_key: &str,
     user: &AuthenticatedUser,
 ) -> Result<UnitEnvelope, String> {
-    let ctx = load_permission_context(db, project_id, &user.user_id, None, None, false)?;
-    authorize(&ctx, ProjectAction::ViewProject).map_err(|e| e.to_string())?;
+    let has_acls = project_has_part_acls(db, project_id)?;
+    let (_, all_parts) = load_all_parts(db, keychain, project_id)?;
+    let caps = resolve_project_part_caps(db, project_id, user, &all_parts)?;
+    let is_pa = is_effective_project_admin(db, project_id, user)?;
+    if !is_pa {
+        let ctx = load_permission_context(db, project_id, &user.user_id, None, None, false)?;
+        let has_any_visible = caps.values().any(|c| c.can_view);
+        if !ctx.is_member && !has_any_visible {
+            return Err("Forbidden: user is not a member of this project.".to_string());
+        }
+        if has_acls && !has_any_visible {
+            return Err("Forbidden: no visible parts in this project.".to_string());
+        }
+    }
 
     let row: Option<(u64, String, String, Vec<u8>, bool)> = {
         let conn = db.conn.lock().map_err(|_| "DB lock poisoned".to_string())?;
@@ -839,7 +912,20 @@ pub fn get_unit(
 
     let (version, updated_at, updated_by, blob, is_enc) =
         row.ok_or_else(|| format!("Unit '{unit_key}' not found."))?;
-    let payload = decode_unit_payload(keychain, &blob, is_enc)?;
+    let mut payload = decode_unit_payload(keychain, &blob, is_enc)?;
+
+    if unit_key == "part_tree" {
+        let filtered = filter_parts_rooted_subtree(&all_parts, &caps);
+        payload = serde_json::to_value(filtered).map_err(|e| e.to_string())?;
+    } else if has_acls && !is_pa {
+        let drw_map = build_drawing_part_map(&all_parts);
+        if let Some(pid) = resolve_unit_part_id(unit_key, Some(&payload), &drw_map) {
+            if !caps.get(&pid).is_some_and(|c| c.can_view) {
+                return Err("Forbidden: part access required.".to_string());
+            }
+        }
+    }
+
     Ok(UnitEnvelope {
         unit_key: unit_key.to_string(),
         version,
@@ -851,43 +937,85 @@ pub fn get_unit(
 
 pub fn get_project_outline(
     db: &Db,
+    keychain: &KeychainState,
     project_id: &str,
     user: &AuthenticatedUser,
 ) -> Result<ProjectOutline, String> {
-    let ctx = load_permission_context(db, project_id, &user.user_id, None, None, false)?;
-    authorize(&ctx, ProjectAction::ViewProject).map_err(|e| e.to_string())?;
+    let has_acls = project_has_part_acls(db, project_id)?;
+    let (_, all_parts) = load_all_parts(db, keychain, project_id)?;
+    let caps = resolve_project_part_caps(db, project_id, user, &all_parts)?;
+    let is_pa = is_effective_project_admin(db, project_id, user)?;
+    if !is_pa {
+        let ctx = load_permission_context(db, project_id, &user.user_id, None, None, false)?;
+        let has_any_visible = caps.values().any(|c| c.can_view);
+        if !ctx.is_member && !has_any_visible {
+            return Err("Forbidden: user is not a member of this project.".to_string());
+        }
+        if has_acls && !has_any_visible {
+            return Err("Forbidden: no visible parts in this project.".to_string());
+        }
+    }
 
-    let conn = db.conn.lock().map_err(|_| "DB lock poisoned".to_string())?;
-    let name: String = conn
-        .query_row(
-            "SELECT name FROM projects WHERE id = ?1",
-            params![project_id],
-            |r| r.get(0),
-        )
-        .map_err(|_| "Project not found.".to_string())?;
-    let mut stmt = conn
-        .prepare(
-            "SELECT unit_key, version, updated_at, updated_by FROM project_units WHERE project_id = ?1 ORDER BY unit_key",
-        )
-        .map_err(|e| e.to_string())?;
-    let rows = stmt
-        .query_map(params![project_id], |r| {
-            Ok(UnitSummary {
-                unit_key: r.get(0)?,
-                version: r.get::<_, i64>(1)? as u64,
-                updated_at: r.get(2)?,
-                updated_by: r.get(3)?,
+    let drw_map = build_drawing_part_map(&all_parts);
+    let (name, raw_rows) = {
+        let conn = db.conn.lock().map_err(|_| "DB lock poisoned".to_string())?;
+        let name: String = conn
+            .query_row(
+                "SELECT name FROM projects WHERE id = ?1",
+                params![project_id],
+                |r| r.get(0),
+            )
+            .map_err(|_| "Project not found.".to_string())?;
+        let mut stmt = conn
+            .prepare(
+                "SELECT unit_key, version, updated_at, updated_by, payload_json, is_smk_encrypted
+                 FROM project_units WHERE project_id = ?1 ORDER BY unit_key",
+            )
+            .map_err(|e| e.to_string())?;
+        let rows = stmt
+            .query_map(params![project_id], |r| {
+                Ok((
+                    r.get::<_, String>(0)?,
+                    r.get::<_, i64>(1)? as u64,
+                    r.get::<_, String>(2)?,
+                    r.get::<_, String>(3)?,
+                    r.get::<_, Vec<u8>>(4)?,
+                    r.get::<_, i64>(5)? != 0,
+                ))
             })
-        })
-        .map_err(|e| e.to_string())?;
+            .map_err(|e| e.to_string())?
+            .collect::<Result<Vec<_>, _>>()
+            .map_err(|e| e.to_string())?;
+        (name, rows)
+    };
+
     let mut units = Vec::new();
-    for r in rows {
-        units.push(r.map_err(|e| e.to_string())?);
+    for (unit_key, version, updated_at, updated_by, blob, is_enc) in raw_rows {
+        if has_acls && !is_pa && unit_key != "part_tree" {
+            let pid = if unit_key.starts_with("drawing:") {
+                resolve_unit_part_id(&unit_key, None, &drw_map)
+            } else {
+                let decoded = decode_unit_payload(keychain, &blob, is_enc).ok();
+                resolve_unit_part_id(&unit_key, decoded.as_ref(), &drw_map)
+            };
+            if let Some(ref p) = pid {
+                if !caps.get(p).is_some_and(|c| c.can_view) {
+                    continue;
+                }
+            }
+        }
+        units.push(UnitSummary {
+            unit_key,
+            version,
+            updated_at,
+            updated_by,
+        });
     }
     Ok(ProjectOutline {
         id: project_id.to_string(),
         name,
         units,
+        part_capabilities: caps,
     })
 }
 
@@ -1000,7 +1128,65 @@ pub async fn commit_unit(
         is_locked,
     )
     .map_err(CommitError::Other)?;
-    authorize(&ctx, authoritative_action).map_err(|e| CommitError::Forbidden(e.to_string()))?;
+    let has_acls = project_has_part_acls(db, project_id).map_err(CommitError::Other)?;
+    let via_part_acl = user_has_any_part_access(db, project_id, &actor.user_id).map_err(CommitError::Other)?;
+    if actor.is_server_admin || has_acls || via_part_acl {
+        let (_, all_parts) = load_all_parts(db, keychain, project_id).map_err(CommitError::Other)?;
+        let caps = resolve_project_part_caps(db, project_id, actor, &all_parts)
+            .map_err(CommitError::Other)?;
+        let drw_map = build_drawing_part_map(&all_parts);
+        let target_pid = authoritative_part_id
+            .clone()
+            .or_else(|| resolve_unit_part_id(unit_key, Some(&new_payload), &drw_map));
+        let part_caps = if actor.is_server_admin || ctx.is_project_admin {
+            Some(EffectivePartCaps::all())
+        } else {
+            target_pid.as_deref().and_then(|pid| caps.get(pid)).cloned()
+        };
+        let allowed = match &kind {
+            SyncUnitKind::PartTree => actor.is_server_admin || ctx.is_project_admin,
+            SyncUnitKind::Drawing(_) => {
+                if current_snapshot.is_none() {
+                    part_caps.is_some_and(|c| c.can_manage_drawings)
+                } else {
+                    part_caps.is_some_and(|c| c.can_manage_drawings || c.can_edit_contents)
+                }
+            }
+            SyncUnitKind::Annotset(_) => {
+                if current_snapshot.is_none() || matches!(authoritative_action, ProjectAction::ManageUnitLifecycleAndAcl) {
+                    part_caps.is_some_and(|c| c.can_manage_annotsets)
+                } else {
+                    !is_locked && part_caps.is_some_and(|c| c.can_edit_contents || c.can_manage_annotsets)
+                }
+            }
+            SyncUnitKind::Mtd(_) => {
+                if current_snapshot.is_none() || matches!(authoritative_action, ProjectAction::ManageUnitLifecycleAndAcl) {
+                    part_caps.is_some_and(|c| c.can_manage_metrology)
+                } else {
+                    !is_locked && part_caps.is_some_and(|c| c.can_edit_contents || c.can_manage_metrology)
+                }
+            }
+            SyncUnitKind::Measurement(_) => {
+                if current_snapshot.is_none() {
+                    part_caps.is_some_and(|c| c.can_manage_measurements)
+                } else {
+                    part_caps.is_some_and(|c| c.can_edit_contents || c.can_manage_measurements)
+                }
+            }
+            SyncUnitKind::Asset(_) => {
+                actor.is_server_admin
+                    || ctx.is_project_admin
+                    || caps.values().any(|c| c.can_edit_contents || c.can_manage_drawings || c.can_manage_metrology)
+            }
+        };
+        if !allowed {
+            return Err(CommitError::Forbidden(
+                "Forbidden: insufficient part/module permission.".to_string(),
+            ));
+        }
+    } else {
+        authorize(&ctx, authoritative_action).map_err(|e| CommitError::Forbidden(e.to_string()))?;
+    }
 
     if is_locked && matches!(authoritative_action, ProjectAction::ManageUnitLifecycleAndAcl) {
         if let Some(ref snap) = current_snapshot {
@@ -1178,7 +1364,41 @@ pub async fn delete_unit(
         is_locked,
     )
     .map_err(CommitError::Other)?;
-    authorize(&ctx, action).map_err(|e| CommitError::Forbidden(e.to_string()))?;
+    let has_acls = project_has_part_acls(db, project_id).map_err(CommitError::Other)?;
+    let via_part_acl = user_has_any_part_access(db, project_id, &actor.user_id).map_err(CommitError::Other)?;
+    if actor.is_server_admin || has_acls || via_part_acl {
+        let (_, all_parts) = load_all_parts(db, keychain, project_id).map_err(CommitError::Other)?;
+        let caps = resolve_project_part_caps(db, project_id, actor, &all_parts)
+            .map_err(CommitError::Other)?;
+        let drw_map = build_drawing_part_map(&all_parts);
+        let target_pid = authoritative_part_id
+            .clone()
+            .or_else(|| resolve_unit_part_id(unit_key, Some(&snap), &drw_map));
+        let part_caps = if actor.is_server_admin || ctx.is_project_admin {
+            Some(EffectivePartCaps::all())
+        } else {
+            target_pid.as_deref().and_then(|pid| caps.get(pid)).cloned()
+        };
+        let allowed = match &kind {
+            SyncUnitKind::PartTree => false,
+            SyncUnitKind::Drawing(_) => part_caps.is_some_and(|c| c.can_manage_drawings),
+            SyncUnitKind::Annotset(_) => part_caps.is_some_and(|c| c.can_manage_annotsets),
+            SyncUnitKind::Mtd(_) => part_caps.is_some_and(|c| c.can_manage_metrology),
+            SyncUnitKind::Measurement(_) => part_caps.is_some_and(|c| c.can_manage_measurements),
+            SyncUnitKind::Asset(_) => {
+                actor.is_server_admin
+                    || ctx.is_project_admin
+                    || caps.values().any(|c| c.can_edit_contents)
+            }
+        };
+        if !allowed {
+            return Err(CommitError::Forbidden(
+                "Forbidden: insufficient module admin permission to delete.".to_string(),
+            ));
+        }
+    } else {
+        authorize(&ctx, action).map_err(|e| CommitError::Forbidden(e.to_string()))?;
+    }
 
     if base_version > 0 && current_version != base_version {
         return Err(CommitError::Conflict(ConflictPayload {
@@ -1230,6 +1450,88 @@ pub async fn delete_unit(
 
     tx.commit().map_err(|e| CommitError::Other(e.to_string()))?;
     Ok(new_version)
+}
+
+pub async fn update_part_tree_for_user(
+    db: &Db,
+    keychain: &KeychainState,
+    locks: &ProjectLocks,
+    project_id: &str,
+    updated_visible_parts: Vec<Part>,
+    actor: &AuthenticatedUser,
+) -> Result<UnitEnvelope, CommitError> {
+    let _mode_guard = locks.mode_read().await;
+    let project_mutex = locks.get(project_id);
+    let _guard = project_mutex.lock().await;
+
+    if !is_effective_project_admin(db, project_id, actor).map_err(CommitError::Other)? {
+        return Err(CommitError::Forbidden(
+            "Forbidden: Project Admin or Server Admin permission required to edit the BOM part tree."
+                .to_string(),
+        ));
+    }
+
+    let (current_version, _) =
+        load_all_parts(db, keychain, project_id).map_err(CommitError::Other)?;
+    let merged_parts = updated_visible_parts;
+
+    let enc_mode = is_encrypted_mode(db).map_err(CommitError::Other)?;
+    let new_payload = serde_json::to_value(&merged_parts).map_err(|e| CommitError::Other(e.to_string()))?;
+    let (encoded, is_enc) =
+        encode_unit_payload(keychain, enc_mode, &new_payload).map_err(CommitError::Other)?;
+    let new_version = current_version + 1;
+    let now = Utc::now().to_rfc3339();
+
+    let mut conn = db
+        .conn
+        .lock()
+        .map_err(|_| CommitError::Other("DB lock poisoned".into()))?;
+    let tx = conn.transaction().map_err(|e| CommitError::Other(e.to_string()))?;
+    tx.execute(
+        "INSERT INTO project_units (project_id, unit_key, version, updated_at, updated_by, payload_json, is_smk_encrypted)
+         VALUES (?1, 'part_tree', ?2, ?3, ?4, ?5, ?6)
+         ON CONFLICT(project_id, unit_key) DO UPDATE SET
+           version = excluded.version,
+           updated_at = excluded.updated_at,
+           updated_by = excluded.updated_by,
+           payload_json = excluded.payload_json,
+           is_smk_encrypted = excluded.is_smk_encrypted",
+        params![
+            project_id,
+            new_version as i64,
+            now,
+            actor.username,
+            encoded,
+            is_enc as i64
+        ],
+    )
+    .map_err(|e| CommitError::Other(e.to_string()))?;
+    tx.execute(
+        "UPDATE projects SET updated_at = ?1 WHERE id = ?2",
+        params![now, project_id],
+    )
+    .map_err(|e| CommitError::Other(e.to_string()))?;
+    append_audit_log(
+        &tx,
+        project_id,
+        actor,
+        "project",
+        "part_tree",
+        "part_tree",
+        "update",
+        "Updated part tree on server",
+    )
+    .map_err(CommitError::Other)?;
+    tx.commit().map_err(|e| CommitError::Other(e.to_string()))?;
+    drop(conn);
+
+    Ok(UnitEnvelope {
+        unit_key: "part_tree".to_string(),
+        version: new_version,
+        updated_at: now,
+        updated_by: actor.username.clone(),
+        payload: serde_json::to_value(merged_parts).unwrap(),
+    })
 }
 
 pub fn set_project_member(
@@ -1415,6 +1717,7 @@ pub struct ProjectListEntry {
     pub blob_bytes: u64,
     pub encrypted_mode: bool,
     pub is_project_admin: bool,
+    pub can_manage_parts: bool,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -1443,42 +1746,81 @@ fn dir_files_bytes(dir: &Path) -> u64 {
 
 pub fn list_projects(
     db: &Db,
+    keychain: &KeychainState,
     data_dir: &Path,
     actor: &AuthenticatedUser,
 ) -> Result<Vec<ProjectListEntry>, String> {
     let enc_mode = is_encrypted_mode(db)?;
-    let conn = db.conn.lock().map_err(|_| "DB lock poisoned".to_string())?;
-    let sql = if actor.is_server_admin {
-        "SELECT p.id, p.name, p.created_at, p.updated_at,
-                (SELECT COUNT(*) FROM project_members pm2 WHERE pm2.project_id = p.id) AS member_count,
-                COALESCE((SELECT pm.is_project_admin FROM project_members pm WHERE pm.project_id = p.id AND pm.user_id = ?1), 0) AS is_pa
-         FROM projects p
-         ORDER BY p.updated_at DESC"
-    } else {
-        "SELECT p.id, p.name, p.created_at, p.updated_at,
-                (SELECT COUNT(*) FROM project_members pm2 WHERE pm2.project_id = p.id) AS member_count,
-                pm.is_project_admin AS is_pa
-         FROM projects p
-         JOIN project_members pm ON pm.project_id = p.id AND pm.user_id = ?1
-         ORDER BY p.updated_at DESC"
+    let raw_rows: Vec<(String, String, String, String, u64, bool)> = {
+        let conn = db.conn.lock().map_err(|_| "DB lock poisoned".to_string())?;
+        let sql = if actor.is_server_admin {
+            "SELECT p.id, p.name, p.created_at, p.updated_at,
+                    (SELECT COUNT(*) FROM project_members pm2 WHERE pm2.project_id = p.id) AS member_count,
+                    COALESCE((SELECT pm.is_project_admin FROM project_members pm WHERE pm.project_id = p.id AND pm.user_id = ?1), 0) AS is_pa
+             FROM projects p
+             ORDER BY p.updated_at DESC"
+        } else {
+            "WITH RECURSIVE effective_teams(team_id) AS (
+                SELECT team_id FROM team_members WHERE user_id = ?1
+                UNION
+                SELECT t.parent_id FROM teams t
+                JOIN effective_teams et ON t.id = et.team_id
+                WHERE t.parent_id IS NOT NULL
+             )
+             SELECT DISTINCT p.id, p.name, p.created_at, p.updated_at,
+                    (SELECT COUNT(*) FROM project_members pm2 WHERE pm2.project_id = p.id) AS member_count,
+                    COALESCE((SELECT pm.is_project_admin FROM project_members pm WHERE pm.project_id = p.id AND pm.user_id = ?1), 0) AS is_pa
+             FROM projects p
+             LEFT JOIN project_members pm ON pm.project_id = p.id AND pm.user_id = ?1
+             WHERE pm.user_id IS NOT NULL
+                OR EXISTS (
+                    SELECT 1 FROM part_group_members pgm
+                    WHERE pgm.project_id = p.id AND pgm.group_key = 'access' AND pgm.principal_type = 'user' AND pgm.principal_id = ?1
+                )
+                OR EXISTS (
+                    SELECT 1 FROM part_group_members pgm
+                    WHERE pgm.project_id = p.id AND pgm.group_key = 'access' AND pgm.principal_type = 'team'
+                      AND pgm.principal_id IN (SELECT team_id FROM effective_teams)
+                )
+                OR EXISTS (
+                    SELECT 1 FROM project_group_members prgm
+                    WHERE prgm.project_id = p.id AND prgm.principal_type = 'user' AND prgm.principal_id = ?1
+                )
+                OR EXISTS (
+                    SELECT 1 FROM project_group_members prgm
+                    WHERE prgm.project_id = p.id AND prgm.principal_type = 'team'
+                      AND prgm.principal_id IN (SELECT team_id FROM effective_teams)
+                )
+             ORDER BY p.updated_at DESC"
+        };
+        let mut stmt = conn.prepare(sql).map_err(|e| e.to_string())?;
+        let mapped = stmt
+            .query_map(params![actor.user_id], |r| {
+                Ok((
+                    r.get::<_, String>(0)?,
+                    r.get::<_, String>(1)?,
+                    r.get::<_, String>(2)?,
+                    r.get::<_, String>(3)?,
+                    r.get::<_, i64>(4)? as u64,
+                    r.get::<_, i64>(5)? != 0,
+                ))
+            })
+            .map_err(|e| e.to_string())?;
+        mapped.collect::<Result<Vec<_>, _>>().map_err(|e| e.to_string())?
     };
-    let mut stmt = conn.prepare(sql).map_err(|e| e.to_string())?;
-    let rows = stmt
-        .query_map(params![actor.user_id], |r| {
-            Ok((
-                r.get::<_, String>(0)?,
-                r.get::<_, String>(1)?,
-                r.get::<_, String>(2)?,
-                r.get::<_, String>(3)?,
-                r.get::<_, i64>(4)? as u64,
-                r.get::<_, i64>(5)? != 0,
-            ))
-        })
-        .map_err(|e| e.to_string())?;
+
     let mut out = Vec::new();
-    for r in rows {
-        let (id, name, created_at, updated_at, member_count, is_project_admin) =
-            r.map_err(|e| e.to_string())?;
+    for (id, name, created_at, updated_at, member_count, is_pa_col) in raw_rows {
+        let is_project_admin =
+            is_pa_col || is_effective_project_admin(db, &id, actor).unwrap_or(false);
+        let can_manage_parts = if is_project_admin {
+            true
+        } else {
+            let (_, parts) = load_all_parts(db, keychain, &id).unwrap_or((0, Vec::new()));
+            resolve_project_part_caps(db, &id, actor, &parts)
+                .map(|m| m.values().any(|c| c.can_manage_parts))
+                .unwrap_or(false)
+        };
         let blob_bytes = dir_files_bytes(&project_blobs_dir(data_dir, &id));
         out.push(ProjectListEntry {
             id,
@@ -1489,6 +1831,7 @@ pub fn list_projects(
             blob_bytes,
             encrypted_mode: enc_mode,
             is_project_admin,
+            can_manage_parts,
         });
     }
     Ok(out)
@@ -1637,7 +1980,27 @@ pub async fn put_blob(
         false,
     )
     .map_err(CommitError::Other)?;
-    authorize(&ctx, action).map_err(|e| CommitError::Forbidden(e.to_string()))?;
+    let has_acls = project_has_part_acls(db, project_id).map_err(CommitError::Other)?;
+    let via_part_acl = user_has_any_part_access(db, project_id, &actor.user_id).map_err(CommitError::Other)?;
+    if actor.is_server_admin || has_acls || via_part_acl {
+        let (_, all_parts) = load_all_parts(db, keychain, project_id).map_err(CommitError::Other)?;
+        let caps = resolve_project_part_caps(db, project_id, actor, &all_parts)
+            .map_err(CommitError::Other)?;
+        let allowed = if let Some(pid) = part_id.as_deref() {
+            caps.get(pid).is_some_and(|c| c.can_manage_drawings)
+        } else {
+            actor.is_server_admin
+                || ctx.is_project_admin
+                || caps.values().any(|c| c.can_edit_contents || c.can_manage_metrology)
+        };
+        if !allowed {
+            return Err(CommitError::Forbidden(
+                "Forbidden: Drawing Admin or edit permission required to upload blob.".to_string(),
+            ));
+        }
+    } else {
+        authorize(&ctx, action).map_err(|e| CommitError::Forbidden(e.to_string()))?;
+    }
 
     let blobs_dir = project_blobs_dir(data_dir, project_id);
     fs::create_dir_all(&blobs_dir).map_err(|e| CommitError::Other(e.to_string()))?;
@@ -1664,9 +2027,50 @@ pub async fn get_blob(
         return Err(CommitError::Other("Invalid archivePath.".to_string()));
     }
     let _mode_guard = locks.mode_read().await;
-    let ctx = load_permission_context(db, project_id, &actor.user_id, None, None, false)
-        .map_err(CommitError::Other)?;
-    authorize(&ctx, ProjectAction::ViewProject).map_err(|e| CommitError::Forbidden(e.to_string()))?;
+    let has_acls = project_has_part_acls(db, project_id).map_err(CommitError::Other)?;
+    let (_, all_parts) = load_all_parts(db, keychain, project_id).map_err(CommitError::Other)?;
+    let caps = resolve_project_part_caps(db, project_id, actor, &all_parts).map_err(CommitError::Other)?;
+    if !actor.is_server_admin {
+        let ctx = load_permission_context(db, project_id, &actor.user_id, None, None, false)
+            .map_err(CommitError::Other)?;
+        let has_any_visible = caps.values().any(|c| c.can_view);
+        if !ctx.is_member && !has_any_visible {
+            return Err(CommitError::Forbidden("Forbidden: user is not a member of this project.".into()));
+        }
+        if has_acls && !ctx.is_project_admin && archive_path.starts_with("drawings/") {
+            let mut allowed_drawing = false;
+            let drw_map = build_drawing_part_map(&all_parts);
+            let rows: Vec<(String, Vec<u8>, bool)> = {
+                let conn = db.conn.lock().map_err(|_| CommitError::Other("DB lock poisoned".into()))?;
+                let mut stmt = conn
+                    .prepare("SELECT unit_key, payload_json, is_smk_encrypted FROM project_units WHERE project_id = ?1 AND unit_key LIKE 'drawing:%'")
+                    .map_err(|e| CommitError::Other(e.to_string()))?;
+                let mapped = stmt
+                    .query_map(params![project_id], |r| {
+                        Ok((r.get::<_, String>(0)?, r.get::<_, Vec<u8>>(1)?, r.get::<_, i64>(2)? != 0))
+                    })
+                    .map_err(|e| CommitError::Other(e.to_string()))?;
+                mapped.collect::<Result<Vec<_>, _>>().map_err(|e| CommitError::Other(e.to_string()))?
+            };
+            for (ukey, blob, is_enc) in rows {
+                if let Ok(val) = decode_unit_payload(keychain, &blob, is_enc) {
+                    if val.get("archivePath").and_then(|v| v.as_str()) == Some(archive_path) {
+                        if let Some(drw_id) = ukey.strip_prefix("drawing:") {
+                            if let Some(pid) = drw_map.get(drw_id) {
+                                if caps.get(pid).is_some_and(|c| c.can_view) {
+                                    allowed_drawing = true;
+                                }
+                            }
+                        }
+                        break;
+                    }
+                }
+            }
+            if !allowed_drawing {
+                return Err(CommitError::Forbidden("Forbidden: part access required for this drawing.".into()));
+            }
+        }
+    }
 
     let path = project_blobs_dir(data_dir, project_id).join(blob_file_name(archive_path));
     if !path.exists() {

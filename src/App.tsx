@@ -1781,7 +1781,9 @@ export default function App() {
     remoteSyncInFlightRef.current = true;
     try {
       const nextUnits = extractUnitsFromProject(project);
-      const dirtyKeys = diffDirtyUnits(lastSyncedUnitsRef.current, nextUnits);
+      const dirtyKeys = diffDirtyUnits(lastSyncedUnitsRef.current, nextUnits).filter(
+        (k) => k !== "part_tree",
+      );
       const deletedKeys = diffDeletedUnits(lastSyncedUnitsRef.current, nextUnits);
       if (dirtyKeys.length === 0 && deletedKeys.length === 0) {
         setIsDirty(false);
@@ -6506,6 +6508,7 @@ export default function App() {
               {projectForWorkspace && (
                 <ProjectWorkspace
                   project={projectForWorkspace}
+                  readOnly={Boolean(remoteSession)}
                   selectedPartId={selectedPartId}
                   activePartId={activePartId}
                   onSelectPart={setSelectedPartId}

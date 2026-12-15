@@ -6,6 +6,7 @@ import {
   ExternalLink,
   FilePlus2,
   FileText,
+  Lock,
   Maximize2,
   Pencil,
   Plus,
@@ -27,6 +28,7 @@ import type { DrawingEntry, Part, ProjectData } from "../types/project";
 
 export interface ProjectWorkspaceProps {
   project: ProjectData;
+  readOnly?: boolean;
   selectedPartId: string | null;
   activePartId: string | null;
   onSelectPart: (partId: string | null) => void;
@@ -355,6 +357,7 @@ function InPlacePartEditor({
 
 export const ProjectWorkspace = memo(function ProjectWorkspace({
   project,
+  readOnly = false,
   selectedPartId,
   activePartId,
   onSelectPart,
@@ -420,6 +423,10 @@ export const ProjectWorkspace = memo(function ProjectWorkspace({
 
   // Auto-open newly added Part card in-place for immediate naming
   useEffect(() => {
+    if (readOnly) {
+      setEditingPartId(null);
+      return;
+    }
     if (project.parts.length > prevPartsCountRef.current && selectedPartId) {
       setEditingPartId(selectedPartId);
     } else if (
@@ -429,7 +436,7 @@ export const ProjectWorkspace = memo(function ProjectWorkspace({
       setEditingPartId(null);
     }
     prevPartsCountRef.current = project.parts.length;
-  }, [project.parts, selectedPartId, editingPartId]);
+  }, [readOnly, project.parts, selectedPartId, editingPartId]);
 
   const drawingsById = useMemo(
     () => new Map<string, DrawingEntry>(project.drawings.map((d) => [d.id, d])),
@@ -709,6 +716,8 @@ export const ProjectWorkspace = memo(function ProjectWorkspace({
     const target = e.target as HTMLElement;
     if (target.closest("button") || target.closest("[data-port='true']")) return;
     e.stopPropagation();
+    onSelectPart(partId);
+    if (readOnly) return;
     if (editingPartId && editingPartId !== partId) {
       setEditingPartId(null);
     }
@@ -730,7 +739,7 @@ export const ProjectWorkspace = memo(function ProjectWorkspace({
     originCanvasX: number,
     originCanvasY: number,
   ) => {
-    if (e.button !== 0) return;
+    if (readOnly || e.button !== 0) return;
     e.stopPropagation();
     e.preventDefault();
     if (editingPartId) {
@@ -762,18 +771,28 @@ export const ProjectWorkspace = memo(function ProjectWorkspace({
             type="text"
             aria-label={t("project.projectNameAria")}
             value={project.name}
-            onChange={(e) => onRenameProject(e.target.value)}
+            readOnly={readOnly}
+            onChange={(e) => {
+              if (!readOnly) onRenameProject(e.target.value);
+            }}
             className="w-52 rounded border border-transparent bg-transparent px-1.5 py-0.5 text-xs font-semibold text-neutral-100 hover:border-neutral-800 focus:border-neutral-600 focus:bg-neutral-900 focus:outline-none"
           />
 
-          <button
-            type="button"
-            onClick={() => onAddPart(null)}
-            className="inline-flex items-center gap-1.5 rounded bg-neutral-100 px-2.5 py-1 text-xs font-medium text-neutral-950 hover:bg-white"
-          >
-            <Plus className="h-3.5 w-3.5" />
-            {t("project.addPart")}
-          </button>
+          {readOnly ? (
+            <span className="inline-flex items-center gap-1.5 rounded border border-neutral-700 bg-neutral-900 px-2 py-0.5 text-[11px] text-neutral-300">
+              <Lock className="h-3 w-3 text-amber-400" />
+              Managed on Q-One Server (Read-Only)
+            </span>
+          ) : (
+            <button
+              type="button"
+              onClick={() => onAddPart(null)}
+              className="inline-flex items-center gap-1.5 rounded bg-neutral-100 px-2.5 py-1 text-xs font-medium text-neutral-950 hover:bg-white"
+            >
+              <Plus className="h-3.5 w-3.5" />
+              {t("project.addPart")}
+            </button>
+          )}
 
           <span className="hidden text-[11px] text-neutral-500 sm:inline">
             {t(
@@ -961,7 +980,9 @@ export const ProjectWorkspace = memo(function ProjectWorkspace({
                       <g
                         key={edge.id}
                         className="pointer-events-auto cursor-pointer"
-                        onMouseEnter={() => setHoveredEdgeId(edge.id)}
+                        onMouseEnter={() => {
+                          if (!readOnly) setHoveredEdgeId(edge.id);
+                        }}
                         onMouseLeave={() =>
                           setHoveredEdgeId((prev) =>
                             prev === edge.id ? null : prev,
@@ -970,6 +991,7 @@ export const ProjectWorkspace = memo(function ProjectWorkspace({
                         onPointerDown={(e) => e.stopPropagation()}
                         onClick={(e) => {
                           e.stopPropagation();
+                          if (readOnly) return;
                           setHoveredEdgeId(null);
                           onReparentPart(edge.toId, null);
                         }}
@@ -1051,7 +1073,7 @@ export const ProjectWorkspace = memo(function ProjectWorkspace({
                     .map((id) => drawingsById.get(id))
                     .filter((d): d is DrawingEntry => Boolean(d));
 
-                  if (editingPartId === part.id) {
+                  if (!readOnly && editingPartId === part.id) {
                     const parentName = part.parentId
                       ? partsById.get(part.parentId)?.name.trim() ||
                         t("project.parentPartFallback")
@@ -1102,7 +1124,7 @@ export const ProjectWorkspace = memo(function ProjectWorkspace({
                       onDoubleClick={(e) => {
                         e.stopPropagation();
                         onSelectPart(part.id);
-                        setEditingPartId(part.id);
+                        if (!readOnly) setEditingPartId(part.id);
                       }}
                       style={{
                         left: node.x,
@@ -1179,18 +1201,20 @@ export const ProjectWorkspace = memo(function ProjectWorkspace({
                         </div>
 
                         <div className="flex shrink-0 items-center gap-1">
-                          <button
-                            type="button"
-                            title={t("project.editPartInPlaceTooltip")}
-                            onClick={(e) => {
-                              e.stopPropagation();
-                              onSelectPart(part.id);
-                              setEditingPartId(part.id);
-                            }}
-                            className="rounded p-1 text-neutral-500 opacity-0 transition-opacity hover:bg-neutral-800 hover:text-neutral-100 group-hover:opacity-100 focus:opacity-100"
-                          >
-                            <Pencil className="h-3 w-3" />
-                          </button>
+                          {!readOnly && (
+                            <button
+                              type="button"
+                              title={t("project.editPartInPlaceTooltip")}
+                              onClick={(e) => {
+                                e.stopPropagation();
+                                onSelectPart(part.id);
+                                setEditingPartId(part.id);
+                              }}
+                              className="rounded p-1 text-neutral-500 opacity-0 transition-opacity hover:bg-neutral-800 hover:text-neutral-100 group-hover:opacity-100 focus:opacity-100"
+                            >
+                              <Pencil className="h-3 w-3" />
+                            </button>
+                          )}
                           <button
                             type="button"
                             title={

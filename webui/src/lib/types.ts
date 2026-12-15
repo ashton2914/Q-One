@@ -40,6 +40,7 @@ export interface ProjectListEntry {
   blobBytes: number;
   encryptedMode: boolean;
   isProjectAdmin: boolean;
+  canManageParts: boolean;
 }
 
 export interface ProjectMemberEntry {
@@ -47,6 +48,7 @@ export interface ProjectMemberEntry {
   username: string;
   displayName: string;
   isProjectAdmin: boolean;
+  canManageParts: boolean;
 }
 
 export interface ServerStatus {
@@ -95,6 +97,77 @@ export interface BackupConfig {
   enabled: boolean;
   intervalHours: number;
   retainCount: number;
+}
+
+export interface PartCapabilities {
+  canManageParts: boolean;
+  canManageDrawings: boolean;
+  canManageAnnotsets: boolean;
+  canManageMetrology: boolean;
+  canManageMeasurements: boolean;
+  canEditContents: boolean;
+  canView: boolean;
+}
+
+export type EffectivePartCaps = PartCapabilities;
+
+export interface TeamMemberEntry {
+  userId: string;
+  username: string;
+  displayName: string;
+}
+
+export interface TeamSummary {
+  id: string;
+  name: string;
+  fullPath?: string;
+  description: string;
+  parentId: string | null;
+  createdAt: string;
+  members: TeamMemberEntry[];
+}
+
+export type PartGroupKey =
+  | "access"
+  | "part_admin"
+  | "drawing_admin"
+  | "annotset_admin"
+  | "metrology_admin"
+  | "measurement_admin";
+
+export type ProjectGroupKey = "project_access" | "project_admin";
+
+export interface PartGroupMemberEntry {
+  id: string;
+  principalType: "team" | "user";
+  principalId: string;
+  principalName: string;
+  principalSubtitle?: string | null;
+  includeDownstream: boolean;
+  inherited: boolean;
+  inheritedFromPartId?: string | null;
+  inheritedFromPartName?: string | null;
+}
+
+export interface PartGroupState {
+  groupKey: PartGroupKey;
+  members: PartGroupMemberEntry[];
+}
+
+export interface ProjectGroupState {
+  groupKey: ProjectGroupKey;
+  members: PartGroupMemberEntry[];
+}
+
+export interface PartTreePart {
+  id: string;
+  parentId: string | null;
+  name: string;
+  partNumber: string;
+  revision: string;
+  notes: string;
+  drawingIds: string[];
+  latestDrawingId?: string | null;
 }
 
 export function formatBytes(bytes: number): string {

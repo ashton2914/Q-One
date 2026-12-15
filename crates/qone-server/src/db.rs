@@ -135,9 +135,129 @@ impl Db {
             );
             CREATE INDEX IF NOT EXISTS idx_audit_logs_project_ts
                 ON audit_logs (project_id, timestamp DESC);
+
+            CREATE TABLE IF NOT EXISTS role_presets (
+                id TEXT PRIMARY KEY,
+                name TEXT NOT NULL UNIQUE,
+                description TEXT NOT NULL DEFAULT '',
+                is_builtin INTEGER NOT NULL DEFAULT 0,
+                can_manage_parts INTEGER NOT NULL DEFAULT 0,
+                can_manage_drawings INTEGER NOT NULL DEFAULT 0,
+                can_manage_annotsets INTEGER NOT NULL DEFAULT 0,
+                can_manage_metrology INTEGER NOT NULL DEFAULT 0,
+                can_manage_measurements INTEGER NOT NULL DEFAULT 0,
+                can_edit_contents INTEGER NOT NULL DEFAULT 0,
+                can_view INTEGER NOT NULL DEFAULT 1
+            );
+
+            INSERT OR IGNORE INTO role_presets (id, name, description, is_builtin, can_manage_parts, can_manage_drawings, can_manage_annotsets, can_manage_metrology, can_manage_measurements, can_edit_contents, can_view)
+            VALUES
+                ('role_part_admin', 'Part Admin', 'Manage sub-parts, part ACLs, and all module lifecycles within scope', 1, 1, 1, 1, 1, 1, 1, 1),
+                ('role_drawing_admin', 'Drawing Admin', 'Add, replace, and delete drawings within scope', 1, 0, 1, 0, 0, 0, 1, 1),
+                ('role_annotset_admin', 'Annotset Admin', 'Create, lock/unlock, and delete annotation sets within scope', 1, 0, 0, 1, 0, 0, 1, 1),
+                ('role_metrology_admin', 'Metrology Admin', 'Create, lock/unlock, and delete metrology designs within scope', 1, 0, 0, 0, 1, 0, 1, 1),
+                ('role_measurement_admin', 'Measurement Admin', 'Create and delete measurement datasets within scope', 1, 0, 0, 0, 0, 1, 1, 1),
+                ('role_engineer', 'Engineer', 'View and edit unlocked engineering contents within scope', 1, 0, 0, 0, 0, 0, 1, 1),
+                ('role_viewer', 'Viewer', 'Read-only access within scope', 1, 0, 0, 0, 0, 0, 0, 1);
+
+            CREATE TABLE IF NOT EXISTS teams (
+                id TEXT PRIMARY KEY,
+                name TEXT NOT NULL,
+                description TEXT NOT NULL DEFAULT '',
+                parent_id TEXT REFERENCES teams(id) ON DELETE SET NULL,
+                created_at TEXT NOT NULL
+            );
+
+            CREATE TABLE IF NOT EXISTS team_members (
+                team_id TEXT NOT NULL REFERENCES teams(id) ON DELETE CASCADE,
+                user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+                role_id TEXT NOT NULL DEFAULT 'role_viewer' REFERENCES role_presets(id),
+                PRIMARY KEY (team_id, user_id)
+            );
+
+            CREATE TABLE IF NOT EXISTS part_acls (
+                id TEXT PRIMARY KEY,
+                project_id TEXT NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
+                part_id TEXT NOT NULL,
+                principal_type TEXT NOT NULL,
+                principal_id TEXT NOT NULL,
+                role_id TEXT REFERENCES role_presets(id),
+                scope TEXT NOT NULL DEFAULT 'subtree',
+                UNIQUE(project_id, part_id, principal_type, principal_id)
+            );
+
+            CREATE TABLE IF NOT EXISTS part_group_settings (
+                project_id TEXT NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
+                part_id TEXT NOT NULL,
+                group_key TEXT NOT NULL,
+                include_downstream INTEGER NOT NULL DEFAULT 0,
+                PRIMARY KEY (project_id, part_id, group_key)
+            );
+
+            CREATE TABLE IF NOT EXISTS part_group_members (
+                id TEXT PRIMARY KEY,
+                project_id TEXT NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
+                part_id TEXT NOT NULL,
+                group_key TEXT NOT NULL,
+                principal_type TEXT NOT NULL,
+                principal_id TEXT NOT NULL,
+                include_downstream INTEGER NOT NULL DEFAULT 0,
+                UNIQUE(project_id, part_id, group_key, principal_type, principal_id)
+            );
+
+            CREATE TABLE IF NOT EXISTS project_group_members (
+                id TEXT PRIMARY KEY,
+                project_id TEXT NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
+                group_key TEXT NOT NULL,
+                principal_type TEXT NOT NULL,
+                principal_id TEXT NOT NULL,
+                UNIQUE(project_id, group_key, principal_type, principal_id)
+            );
             "#,
         )
         .map_err(|e| format!("Failed to run SQLite migrations: {e}"))?;
+        let _ = conn.execute(
+            "ALTER TABLE teams ADD COLUMN parent_id TEXT REFERENCES teams(id) ON DELETE SET NULL",
+            [],
+        );
+        let _ = conn.execute(
+            "ALTER TABLE part_group_members ADD COLUMN include_downstream INTEGER NOT NULL DEFAULT 0",
+            [],
+        );
+        let teams_ddl: String = conn
+            .query_row(
+                "SELECT COALESCE(sql, '') FROM sqlite_master WHERE type = 'table' AND name = 'teams'",
+                [],
+                |r| r.get(0),
+            )
+            .unwrap_or_default();
+        if teams_ddl.to_ascii_uppercase().contains("UNIQUE") {
+            conn.execute_batch(
+                r#"
+                PRAGMA foreign_keys = OFF;
+                BEGIN IMMEDIATE;
+                CREATE TABLE teams_migrated (
+                    id TEXT PRIMARY KEY,
+                    name TEXT NOT NULL,
+                    description TEXT NOT NULL DEFAULT '',
+                    parent_id TEXT REFERENCES teams(id) ON DELETE SET NULL,
+                    created_at TEXT NOT NULL
+                );
+                INSERT INTO teams_migrated (id, name, description, parent_id, created_at)
+                SELECT id, name, description, parent_id, created_at FROM teams;
+                DROP TABLE teams;
+                ALTER TABLE teams_migrated RENAME TO teams;
+                COMMIT;
+                PRAGMA foreign_keys = ON;
+                "#,
+            )
+            .map_err(|e| format!("Failed to migrate teams table uniqueness: {e}"))?;
+        }
+        conn.execute(
+            "CREATE UNIQUE INDEX IF NOT EXISTS idx_teams_parent_name ON teams(COALESCE(parent_id, ''), name)",
+            [],
+        )
+        .map_err(|e| format!("Failed to create teams sibling unique index: {e}"))?;
         Ok(())
     }
 }
