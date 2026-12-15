@@ -935,6 +935,95 @@ pub fn get_unit(
     })
 }
 
+pub fn get_units_batch(
+    db: &Db,
+    keychain: &KeychainState,
+    project_id: &str,
+    unit_keys: Option<&[String]>,
+    prefixes: Option<&[String]>,
+    user: &AuthenticatedUser,
+) -> Result<Vec<UnitEnvelope>, String> {
+    let has_acls = project_has_part_acls(db, project_id)?;
+    let (_, all_parts) = load_all_parts(db, keychain, project_id)?;
+    let caps = resolve_project_part_caps(db, project_id, user, &all_parts)?;
+    let is_pa = is_effective_project_admin(db, project_id, user)?;
+    if !is_pa {
+        let ctx = load_permission_context(db, project_id, &user.user_id, None, None, false)?;
+        let has_any_visible = caps.values().any(|c| c.can_view);
+        if !ctx.is_member && !has_any_visible {
+            return Err("Forbidden: user is not a member of this project.".to_string());
+        }
+        if has_acls && !has_any_visible {
+            return Err("Forbidden: no visible parts in this project.".to_string());
+        }
+    }
+
+    let raw_rows: Vec<(String, u64, String, String, Vec<u8>, bool)> = {
+        let conn = db.conn.lock().map_err(|_| "DB lock poisoned".to_string())?;
+        let mut stmt = conn
+            .prepare(
+                "SELECT unit_key, version, updated_at, updated_by, payload_json, is_smk_encrypted
+                 FROM project_units WHERE project_id = ?1",
+            )
+            .map_err(|e| e.to_string())?;
+        let mapped = stmt
+            .query_map(params![project_id], |r| {
+                Ok((
+                    r.get::<_, String>(0)?,
+                    r.get::<_, i64>(1)? as u64,
+                    r.get(2)?,
+                    r.get(3)?,
+                    r.get(4)?,
+                    r.get::<_, i64>(5)? != 0,
+                ))
+            })
+            .map_err(|e| e.to_string())?;
+        mapped.collect::<Result<Vec<_>, _>>().map_err(|e| e.to_string())?
+    };
+
+    let key_filter: Option<std::collections::HashSet<&str>> =
+        unit_keys.map(|ks| ks.iter().map(String::as_str).collect());
+    let drw_map = build_drawing_part_map(&all_parts);
+    let mut out = Vec::new();
+
+    for (unit_key, version, updated_at, updated_by, blob, is_enc) in raw_rows {
+        let matches_key = key_filter
+            .as_ref()
+            .map(|set| set.contains(unit_key.as_str()))
+            .unwrap_or(false);
+        let matches_prefix = prefixes
+            .map(|ps| ps.iter().any(|p| unit_key.starts_with(p.as_str())))
+            .unwrap_or(false);
+        if key_filter.is_some() || prefixes.is_some() {
+            if !matches_key && !matches_prefix {
+                continue;
+            }
+        }
+
+        let mut payload = decode_unit_payload(keychain, &blob, is_enc)?;
+        if unit_key == "part_tree" {
+            let filtered = filter_parts_rooted_subtree(&all_parts, &caps);
+            payload = serde_json::to_value(filtered).map_err(|e| e.to_string())?;
+        } else if has_acls && !is_pa {
+            if let Some(pid) = resolve_unit_part_id(&unit_key, Some(&payload), &drw_map) {
+                if !caps.get(&pid).is_some_and(|c| c.can_view) {
+                    continue;
+                }
+            }
+        }
+
+        out.push(UnitEnvelope {
+            unit_key,
+            version,
+            updated_at,
+            updated_by,
+            payload,
+        });
+    }
+
+    Ok(out)
+}
+
 pub fn get_project_outline(
     db: &Db,
     keychain: &KeychainState,
@@ -1130,7 +1219,8 @@ pub async fn commit_unit(
     .map_err(CommitError::Other)?;
     let has_acls = project_has_part_acls(db, project_id).map_err(CommitError::Other)?;
     let via_part_acl = user_has_any_part_access(db, project_id, &actor.user_id).map_err(CommitError::Other)?;
-    if actor.is_server_admin || has_acls || via_part_acl {
+    let is_pa = is_effective_project_admin(db, project_id, actor).map_err(CommitError::Other)?;
+    if is_pa || has_acls || via_part_acl {
         let (_, all_parts) = load_all_parts(db, keychain, project_id).map_err(CommitError::Other)?;
         let caps = resolve_project_part_caps(db, project_id, actor, &all_parts)
             .map_err(CommitError::Other)?;
@@ -1138,13 +1228,13 @@ pub async fn commit_unit(
         let target_pid = authoritative_part_id
             .clone()
             .or_else(|| resolve_unit_part_id(unit_key, Some(&new_payload), &drw_map));
-        let part_caps = if actor.is_server_admin || ctx.is_project_admin {
+        let part_caps = if is_pa {
             Some(EffectivePartCaps::all())
         } else {
             target_pid.as_deref().and_then(|pid| caps.get(pid)).cloned()
         };
         let allowed = match &kind {
-            SyncUnitKind::PartTree => actor.is_server_admin || ctx.is_project_admin,
+            SyncUnitKind::PartTree => is_pa,
             SyncUnitKind::Drawing(_) => {
                 if current_snapshot.is_none() {
                     part_caps.is_some_and(|c| c.can_manage_drawings)

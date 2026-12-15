@@ -59,14 +59,14 @@ import {
   diffDirtyUnits,
   extractUnitsFromProject,
   type ServerConflictPayload,
+  type ServerPartCapabilities,
   type ServerPresenceEntry,
   type ServerProjectOutline,
   type ServerUnitEnvelope,
 } from "./lib/serverSync";
 import {
   clearRemoteCachedBlobs,
-  setRemoteCachedAssetBytes,
-  setRemoteCachedDrawingBytes,
+  setRemoteBlobResolver,
 } from "./lib/tauriApi";
 import { parseQonePasswordError } from "./lib/projectSecurity";
 import { I18nProvider } from "./contexts/I18nContext";
@@ -363,6 +363,9 @@ export default function App() {
   const [serverConnectOpen, setServerConnectOpen] = useState(false);
   const [remoteSession, setRemoteSession] =
     useState<ConnectedServerContext | null>(null);
+  const [remotePartCaps, setRemotePartCaps] = useState<
+    Record<string, ServerPartCapabilities>
+  >({});
   const [remotePresence, setRemotePresence] = useState<ServerPresenceEntry[]>([]);
   const [remoteConflict, setRemoteConflict] =
     useState<ServerConflictPayload | null>(null);
@@ -371,6 +374,9 @@ export default function App() {
   const [remoteExportOpen, setRemoteExportOpen] = useState(false);
   const remoteUnitVersionsRef = useRef<Record<string, number>>({});
   const lastSyncedUnitsRef = useRef<Record<string, unknown>>({});
+  const loadedUnitKeysRef = useRef<Set<string>>(new Set());
+  const remoteHydrationSeqRef = useRef(0);
+  const remoteProjectRef = useRef<ProjectData | null>(null);
   const applyingRemoteRef = useRef(false);
   const localAutoSaveInFlightRef = useRef(false);
   const localAutoSavePendingRef = useRef(false);
@@ -823,6 +829,30 @@ export default function App() {
     [project?.parts, activePartId],
   );
 
+  const activePartCaps = useMemo<ServerPartCapabilities | null>(() => {
+    if (!remoteSession) return null;
+    if (activePartId && remotePartCaps[activePartId]) {
+      return remotePartCaps[activePartId];
+    }
+    if (remoteSession.projectSummary.isProjectAdmin) {
+      return {
+        canView: true,
+        canManageParts: true,
+        canManageDrawings: true,
+        canManageAnnotsets: true,
+        canManageMetrology: true,
+        canManageMeasurements: true,
+        canEditContents: true,
+      };
+    }
+    return null;
+  }, [remoteSession, activePartId, remotePartCaps]);
+
+  const canEditDrawings = !remoteSession || Boolean(activePartCaps?.canManageDrawings);
+  const canEditAnnotsets = !remoteSession || Boolean(activePartCaps?.canManageAnnotsets);
+  const canEditMetrology = !remoteSession || Boolean(activePartCaps?.canManageMetrology);
+  const canEditMeasurements = !remoteSession || Boolean(activePartCaps?.canManageMeasurements);
+
   const activePartDrawings = useMemo<DrawingEntry[]>(() => {
     if (!project?.drawings || !activePart) return [];
     const byId = new Map(project.drawings.map((d) => [d.id, d]));
@@ -958,6 +988,7 @@ export default function App() {
       dimensions: project?.dimensions,
       pointGroups: project?.pointGroups,
     };
+    if (isActiveRevisionLocked || !canEditAnnotsets || applyingRemoteRef.current) return;
     if (!scopeKey || prev.scopeKey !== scopeKey) return;
     if (
       prev.dimensions === project?.dimensions &&
@@ -1210,14 +1241,7 @@ export default function App() {
           ? ws.activeDrawingId
           : opened.activeDrawingId;
 
-      let restoredPdfBytes = opened.pdfBytes;
-      if (restoredDrawingId && restoredDrawingId !== opened.activeDrawingId) {
-        try {
-          restoredPdfBytes = await getDrawingBytes(restoredDrawingId);
-        } catch {
-          restoredPdfBytes = opened.pdfBytes;
-        }
-      }
+      const restoredPdfBytes: Uint8Array | null = opened.pdfBytes ?? null;
 
       const restoredDrawing = restoredDrawingId
         ? normalized.drawings.find((d) => d.id === restoredDrawingId) ?? null
@@ -1780,11 +1804,67 @@ export default function App() {
     }
     remoteSyncInFlightRef.current = true;
     try {
+      const canCommitUnitKey = (unitKey: string): boolean => {
+        if (remoteSession.projectSummary.isProjectAdmin) return true;
+        const resolveDrawingOwnerPartId = (drwId: string): string | null =>
+          project.parts.find((p) => p.drawingIds.includes(drwId))?.id ?? null;
+
+        if (unitKey.startsWith("drawing:")) {
+          const pid = resolveDrawingOwnerPartId(unitKey.slice("drawing:".length));
+          return pid ? Boolean(remotePartCaps[pid]?.canManageDrawings) : false;
+        }
+        if (unitKey.startsWith("annotset:")) {
+          const drwId = unitKey.split(":")[1] ?? "";
+          const pid = resolveDrawingOwnerPartId(drwId);
+          return pid ? Boolean(remotePartCaps[pid]?.canManageAnnotsets) : false;
+        }
+        if (unitKey.startsWith("metrology:")) {
+          const desId = unitKey.slice("metrology:".length);
+          const des = (project.metrologyDesigns ?? []).find((d) => d.id === desId);
+          const pid =
+            des?.partId ??
+            (des?.drawingId ? resolveDrawingOwnerPartId(des.drawingId) : null) ??
+            activePartId;
+          return pid ? Boolean(remotePartCaps[pid]?.canManageMetrology) : false;
+        }
+        if (unitKey.startsWith("measurement:")) {
+          const dsId = unitKey.slice("measurement:".length);
+          const ds = (project.measurements ?? []).find((m) => m.id === dsId);
+          const pid =
+            ds?.partId ??
+            (ds?.drawingId ? resolveDrawingOwnerPartId(ds.drawingId) : null) ??
+            activePartId;
+          return pid ? Boolean(remotePartCaps[pid]?.canManageMeasurements) : false;
+        }
+        if (unitKey.startsWith("asset:")) {
+          return Object.values(remotePartCaps).some((c) => c.canEditContents);
+        }
+        return false;
+      };
+
       const nextUnits = extractUnitsFromProject(project);
+      const isLockedImmutableUnit = (unitKey: string): boolean => {
+        const prevUnit = lastSyncedUnitsRef.current[unitKey] as
+          | { annotset?: { locked?: boolean }; locked?: boolean }
+          | undefined;
+        const nextUnit = nextUnits[unitKey] as
+          | { annotset?: { locked?: boolean }; locked?: boolean }
+          | undefined;
+        if (unitKey.startsWith("annotset:")) {
+          return Boolean(prevUnit?.annotset?.locked) && Boolean(nextUnit?.annotset?.locked);
+        }
+        if (unitKey.startsWith("metrology:")) {
+          return Boolean(prevUnit?.locked) && Boolean(nextUnit?.locked);
+        }
+        return false;
+      };
+
       const dirtyKeys = diffDirtyUnits(lastSyncedUnitsRef.current, nextUnits).filter(
-        (k) => k !== "part_tree",
+        (k) => k !== "part_tree" && canCommitUnitKey(k) && !isLockedImmutableUnit(k),
       );
-      const deletedKeys = diffDeletedUnits(lastSyncedUnitsRef.current, nextUnits);
+      const deletedKeys = diffDeletedUnits(lastSyncedUnitsRef.current, nextUnits).filter(
+        (k) => loadedUnitKeysRef.current.has(k) && canCommitUnitKey(k),
+      );
       if (dirtyKeys.length === 0 && deletedKeys.length === 0) {
         setIsDirty(false);
         return;
@@ -1802,6 +1882,7 @@ export default function App() {
         if (res.status === 200 && res.result) {
           remoteUnitVersionsRef.current[unitKey] = res.result.version;
           lastSyncedUnitsRef.current[unitKey] = nextUnits[unitKey];
+          loadedUnitKeysRef.current.add(unitKey);
           setRemoteConflict((prev) => (prev?.unitKey === unitKey ? null : prev));
         } else if (res.status === 409 && res.result) {
           setRemoteConflict(res.result as unknown as ServerConflictPayload);
@@ -1861,6 +1942,7 @@ export default function App() {
 
   const handleOpenRemoteProject = useCallback(
     async (ctx: ConnectedServerContext) => {
+      const hydrationSeq = ++remoteHydrationSeqRef.current;
       const outlineRes = await ctx.client.call<ServerProjectOutline>("project.outline", {
         projectId: ctx.projectSummary.id,
       });
@@ -1868,51 +1950,45 @@ export default function App() {
         throw new Error(outlineRes.error ?? "Failed to load remote project outline.");
       }
       const outline = outlineRes.result;
-      const envelopes: ServerUnitEnvelope[] = [];
-      for (const u of outline.units) {
-        const uRes = await ctx.client.call<ServerUnitEnvelope>("project.getUnit", {
-          projectId: outline.id,
-          unitKey: u.unitKey,
-        });
-        if (uRes.status === 200 && uRes.result) {
-          envelopes.push(uRes.result);
-        }
-      }
 
-      const { project: assembled, versions } = assembleProjectFromUnits(outline, envelopes);
+      // Stage 1: Fetch structural units (part_tree + drawing/asset metadata) in 1 batch RPC for instant open
+      const stage1Res = await ctx.client.call<{ units: ServerUnitEnvelope[] }>(
+        "project.getUnitsBatch",
+        {
+          projectId: outline.id,
+          prefixes: ["part_tree", "drawing:", "asset:"],
+        },
+      );
+      if (stage1Res.status !== 200 || !stage1Res.result) {
+        throw new Error(stage1Res.error ?? "Failed to load project structure.");
+      }
+      const stage1Envelopes = stage1Res.result.units;
+      const { project: assembled, versions } = assembleProjectFromUnits(outline, stage1Envelopes);
+
       clearRemoteCachedBlobs();
-      let initialPdf: Uint8Array | null = null;
-      for (const drw of assembled.drawings) {
-        try {
+      loadedUnitKeysRef.current = new Set(stage1Envelopes.map((u) => u.unitKey));
+      remoteProjectRef.current = assembled;
+      setRemoteBlobResolver({
+        cacheNamespace: `${ctx.serverInfo.fingerprint}|${outline.id}`,
+        fetchBlob: async (archivePath: string) => {
           const bRes = await ctx.client.call<{ bytesBase64: string }>("project.getBlob", {
             projectId: outline.id,
-            archivePath: drw.archivePath,
+            archivePath,
           });
-          if (bRes.status === 200 && bRes.result) {
-            const bytes = fromBase64(bRes.result.bytesBase64);
-            setRemoteCachedDrawingBytes(drw.id, bytes);
-            if (!initialPdf) initialPdf = bytes;
+          if (bRes.status !== 200 || !bRes.result) {
+            throw new Error(bRes.error ?? `Failed to load blob ${archivePath}`);
           }
-        } catch {
-          // Blob may not exist yet for empty drawings
-        }
-      }
-      for (const ast of assembled.assets ?? []) {
-        try {
-          const bRes = await ctx.client.call<{ bytesBase64: string }>("project.getBlob", {
-            projectId: outline.id,
-            archivePath: ast.archivePath,
-          });
-          if (bRes.status === 200 && bRes.result) {
-            setRemoteCachedAssetBytes(ast.id, fromBase64(bRes.result.bytesBase64));
-          }
-        } catch {
-          // Ignore missing asset blob
-        }
-      }
+          return fromBase64(bRes.result.bytesBase64);
+        },
+        resolveDrawingPath: (drawingId: string) =>
+          remoteProjectRef.current?.drawings.find((d) => d.id === drawingId)?.archivePath ?? null,
+        resolveAssetPath: (assetId: string) =>
+          remoteProjectRef.current?.assets?.find((a) => a.id === assetId)?.archivePath ?? null,
+      });
 
       remoteUnitVersionsRef.current = versions;
       lastSyncedUnitsRef.current = extractUnitsFromProject(assembled);
+      setRemotePartCaps(outline.partCapabilities ?? {});
       setRemoteConflict(null);
       setRemotePresence([]);
       setRemoteSession(ctx);
@@ -1926,8 +2002,54 @@ export default function App() {
       setActiveAnnotsetId(
         firstDrw?.latestAnnotsetId ?? firstDrw?.annotsets?.[0]?.id ?? null,
       );
-      setPdfBytes(initialPdf);
+      setPdfBytes(null);
       setIsDirty(false);
+
+      // Stage 2: Hydrate remaining units (annotsets, metrology, measurements) in background chunks
+      const remainingKeys = outline.units
+        .map((u) => u.unitKey)
+        .filter((k) => !loadedUnitKeysRef.current.has(k));
+      if (remainingKeys.length > 0) {
+        void (async () => {
+          const CHUNK_SIZE = 50;
+          for (let i = 0; i < remainingKeys.length; i += CHUNK_SIZE) {
+            if (remoteHydrationSeqRef.current !== hydrationSeq) return;
+            const chunk = remainingKeys.slice(i, i + CHUNK_SIZE);
+            try {
+              const res = await ctx.client.call<{ units: ServerUnitEnvelope[] }>(
+                "project.getUnitsBatch",
+                {
+                  projectId: outline.id,
+                  unitKeys: chunk,
+                },
+              );
+              if (remoteHydrationSeqRef.current !== hydrationSeq) return;
+              if (res.status !== 200 || !res.result) continue;
+              const batch = res.result.units;
+              for (const env of batch) {
+                remoteUnitVersionsRef.current[env.unitKey] = env.version;
+                lastSyncedUnitsRef.current[env.unitKey] = env.payload;
+                loadedUnitKeysRef.current.add(env.unitKey);
+              }
+              applyingRemoteRef.current = true;
+              setProject((prev) => {
+                if (!prev) return prev;
+                let next = prev;
+                for (const env of batch) {
+                  next = applyRemoteUnitUpdate(next, env.unitKey, env.payload);
+                }
+                remoteProjectRef.current = next;
+                return next;
+              });
+              window.setTimeout(() => {
+                applyingRemoteRef.current = false;
+              }, 100);
+            } catch {
+              // Best-effort background hydration
+            }
+          }
+        })();
+      }
 
       ctx.client.connectWs(outline.id, (ev) => {
         if (ev.type === "unitUpdated" && ev.project_id === outline.id) {
@@ -1987,7 +2109,11 @@ export default function App() {
       // ignore outside Tauri
     }
     remoteSession?.client.disconnectWs();
+    remoteHydrationSeqRef.current += 1;
+    loadedUnitKeysRef.current.clear();
+    remoteProjectRef.current = null;
     clearRemoteCachedBlobs();
+    setRemotePartCaps({});
     setRemoteSession(null);
     setRemotePresence([]);
     setRemoteConflict(null);
@@ -5937,6 +6063,23 @@ export default function App() {
     [project, activeDrawingId, pdfBytes, showStatus],
   );
 
+  // Keep remoteProjectRef in sync & lazily load active drawing PDF when entering Drawing/Annotations
+  remoteProjectRef.current = project;
+  useEffect(() => {
+    if (!project || !activeDrawingId || pdfBytes) return;
+    if (activeModule !== "drawing" && activeModule !== "annotations") return;
+    const seq = ++drawingLoadSeqRef.current;
+    void getDrawingBytes(activeDrawingId)
+      .then((bytes) => {
+        if (drawingLoadSeqRef.current === seq) {
+          setPdfBytes(bytes);
+        }
+      })
+      .catch(() => {
+        // Drawing may be empty or missing
+      });
+  }, [project, activeDrawingId, activeModule, pdfBytes]);
+
   const handleLocateAnnotationOnDrawing = useCallback(
     (dimensionId: string) => {
       setCompareTarget(null);
@@ -6536,7 +6679,7 @@ export default function App() {
             >
               <AnnotationsWorkspace
                 isActive={activeModule === "annotations"}
-                readOnly={isActiveRevisionLocked}
+                readOnly={isActiveRevisionLocked || !canEditAnnotsets}
                 onDuplicateToEdit={handleDuplicateActiveRevisionToEdit}
                 activeDrawing={activeDrawing}
                 drawingOptions={drawingSwitchOptions}
@@ -6567,6 +6710,7 @@ export default function App() {
             >
               <MetrologyWorkspace
                 activePart={activePart}
+                readOnly={!canEditMetrology}
                 drawings={project.drawings}
                 dimensions={project.dimensions}
                 pointGroups={project.pointGroups ?? EMPTY_POINT_GROUPS}
@@ -6599,6 +6743,7 @@ export default function App() {
             >
               <MeasurementWorkspace
                 isActive={activeModule === "measurement"}
+                readOnly={!canEditMeasurements}
                 activePart={activePart}
                 drawings={project.drawings}
                 dimensions={project.dimensions}
@@ -6821,7 +6966,7 @@ export default function App() {
                             !isComparing &&
                             isShowingDimensions
                           }
-                          readOnly={isActiveRevisionLocked}
+                          readOnly={isActiveRevisionLocked || !canEditAnnotsets}
                           pageGrids={activePageGrids}
                           annotsetMode={drawingAnnotsetMode}
                           onSelectAnnotsetMode={handleSelectAnnotsetMode}
@@ -6893,6 +7038,8 @@ export default function App() {
                       >
                         <DrawingListSidebar
                           activePart={activePart}
+                          canManageDrawings={canEditDrawings}
+                          canManageAnnotsets={canEditAnnotsets}
                           drawings={activePartDrawings}
                           activeDrawingId={activeDrawingId}
                           activeAnnotsetId={resolvedActiveRevisionId}
@@ -6972,13 +7119,25 @@ export default function App() {
                 onPageChange={handlePdfPageChange}
                 onZoomChange={setZoom}
                 onFitToView={handleFitToView}
-                onPlaceMarker={isActiveRevisionLocked ? noopVoid : handlePlaceMarker}
+                onPlaceMarker={
+                  isActiveRevisionLocked || !canEditAnnotsets
+                    ? noopVoid
+                    : handlePlaceMarker
+                }
                 onAddPointCaptureRegion={handleAddPointCaptureRegion}
                 onAdvancePointCaptureStep={handleAdvancePointCaptureStep}
                 onApplyPointCapture={handleApplyPointCaptureCb}
                 onCancelPointCapture={handleCancelPointCapture}
-                pointEntrySession={isActiveRevisionLocked ? null : pointEntrySession}
-                onTogglePointEntry={isActiveRevisionLocked ? undefined : handleTogglePointEntry}
+                pointEntrySession={
+                  isActiveRevisionLocked || !canEditAnnotsets
+                    ? null
+                    : pointEntrySession
+                }
+                onTogglePointEntry={
+                  isActiveRevisionLocked || !canEditAnnotsets
+                    ? undefined
+                    : handleTogglePointEntry
+                }
                 onUpdatePointEntry={handleUpdatePointEntry}
                 onUpdatePointEntryCalibration={
                   handleUpdatePointEntryCalibration

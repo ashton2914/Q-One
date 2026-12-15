@@ -47,10 +47,21 @@ export interface ServerUnitSummary {
   updatedBy: string;
 }
 
+export interface ServerPartCapabilities {
+  canView: boolean;
+  canManageParts: boolean;
+  canManageDrawings: boolean;
+  canManageAnnotsets: boolean;
+  canManageMetrology: boolean;
+  canManageMeasurements: boolean;
+  canEditContents: boolean;
+}
+
 export interface ServerProjectOutline {
   id: string;
   name: string;
   units: ServerUnitSummary[];
+  partCapabilities?: Record<string, ServerPartCapabilities>;
 }
 
 export interface ServerUnitEnvelope {

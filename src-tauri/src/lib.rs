@@ -1,6 +1,7 @@
 use std::sync::Mutex;
 use tauri::Manager;
 
+pub mod blob_cache;
 pub mod external_url;
 pub mod mcp;
 pub mod project;
@@ -91,6 +92,8 @@ pub fn run() {
             project::get_drawing_bytes,
             project::remove_drawing_bytes,
             project::clear_drawings,
+            blob_cache::get_cached_blob,
+            blob_cache::put_cached_blob,
             project::import_project_asset_bytes,
             project::get_project_asset_bytes,
             project::remove_project_asset_bytes,

@@ -1356,6 +1356,21 @@ async fn supply_chain_teams_roles_and_part_subtree_isolation_e2e() {
     assert!(unit_keys.contains(&"drawing:drw-sub"));
     assert!(!unit_keys.contains(&"drawing:drw-sys"), "upstream drawing must be hidden from outline");
 
+    // Batch fetch must also respect part RBAC isolation
+    let (st, batch_draw) = draw_client
+        .call("project.getUnitsBatch", json!({ "projectId": pid, "prefixes": ["part_tree", "drawing:"] }))
+        .await;
+    assert_eq!(st, 200);
+    let batch_keys: Vec<&str> = batch_draw["result"]["units"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|u| u["unitKey"].as_str().unwrap())
+        .collect();
+    assert!(batch_keys.contains(&"part_tree"));
+    assert!(batch_keys.contains(&"drawing:drw-sub"));
+    assert!(!batch_keys.contains(&"drawing:drw-sys"));
+
     let (st, pt_draw) = draw_client.call("project.getUnit", json!({ "projectId": pid, "unitKey": "part_tree" })).await;
     assert_eq!(st, 200);
     let visible_parts = pt_draw["result"]["payload"].as_array().unwrap();

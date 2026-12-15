@@ -411,6 +411,339 @@ pub fn read_qone_with_migration_and_assets(
     read_qone_with_password(path, None).map_err(|e| e.to_string())
 }
 
+fn open_and_run_zip<T, F>(
+    path: &Path,
+    password: Option<&str>,
+    f: F,
+) -> Result<T, QoneOpenError>
+where
+    F: FnOnce(&mut ZipArchive<Box<dyn ReadSeek>>) -> Result<T, String>,
+{
+    match inspect_qone_file(path).map_err(QoneOpenError::Other)? {
+        QoneContainerFormat::PlainZip => {
+            let file = File::open(path).map_err(|e| {
+                QoneOpenError::Other(format!(
+                    "Failed to open project file '{}': {}",
+                    path.display(),
+                    e
+                ))
+            })?;
+            let boxed: Box<dyn ReadSeek> = Box::new(file);
+            let mut archive = ZipArchive::new(boxed).map_err(|e| {
+                QoneOpenError::Other(format!("Project file is not a valid .qone archive: {}", e))
+            })?;
+            f(&mut archive).map_err(QoneOpenError::Other)
+        }
+        QoneContainerFormat::Encrypted(header) => {
+            validate_qone_enc_header(&header).map_err(QoneOpenError::from)?;
+            let file = File::open(path).map_err(|e| {
+                QoneOpenError::Other(format!(
+                    "Failed to open project file '{}': {}",
+                    path.display(),
+                    e
+                ))
+            })?;
+            let file_len = file
+                .metadata()
+                .map_err(|e| {
+                    QoneOpenError::Other(format!(
+                        "Failed to inspect project file '{}': {}",
+                        path.display(),
+                        e
+                    ))
+                })?
+                .len();
+            if expected_encrypted_len(&header) != Some(file_len) {
+                return Err(QoneOpenError::from(QoneCryptoError::InvalidFormat));
+            }
+            let pw = password.ok_or(QoneOpenError::PasswordRequired)?;
+            let enc_reader =
+                EncryptedSeekableReader::open(file, file_len, pw).map_err(QoneOpenError::from)?;
+            let boxed: Box<dyn ReadSeek> = Box::new(enc_reader);
+            let mut archive = ZipArchive::new(boxed).map_err(|e| {
+                QoneOpenError::Other(format!("Project file is not a valid .qone archive: {}", e))
+            })?;
+            f(&mut archive).map_err(QoneOpenError::Other)
+        }
+        QoneContainerFormat::Invalid => Err(QoneOpenError::Other(
+            "Project file is not a valid .qone archive.".to_string(),
+        )),
+    }
+}
+
+trait ReadSeek: Read + Seek {}
+impl<T: Read + Seek> ReadSeek for T {}
+
+/// Parses only `project.json` and verifies central-directory presence of drawings/assets
+/// without reading any PDF or image payload bytes into memory.
+pub fn read_qone_metadata_only(
+    path: &Path,
+    password: Option<&str>,
+) -> Result<(ProjectData, bool), QoneOpenError> {
+    open_and_run_zip(path, password, |archive| {
+        let (mut project, mut needs_migration): (ProjectData, bool) = {
+            let mut json_entry = archive
+                .by_name("project.json")
+                .map_err(|_| "Archive is missing project.json.".to_string())?;
+            let mut json_text = String::new();
+            json_entry
+                .read_to_string(&mut json_text)
+                .map_err(|e| format!("Failed to read project.json: {}", e))?;
+            let raw_value: serde_json::Value = serde_json::from_str(&json_text)
+                .map_err(|e| format!("Invalid project.json format: {}", e))?;
+            let needs_migration = json_value_has_legacy_annotset_keys(&raw_value);
+            let project: ProjectData = serde_json::from_value(raw_value)
+                .map_err(|e| format!("Invalid project.json format: {}", e))?;
+            (project, needs_migration)
+        };
+
+        if project.schema_version != CURRENT_SCHEMA_VERSION {
+            return Err(format!(
+                "Unsupported .qone schema version {} (expected {}).",
+                project.schema_version, CURRENT_SCHEMA_VERSION
+            ));
+        }
+
+        if migrate_legacy_project_data(&mut project) {
+            needs_migration = true;
+        }
+
+        for drawing in &project.drawings {
+            validate_archive_path(&drawing.archive_path)?;
+            if archive.index_for_name(&drawing.archive_path).is_none() {
+                return Err(format!(
+                    "Archive is missing drawing '{}'.",
+                    drawing.archive_path
+                ));
+            }
+        }
+
+        for asset in &project.assets {
+            validate_asset_archive_path(&asset.archive_path)?;
+            if archive.index_for_name(&asset.archive_path).is_none() {
+                return Err(format!("Archive is missing asset '{}'.", asset.archive_path));
+            }
+        }
+
+        Ok((project, needs_migration))
+    })
+}
+
+/// Reads a single entry (e.g. one drawing PDF or image asset) on demand from a plain or encrypted `.qone`.
+pub fn read_qone_entry(
+    path: &Path,
+    password: Option<&str>,
+    entry_name: &str,
+) -> Result<Vec<u8>, QoneOpenError> {
+    open_and_run_zip(path, password, |archive| {
+        let mut entry = archive
+            .by_name(entry_name)
+            .map_err(|_| format!("Archive is missing '{}'.", entry_name))?;
+        let mut buf = Vec::with_capacity(entry.size().min(64 * 1024 * 1024) as usize);
+        entry
+            .read_to_end(&mut buf)
+            .map_err(|e| format!("Failed to read '{}': {}", entry_name, e))?;
+        Ok(buf)
+    })
+}
+
+fn write_streaming_zip_to_writer<W: Write + Seek>(
+    writer: W,
+    source_archive: Option<&mut ZipArchive<Box<dyn ReadSeek>>>,
+    project: &ProjectData,
+    dirty_drawings: &HashMap<String, Vec<u8>>,
+    dirty_assets: &HashMap<String, Vec<u8>>,
+) -> Result<(), String> {
+    let mut src_opt = source_archive;
+    let mut zip_writer = ZipWriter::new(writer);
+
+    let json_bytes = serde_json::to_vec_pretty(project)
+        .map_err(|e| format!("Failed to serialize project metadata: {}", e))?;
+    zip_writer
+        .start_file(
+            "project.json",
+            SimpleFileOptions::default()
+                .compression_method(CompressionMethod::Deflated)
+                .large_file(true),
+        )
+        .map_err(|e| format!("Failed to start project.json entry: {}", e))?;
+    zip_writer
+        .write_all(&json_bytes)
+        .map_err(|e| format!("Failed to write project.json: {}", e))?;
+
+    let stored_opts = SimpleFileOptions::default()
+        .compression_method(CompressionMethod::Stored)
+        .large_file(true);
+
+    for drawing in &project.drawings {
+        zip_writer
+            .start_file(&drawing.archive_path, stored_opts)
+            .map_err(|e| format!("Failed to start drawing PDF entry: {}", e))?;
+        if let Some(bytes) = dirty_drawings.get(&drawing.id) {
+            zip_writer
+                .write_all(bytes)
+                .map_err(|e| format!("Failed to write drawing PDF bytes: {}", e))?;
+        } else if let Some(src) = src_opt.as_deref_mut() {
+            let mut src_entry = src.by_name(&drawing.archive_path).map_err(|_| {
+                format!(
+                    "Source archive is missing drawing '{}' ({}).",
+                    drawing.filename, drawing.id
+                )
+            })?;
+            io::copy(&mut src_entry, &mut zip_writer)
+                .map_err(|e| format!("Failed to stream drawing PDF bytes: {}", e))?;
+        } else {
+            return Err(format!(
+                "Missing cached PDF bytes for drawing '{}' ({}).",
+                drawing.filename, drawing.id
+            ));
+        }
+    }
+
+    for asset in &project.assets {
+        zip_writer
+            .start_file(&asset.archive_path, stored_opts)
+            .map_err(|e| format!("Failed to start asset entry: {}", e))?;
+        if let Some(bytes) = dirty_assets.get(&asset.id) {
+            zip_writer
+                .write_all(bytes)
+                .map_err(|e| format!("Failed to write asset bytes: {}", e))?;
+        } else if let Some(src) = src_opt.as_deref_mut() {
+            let mut src_entry = src.by_name(&asset.archive_path).map_err(|_| {
+                format!(
+                    "Source archive is missing asset '{}' ({}).",
+                    asset.filename, asset.id
+                )
+            })?;
+            io::copy(&mut src_entry, &mut zip_writer)
+                .map_err(|e| format!("Failed to stream asset bytes: {}", e))?;
+        } else {
+            return Err(format!(
+                "Missing cached image bytes for asset '{}' ({}).",
+                asset.filename, asset.id
+            ));
+        }
+    }
+
+    zip_writer
+        .finish()
+        .map_err(|e| format!("Failed to finalize .qone archive: {}", e))?;
+    Ok(())
+}
+
+/// Atomically writes a `.qone` archive while streaming unchanged PDF/asset entries directly from
+/// `source_archive` (using ZIP64 `large_file(true)` + `Stored` compression), keeping RAM `O(single_entry)`.
+pub fn write_qone_atomic_streaming(
+    target_path: &Path,
+    source_archive: Option<(&Path, Option<&str>)>,
+    project: &ProjectData,
+    dirty_drawings: &HashMap<String, Vec<u8>>,
+    dirty_assets: &HashMap<String, Vec<u8>>,
+    target_password: Option<&str>,
+) -> Result<(), String> {
+    if project.schema_version != CURRENT_SCHEMA_VERSION {
+        return Err(format!(
+            "Unsupported project schema version: {}",
+            project.schema_version
+        ));
+    }
+
+    for drawing in &project.drawings {
+        validate_archive_path(&drawing.archive_path)?;
+        if let Some(bytes) = dirty_drawings.get(&drawing.id) {
+            validate_pdf_bytes(bytes)?;
+        }
+    }
+
+    for asset in &project.assets {
+        validate_asset_archive_path(&asset.archive_path)?;
+        if let Some(bytes) = dirty_assets.get(&asset.id) {
+            if bytes.is_empty() {
+                return Err(format!(
+                    "Asset '{}' ({}) is empty.",
+                    asset.filename, asset.id
+                ));
+            }
+        }
+    }
+
+    let parent = target_path
+        .parent()
+        .filter(|p| !p.as_os_str().is_empty())
+        .unwrap_or_else(|| Path::new("."));
+
+    let mut temp_file = NamedTempFile::new_in(parent)
+        .map_err(|e| format!("Failed to create temporary project file: {}", e))?;
+
+    let mut write_with_src = |src_zip: Option<&mut ZipArchive<Box<dyn ReadSeek>>>| -> Result<(), String> {
+        if let Some(pw) = target_password {
+            if pw.trim().is_empty() {
+                return Err(QoneCryptoError::EmptyPassword.to_string());
+            }
+            let mut zip_temp = NamedTempFile::new_in(parent)
+                .map_err(|e| format!("Failed to create temporary ZIP buffer: {}", e))?;
+            write_streaming_zip_to_writer(
+                zip_temp.as_file_mut(),
+                src_zip,
+                project,
+                dirty_drawings,
+                dirty_assets,
+            )?;
+            zip_temp
+                .as_file_mut()
+                .flush()
+                .map_err(|e| format!("Failed to flush temporary ZIP buffer: {}", e))?;
+            let plaintext_len = zip_temp
+                .as_file()
+                .metadata()
+                .map_err(|e| format!("Failed to stat temporary ZIP buffer: {}", e))?
+                .len();
+            zip_temp
+                .as_file_mut()
+                .seek(SeekFrom::Start(0))
+                .map_err(|e| format!("Failed to rewind temporary ZIP buffer: {}", e))?;
+            encrypt_qone_stream(
+                zip_temp.as_file_mut(),
+                plaintext_len,
+                temp_file.as_file_mut(),
+                pw,
+            )
+            .map_err(|e| e.to_string())?;
+        } else {
+            write_streaming_zip_to_writer(
+                temp_file.as_file_mut(),
+                src_zip,
+                project,
+                dirty_drawings,
+                dirty_assets,
+            )?;
+        }
+        Ok(())
+    };
+
+    if let Some((src_path, src_pw)) = source_archive {
+        open_and_run_zip(src_path, src_pw, |src_zip| write_with_src(Some(src_zip)))
+            .map_err(|e| e.to_string())?;
+    } else {
+        write_with_src(None)?;
+    }
+
+    temp_file
+        .as_file()
+        .sync_all()
+        .map_err(|e| format!("Failed to flush project file to disk: {}", e))?;
+
+    temp_file.persist(target_path).map_err(|e| {
+        format!(
+            "Failed to save project file '{}': {}",
+            target_path.display(),
+            e.error
+        )
+    })?;
+
+    Ok(())
+}
+
 pub fn read_qone_with_password(
     path: &Path,
     password: Option<&str>,
@@ -990,5 +1323,96 @@ mod tests {
         assert_eq!(loaded.project_id, "proj-enc");
         assert_eq!(loaded_drw["drw-s"], large_pdf);
         assert_eq!(loaded_ast["ast-s"], vec![1, 2, 3, 4, 5]);
+    }
+
+    #[test]
+    fn lazy_metadata_only_and_streaming_save_roundtrip() {
+        let dir = tempdir().unwrap();
+        let path = dir.path().join("lazy.qone");
+
+        let (mut project, mut drawings, mut assets) = sample_project();
+        let mut pdf1 = b"%PDF-1.7\n".to_vec();
+        pdf1.resize(140_000, b'1');
+        let mut pdf2 = b"%PDF-1.7\n".to_vec();
+        pdf2.resize(64_000, b'2');
+
+        project.drawings.push(crate::model::DrawingEntry {
+            id: "drw-1".to_string(),
+            version: "1".to_string(),
+            filename: "one.pdf".to_string(),
+            archive_path: "drawings/drw-1.pdf".to_string(),
+            page_count: 1,
+            annotsets: vec![],
+            latest_annotset_id: None,
+            created_by: None,
+            created_at: None,
+            updated_by: None,
+            updated_at: None,
+        });
+        project.assets.push(crate::model::ProjectAssetEntry {
+            id: "ast-1".to_string(),
+            filename: "a.png".to_string(),
+            mime_type: "image/png".to_string(),
+            archive_path: "assets/ast-1.png".to_string(),
+        });
+        drawings.insert("drw-1".to_string(), pdf1.clone());
+        assets.insert("ast-1".to_string(), vec![9, 8, 7, 6]);
+
+        write_qone_atomic_with_password(&path, &project, &drawings, &assets, Some("pw-lazy"))
+            .unwrap();
+
+        let (meta_proj, needs_mig) = read_qone_metadata_only(&path, Some("pw-lazy")).unwrap();
+        assert!(!needs_mig);
+        assert_eq!(meta_proj.drawings.len(), 1);
+        assert_eq!(
+            read_qone_entry(&path, Some("pw-lazy"), "drawings/drw-1.pdf").unwrap(),
+            pdf1
+        );
+        assert_eq!(
+            read_qone_entry(&path, Some("pw-lazy"), "assets/ast-1.png").unwrap(),
+            vec![9, 8, 7, 6]
+        );
+
+        // Add drw-2 as dirty without loading drw-1 or ast-1 into dirty maps, then stream-save in place
+        let mut next_proj = meta_proj;
+        next_proj.drawings.push(crate::model::DrawingEntry {
+            id: "drw-2".to_string(),
+            version: "1".to_string(),
+            filename: "two.pdf".to_string(),
+            archive_path: "drawings/drw-2.pdf".to_string(),
+            page_count: 1,
+            annotsets: vec![],
+            latest_annotset_id: None,
+            created_by: None,
+            created_at: None,
+            updated_by: None,
+            updated_at: None,
+        });
+        let mut dirty_drawings = HashMap::new();
+        dirty_drawings.insert("drw-2".to_string(), pdf2.clone());
+        let dirty_assets = HashMap::new();
+
+        write_qone_atomic_streaming(
+            &path,
+            Some((&path, Some("pw-lazy"))),
+            &next_proj,
+            &dirty_drawings,
+            &dirty_assets,
+            Some("pw-lazy"),
+        )
+        .unwrap();
+
+        assert_eq!(
+            read_qone_entry(&path, Some("pw-lazy"), "drawings/drw-1.pdf").unwrap(),
+            pdf1
+        );
+        assert_eq!(
+            read_qone_entry(&path, Some("pw-lazy"), "drawings/drw-2.pdf").unwrap(),
+            pdf2
+        );
+        assert_eq!(
+            read_qone_entry(&path, Some("pw-lazy"), "assets/ast-1.png").unwrap(),
+            vec![9, 8, 7, 6]
+        );
     }
 }

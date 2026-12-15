@@ -70,6 +70,7 @@ import {
 
 export interface MeasurementWorkspaceProps {
   isActive?: boolean;
+  readOnly?: boolean;
   activePart: Part | null;
   drawings: DrawingEntry[];
   dimensions: Dimension[];
@@ -148,6 +149,7 @@ type TypeFilter = "all" | MeasurementType;
 
 export const MeasurementWorkspace = memo(function MeasurementWorkspace({
   isActive = true,
+  readOnly = false,
   activePart,
   drawings,
   dimensions,
@@ -928,7 +930,7 @@ export const MeasurementWorkspace = memo(function MeasurementWorkspace({
             <Button
               variant="secondary"
               size="xs"
-              disabled={lockedAnnotsetOptions.length === 0}
+              disabled={readOnly || lockedAnnotsetOptions.length === 0}
               title={
                 lockedAnnotsetOptions.length === 0
                   ? t("measurement.needLockedAnnotsetTooltip")
@@ -1129,6 +1131,7 @@ export const MeasurementWorkspace = memo(function MeasurementWorkspace({
                   <Button
                     variant="primary"
                     size="sm"
+                    disabled={readOnly}
                     onClick={openCreateModal}
                   >
                     <Plus className="h-3.5 w-3.5" />
@@ -1309,10 +1312,10 @@ export const MeasurementWorkspace = memo(function MeasurementWorkspace({
                     attributeColumns={activeDataset.attributeColumns}
                     measurementColumns={visibleMeasurementColumns}
                     rows={activeDataset.rows}
-                    onApplyEdits={handleApplyEdits}
-                    onUndo={handleUndo}
-                    onRedo={handleRedo}
-                    onAddAttributeColumn={handleOpenAddAttributeModal}
+                    onApplyEdits={readOnly ? () => {} : handleApplyEdits}
+                    onUndo={readOnly ? () => {} : handleUndo}
+                    onRedo={readOnly ? () => {} : handleRedo}
+                    onAddAttributeColumn={readOnly ? () => {} : handleOpenAddAttributeModal}
                     onRenameAttributeColumn={handleRenameAttributeColumn}
                     onReorderAttributeColumns={handleReorderAttributeColumns}
                     onDeleteAttributeColumn={handleDeleteAttributeColumn}
