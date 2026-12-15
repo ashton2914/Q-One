@@ -1318,5 +1318,12 @@
   "server.confirmSwitchAccount": "@{username} からサインアウトして「{label}」のアカウントを切り替えますか？",
   "server.confirmDisconnect": "「{label}」から切断してリモートプロジェクトを閉じますか？",
   "server.autoSaveActiveNotice": "自動保存が有効です — 変更はサーバーに自動的に保存されます。",
+  "metrology.addPlan": "Plan",
+  "metrology.planSelectToggle": "Toggle selected measurement plan",
+  "metrology.planSelectedCount": "{selected}/{total} selected",
+  "metrology.planRename": "Rename plan",
+  "metrology.planDelete": "Delete plan",
+  "metrology.planDeleteConfirm": "Delete measurement plan \"{name}\"?",
+  "metrology.planAtLeastOneSelected": "At least one measurement plan must remain selected",
   "metrology.toolTransform": "拡大縮小・移動"
 }

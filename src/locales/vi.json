@@ -1318,5 +1318,12 @@
   "server.confirmSwitchAccount": "Đăng xuất khỏi @{username} và chuyển tài khoản trên \"{label}\"?",
   "server.confirmDisconnect": "Ngắt kết nối khỏi \"{label}\" và đóng dự án từ xa?",
   "server.autoSaveActiveNotice": "Tự động lưu đang bật — các thay đổi được lưu tự động lên máy chủ.",
+  "metrology.addPlan": "Plan",
+  "metrology.planSelectToggle": "Toggle selected measurement plan",
+  "metrology.planSelectedCount": "{selected}/{total} selected",
+  "metrology.planRename": "Rename plan",
+  "metrology.planDelete": "Delete plan",
+  "metrology.planDeleteConfirm": "Delete measurement plan \"{name}\"?",
+  "metrology.planAtLeastOneSelected": "At least one measurement plan must remain selected",
   "metrology.toolTransform": "Thu phóng & Di chuyển"
 }

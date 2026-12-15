@@ -1318,5 +1318,12 @@
   "server.confirmSwitchAccount": "確定登出 @{username} 並在「{label}」上切換帳號嗎？",
   "server.confirmDisconnect": "確定中斷與「{label}」的連線並關閉目前遠端專案嗎？",
   "server.autoSaveActiveNotice": "自動儲存已開啟，變更已自動儲存到伺服器，無需手動儲存。",
+  "metrology.addPlan": "Plan",
+  "metrology.planSelectToggle": "Toggle selected measurement plan",
+  "metrology.planSelectedCount": "{selected}/{total} selected",
+  "metrology.planRename": "Rename plan",
+  "metrology.planDelete": "Delete plan",
+  "metrology.planDeleteConfirm": "Delete measurement plan \"{name}\"?",
+  "metrology.planAtLeastOneSelected": "At least one measurement plan must remain selected",
   "metrology.toolTransform": "縮放移動"
 }

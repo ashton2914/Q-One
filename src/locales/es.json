@@ -1318,5 +1318,12 @@
   "server.confirmSwitchAccount": "¿Cerrar sesión de @{username} y cambiar de cuenta en \"{label}\"?",
   "server.confirmDisconnect": "¿Desconectarse de \"{label}\" y cerrar el proyecto remoto?",
   "server.autoSaveActiveNotice": "El guardado automático está activado — los cambios se guardan automáticamente en el servidor.",
+  "metrology.addPlan": "Plan",
+  "metrology.planSelectToggle": "Toggle selected measurement plan",
+  "metrology.planSelectedCount": "{selected}/{total} selected",
+  "metrology.planRename": "Rename plan",
+  "metrology.planDelete": "Delete plan",
+  "metrology.planDeleteConfirm": "Delete measurement plan \"{name}\"?",
+  "metrology.planAtLeastOneSelected": "At least one measurement plan must remain selected",
   "metrology.toolTransform": "Escalar y mover"
 }

@@ -145,6 +145,20 @@ export interface MetrologyGageSpec {
   steps: MetrologyStep[];
 }
 
+export interface MetrologyLabPlan extends MetrologyLabSpec {
+  id: string;
+  name: string;
+  selected: boolean;
+}
+
+export interface MetrologyGagePlan extends MetrologyGageSpec {
+  id: string;
+  name: string;
+  selected: boolean;
+}
+
+export type MetrologyMeasurementPlan = MetrologyLabPlan | MetrologyGagePlan;
+
 export interface MetrologyGrrStudySettings {
   parts: number;
   operators: number;
@@ -209,6 +223,8 @@ export interface MetrologyDimensionEntry {
   dimensionId: string;
   lab: MetrologyLabSpec;
   gage: MetrologyGageSpec;
+  labPlans?: MetrologyLabPlan[];
+  gagePlans?: MetrologyGagePlan[];
   labFigures: MetrologyFigure[];
   gageFigures: MetrologyFigure[];
   updatedAt?: string;

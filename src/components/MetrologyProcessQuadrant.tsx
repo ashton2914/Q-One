@@ -10,17 +10,19 @@ import {
   ArrowDown,
   ArrowUp,
   ArrowUpRight,
+  Check,
   ChevronDown,
   FlaskConical,
   Pencil,
   Plus,
   Trash2,
   Wrench,
+  X,
 } from "lucide-react";
 import type {
   MetrologyConstraintState,
-  MetrologyGageSpec,
-  MetrologyLabSpec,
+  MetrologyGagePlan,
+  MetrologyLabPlan,
   MetrologyOutputType,
   MetrologyStep,
   MetrologyStepMention,
@@ -29,9 +31,11 @@ import {
   METROLOGY_CONSTRAINT_STATES,
   addMetrologyStep,
   moveMetrologyStep,
+  nextMetrologyPlanName,
   removeMetrologyStep,
   updateMetrologyStep,
 } from "../lib/metrology";
+import { confirmAction } from "../lib/confirm";
 import {
   applyDirectMentionInsertion,
   applyMentionInsertion,
@@ -53,13 +57,13 @@ export interface MetrologyProcessQuadrantHandle {
 export type MetrologyProcessQuadrantProps = (
   | {
       mode: "lab";
-      value: MetrologyLabSpec;
-      onChange: (next: MetrologyLabSpec) => void;
+      plans: readonly MetrologyLabPlan[];
+      onChangePlans: (next: MetrologyLabPlan[]) => void;
     }
   | {
       mode: "gage";
-      value: MetrologyGageSpec;
-      onChange: (next: MetrologyGageSpec) => void;
+      plans: readonly MetrologyGagePlan[];
+      onChangePlans: (next: MetrologyGagePlan[]) => void;
     }
 ) & {
   readOnly?: boolean;
@@ -117,6 +121,40 @@ export const MetrologyProcessQuadrant = forwardRef<
   const [editingStepMentions, setEditingStepMentions] = useState<
     MetrologyStepMention[]
   >([]);
+
+  const [activePlanId, setActivePlanId] = useState<string | null>(() => {
+    const firstSelected = props.plans.find((p) => p.selected);
+    return firstSelected?.id ?? props.plans[0]?.id ?? null;
+  });
+  const [renamingPlanId, setRenamingPlanId] = useState<string | null>(null);
+  const [renamingPlanValue, setRenamingPlanValue] = useState("");
+  const renamePlanInputRef = useRef<HTMLInputElement>(null);
+
+  const activePlan = useMemo(() => {
+    return (
+      props.plans.find((p) => p.id === activePlanId) ??
+      props.plans.find((p) => p.selected) ??
+      props.plans[0]
+    );
+  }, [activePlanId, props.plans]);
+
+  useEffect(() => {
+    if (activePlan && activePlan.id !== activePlanId) {
+      setActivePlanId(activePlan.id);
+    }
+  }, [activePlan, activePlanId]);
+
+  useEffect(() => {
+    if (renamingPlanId) {
+      renamePlanInputRef.current?.focus();
+      renamePlanInputRef.current?.select();
+    }
+  }, [renamingPlanId]);
+
+  const selectedPlanCount = useMemo(
+    () => props.plans.filter((p) => p.selected).length,
+    [props.plans],
+  );
 
   const [constraintMenuPos, setConstraintMenuPos] = useState<{
     x: number;
@@ -178,13 +216,170 @@ export const MetrologyProcessQuadrant = forwardRef<
     return () => window.removeEventListener("pointerdown", onPointerDown);
   }, [mentionPopup]);
 
-  const steps: readonly MetrologyStep[] = props.value.steps;
+  const steps: readonly MetrologyStep[] = activePlan?.steps ?? [];
+
+  const updateActiveLabPlan = (updater: (plan: MetrologyLabPlan) => MetrologyLabPlan) => {
+    if (props.mode !== "lab" || !activePlan) return;
+    props.onChangePlans(
+      props.plans.map((p) => (p.id === activePlan.id ? { ...updater(p), id: p.id } : p)),
+    );
+  };
+
+  const updateActiveGagePlan = (updater: (plan: MetrologyGagePlan) => MetrologyGagePlan) => {
+    if (props.mode !== "gage" || !activePlan) return;
+    props.onChangePlans(
+      props.plans.map((p) => (p.id === activePlan.id ? { ...updater(p), id: p.id } : p)),
+    );
+  };
 
   const updateSteps = (nextSteps: MetrologyStep[]) => {
     if (props.mode === "lab") {
-      props.onChange({ ...props.value, steps: nextSteps });
+      updateActiveLabPlan((p) => ({ ...p, steps: nextSteps }));
     } else {
-      props.onChange({ ...props.value, steps: nextSteps });
+      updateActiveGagePlan((p) => ({ ...p, steps: nextSteps }));
+    }
+  };
+
+  const resetStepEditState = () => {
+    setEditingStepId(null);
+    setEditingStepMentions([]);
+    setDraftStep("");
+    setDraftMentions([]);
+    setMentionPopup(null);
+  };
+
+  const handleSelectActivePlan = (planId: string) => {
+    if (planId === activePlanId) return;
+    resetStepEditState();
+    setActivePlanId(planId);
+  };
+
+  const handleAddPlan = () => {
+    if (props.readOnly) return;
+    const prefix = props.mode === "lab" ? "lplan" : "gplan";
+    const id =
+      typeof crypto !== "undefined" && typeof crypto.randomUUID === "function"
+        ? `${prefix}-${crypto.randomUUID().slice(0, 8)}`
+        : `${prefix}-${Date.now().toString(36)}`;
+    const name = nextMetrologyPlanName(props.plans);
+    if (props.mode === "lab") {
+      const nextPlan: MetrologyLabPlan = {
+        id,
+        name,
+        selected: false,
+        equipmentName: "",
+        fixtureName: "",
+        steps: [],
+      };
+      props.onChangePlans([...props.plans, nextPlan]);
+    } else {
+      const nextPlan: MetrologyGagePlan = {
+        id,
+        name,
+        selected: false,
+        gageName: "",
+        inspectionFrequency: "",
+        steps: [],
+      };
+      props.onChangePlans([...props.plans, nextPlan]);
+    }
+    resetStepEditState();
+    setActivePlanId(id);
+  };
+
+  const handleTogglePlanSelected = (planId: string) => {
+    if (props.readOnly) return;
+    const target = props.plans.find((p) => p.id === planId);
+    if (!target) return;
+    if (target.selected && selectedPlanCount <= 1) return;
+    if (props.mode === "lab") {
+      props.onChangePlans(
+        props.plans.map((p) => (p.id === planId ? { ...p, selected: !p.selected } : p)),
+      );
+    } else {
+      props.onChangePlans(
+        props.plans.map((p) => (p.id === planId ? { ...p, selected: !p.selected } : p)),
+      );
+    }
+  };
+
+  const handleStartRenamePlan = (planId: string, currentName: string) => {
+    if (props.readOnly) return;
+    setRenamingPlanId(planId);
+    setRenamingPlanValue(currentName);
+  };
+
+  const handleCommitRenamePlan = () => {
+    if (!renamingPlanId) return;
+    const trimmed = renamingPlanValue.trim();
+    if (trimmed) {
+      if (props.mode === "lab") {
+        props.onChangePlans(
+          props.plans.map((p) =>
+            p.id === renamingPlanId ? { ...p, name: trimmed } : p,
+          ),
+        );
+      } else {
+        props.onChangePlans(
+          props.plans.map((p) =>
+            p.id === renamingPlanId ? { ...p, name: trimmed } : p,
+          ),
+        );
+      }
+    }
+    setRenamingPlanId(null);
+    setRenamingPlanValue("");
+  };
+
+  const handleCancelRenamePlan = () => {
+    setRenamingPlanId(null);
+    setRenamingPlanValue("");
+  };
+
+  const handleRemovePlan = async (planId: string) => {
+    if (props.readOnly || props.plans.length <= 1) return;
+    const target = props.plans.find((p) => p.id === planId);
+    if (!target) return;
+    const hasContent =
+      target.steps.length > 0 ||
+      (props.mode === "lab"
+        ? (target as MetrologyLabPlan).equipmentName.trim().length > 0 ||
+          (target as MetrologyLabPlan).fixtureName.trim().length > 0
+        : (target as MetrologyGagePlan).gageName.trim().length > 0 ||
+          ((target as MetrologyGagePlan).inspectionFrequency ?? "").trim().length > 0);
+    if (hasContent) {
+      const ok = await confirmAction(
+        t("metrology.planDeleteConfirm", { name: target.name }),
+        {
+          title: t("metrology.planDelete"),
+          kind: "warning",
+        },
+      );
+      if (!ok) return;
+    }
+
+    const applyRemoval = <T extends { id: string; selected: boolean }>(list: readonly T[]): T[] => {
+      const filtered = list.filter((p) => p.id !== planId);
+      if (filtered.length > 0 && !filtered.some((p) => p.selected)) {
+        return filtered.map((p, idx) => (idx === 0 ? { ...p, selected: true } : p));
+      }
+      return filtered;
+    };
+
+    if (props.mode === "lab") {
+      const next = applyRemoval(props.plans);
+      props.onChangePlans(next);
+      if (activePlanId === planId) {
+        resetStepEditState();
+        setActivePlanId(next[0]?.id ?? null);
+      }
+    } else {
+      const next = applyRemoval(props.plans);
+      props.onChangePlans(next);
+      if (activePlanId === planId) {
+        resetStepEditState();
+        setActivePlanId(next[0]?.id ?? null);
+      }
     }
   };
 
@@ -424,14 +619,14 @@ export const MetrologyProcessQuadrant = forwardRef<
   };
 
   const currentOutputType: MetrologyOutputType =
-    props.value.outputType === "attribute" ? "attribute" : "variable";
+    activePlan?.outputType === "attribute" ? "attribute" : "variable";
 
   const handleSetOutputType = (nextType: MetrologyOutputType) => {
     if (props.readOnly || currentOutputType === nextType) return;
     if (props.mode === "lab") {
-      props.onChange({ ...props.value, outputType: nextType });
+      updateActiveLabPlan((p) => ({ ...p, outputType: nextType }));
     } else {
-      props.onChange({ ...props.value, outputType: nextType });
+      updateActiveGagePlan((p) => ({ ...p, outputType: nextType }));
     }
   };
 
@@ -448,21 +643,25 @@ export const MetrologyProcessQuadrant = forwardRef<
 
   const handleSetConstraintState = (next: MetrologyConstraintState | undefined) => {
     if (props.mode === "lab") {
-      const rest = { ...props.value };
-      if (next) {
-        rest.constraintState = next;
-      } else {
-        delete rest.constraintState;
-      }
-      props.onChange(rest);
+      updateActiveLabPlan((p) => {
+        const rest = { ...p };
+        if (next) {
+          rest.constraintState = next;
+        } else {
+          delete rest.constraintState;
+        }
+        return rest;
+      });
     } else {
-      const rest = { ...props.value };
-      if (next) {
-        rest.constraintState = next;
-      } else {
-        delete rest.constraintState;
-      }
-      props.onChange(rest);
+      updateActiveGagePlan((p) => {
+        const rest = { ...p };
+        if (next) {
+          rest.constraintState = next;
+        } else {
+          delete rest.constraintState;
+        }
+        return rest;
+      });
     }
     setConstraintMenuPos(null);
   };
@@ -514,10 +713,127 @@ export const MetrologyProcessQuadrant = forwardRef<
               );
             })}
           </div>
+          <span className="rounded bg-surface-raised px-1.5 py-0.5 font-mono text-[10px] text-emerald-300">
+            {t("metrology.planSelectedCount", {
+              selected: selectedPlanCount,
+              total: props.plans.length,
+            })}
+          </span>
           <span className="rounded bg-surface-raised px-1.5 py-0.5 font-mono text-[10px] text-ink-muted">
             {steps.length} {t("metrology.stepsCount")}
           </span>
         </div>
+      </div>
+
+      {/* Measurement Plans Strip */}
+      <div className="flex shrink-0 items-center gap-1.5 overflow-x-auto border-b border-border-subtle bg-surface-canvas/50 px-3 py-1.5">
+        {props.plans.map((plan) => {
+          const isViewing = activePlan?.id === plan.id;
+          const isRenaming = renamingPlanId === plan.id;
+          const isOnlySelected = plan.selected && selectedPlanCount <= 1;
+          return (
+            <div
+              key={plan.id}
+              className={`group flex shrink-0 items-center gap-1 rounded border px-1.5 py-0.5 text-[11px] transition-colors ${
+                isViewing
+                  ? "border-blue-500/60 bg-blue-950/30 text-ink-primary"
+                  : "border-border-subtle bg-surface-chrome text-ink-muted hover:border-border-control hover:text-ink-secondary"
+              }`}
+            >
+              <button
+                type="button"
+                disabled={props.readOnly}
+                aria-pressed={plan.selected}
+                title={
+                  isOnlySelected
+                    ? t("metrology.planAtLeastOneSelected")
+                    : t("metrology.planSelectToggle")
+                }
+                onClick={(e) => {
+                  e.stopPropagation();
+                  handleTogglePlanSelected(plan.id);
+                }}
+                className={`flex h-3.5 w-3.5 shrink-0 items-center justify-center rounded-sm border transition-colors disabled:cursor-not-allowed disabled:opacity-60 ${
+                  plan.selected
+                    ? "border-emerald-500/70 bg-emerald-950/70 text-emerald-300"
+                    : "border-border-control bg-surface-canvas text-transparent hover:border-ink-muted"
+                }`}
+              >
+                <Check className="h-2.5 w-2.5" />
+              </button>
+
+              {isRenaming ? (
+                <input
+                  ref={renamePlanInputRef}
+                  type="text"
+                  value={renamingPlanValue}
+                  onChange={(e) => setRenamingPlanValue(e.target.value)}
+                  onBlur={handleCommitRenamePlan}
+                  onKeyDown={(e) => {
+                    if (e.nativeEvent.isComposing) return;
+                    if (e.key === "Enter") {
+                      e.preventDefault();
+                      handleCommitRenamePlan();
+                    } else if (e.key === "Escape") {
+                      e.preventDefault();
+                      handleCancelRenamePlan();
+                    }
+                  }}
+                  className="w-20 rounded border border-border-focus bg-surface-canvas px-1 py-0 text-[11px] text-ink-primary focus:outline-none"
+                />
+              ) : (
+                <button
+                  type="button"
+                  onClick={() => handleSelectActivePlan(plan.id)}
+                  onDoubleClick={() => handleStartRenamePlan(plan.id, plan.name)}
+                  className="max-w-[120px] truncate px-0.5 text-left font-medium"
+                  title={plan.name}
+                >
+                  {plan.name}
+                </button>
+              )}
+
+              {!props.readOnly && !isRenaming && isViewing && (
+                <button
+                  type="button"
+                  title={t("metrology.planRename")}
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    handleStartRenamePlan(plan.id, plan.name);
+                  }}
+                  className="rounded p-0.5 text-ink-subtle opacity-70 hover:bg-surface-raised hover:text-ink-primary hover:opacity-100"
+                >
+                  <Pencil className="h-2.5 w-2.5" />
+                </button>
+              )}
+
+              {!props.readOnly && props.plans.length > 1 && !isRenaming && (
+                <button
+                  type="button"
+                  title={t("metrology.planDelete")}
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    void handleRemovePlan(plan.id);
+                  }}
+                  className="rounded p-0.5 text-ink-subtle opacity-0 transition-opacity group-hover:opacity-100 hover:bg-rose-950/60 hover:text-rose-300"
+                >
+                  <X className="h-2.5 w-2.5" />
+                </button>
+              )}
+            </div>
+          );
+        })}
+
+        {!props.readOnly && (
+          <button
+            type="button"
+            onClick={handleAddPlan}
+            className="flex shrink-0 items-center gap-0.5 rounded border border-dashed border-border-control px-1.5 py-0.5 text-[11px] text-ink-muted transition-colors hover:border-border-focus hover:bg-surface-raised hover:text-ink-primary"
+          >
+            <Plus className="h-3 w-3" />
+            <span>{t("metrology.addPlan")}</span>
+          </button>
+        )}
       </div>
 
       {/* Metadata Fields */}
@@ -531,13 +847,13 @@ export const MetrologyProcessQuadrant = forwardRef<
               <Input
                 surface="on-chrome"
                 disabled={props.readOnly}
-                value={props.value.equipmentName}
+                value={(activePlan as MetrologyLabPlan | undefined)?.equipmentName ?? ""}
                 placeholder={t("metrology.equipmentPlaceholder")}
                 onChange={(e) =>
-                  props.onChange({
-                    ...props.value,
+                  updateActiveLabPlan((p) => ({
+                    ...p,
                     equipmentName: e.target.value,
-                  })
+                  }))
                 }
               />
             </label>
@@ -548,13 +864,13 @@ export const MetrologyProcessQuadrant = forwardRef<
               <Input
                 surface="on-chrome"
                 disabled={props.readOnly}
-                value={props.value.fixtureName}
+                value={(activePlan as MetrologyLabPlan | undefined)?.fixtureName ?? ""}
                 placeholder={t("metrology.fixturePlaceholder")}
                 onChange={(e) =>
-                  props.onChange({
-                    ...props.value,
+                  updateActiveLabPlan((p) => ({
+                    ...p,
                     fixtureName: e.target.value,
-                  })
+                  }))
                 }
               />
             </label>
@@ -568,13 +884,13 @@ export const MetrologyProcessQuadrant = forwardRef<
               <Input
                 surface="on-chrome"
                 disabled={props.readOnly}
-                value={props.value.gageName}
+                value={(activePlan as MetrologyGagePlan | undefined)?.gageName ?? ""}
                 placeholder={t("metrology.gageNamePlaceholder")}
                 onChange={(e) =>
-                  props.onChange({
-                    ...props.value,
+                  updateActiveGagePlan((p) => ({
+                    ...p,
                     gageName: e.target.value,
-                  })
+                  }))
                 }
               />
             </label>
@@ -585,13 +901,13 @@ export const MetrologyProcessQuadrant = forwardRef<
               <Input
                 surface="on-chrome"
                 disabled={props.readOnly}
-                value={props.value.inspectionFrequency ?? ""}
+                value={(activePlan as MetrologyGagePlan | undefined)?.inspectionFrequency ?? ""}
                 placeholder={t("metrology.inspectionFrequencyPlaceholder")}
                 onChange={(e) =>
-                  props.onChange({
-                    ...props.value,
+                  updateActiveGagePlan((p) => ({
+                    ...p,
                     inspectionFrequency: e.target.value,
-                  })
+                  }))
                 }
               />
             </label>
@@ -623,13 +939,13 @@ export const MetrologyProcessQuadrant = forwardRef<
           >
             <span
               className={
-                props.value.constraintState
+                activePlan?.constraintState
                   ? "truncate text-ink-primary"
                   : "truncate text-ink-disabled"
               }
             >
-              {props.value.constraintState
-                ? constraintStateLabel(props.value.constraintState)
+              {activePlan?.constraintState
+                ? constraintStateLabel(activePlan.constraintState)
                 : t("metrology.constraintStatePlaceholder")}
             </span>
             <ChevronDown className="h-3.5 w-3.5 shrink-0 text-ink-muted" />
@@ -642,7 +958,7 @@ export const MetrologyProcessQuadrant = forwardRef<
               className="w-40 rounded-md border border-border-control bg-surface-chrome py-1 shadow-2xl"
             >
               {METROLOGY_CONSTRAINT_STATES.map((state) => {
-                const active = props.value.constraintState === state;
+                const active = activePlan?.constraintState === state;
                 return (
                   <button
                     key={state}
@@ -658,7 +974,7 @@ export const MetrologyProcessQuadrant = forwardRef<
                   </button>
                 );
               })}
-              {props.value.constraintState && (
+              {activePlan?.constraintState && (
                 <>
                   <div className="my-1 border-t border-border-subtle" />
                   <button

@@ -35,6 +35,8 @@ import {
 } from "../lib/measurements";
 import {
   addDimensionsToMetrologyDesign,
+  applyGagePlans,
+  applyLabPlans,
   buildMetrologyDimensionHeaderInfo,
   collectEntryCircles,
   collectEntryEllipses,
@@ -50,6 +52,8 @@ import {
   nextMetrologyDesignName,
   previewMetrologyDesignRebind,
   removeDimensionsFromMetrologyDesign,
+  resolveGagePlans,
+  resolveLabPlans,
   updateMetrologyDimensionEntry,
   type MetrologyFilterStatus,
 } from "../lib/metrology";
@@ -1722,13 +1726,13 @@ export const MetrologyWorkspace = memo(function MetrologyWorkspace({
                   key={`${activeDesign.id}:${activeDimension.id}:lab`}
                   mode="lab"
                   readOnly={readOnly || Boolean(activeDesign.locked)}
-                  value={currentEntry.lab}
+                  plans={resolveLabPlans(currentEntry)}
                   mentionCandidates={mentionCandidates}
                   onStepEditingChange={handleLabStepEditingChange}
                   onClickMtdMention={handleClickMtdMention}
                   onClickAnnotMention={handleClickAnnotMention}
-                  onChange={(nextLab) =>
-                    handleUpdateCurrentEntry((e) => ({ ...e, lab: nextLab }))
+                  onChangePlans={(nextPlans) =>
+                    handleUpdateCurrentEntry((e) => applyLabPlans(e, nextPlans))
                   }
                 />
 
@@ -1738,13 +1742,13 @@ export const MetrologyWorkspace = memo(function MetrologyWorkspace({
                   key={`${activeDesign.id}:${activeDimension.id}:gage`}
                   mode="gage"
                   readOnly={readOnly || Boolean(activeDesign.locked)}
-                  value={currentEntry.gage}
+                  plans={resolveGagePlans(currentEntry)}
                   mentionCandidates={mentionCandidates}
                   onStepEditingChange={handleGageStepEditingChange}
                   onClickMtdMention={handleClickMtdMention}
                   onClickAnnotMention={handleClickAnnotMention}
-                  onChange={(nextGage) =>
-                    handleUpdateCurrentEntry((e) => ({ ...e, gage: nextGage }))
+                  onChangePlans={(nextPlans) =>
+                    handleUpdateCurrentEntry((e) => applyGagePlans(e, nextPlans))
                   }
                 />
 

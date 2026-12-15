@@ -1488,6 +1488,8 @@ mod tests {
                         mentions: Vec::new(),
                     }],
                 },
+                lab_plans: Vec::new(),
+                gage_plans: Vec::new(),
                 lab_figures: vec![MetrologyFigure {
                     id: "fig-1".to_string(),
                     title: "Drawing View".to_string(),
