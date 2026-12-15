@@ -298,9 +298,13 @@ export function MetrologyFigureQuadrant({
                 {fig.locked && (
                   <Lock className="h-2.5 w-2.5 shrink-0 text-emerald-400" />
                 )}
-                {fig.needsReview && !fig.locked && (
+                {!fig.locked && (
                   <span
-                    title={t("metrology.rebindNeedsReview")}
+                    title={
+                      fig.needsReview
+                        ? t("metrology.rebindNeedsReview")
+                        : t("metrology.unlockedFigure")
+                    }
                     className="h-1.5 w-1.5 shrink-0 rounded-full bg-amber-400"
                   />
                 )}

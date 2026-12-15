@@ -1091,6 +1091,7 @@
   "metrology.resetView": "Réinitialiser la vue",
   "metrology.lockFigure": "Verrouiller",
   "metrology.unlockFigure": "Déverrouiller",
+  "metrology.unlockedFigure": "Figure déverrouillée",
   "metrology.locked": "Verrouillé",
   "metrology.rebindNeedsReview": "Relié : vérifier l’alignement et verrouiller",
   "metrology.duplicatePointName": "Le nom de point « {name} » est déjà utilisé dans cette dimension.",
