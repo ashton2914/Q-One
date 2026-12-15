@@ -609,6 +609,8 @@
   "dimensions.noPointsOnPage": "Chưa có chú thích Điểm trên P{page}",
   "dimensions.togglePointGroupTitle": "Nhấp để chuyển đổi tất cả {count} điểm, hoặc kéo vào Tập hợp liên kết",
   "dimensions.togglePointDragTitle": "{tip} — Nhấp để chuyển đổi, kéo vào Tập hợp liên kết",
+  "dimensions.pointAssignedToJointSetTitle": "{tip} — Đã gán vào Tập hợp {index}",
+  "dimensions.pointGroupAllAssignedTitle": "Nhấp để bật/tắt cả {count} điểm (tất cả đã được gán vào Tập hợp)",
   "dimensions.jointDefinitionSets": "Tập hợp định nghĩa liên kết",
   "dimensions.onePerSet": "1 / tập",
   "dimensions.newJointSetTitle": "Tạo tập hợp định nghĩa liên kết — các điểm bên trong tính gộp là 1",

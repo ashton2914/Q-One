@@ -609,6 +609,8 @@
   "dimensions.noPointsOnPage": "Noch keine Punkt-Anmerkungen auf S{page}",
   "dimensions.togglePointGroupTitle": "Klicken zum Umschalten aller {count} Punkte oder in einen Verbund ziehen",
   "dimensions.togglePointDragTitle": "{tip} — Klicken zum Umschalten, in einen Verbund ziehen",
+  "dimensions.pointAssignedToJointSetTitle": "{tip} — Set {index} zugewiesen",
+  "dimensions.pointGroupAllAssignedTitle": "Alle {count} Punkte umschalten (alle bereits Joint-Sets zugewiesen)",
   "dimensions.jointDefinitionSets": "Punktverbund-Definitionen",
   "dimensions.onePerSet": "1 / Set",
   "dimensions.newJointSetTitle": "Punktverbund-Set erstellen — enthaltene Punkte zählen gemeinsam als 1",

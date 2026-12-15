@@ -609,6 +609,8 @@
   "dimensions.noPointsOnPage": "P{page}에 점 주석이 아직 없습니다.",
   "dimensions.togglePointGroupTitle": "모든 점 {count}개를 토글하려면 클릭하거나 조인트 세트로 드래그하세요.",
   "dimensions.togglePointDragTitle": "{tip} — 클릭하여 토글, 조인트 세트로 드래그",
+  "dimensions.pointAssignedToJointSetTitle": "{tip} — 세트 {index}에 할당됨",
+  "dimensions.pointGroupAllAssignedTitle": "모든 {count}개 포인트 전환(모두 조인트 세트에 이미 할당됨)",
   "dimensions.jointDefinitionSets": "조인트 정의 세트",
   "dimensions.onePerSet": "1 / 세트",
   "dimensions.newJointSetTitle": "조인트 정의 세트 생성 — 내부에 있는 점은 1개로 계산됨",

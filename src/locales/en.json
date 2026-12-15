@@ -609,6 +609,8 @@
   "dimensions.noPointsOnPage": "No Point annotations on P{page} yet",
   "dimensions.togglePointGroupTitle": "Click to toggle all {count} points, or drag into a Joint Set",
   "dimensions.togglePointDragTitle": "{tip} — Click to toggle, drag into a Joint Set",
+  "dimensions.pointAssignedToJointSetTitle": "{tip} — Assigned to Set {index}",
+  "dimensions.pointGroupAllAssignedTitle": "Click to toggle all {count} points (all already assigned to Joint Sets)",
   "dimensions.jointDefinitionSets": "Joint Definition Sets",
   "dimensions.onePerSet": "1 / set",
   "dimensions.newJointSetTitle": "Create a joint definition set — points inside count together as 1",
