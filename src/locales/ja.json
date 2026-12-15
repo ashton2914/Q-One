@@ -609,6 +609,8 @@
   "dimensions.noPointsOnPage": "P{page} にポイント注記がまだありません",
   "dimensions.togglePointGroupTitle": "クリックして {count}件のポイントすべてを切り替え、またはジョイントセットにドラッグ",
   "dimensions.togglePointDragTitle": "{tip} — クリックして切り替え、ジョイントセットにドラッグ",
+  "dimensions.pointAssignedToJointSetTitle": "{tip} — セット {index} に割り当て済み",
+  "dimensions.pointGroupAllAssignedTitle": "全 {count} 件のポイントを切り替え（すべてジョイントセットに割り当て済み）",
   "dimensions.jointDefinitionSets": "ジョイント定義セット",
   "dimensions.onePerSet": "1 / セット",
   "dimensions.newJointSetTitle": "ジョイント定義セットを作成 — 内側のポイントはまとめて1つとしてカウント",
@@ -1091,6 +1093,7 @@
   "metrology.resetView": "表示をリセット",
   "metrology.lockFigure": "ロック",
   "metrology.unlockFigure": "ロック解除",
+  "metrology.unlockedFigure": "未ロックの図",
   "metrology.locked": "ロック済み",
   "metrology.rebindNeedsReview": "Rebound: review alignment",
   "metrology.dismissReviewReminder": "Dismiss review reminder",
@@ -1314,5 +1317,6 @@
   "server.confirmDeleteServer": "Q-One Server「{label}」を削除しますか？保存された接続が削除され、この端末からサインアウトします。",
   "server.confirmSwitchAccount": "@{username} からサインアウトして「{label}」のアカウントを切り替えますか？",
   "server.confirmDisconnect": "「{label}」から切断してリモートプロジェクトを閉じますか？",
-  "server.autoSaveActiveNotice": "自動保存が有効です — 変更はサーバーに自動的に保存されます。"
+  "server.autoSaveActiveNotice": "自動保存が有効です — 変更はサーバーに自動的に保存されます。",
+  "metrology.toolTransform": "拡大縮小・移動"
 }

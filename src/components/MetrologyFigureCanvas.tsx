@@ -12,6 +12,7 @@ import {
   Pencil,
   Plus,
   RotateCcw,
+  Scaling,
   Slash,
   Split,
   Trash2,
@@ -49,8 +50,13 @@ import {
 } from "../lib/metrology";
 import type { MetrologyClickedFigureElement } from "../lib/metrologyMentions";
 import {
+  buildFigureFocusTargets,
+  computeFocusTargetRegion,
+} from "../lib/cpkDistribution";
+import {
   adjustMidlineEndpointOffset,
   computeFocusViewForNormalizedPoints,
+  computeFocusViewForNormalizedRegion,
   constructMidlineFromLines,
   constructMidlineFromPoints,
   fitCircleFromPoints,
@@ -59,6 +65,13 @@ import {
   recomputeAssociatedGeometry,
   translateFigureSelection,
 } from "../lib/metrologyGeometry";
+import {
+  computeMetrologyGroupBounds,
+  scaleMetrologyGroup,
+  translateMetrologyGroup,
+  type GroupBounds,
+  type ScaleHandle,
+} from "../lib/groupTransform";
 import {
   buildPdfCanvasFilter,
   configureLineWeightContext,
@@ -94,6 +107,7 @@ const SNAP_RADIUS_PX = 12;
 type CanvasTool =
   | "pan"
   | "select"
+  | "transform"
   | "point"
   | "line"
   | "circle"
@@ -230,6 +244,7 @@ export function MetrologyFigureCanvas({
   >([]);
   const [transientFocusView, setTransientFocusView] =
     useState<MetrologyFigureView | null>(null);
+  const [focusIndex, setFocusIndex] = useState<number | null>(null);
   const lastHighlightKeyRef = useRef<number | null>(null);
   const allDrawingPointsRef = useRef(allDrawingPoints);
   allDrawingPointsRef.current = allDrawingPoints;
@@ -241,7 +256,8 @@ export function MetrologyFigureCanvas({
 
   useEffect(() => {
     setTransientFocusView(null);
-  }, [figure.id, dimension?.id]);
+    setFocusIndex(null);
+  }, [figure.id, figure.drawingId, figure.page, dimension?.id]);
 
   useEffect(() => {
     if (!highlightRequest) {
@@ -676,7 +692,34 @@ export function MetrologyFigureCanvas({
   const updateViewRef = useRef(updateView);
   updateViewRef.current = updateView;
 
+  const focusTargets = useMemo(
+    () =>
+      figure.sourceKind === "pdf"
+        ? buildFigureFocusTargets({
+            dimension,
+            linkedPoints,
+            linkedNotes,
+            drawingId: figure.drawingId,
+            page: figure.page,
+          })
+        : [],
+    [
+      dimension,
+      figure.drawingId,
+      figure.page,
+      figure.sourceKind,
+      linkedNotes,
+      linkedPoints,
+    ],
+  );
+
+  const activeFocusTarget =
+    focusIndex !== null && focusTargets.length > 0
+      ? (focusTargets[focusIndex % focusTargets.length] ?? null)
+      : null;
+
   const handleResetView = useCallback(() => {
+    setFocusIndex(null);
     if (!contentSize || viewportSize.width <= 0 || viewportSize.height <= 0) {
       return;
     }
@@ -694,41 +737,39 @@ export function MetrologyFigureCanvas({
       !contentSize ||
       viewportSize.width <= 0 ||
       viewportSize.height <= 0 ||
-      !dimension?.marker ||
-      figure.sourceKind !== "pdf"
+      figure.sourceKind !== "pdf" ||
+      focusTargets.length === 0
     ) {
       return;
     }
-    const m = dimension.marker;
-    const padX = Math.max(0.06, m.width * 1.4);
-    const padY = Math.max(0.06, m.height * 1.8);
-    const regionW = Math.min(1, m.width + padX * 2) * contentSize.width;
-    const regionH = Math.min(1, m.height + padY * 2) * contentSize.height;
-    const targetEff =
-      Math.min(
-        viewportSize.width / Math.max(1, regionW),
-        viewportSize.height / Math.max(1, regionH),
-      ) * 0.85;
-    const nextZoom = Math.max(
-      MIN_ZOOM_FACTOR,
-      Math.min(MAX_ZOOM_FACTOR, targetEff / baseScale),
-    );
-    const eff = baseScale * nextZoom;
-    const cx = (m.x + m.width / 2) * contentSize.width;
-    const cy = (m.y + m.height / 2) * contentSize.height;
-    updateView({
-      zoomFactor: nextZoom,
-      panX: viewportSize.width / 2 - cx * eff,
-      panY: viewportSize.height / 2 - cy * eff,
+    const nextIndex =
+      focusIndex === null ? 0 : (focusIndex + 1) % focusTargets.length;
+    const target = focusTargets[nextIndex];
+    if (!target) return;
+    const region = computeFocusTargetRegion(target);
+    const nextView = computeFocusViewForNormalizedRegion({
+      region,
+      contentSize,
+      viewportSize,
+      baseScale,
+      minZoom: MIN_ZOOM_FACTOR,
+      maxZoom: MAX_ZOOM_FACTOR,
     });
+    if (!nextView) return;
+    setFocusIndex(nextIndex);
+    if (figureRef.current.locked) {
+      setTransientFocusView(nextView);
+    } else {
+      updateView(nextView);
+    }
   }, [
     baseScale,
     contentSize,
-    dimension?.marker,
     figure.sourceKind,
+    focusIndex,
+    focusTargets,
     updateView,
-    viewportSize.height,
-    viewportSize.width,
+    viewportSize,
   ]);
 
   const applyZoomAtPoint = useCallback(
@@ -1265,7 +1306,7 @@ export function MetrologyFigureCanvas({
       return;
     }
 
-    if (tool === "select") {
+    if (tool === "select" || tool === "transform") {
       e.currentTarget.setPointerCapture(e.pointerId);
       dragStateRef.current = {
         mode: "marquee",
@@ -1671,11 +1712,17 @@ export function MetrologyFigureCanvas({
         clearDrafts();
         return;
       }
-      if (tool !== "pan" && tool !== "select") {
+      if (tool !== "pan" && tool !== "select" && tool !== "transform") {
         setTool("pan");
         return;
       }
-      setSelectedKeys(new Set());
+      if (selectedKeys.size > 0) {
+        setSelectedKeys(new Set());
+        return;
+      }
+      if (tool !== "pan") {
+        setTool("pan");
+      }
       return;
     }
     if (e.key === "Enter" && !figure.locked && canFinishDraft) {
@@ -1692,6 +1739,10 @@ export function MetrologyFigureCanvas({
       } else if (lower === "v") {
         e.preventDefault();
         setTool("select");
+        clearDrafts();
+      } else if (lower === "t") {
+        e.preventDefault();
+        setTool("transform");
         clearDrafts();
       } else if (lower === "p") {
         e.preventDefault();
@@ -1789,9 +1840,121 @@ export function MetrologyFigureCanvas({
         tool === "ellipse" ||
         tool === "midline"
       ? "cursor-crosshair"
-      : tool === "select"
+      : tool === "select" || tool === "transform"
         ? "cursor-default"
         : "cursor-grab active:cursor-grabbing";
+
+  const groupTransformDragRef = useRef<{
+    mode: "move" | "scale";
+    handle?: ScaleHandle;
+    pointerId: number;
+    startClientX: number;
+    startClientY: number;
+    startNormX: number;
+    startNormY: number;
+    initialFigure: MetrologyFigure;
+    originBounds: GroupBounds;
+    targetKeys: Set<string>;
+    moved: boolean;
+  } | null>(null);
+
+  const groupTransformBounds = useMemo(() => {
+    if (tool !== "transform" || figure.locked || selectedKeys.size === 0) {
+      return null;
+    }
+    return computeMetrologyGroupBounds(figure, selectedKeys);
+  }, [tool, figure, selectedKeys]);
+
+  const startBoxGroupTransform = useCallback(
+    (
+      e: React.PointerEvent<HTMLElement>,
+      mode: "move" | "scale",
+      handle?: ScaleHandle,
+    ) => {
+      if (e.button !== 0 || figure.locked || !groupTransformBounds) return;
+      const norm = clientToNormalized(e.clientX, e.clientY);
+      if (!norm) return;
+      e.preventDefault();
+      e.stopPropagation();
+      try {
+        e.currentTarget.setPointerCapture(e.pointerId);
+      } catch {
+        // ignore
+      }
+      groupTransformDragRef.current = {
+        mode,
+        handle,
+        pointerId: e.pointerId,
+        startClientX: e.clientX,
+        startClientY: e.clientY,
+        startNormX: norm.x,
+        startNormY: norm.y,
+        initialFigure: figureRef.current,
+        originBounds: groupTransformBounds,
+        targetKeys: new Set(selectedKeys),
+        moved: false,
+      };
+    },
+    [clientToNormalized, figure.locked, groupTransformBounds, selectedKeys],
+  );
+
+  const handleBoxGroupTransformMove = useCallback(
+    (e: React.PointerEvent<HTMLElement>) => {
+      const drag = groupTransformDragRef.current;
+      if (!drag || drag.pointerId !== e.pointerId) return;
+      e.stopPropagation();
+      if (!drag.moved) {
+        const dist = Math.hypot(
+          e.clientX - drag.startClientX,
+          e.clientY - drag.startClientY,
+        );
+        if (dist < 4) return;
+        drag.moved = true;
+      }
+      const norm = clientToNormalized(e.clientX, e.clientY);
+      if (!norm) return;
+      if (drag.mode === "move") {
+        onChangeFigure(
+          translateMetrologyGroup(
+            drag.initialFigure,
+            drag.targetKeys,
+            norm.x - drag.startNormX,
+            norm.y - drag.startNormY,
+            contentAspect,
+          ),
+        );
+      } else if (drag.handle) {
+        onChangeFigure(
+          scaleMetrologyGroup(
+            drag.initialFigure,
+            drag.targetKeys,
+            drag.originBounds,
+            drag.handle,
+            norm,
+            contentAspect,
+          ),
+        );
+      }
+    },
+    [clientToNormalized, contentAspect, onChangeFigure],
+  );
+
+  const handleBoxGroupTransformUp = useCallback(
+    (e: React.PointerEvent<HTMLElement>) => {
+      const drag = groupTransformDragRef.current;
+      if (!drag || drag.pointerId !== e.pointerId) return;
+      e.stopPropagation();
+      if (e.currentTarget.hasPointerCapture(e.pointerId)) {
+        try {
+          e.currentTarget.releasePointerCapture(e.pointerId);
+        } catch {
+          // ignore
+        }
+      }
+      groupTransformDragRef.current = null;
+    },
+    [],
+  );
 
   const markerBoxViewport = useMemo(() => {
     if (
@@ -2709,6 +2872,79 @@ export function MetrologyFigureCanvas({
         />
       )}
 
+      {/* Group Transform Bounding Box (Move & Scale) */}
+      {contentSize &&
+        groupTransformBounds &&
+        tool === "transform" &&
+        !figure.locked &&
+        (() => {
+          const tl = normalizedToViewport(
+            groupTransformBounds.x,
+            groupTransformBounds.y,
+          );
+          const br = normalizedToViewport(
+            groupTransformBounds.x + groupTransformBounds.width,
+            groupTransformBounds.y + groupTransformBounds.height,
+          );
+          const rawW = Math.max(0, br.x - tl.x);
+          const rawH = Math.max(0, br.y - tl.y);
+          const boxW = Math.max(20, rawW);
+          const boxH = Math.max(20, rawH);
+          const boxLeft = rawW < 20 ? tl.x - (boxW - rawW) / 2 : tl.x;
+          const boxTop = rawH < 20 ? tl.y - (boxH - rawH) / 2 : tl.y;
+          return (
+            <div
+              data-canvas-ui="true"
+              data-mtd-group-transform-box="true"
+              style={{
+                left: boxLeft,
+                top: boxTop,
+                width: boxW,
+                height: boxH,
+              }}
+              onPointerDown={(e) => startBoxGroupTransform(e, "move")}
+              onPointerMove={handleBoxGroupTransformMove}
+              onPointerUp={handleBoxGroupTransformUp}
+              onPointerCancel={handleBoxGroupTransformUp}
+              className="pointer-events-auto absolute z-20 cursor-move rounded-[2px] border-[1.5px] border-dashed border-blue-400 bg-blue-500/5"
+            >
+              {(
+                [
+                  {
+                    handle: "nw" as ScaleHandle,
+                    posClass: "-left-1.5 -top-1.5 cursor-nwse-resize",
+                  },
+                  {
+                    handle: "ne" as ScaleHandle,
+                    posClass: "-right-1.5 -top-1.5 cursor-nesw-resize",
+                  },
+                  {
+                    handle: "sw" as ScaleHandle,
+                    posClass: "-bottom-1.5 -left-1.5 cursor-nesw-resize",
+                  },
+                  {
+                    handle: "se" as ScaleHandle,
+                    posClass: "-bottom-1.5 -right-1.5 cursor-nwse-resize",
+                  },
+                ] as const
+              ).map(({ handle, posClass }) => (
+                <div
+                  key={handle}
+                  data-canvas-ui="true"
+                  data-mtd-scale-handle={handle}
+                  onPointerDown={(e) =>
+                    startBoxGroupTransform(e, "scale", handle)
+                  }
+                  onPointerMove={handleBoxGroupTransformMove}
+                  onPointerUp={handleBoxGroupTransformUp}
+                  onPointerCancel={handleBoxGroupTransformUp}
+                  className={`absolute h-3 w-3 rounded-[2px] border border-white bg-blue-500 shadow-sm hover:scale-110 ${posClass}`}
+                />
+              ))}
+            </div>
+          );
+        })()}
+
       {/* Pill Labels: Circles */}
       {contentSize &&
         circles.map((circle) => {
@@ -3318,6 +3554,13 @@ export function MetrologyFigureCanvas({
                   activeClass: "bg-surface-raised text-ink-primary",
                 },
                 {
+                  id: "transform" as CanvasTool,
+                  icon: Scaling,
+                  label: t("metrology.toolTransform"),
+                  key: "T",
+                  activeClass: "bg-blue-950/70 text-blue-300",
+                },
+                {
                   id: "point" as CanvasTool,
                   icon: Crosshair,
                   label: t("metrology.toolPoint"),
@@ -3395,17 +3638,39 @@ export function MetrologyFigureCanvas({
           </div>
 
           <div className="flex items-center gap-0.5">
-            {figure.sourceKind === "pdf" && dimension?.marker && (
-              <button
-                type="button"
-                aria-label={t("metrology.focusDimension")}
-                title={`${t("metrology.focusDimension")} (F)`}
-                onClick={handleFocusDimension}
-                className="inline-flex items-center gap-0.5 rounded px-1.5 py-1 text-ink-muted transition-colors hover:bg-surface-raised hover:text-ink-primary"
-              >
-                <Focus className="h-3.5 w-3.5" />
-                <span className="font-mono text-[9px] text-ink-subtle">F</span>
-              </button>
+            {figure.sourceKind === "pdf" && focusTargets.length > 0 && (
+              <>
+                {activeFocusTarget && focusTargets.length > 1 && (
+                  <span className="max-w-[110px] truncate rounded border border-blue-500/40 bg-blue-500/10 px-1.5 py-0.5 font-mono text-[10px] text-blue-300">
+                    {((focusIndex ?? 0) % focusTargets.length) + 1}/
+                    {focusTargets.length}
+                    {" · "}
+                    {activeFocusTarget.label}
+                  </span>
+                )}
+                <button
+                  type="button"
+                  aria-label={
+                    focusTargets.length > 1
+                      ? `${t("measurement.detailSidebar.cycleFocus")} (F)`
+                      : `${t("metrology.focusDimension")} (F)`
+                  }
+                  title={
+                    focusTargets.length > 1
+                      ? `${t("measurement.detailSidebar.cycleFocus")} (F)`
+                      : `${t("metrology.focusDimension")} (F)`
+                  }
+                  onClick={handleFocusDimension}
+                  className="inline-flex items-center gap-0.5 rounded px-1.5 py-1 text-ink-muted transition-colors hover:bg-surface-raised hover:text-ink-primary"
+                >
+                  <Focus
+                    className={`h-3.5 w-3.5 ${
+                      focusIndex !== null ? "text-blue-400" : ""
+                    }`}
+                  />
+                  <span className="font-mono text-[9px] text-ink-subtle">F</span>
+                </button>
+              </>
             )}
             <button
               type="button"

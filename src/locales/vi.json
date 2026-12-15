@@ -609,6 +609,8 @@
   "dimensions.noPointsOnPage": "Chưa có chú thích Điểm trên P{page}",
   "dimensions.togglePointGroupTitle": "Nhấp để chuyển đổi tất cả {count} điểm, hoặc kéo vào Tập hợp liên kết",
   "dimensions.togglePointDragTitle": "{tip} — Nhấp để chuyển đổi, kéo vào Tập hợp liên kết",
+  "dimensions.pointAssignedToJointSetTitle": "{tip} — Đã gán vào Tập hợp {index}",
+  "dimensions.pointGroupAllAssignedTitle": "Nhấp để bật/tắt cả {count} điểm (tất cả đã được gán vào Tập hợp)",
   "dimensions.jointDefinitionSets": "Tập hợp định nghĩa liên kết",
   "dimensions.onePerSet": "1 / tập",
   "dimensions.newJointSetTitle": "Tạo tập hợp định nghĩa liên kết — các điểm bên trong tính gộp là 1",
@@ -1091,6 +1093,7 @@
   "metrology.resetView": "Reset view",
   "metrology.lockFigure": "Lock",
   "metrology.unlockFigure": "Unlock",
+  "metrology.unlockedFigure": "Hình chưa khóa",
   "metrology.locked": "Locked",
   "metrology.rebindNeedsReview": "Rebound: review alignment",
   "metrology.dismissReviewReminder": "Dismiss review reminder",
@@ -1314,5 +1317,6 @@
   "server.confirmDeleteServer": "Xóa Q-One Server \"{label}\"? Thao tác này sẽ xóa kết nối đã lưu và đăng xuất trên thiết bị này.",
   "server.confirmSwitchAccount": "Đăng xuất khỏi @{username} và chuyển tài khoản trên \"{label}\"?",
   "server.confirmDisconnect": "Ngắt kết nối khỏi \"{label}\" và đóng dự án từ xa?",
-  "server.autoSaveActiveNotice": "Tự động lưu đang bật — các thay đổi được lưu tự động lên máy chủ."
+  "server.autoSaveActiveNotice": "Tự động lưu đang bật — các thay đổi được lưu tự động lên máy chủ.",
+  "metrology.toolTransform": "Thu phóng & Di chuyển"
 }

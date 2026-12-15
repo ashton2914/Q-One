@@ -609,6 +609,8 @@
   "dimensions.noPointsOnPage": "Noch keine Punkt-Anmerkungen auf S{page}",
   "dimensions.togglePointGroupTitle": "Klicken zum Umschalten aller {count} Punkte oder in einen Verbund ziehen",
   "dimensions.togglePointDragTitle": "{tip} — Klicken zum Umschalten, in einen Verbund ziehen",
+  "dimensions.pointAssignedToJointSetTitle": "{tip} — Set {index} zugewiesen",
+  "dimensions.pointGroupAllAssignedTitle": "Alle {count} Punkte umschalten (alle bereits Joint-Sets zugewiesen)",
   "dimensions.jointDefinitionSets": "Punktverbund-Definitionen",
   "dimensions.onePerSet": "1 / Set",
   "dimensions.newJointSetTitle": "Punktverbund-Set erstellen — enthaltene Punkte zählen gemeinsam als 1",
@@ -1091,6 +1093,7 @@
   "metrology.resetView": "Ansicht zurücksetzen",
   "metrology.lockFigure": "Sperren",
   "metrology.unlockFigure": "Entsperren",
+  "metrology.unlockedFigure": "Entsperrte Abbildung",
   "metrology.locked": "Gesperrt",
   "metrology.rebindNeedsReview": "Rebound: review alignment",
   "metrology.dismissReviewReminder": "Dismiss review reminder",
@@ -1314,5 +1317,6 @@
   "server.confirmDeleteServer": "Q-One Server \"{label}\" löschen? Die gespeicherte Verbindung wird entfernt und Sie werden auf diesem Gerät abgemeldet.",
   "server.confirmSwitchAccount": "Von @{username} abmelden und Konto auf \"{label}\" wechseln?",
   "server.confirmDisconnect": "Verbindung zu \"{label}\" trennen und das Remote-Projekt schließen?",
-  "server.autoSaveActiveNotice": "Automatisches Speichern ist aktiviert — Änderungen werden automatisch auf dem Server gespeichert."
+  "server.autoSaveActiveNotice": "Automatisches Speichern ist aktiviert — Änderungen werden automatisch auf dem Server gespeichert.",
+  "metrology.toolTransform": "Skalieren & Verschieben"
 }

@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import type { Dimension, MarkerPosition, MeasurementSampleRow } from "../../types/project";
 import type { MeasurementColumnSpec } from "../measurements";
 import {
+  buildFigureFocusTargets,
   buildMultiPreviewFocusTargets,
   buildPreviewFocusTargets,
   computeCpkDistribution,
@@ -446,5 +447,82 @@ describe("normalization, box plots, multi-distribution & multi-focus", () => {
       ["point", "F1"],
       ["point", "F2"],
     ]);
+  });
+
+  it("buildFigureFocusTargets filters by drawingId/page and orders dimension -> linked points -> linked notes", () => {
+    const dim = makeDim({
+      id: "dim-1",
+      kind: "linear",
+      name: "101",
+      balloonNumber: 101,
+      marker: { drawingId: "drw-1", page: 1, x: 0.2, y: 0.2, width: 0.05, height: 0.03 },
+    });
+    const ptSamePage = makeDim({
+      id: "pt-1",
+      kind: "point",
+      name: "P1",
+      balloonNumber: 1,
+      marker: { drawingId: "drw-1", page: 1, x: 0.5, y: 0.5, width: 0, height: 0 },
+    });
+    const ptOtherPage = makeDim({
+      id: "pt-2",
+      kind: "point",
+      name: "P2",
+      balloonNumber: 2,
+      marker: { drawingId: "drw-1", page: 2, x: 0.6, y: 0.6, width: 0, height: 0 },
+    });
+    const noteSamePage = makeDim({
+      id: "note-1",
+      kind: "note",
+      name: "N1",
+      balloonNumber: 3,
+      marker: { drawingId: "drw-1", page: 1, x: 0.8, y: 0.3, width: 0.06, height: 0.04 },
+    });
+    const noteOtherDrawing = makeDim({
+      id: "note-2",
+      kind: "note",
+      name: "N2",
+      balloonNumber: 4,
+      marker: { drawingId: "drw-2", page: 1, x: 0.1, y: 0.1, width: 0.06, height: 0.04 },
+    });
+
+    const targets = buildFigureFocusTargets({
+      dimension: dim,
+      linkedPoints: [ptSamePage, ptSamePage, ptOtherPage],
+      linkedNotes: [noteSamePage, noteOtherDrawing],
+      drawingId: "drw-1",
+      page: 1,
+    });
+    expect(targets.map((t) => [t.kind, t.label, t.page])).toEqual([
+      ["dimension", "101", 1],
+      ["point", "P1", 1],
+      ["note", "N1", 1],
+    ]);
+
+    // When dimension marker is on page 2, page 1 figure still includes linked points/notes on page 1
+    const page1OnlyLinked = buildFigureFocusTargets({
+      dimension: {
+        ...dim,
+        marker: { drawingId: "drw-1", page: 2, x: 0.2, y: 0.2, width: 0.05, height: 0.03 },
+      },
+      linkedPoints: [ptSamePage],
+      linkedNotes: [noteSamePage],
+      drawingId: "drw-1",
+      page: 1,
+    });
+    expect(page1OnlyLinked.map((t) => [t.kind, t.label])).toEqual([
+      ["point", "P1"],
+      ["note", "N1"],
+    ]);
+
+    expect(
+      buildFigureFocusTargets({
+        dimension: dim,
+        linkedPoints: [ptSamePage],
+        linkedNotes: [noteSamePage],
+        drawingId: undefined,
+        page: 1,
+      }),
+    ).toEqual([]);
   });
 });

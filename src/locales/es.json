@@ -609,6 +609,8 @@
   "dimensions.noPointsOnPage": "Aún no hay anotaciones de puntos en P{page}",
   "dimensions.togglePointGroupTitle": "Haz clic para alternar los {count} puntos, o arrastra a un conjunto de unión",
   "dimensions.togglePointDragTitle": "{tip} — Haz clic para alternar, arrastra a un conjunto de unión",
+  "dimensions.pointAssignedToJointSetTitle": "{tip} — Asignado al Conjunto {index}",
+  "dimensions.pointGroupAllAssignedTitle": "Clic para alternar los {count} puntos (todos ya asignados a Conjuntos)",
   "dimensions.jointDefinitionSets": "Conjuntos de definición de unión",
   "dimensions.onePerSet": "1 / conj.",
   "dimensions.newJointSetTitle": "Crear un conjunto de definición de unión — los puntos dentro cuentan juntos como 1",
@@ -1091,6 +1093,7 @@
   "metrology.resetView": "Restablecer vista",
   "metrology.lockFigure": "Bloquear",
   "metrology.unlockFigure": "Desbloquear",
+  "metrology.unlockedFigure": "Figura desbloqueada",
   "metrology.locked": "Bloqueado",
   "metrology.rebindNeedsReview": "Rebound: review alignment",
   "metrology.dismissReviewReminder": "Dismiss review reminder",
@@ -1314,5 +1317,6 @@
   "server.confirmDeleteServer": "¿Eliminar el servidor Q-One \"{label}\"? Esto eliminará la conexión guardada y cerrará la sesión en este dispositivo.",
   "server.confirmSwitchAccount": "¿Cerrar sesión de @{username} y cambiar de cuenta en \"{label}\"?",
   "server.confirmDisconnect": "¿Desconectarse de \"{label}\" y cerrar el proyecto remoto?",
-  "server.autoSaveActiveNotice": "El guardado automático está activado — los cambios se guardan automáticamente en el servidor."
+  "server.autoSaveActiveNotice": "El guardado automático está activado — los cambios se guardan automáticamente en el servidor.",
+  "metrology.toolTransform": "Escalar y mover"
 }

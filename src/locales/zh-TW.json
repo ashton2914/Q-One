@@ -609,6 +609,8 @@
   "dimensions.noPointsOnPage": "第 {page} 頁尚無點標註",
   "dimensions.togglePointGroupTitle": "點擊以切換全部 {count} 個點，或拖曳至聯合定義組",
   "dimensions.togglePointDragTitle": "{tip} — 點擊以切換，拖曳至聯合定義組",
+  "dimensions.pointAssignedToJointSetTitle": "{tip} — 已指派至組 {index}",
+  "dimensions.pointGroupAllAssignedTitle": "點擊全選/取消全部 {count} 個點（均已指派至聯合定義組）",
   "dimensions.jointDefinitionSets": "聯合定義組",
   "dimensions.onePerSet": "1 / 組",
   "dimensions.newJointSetTitle": "建立聯合定義組 — 組內的點合計視為 1 個",
@@ -1091,6 +1093,7 @@
   "metrology.resetView": "Reset view",
   "metrology.lockFigure": "Lock",
   "metrology.unlockFigure": "Unlock",
+  "metrology.unlockedFigure": "未鎖定圖面",
   "metrology.locked": "Locked",
   "metrology.rebindNeedsReview": "Rebound: review alignment",
   "metrology.dismissReviewReminder": "Dismiss review reminder",
@@ -1314,5 +1317,6 @@
   "server.confirmDeleteServer": "確定刪除 Q-One Server「{label}」嗎？此操作將移除已儲存的連線並在本機登出。",
   "server.confirmSwitchAccount": "確定登出 @{username} 並在「{label}」上切換帳號嗎？",
   "server.confirmDisconnect": "確定中斷與「{label}」的連線並關閉目前遠端專案嗎？",
-  "server.autoSaveActiveNotice": "自動儲存已開啟，變更已自動儲存到伺服器，無需手動儲存。"
+  "server.autoSaveActiveNotice": "自動儲存已開啟，變更已自動儲存到伺服器，無需手動儲存。",
+  "metrology.toolTransform": "縮放移動"
 }

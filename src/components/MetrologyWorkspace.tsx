@@ -6,8 +6,10 @@ import {
   ClipboardCheck,
   CopyPlus,
   DraftingCompass,
+  ExternalLink,
   FileText,
   Lock,
+  MapPin,
   Network,
   Pencil,
   Plus,
@@ -16,9 +18,9 @@ import {
   Search,
   Settings2,
   Trash2,
-  X,
 } from "lucide-react";
 import type {
+  AnnotationKind,
   Dimension,
   DrawingEntry,
   MetrologyChannel,
@@ -33,6 +35,7 @@ import {
 } from "../lib/measurements";
 import {
   addDimensionsToMetrologyDesign,
+  buildMetrologyDimensionHeaderInfo,
   collectEntryCircles,
   collectEntryEllipses,
   collectEntryLines,
@@ -126,8 +129,22 @@ export interface MetrologyWorkspaceProps {
   onImportImageFile: (file: File) => Promise<string | null>;
   onGoToProject: () => void;
   onGoToDrawing: (drawingId?: string, annotsetId?: string) => void;
+  onLocateDimensionInDrawing?: (
+    drawingId: string,
+    annotsetId: string,
+    dimensionId: string,
+  ) => void;
   onNotify?: (kind: "info" | "error", text: string) => void;
 }
+
+const KIND_BADGE_CLASSES: Record<AnnotationKind, string> = {
+  linear: "border-emerald-500/35 bg-emerald-500/10 text-emerald-300",
+  datum: "border-amber-500/40 bg-amber-500/15 text-amber-300",
+  point: "border-purple-500/40 bg-purple-500/15 text-purple-300",
+  gdt: "border-cyan-500/40 bg-cyan-500/15 text-cyan-300",
+  note: "border-sky-500/40 bg-sky-500/15 text-sky-300",
+  requirement: "border-sky-500/40 bg-sky-500/15 text-sky-300",
+};
 
 export const MetrologyWorkspace = memo(function MetrologyWorkspace({
   activePart,
@@ -151,6 +168,7 @@ export const MetrologyWorkspace = memo(function MetrologyWorkspace({
   onImportImageFile,
   onGoToProject,
   onGoToDrawing,
+  onLocateDimensionInDrawing,
   onNotify,
 }: MetrologyWorkspaceProps) {
   const { t } = useI18n();
@@ -233,6 +251,15 @@ export const MetrologyWorkspace = memo(function MetrologyWorkspace({
       null,
     [activeDimensionId, includedDimensions],
   );
+
+  const activeDimensionHeader = useMemo(() => {
+    if (!activeDimension) return null;
+    return buildMetrologyDimensionHeaderInfo({
+      dimension: activeDimension,
+      drawing: boundMeta?.drawing,
+      pageGrids: boundMeta?.annotset.pageGrids,
+    });
+  }, [activeDimension, boundMeta]);
 
   // Add Dimensions Modal State
   const [addDimsOpen, setAddDimsOpen] = useState(false);
@@ -1226,10 +1253,6 @@ export const MetrologyWorkspace = memo(function MetrologyWorkspace({
                               const kind = getAnnotationKind(dim);
                               const entry = activeDesign?.entries[dim.id];
                               const status = getMetrologyEntryStatus(entry);
-                              const canRemoveDim =
-                                Boolean(activeDesign) &&
-                                activeSubModule === "design" &&
-                                !activeDesign?.locked;
                               const chOutput = getMetrologyChannelOutputType(
                                 entry,
                                 activeChannel,
@@ -1287,11 +1310,13 @@ export const MetrologyWorkspace = memo(function MetrologyWorkspace({
                                       </Badge>
                                     ) : (
                                       <>
-                                        {status.needsReviewCount > 0 && (
+                                        {status.unlockedFigureCount > 0 && (
                                           <span
-                                            title={t(
-                                              "metrology.rebindNeedsReview",
-                                            )}
+                                            title={
+                                              status.needsReviewCount > 0
+                                                ? t("metrology.rebindNeedsReview")
+                                                : t("metrology.unlockedFigure")
+                                            }
                                             className="h-2 w-2 rounded-full bg-amber-400"
                                           />
                                         )}
@@ -1306,27 +1331,6 @@ export const MetrologyWorkspace = memo(function MetrologyWorkspace({
                                             title="Gage"
                                             className="h-1.5 w-1.5 rounded-full bg-sky-400"
                                           />
-                                        )}
-                                        {canRemoveDim && (
-                                          <IconButton
-                                            variant="ghost"
-                                            size="xs"
-                                            aria-label={t(
-                                              "metrology.removeDimensionFromReport",
-                                            )}
-                                            title={t(
-                                              "metrology.removeDimensionFromReport",
-                                            )}
-                                            onClick={(e) => {
-                                              e.stopPropagation();
-                                              void handleConfirmRemoveDimensions([
-                                                dim.id,
-                                              ]);
-                                            }}
-                                            className="opacity-0 group-hover:opacity-100 focus:opacity-100"
-                                          >
-                                            <X className="h-3 w-3" />
-                                          </IconButton>
                                         )}
                                       </>
                                     )}
@@ -1611,7 +1615,107 @@ export const MetrologyWorkspace = memo(function MetrologyWorkspace({
                 />
               </div>
             ) : (
-              <div className="grid min-h-0 flex-1 grid-cols-2 grid-rows-2 gap-px bg-border-subtle">
+              <div className="flex min-h-0 flex-1 flex-col">
+                {activeDimensionHeader && (
+                  <div className="flex shrink-0 flex-wrap items-center justify-between gap-x-3 gap-y-1.5 border-b border-border-subtle bg-surface-chrome/90 px-3 py-2">
+                    <div className="flex min-w-0 flex-1 flex-wrap items-center gap-x-2.5 gap-y-1">
+                      <div className="flex items-center gap-1.5">
+                        <span className="font-mono text-xs font-semibold text-ink-primary">
+                          {activeDimensionHeader.idLabel}
+                        </span>
+                        {activeDimensionHeader.showBalloonBadge && (
+                          <span className="rounded border border-border-subtle bg-surface-canvas px-1.5 py-0.5 font-mono text-[10px] text-ink-muted">
+                            {activeDimensionHeader.balloonLabel}
+                          </span>
+                        )}
+                      </div>
+
+                      <span
+                        className={`inline-flex items-center rounded border px-1.5 py-0.5 font-mono text-[10px] font-medium tracking-wide uppercase ${KIND_BADGE_CLASSES[activeDimensionHeader.kind]}`}
+                      >
+                        {activeDimensionHeader.categoryLabel}
+                      </span>
+
+                      {activeDimensionHeader.dimensionType && (
+                        <Badge tone="neutral" className="font-mono text-[10px]">
+                          {activeDimensionHeader.dimensionType}
+                        </Badge>
+                      )}
+
+                      {activeDimensionHeader.quantity > 1 && (
+                        <Badge tone="neutral" className="font-mono text-[10px]">
+                          ×{activeDimensionHeader.quantity}
+                        </Badge>
+                      )}
+
+                      {(activeDimensionHeader.specPrimary ||
+                        activeDimensionHeader.specSecondary) && (
+                        <div className="flex items-center gap-1.5 border-l border-border-subtle pl-2.5 font-mono text-xs">
+                          {activeDimensionHeader.specPrimary && (
+                            <span className="font-medium text-ink-primary">
+                              {activeDimensionHeader.specPrimary}
+                            </span>
+                          )}
+                          {activeDimensionHeader.specSecondary && (
+                            <span className="text-ink-secondary">
+                              {activeDimensionHeader.specSecondary}
+                            </span>
+                          )}
+                        </div>
+                      )}
+
+                      {(activeDimensionHeader.drawingLabel ||
+                        activeDimensionHeader.locationLabel) && (
+                        <div className="flex items-center gap-1 border-l border-border-subtle pl-2.5 font-mono text-[11px] text-ink-muted">
+                          <MapPin className="h-3 w-3 shrink-0 text-ink-subtle" />
+                          <span>
+                            {[
+                              activeDimensionHeader.drawingLabel,
+                              activeDimensionHeader.locationLabel,
+                            ]
+                              .filter(Boolean)
+                              .join(" · ")}
+                          </span>
+                        </div>
+                      )}
+
+                      {activeDimensionHeader.notes && (
+                        <span
+                          title={activeDimensionHeader.notes}
+                          className="max-w-[320px] truncate border-l border-border-subtle pl-2.5 text-[11px] text-ink-muted"
+                        >
+                          {activeDimensionHeader.notes}
+                        </span>
+                      )}
+                    </div>
+
+                    <Button
+                      variant="secondary"
+                      size="xs"
+                      className="shrink-0"
+                      onClick={() => {
+                        if (onLocateDimensionInDrawing) {
+                          onLocateDimensionInDrawing(
+                            activeDesign.drawingId,
+                            activeDesign.annotsetId,
+                            activeDimension.id,
+                          );
+                        } else {
+                          onGoToDrawing(
+                            activeDesign.drawingId,
+                            activeDesign.annotsetId,
+                          );
+                        }
+                      }}
+                      title={t("metrology.viewInDrawing")}
+                    >
+                      <ExternalLink className="h-3 w-3" />
+                      {t("metrology.viewInDrawing")}
+                    </Button>
+                  </div>
+                )}
+
+                <div className="grid min-h-0 flex-1 grid-cols-2 grid-rows-2 gap-px bg-border-subtle">
                 {/* Top-Left: Lab Measurement Process */}
                 <MetrologyProcessQuadrant
                   ref={labProcessRef}
@@ -1713,6 +1817,7 @@ export const MetrologyWorkspace = memo(function MetrologyWorkspace({
                   onImportImageFile={onImportImageFile}
                   onNotify={onNotify}
                 />
+                </div>
               </div>
             )}
           </main>
@@ -1841,8 +1946,17 @@ export const MetrologyWorkspace = memo(function MetrologyWorkspace({
           <button
             type="button"
             onClick={() => {
+              const firstId = dimContextMenu.targetIds[0];
               setDimContextMenu(null);
-              onGoToDrawing(activeDesign.drawingId, activeDesign.annotsetId);
+              if (firstId && onLocateDimensionInDrawing) {
+                onLocateDimensionInDrawing(
+                  activeDesign.drawingId,
+                  activeDesign.annotsetId,
+                  firstId,
+                );
+              } else {
+                onGoToDrawing(activeDesign.drawingId, activeDesign.annotsetId);
+              }
             }}
             className="flex w-full items-center gap-2 px-3 py-1.5 text-left text-xs text-ink-secondary hover:bg-surface-raised hover:text-ink-primary"
           >
