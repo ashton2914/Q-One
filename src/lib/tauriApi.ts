@@ -521,11 +521,19 @@ export async function setWindowTitle(projectName: string | null): Promise<void> 
   }
 }
 
+export interface PersistedWindowBoundsPayload {
+  x: number;
+  y: number;
+  width: number;
+  height: number;
+}
+
 export async function openModuleWindow(params: {
   module: string;
   projectName?: string | null;
   moduleLabel?: string | null;
   tabId?: string | null;
+  bounds?: PersistedWindowBoundsPayload | null;
 }): Promise<string | null> {
   if (!isTauriRuntime()) return null;
   return await invoke<string>("open_module_window", {
@@ -533,6 +541,7 @@ export async function openModuleWindow(params: {
     projectName: params.projectName ?? null,
     moduleLabel: params.moduleLabel ?? null,
     tabId: params.tabId ?? null,
+    bounds: params.bounds ?? null,
   });
 }
 
@@ -540,13 +549,39 @@ export async function openPartWindow(params: {
   partId: string;
   projectName?: string | null;
   partName?: string | null;
+  bounds?: PersistedWindowBoundsPayload | null;
 }): Promise<string | null> {
   if (!isTauriRuntime()) return null;
   return await invoke<string>("open_part_window", {
     partId: params.partId,
     projectName: params.projectName ?? null,
     partName: params.partName ?? null,
+    bounds: params.bounds ?? null,
   });
+}
+
+export async function getProjectWindowBounds(): Promise<
+  Record<string, PersistedWindowBoundsPayload>
+> {
+  if (!isTauriRuntime()) return {};
+  try {
+    return await invoke<Record<string, PersistedWindowBoundsPayload>>(
+      "get_project_window_bounds",
+    );
+  } catch {
+    return {};
+  }
+}
+
+export async function applyWindowBounds(
+  bounds: PersistedWindowBoundsPayload,
+): Promise<void> {
+  if (!isTauriRuntime()) return;
+  try {
+    await invoke<void>("apply_window_bounds", { bounds });
+  } catch {
+    // Ignore outside Tauri runtime
+  }
 }
 
 export async function closeModuleWindow(

@@ -2,6 +2,7 @@ use crate::mcp::McpState;
 use crate::project::AppState;
 use crate::project_lock::canonical_project_path;
 use crate::{resolve_window_title, settings, WINDOW_TITLE_ENV};
+use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
 use std::path::Path;
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -20,6 +21,53 @@ pub struct DetachedWindowInfo {
     pub host_label: String,
     pub module: String,
     pub tab_id: Option<String>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+pub struct WindowBounds {
+    pub x: f64,
+    pub y: f64,
+    pub width: f64,
+    pub height: f64,
+}
+
+pub fn sanitize_window_bounds(
+    bounds: WindowBounds,
+    min_width: f64,
+    min_height: f64,
+) -> Option<WindowBounds> {
+    if !bounds.x.is_finite()
+        || !bounds.y.is_finite()
+        || !bounds.width.is_finite()
+        || !bounds.height.is_finite()
+    {
+        return None;
+    }
+    if bounds.width < 200.0 || bounds.height < 200.0 {
+        return None;
+    }
+    Some(WindowBounds {
+        x: bounds.x.clamp(-16384.0, 16384.0),
+        y: bounds.y.clamp(-16384.0, 16384.0),
+        width: bounds.width.max(min_width).min(16384.0),
+        height: bounds.height.max(min_height).min(16384.0),
+    })
+}
+
+fn capture_logical_bounds(win: &WebviewWindow) -> Option<WindowBounds> {
+    let scale = win.scale_factor().ok().filter(|s| s.is_finite() && *s > 0.0).unwrap_or(1.0);
+    let pos = win.outer_position().ok()?;
+    let size = win.inner_size().ok()?;
+    sanitize_window_bounds(
+        WindowBounds {
+            x: (pos.x as f64) / scale,
+            y: (pos.y as f64) / scale,
+            width: (size.width as f64) / scale,
+            height: (size.height as f64) / scale,
+        },
+        200.0,
+        200.0,
+    )
 }
 
 pub fn is_detachable_module(module: &str) -> bool {
@@ -424,6 +472,7 @@ pub fn open_module_window(
     project_name: Option<String>,
     module_label: Option<String>,
     tab_id: Option<String>,
+    bounds: Option<WindowBounds>,
 ) -> Result<String, String> {
     if !is_detachable_module(&module) {
         return Err(format!("Module '{module}' cannot be detached."));
@@ -455,11 +504,16 @@ pub fn open_module_window(
         ),
         None => format!("index.html?detachedModule={module}&hostWindow={host_label}"),
     };
-    let child = WebviewWindowBuilder::new(&app, &child_label, WebviewUrl::App(url.into()))
+    let mut builder = WebviewWindowBuilder::new(&app, &child_label, WebviewUrl::App(url.into()))
         .title(&title)
-        .inner_size(1180.0, 780.0)
         .min_inner_size(760.0, 520.0)
-        .resizable(true)
+        .resizable(true);
+    if let Some(b) = bounds.and_then(|raw| sanitize_window_bounds(raw, 760.0, 520.0)) {
+        builder = builder.inner_size(b.width, b.height).position(b.x, b.y);
+    } else {
+        builder = builder.inner_size(1180.0, 780.0);
+    }
+    let child = builder
         .build()
         .map_err(|e| {
             registry.remove_window(&child_label);
@@ -480,6 +534,7 @@ pub fn open_part_window(
     part_id: String,
     project_name: Option<String>,
     part_name: Option<String>,
+    bounds: Option<WindowBounds>,
 ) -> Result<String, String> {
     let normalized_part_id = part_id.trim().to_string();
     if normalized_part_id.is_empty() {
@@ -508,11 +563,16 @@ pub fn open_part_window(
     let url = format!(
         "index.html?partWindow=1&hostWindow={host_label}&partId={normalized_part_id}"
     );
-    let child = WebviewWindowBuilder::new(&app, &child_label, WebviewUrl::App(url.into()))
+    let mut builder = WebviewWindowBuilder::new(&app, &child_label, WebviewUrl::App(url.into()))
         .title(&title)
-        .inner_size(1280.0, 820.0)
         .min_inner_size(900.0, 600.0)
-        .resizable(true)
+        .resizable(true);
+    if let Some(b) = bounds.and_then(|raw| sanitize_window_bounds(raw, 900.0, 600.0)) {
+        builder = builder.inner_size(b.width, b.height).position(b.x, b.y);
+    } else {
+        builder = builder.inner_size(1280.0, 820.0);
+    }
+    let child = builder
         .build()
         .map_err(|e| {
             registry.remove_window(&child_label);
@@ -555,6 +615,43 @@ pub fn close_module_window(
 #[tauri::command]
 pub fn focus_window_by_label(app: AppHandle, label: String) -> Result<(), String> {
     focus_window(&app, &label);
+    Ok(())
+}
+
+#[tauri::command]
+pub fn get_project_window_bounds(
+    app: AppHandle,
+    window: WebviewWindow,
+) -> Result<HashMap<String, WindowBounds>, String> {
+    let registry = app.state::<WindowRegistry>();
+    let host_label = registry.owner_label_for(window.label());
+    let mut map = HashMap::new();
+    if let Some(host_win) = app.get_webview_window(&host_label) {
+        if let Some(bounds) = capture_logical_bounds(&host_win) {
+            map.insert("host".to_string(), bounds);
+        }
+    }
+    for (child_label, _) in registry.children_of_host(&host_label) {
+        if let Some(child_win) = app.get_webview_window(&child_label) {
+            if let Some(bounds) = capture_logical_bounds(&child_win) {
+                map.insert(child_label, bounds);
+            }
+        }
+    }
+    Ok(map)
+}
+
+#[tauri::command]
+pub fn apply_window_bounds(window: WebviewWindow, bounds: WindowBounds) -> Result<(), String> {
+    let Some(b) = sanitize_window_bounds(bounds, 760.0, 520.0) else {
+        return Ok(());
+    };
+    window
+        .set_size(tauri::LogicalSize::new(b.width, b.height))
+        .map_err(|e| format!("Failed to set window size: {e}"))?;
+    window
+        .set_position(tauri::LogicalPosition::new(b.x, b.y))
+        .map_err(|e| format!("Failed to set window position: {e}"))?;
     Ok(())
 }
 
@@ -721,5 +818,29 @@ mod tests {
         assert_eq!(removed.tab_id.as_deref(), Some("tab-9"));
         assert!(!registry.is_detached_window(&child));
         assert!(registry.children_of_host("main").is_empty());
+    }
+
+    #[test]
+    fn sanitize_window_bounds_validates_and_clamps() {
+        assert!(sanitize_window_bounds(
+            WindowBounds { x: f64::NAN, y: 0.0, width: 1000.0, height: 700.0 },
+            760.0,
+            520.0
+        )
+        .is_none());
+        assert!(sanitize_window_bounds(
+            WindowBounds { x: 10.0, y: 10.0, width: 120.0, height: 700.0 },
+            760.0,
+            520.0
+        )
+        .is_none());
+        assert_eq!(
+            sanitize_window_bounds(
+                WindowBounds { x: 40.0, y: 60.0, width: 500.0, height: 400.0 },
+                760.0,
+                520.0
+            ),
+            Some(WindowBounds { x: 40.0, y: 60.0, width: 760.0, height: 520.0 })
+        );
     }
 }

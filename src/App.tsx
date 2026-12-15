@@ -225,6 +225,7 @@ import {
 import {
   applyMcpSettings,
   applyUiZoom,
+  applyWindowBounds,
   clearDrawings,
   clearProjectPassword,
   closeAllDetachedWindows,
@@ -236,6 +237,7 @@ import {
   focusWindowByLabel,
   getDrawingBytes,
   getMcpStatus,
+  getProjectWindowBounds,
   importPdf,
   loadAppSettings,
   openModuleWindow,
@@ -256,6 +258,7 @@ import {
   syncMcpProjectState,
   takeStartupProjectPath,
   type AppSettings,
+  type PersistedWindowBoundsPayload,
 } from "./lib/tauriApi";
 import {
   buildDetachedWindowLabel,
@@ -284,6 +287,7 @@ import {
   formatWorkspaceTabTitle,
   isTabbedModule,
   reorderWorkspaceTabs,
+  restorePersistedTabsState,
   type ActiveTabIdByModule,
   type TabbedModule,
   type TabJumpTarget,
@@ -369,11 +373,20 @@ export default function App() {
   const [openPartWindows, setOpenPartWindows] = useState<
     Record<string, string>
   >({});
+  const openPartWindowsRef = useRef(openPartWindows);
+  openPartWindowsRef.current = openPartWindows;
   const openPartWindowIds = useMemo(
     () => new Set(Object.keys(openPartWindows)),
     [openPartWindows],
   );
   const partWindowInitializedRef = useRef(false);
+  const windowBoundsCacheRef = useRef<
+    Record<string, PersistedWindowBoundsPayload>
+  >({});
+  const lastSyncedProjectRef = useRef<ProjectData | null>(null);
+  const lastBroadcastProjectRef = useRef<ProjectData | null>(null);
+  const lastBroadcastMetaRef = useRef<string>("");
+  const syncedChildLabelsRef = useRef<Set<string>>(new Set());
   const [detachedModules, setDetachedModules] = useState<Set<DetachableModule>>(
     () => new Set(),
   );
@@ -1442,10 +1455,14 @@ export default function App() {
         if (await focusProjectWindowIfOpen(path)) {
           return true;
         }
-        await closeAllDetachedWindows();
-        setDetachedModules(new Set());
-        resetTabsState();
         await latestWorkspaceFlushRef.current?.();
+        await closeAllDetachedWindows();
+        syncedChildLabelsRef.current.clear();
+        lastBroadcastProjectRef.current = null;
+        lastBroadcastMetaRef.current = "";
+        setDetachedModules(new Set());
+        setOpenPartWindows({});
+        resetTabsState();
         const opened = await openProject(path, options);
         setIsProjectEncrypted(Boolean(opened.isEncrypted));
         setPasswordModalState(null);
@@ -1694,6 +1711,108 @@ export default function App() {
         });
       } else {
         setMeasurementRestoreScroll(null);
+      }
+
+      const mw = ws?.multiWindow;
+      if (mw) {
+        if (mw.hostBounds) {
+          void applyWindowBounds(mw.hostBounds);
+        }
+        const restoredTabs = restorePersistedTabsState({
+          persistedTabsByModule: mw.tabsByModule,
+          persistedActiveTabIdByModule: mw.activeTabIdByModule,
+          project: normalized,
+          fallbackSeed: {
+            partId: initialPartId,
+            drawingId: restoredDrawingId,
+            annotsetId: restoredRevId,
+            currentPage: restoredPage,
+            drawingSidebarView: restoredSidebarView,
+            drawingAnnotsetMode: restoredReviewMode,
+            metrologyDesignId:
+              ws?.activeMetrologyDesignId && validMtdIds.has(ws.activeMetrologyDesignId)
+                ? ws.activeMetrologyDesignId
+                : null,
+            metrologySubModule:
+              rawSub === "verify" || rawSub === "verification"
+                ? "verify"
+                : rawSub === "analyze" || rawSub === "msa"
+                  ? "analyze"
+                  : "design",
+            measurementDatasetId:
+              ws?.activeMeasurementDatasetId &&
+              validMeasIds.has(ws.activeMeasurementDatasetId)
+                ? ws.activeMeasurementDatasetId
+                : null,
+            measurementKindTab: normalizeMeasurementViewTab(ws?.measurementKindTab),
+          },
+        });
+        tabViewportMapRef.current = {};
+        for (const list of Object.values(restoredTabs.tabsByModule)) {
+          for (const tab of list) {
+            if (tab.viewport) {
+              tabViewportMapRef.current[tab.id] = { ...tab.viewport };
+            }
+          }
+        }
+        setTabsByModule(restoredTabs.tabsByModule);
+        setActiveTabIdByModule(restoredTabs.activeTabIdByModule);
+
+        const nextDetachedMods = new Set<DetachableModule>();
+        for (const dm of mw.detachedModules ?? []) {
+          if (isDetachableModule(dm.module)) {
+            nextDetachedMods.add(dm.module);
+            void openModuleWindow({
+              module: dm.module,
+              projectName: normalized.name,
+              moduleLabel: moduleDisplayLabelRef.current(dm.module),
+              bounds: dm.bounds ?? null,
+            });
+          }
+        }
+        setDetachedModules(nextDetachedMods);
+
+        for (const dt of mw.detachedTabs ?? []) {
+          if (!isTabbedModule(dt.module)) continue;
+          const mod = dt.module;
+          const targetTab = restoredTabs.tabsByModule[mod].find(
+            (t) => t.id === dt.tabId,
+          );
+          if (!targetTab) continue;
+          void openModuleWindow({
+            module: mod,
+            tabId: targetTab.id,
+            projectName: normalized.name,
+            moduleLabel: moduleDisplayLabelRef.current(mod),
+            bounds: dt.bounds ?? null,
+          }).then((label) => {
+            if (!label) return;
+            setTabsByModule((prev) => ({
+              ...prev,
+              [mod]: prev[mod].map((t) =>
+                t.id === targetTab.id
+                  ? { ...t, detachedWindowLabel: label }
+                  : t,
+              ),
+            }));
+          });
+        }
+
+        const nextPartWins: Record<string, string> = {};
+        for (const pw of mw.partWindows ?? []) {
+          const targetPart = normalized.parts.find((p) => p.id === pw.partId);
+          if (!targetPart) continue;
+          void openPartWindow({
+            partId: pw.partId,
+            projectName: normalized.name,
+            partName: targetPart.name.trim() || t("app.untitledPart"),
+            bounds: pw.bounds ?? null,
+          }).then((label) => {
+            if (!label) return;
+            nextPartWins[pw.partId] = label;
+            setOpenPartWindows((prev) => ({ ...prev, [pw.partId]: label }));
+          });
+        }
       }
 
       showStatus("info", t("app.statusOpenedProject", { name: normalized.name }));
@@ -2193,79 +2312,161 @@ export default function App() {
   }, [remoteSession, project]);
 
   // Persist per-machine UI/workspace state locally (separate from .qone and settings.json)
-  const buildCurrentWorkspaceState = useCallback((): ProjectWorkspaceState => {
-    const vp = viewportSnapshotRef.current;
-    return {
+  const buildCurrentWorkspaceState = useCallback(
+    (boundsMap?: Record<string, PersistedWindowBoundsPayload>): ProjectWorkspaceState => {
+      const vp = viewportSnapshotRef.current;
+      const bounds = boundsMap ?? windowBoundsCacheRef.current;
+      const hostLabel = (() => {
+        try {
+          return getCurrentWindow().label;
+        } catch {
+          return "main";
+        }
+      })();
+
+      const serializedTabsByModule: Record<string, unknown[]> = {};
+      const detachedTabs: Array<{
+        module: string;
+        tabId: string;
+        bounds?: PersistedWindowBoundsPayload | null;
+      }> = [];
+      for (const [mod, list] of Object.entries(tabsByModuleRef.current)) {
+        serializedTabsByModule[mod] = list.map((tab) => {
+          const liveVp = tabViewportMapRef.current[tab.id] ?? tab.viewport;
+          if (tab.detachedWindowLabel) {
+            detachedTabs.push({
+              module: mod,
+              tabId: tab.id,
+              bounds: bounds[tab.detachedWindowLabel] ?? null,
+            });
+          }
+          return {
+            ...tab,
+            detachedWindowLabel: null,
+            viewport: liveVp,
+          };
+        });
+      }
+
+      const detachedModulesList = Array.from(detachedModulesRef.current).map(
+        (mod) => {
+          const childLabel = buildDetachedWindowLabel(hostLabel, mod);
+          return {
+            module: mod,
+            bounds: bounds[childLabel] ?? null,
+          };
+        },
+      );
+
+      const partWindowsList = Object.entries(openPartWindowsRef.current).map(
+        ([partId, label]) => ({
+          partId,
+          bounds: bounds[label] ?? null,
+        }),
+      );
+
+      return {
+        activeModule,
+        selectedPartId,
+        activePartId,
+        activeDrawingId,
+        activeAnnotsetId: resolvedActiveRevisionId,
+        drawingSidebarView,
+        drawingAnnotsetMode,
+        drawingSortMode: projectDrawingSortMode,
+        expandedDrawingIds,
+        pdfZoom: vp.pdfZoom ?? zoom,
+        pdfScrollLeft: vp.pdfScrollLeft,
+        pdfScrollTop: vp.pdfScrollTop,
+        pdfCurrentPage: vp.pdfCurrentPage ?? currentPage,
+        dimensionSidebarScrollTop: vp.dimensionSidebarScrollTop,
+        projectCanvasZoom: vp.projectCanvasZoom,
+        projectCanvasScrollLeft: vp.projectCanvasScrollLeft,
+        projectCanvasScrollTop: vp.projectCanvasScrollTop,
+        annotationsMode: vp.annotationsMode,
+        annotationsCategory: vp.annotationsCategory,
+        annotationsScrollTop: vp.annotationsScrollTop,
+        activeMeasurementDatasetId,
+        measurementKindTab,
+        measurementScrollLeft: vp.measurementScrollLeft,
+        measurementScrollTop: vp.measurementScrollTop,
+        activeMetrologyDesignId,
+        activeMetrologySubModule,
+        activeMetrologyDimensionId,
+        multiWindow: {
+          hostBounds: bounds.host ?? null,
+          tabsByModule: serializedTabsByModule,
+          activeTabIdByModule: activeTabIdByModuleRef.current,
+          detachedModules: detachedModulesList,
+          detachedTabs,
+          partWindows: partWindowsList,
+        },
+      };
+    },
+    [
       activeModule,
       selectedPartId,
       activePartId,
       activeDrawingId,
-      activeAnnotsetId: resolvedActiveRevisionId,
+      resolvedActiveRevisionId,
       drawingSidebarView,
       drawingAnnotsetMode,
-      drawingSortMode: projectDrawingSortMode,
+      projectDrawingSortMode,
       expandedDrawingIds,
-      pdfZoom: vp.pdfZoom ?? zoom,
-      pdfScrollLeft: vp.pdfScrollLeft,
-      pdfScrollTop: vp.pdfScrollTop,
-      pdfCurrentPage: vp.pdfCurrentPage ?? currentPage,
-      dimensionSidebarScrollTop: vp.dimensionSidebarScrollTop,
-      projectCanvasZoom: vp.projectCanvasZoom,
-      projectCanvasScrollLeft: vp.projectCanvasScrollLeft,
-      projectCanvasScrollTop: vp.projectCanvasScrollTop,
-      annotationsMode: vp.annotationsMode,
-      annotationsCategory: vp.annotationsCategory,
-      annotationsScrollTop: vp.annotationsScrollTop,
+      zoom,
+      currentPage,
       activeMeasurementDatasetId,
       measurementKindTab,
-      measurementScrollLeft: vp.measurementScrollLeft,
-      measurementScrollTop: vp.measurementScrollTop,
       activeMetrologyDesignId,
       activeMetrologySubModule,
       activeMetrologyDimensionId,
-    };
-  }, [
-    activeModule,
-    selectedPartId,
-    activePartId,
-    activeDrawingId,
-    resolvedActiveRevisionId,
-    drawingSidebarView,
-    drawingAnnotsetMode,
-    projectDrawingSortMode,
-    expandedDrawingIds,
-    zoom,
-    currentPage,
-    activeMeasurementDatasetId,
-    measurementKindTab,
-    activeMetrologyDesignId,
-    activeMetrologySubModule,
-    activeMetrologyDimensionId,
-  ]);
+    ],
+  );
 
   const latestWorkspaceFlushRef = useRef<(() => Promise<void>) | null>(null);
-  latestWorkspaceFlushRef.current = project
-    ? () =>
-        saveLocalWorkspaceState(
-          buildWorkspaceStateKey({
-            projectId: project.projectId,
-            remoteServerFingerprint: remoteSession?.serverInfo.fingerprint ?? null,
-          }),
-          buildCurrentWorkspaceState(),
-        )
-    : null;
+  latestWorkspaceFlushRef.current =
+    !isSubWindow && project
+      ? async () => {
+          const bounds = await getProjectWindowBounds();
+          if (Object.keys(bounds).length > 0) {
+            windowBoundsCacheRef.current = bounds;
+          }
+          await saveLocalWorkspaceState(
+            buildWorkspaceStateKey({
+              projectId: project.projectId,
+              remoteServerFingerprint:
+                remoteSession?.serverInfo.fingerprint ?? null,
+            }),
+            buildCurrentWorkspaceState(bounds),
+          );
+        }
+      : null;
 
   useEffect(() => {
-    if (!project) return;
+    if (isSubWindow || !project) return;
     const key = buildWorkspaceStateKey({
       projectId: project.projectId,
       remoteServerFingerprint: remoteSession?.serverInfo.fingerprint ?? null,
     });
     const timer = window.setTimeout(() => {
-      void saveLocalWorkspaceState(key, buildCurrentWorkspaceState());
-    }, 400);
+      void getProjectWindowBounds().then((bounds) => {
+        if (Object.keys(bounds).length > 0) {
+          windowBoundsCacheRef.current = bounds;
+        }
+        void saveLocalWorkspaceState(key, buildCurrentWorkspaceState(bounds));
+      });
+    }, 600);
     return () => window.clearTimeout(timer);
-  }, [project?.projectId, remoteSession?.serverInfo.fingerprint, buildCurrentWorkspaceState]);
+  }, [
+    isSubWindow,
+    project?.projectId,
+    remoteSession?.serverInfo.fingerprint,
+    buildCurrentWorkspaceState,
+    tabsByModule,
+    activeTabIdByModule,
+    detachedModules,
+    openPartWindows,
+  ]);
 
   // Always auto-save every step when connected to Q-One Server
   useEffect(() => {
@@ -2410,6 +2611,30 @@ export default function App() {
       setActiveModule(restoredMod);
       setPdfBytes(null);
       setIsDirty(false);
+      if (remoteWs?.multiWindow?.hostBounds) {
+        void applyWindowBounds(remoteWs.multiWindow.hostBounds);
+      }
+      if (remoteWs?.multiWindow?.tabsByModule) {
+        const restoredRemoteTabs = restorePersistedTabsState({
+          persistedTabsByModule: remoteWs.multiWindow.tabsByModule,
+          persistedActiveTabIdByModule: remoteWs.multiWindow.activeTabIdByModule,
+          project: assembled,
+          fallbackSeed: {
+            partId: restoredActivePart,
+            drawingId: restoredDrwId,
+          },
+        });
+        tabViewportMapRef.current = {};
+        for (const list of Object.values(restoredRemoteTabs.tabsByModule)) {
+          for (const tab of list) {
+            if (tab.viewport) {
+              tabViewportMapRef.current[tab.id] = { ...tab.viewport };
+            }
+          }
+        }
+        setTabsByModule(restoredRemoteTabs.tabsByModule);
+        setActiveTabIdByModule(restoredRemoteTabs.activeTabIdByModule);
+      }
 
       // Stage 2: Hydrate remaining units (annotsets, metrology, measurements) in background chunks
       const remainingKeys = outline.units
@@ -2559,10 +2784,14 @@ export default function App() {
   const handleCloseProject = useCallback(async () => {
     if (!project) return;
     if (!(await confirmDiscardIfDirty())) return;
-    await closeAllDetachedWindows();
-    setDetachedModules(new Set());
-    resetTabsState();
     await latestWorkspaceFlushRef.current?.();
+    await closeAllDetachedWindows();
+    syncedChildLabelsRef.current.clear();
+    lastBroadcastProjectRef.current = null;
+    lastBroadcastMetaRef.current = "";
+    setDetachedModules(new Set());
+    setOpenPartWindows({});
+    resetTabsState();
     restoredRemoteWsRef.current = null;
     try {
       await clearDrawings();
@@ -7219,8 +7448,13 @@ export default function App() {
             const mod = event.payload?.module;
             const closedTabId = event.payload?.tabId ?? null;
             if (!mod) return;
+            const hostLabel = win.label;
             if (mod === "part") {
               if (closedTabId) {
+                const partLabel = openPartWindowsRef.current[closedTabId];
+                if (partLabel) {
+                  syncedChildLabelsRef.current.delete(partLabel);
+                }
                 setOpenPartWindows((prev) => {
                   if (!(closedTabId in prev)) return prev;
                   const next = { ...prev };
@@ -7231,6 +7465,12 @@ export default function App() {
               return;
             }
             if (closedTabId && isTabbedModule(mod)) {
+              const found = tabsByModuleRef.current[mod].find(
+                (t) => t.id === closedTabId,
+              );
+              if (found?.detachedWindowLabel) {
+                syncedChildLabelsRef.current.delete(found.detachedWindowLabel);
+              }
               setTabsByModule((prev) => ({
                 ...prev,
                 [mod]: prev[mod].map((t) =>
@@ -7239,6 +7479,9 @@ export default function App() {
               }));
               return;
             }
+            syncedChildLabelsRef.current.delete(
+              buildDetachedWindowLabel(hostLabel, mod),
+            );
             setDetachedModules((prev) => {
               if (!prev.has(mod)) return prev;
               const next = new Set(prev);
@@ -7260,6 +7503,7 @@ export default function App() {
             if (!childLabel) return;
             const snapshot = buildSyncSnapshotRef.current();
             if (reqMod === "part" && reqTabId) {
+              syncedChildLabelsRef.current.add(childLabel);
               setOpenPartWindows((prev) =>
                 prev[reqTabId] === childLabel
                   ? prev
@@ -7272,6 +7516,7 @@ export default function App() {
               );
               return;
             }
+            syncedChildLabelsRef.current.add(childLabel);
             if (reqTabId && reqMod && isTabbedModule(reqMod)) {
               const foundTab =
                 tabsByModuleRef.current[reqMod].find((t) => t.id === reqTabId) ??
@@ -7400,16 +7645,21 @@ export default function App() {
     isSubWindow,
     applySyncStateFields,
     handleSave,
-    moduleDisplayLabel,
-    project?.name,
   ]);
+
+  const detachedTabLabelsKey = useMemo(
+    () =>
+      Object.values(tabsByModule)
+        .flatMap((list) => list.map((t) => t.detachedWindowLabel).filter(Boolean))
+        .sort()
+        .join("|"),
+    [tabsByModule],
+  );
 
   // Host window: broadcast state updates to all open detached module, tab, and part windows
   useEffect(() => {
     if (isSubWindow) return;
-    const hasDetachedTabs = Object.values(tabsByModuleRef.current).some((list) =>
-      list.some((t) => Boolean(t.detachedWindowLabel)),
-    );
+    const hasDetachedTabs = detachedTabLabelsKey.length > 0;
     const partLabels = Object.values(openPartWindows);
     if (
       detachedModules.size === 0 &&
@@ -7422,25 +7672,69 @@ export default function App() {
       applyingSyncRef.current = false;
     }
     const hostLabel = getCurrentWindow().label;
+    const metaKey = `${projectFilePath ?? ""}|${isDirty ? "1" : "0"}|${isProjectEncrypted ? "1" : "0"}`;
+    const projectOrMetaChanged =
+      project !== lastBroadcastProjectRef.current ||
+      metaKey !== lastBroadcastMetaRef.current;
+
     const timer = window.setTimeout(() => {
       const snapshot = buildSyncSnapshotRef.current();
+      lastBroadcastProjectRef.current = project;
+      lastBroadcastMetaRef.current = metaKey;
+
       for (const mod of detachedModulesRef.current) {
         const childLabel = buildDetachedWindowLabel(hostLabel, mod);
+        syncedChildLabelsRef.current.add(childLabel);
         void relayWindowMessage(childLabel, MODULE_SYNC_STATE_EVENT, snapshot);
       }
+
+      const lightPayload: Partial<ModuleSyncStatePayload> & {
+        revision: number;
+      } = {
+        revision: snapshot.revision,
+        project: snapshot.project,
+        projectFilePath: snapshot.projectFilePath,
+        isDirty: snapshot.isDirty,
+        isProjectEncrypted: snapshot.isProjectEncrypted,
+      };
       for (const list of Object.values(tabsByModuleRef.current)) {
         for (const tab of list) {
-          if (tab.detachedWindowLabel) {
+          if (!tab.detachedWindowLabel) continue;
+          const isNewChild = !syncedChildLabelsRef.current.has(
+            tab.detachedWindowLabel,
+          );
+          if (isNewChild) {
+            syncedChildLabelsRef.current.add(tab.detachedWindowLabel);
             void relayWindowMessage(
               tab.detachedWindowLabel,
               MODULE_SYNC_STATE_EVENT,
-              snapshot,
+              {
+                ...snapshot,
+                targetTabId: tab.id,
+                initialTab: tab,
+              },
+            );
+          } else if (projectOrMetaChanged) {
+            void relayWindowMessage(
+              tab.detachedWindowLabel,
+              MODULE_SYNC_STATE_EVENT,
+              lightPayload,
             );
           }
         }
       }
       for (const partLabel of partLabels) {
-        void relayWindowMessage(partLabel, MODULE_SYNC_STATE_EVENT, snapshot);
+        const isNewChild = !syncedChildLabelsRef.current.has(partLabel);
+        if (isNewChild) {
+          syncedChildLabelsRef.current.add(partLabel);
+          void relayWindowMessage(partLabel, MODULE_SYNC_STATE_EVENT, snapshot);
+        } else if (projectOrMetaChanged) {
+          void relayWindowMessage(
+            partLabel,
+            MODULE_SYNC_STATE_EVENT,
+            lightPayload,
+          );
+        }
       }
     }, 40);
     return () => window.clearTimeout(timer);
@@ -7448,7 +7742,7 @@ export default function App() {
     isSubWindow,
     detachedModules,
     openPartWindows,
-    tabsByModule,
+    detachedTabLabelsKey,
     project,
     projectFilePath,
     isDirty,
@@ -7476,6 +7770,8 @@ export default function App() {
   useEffect(() => {
     if (!detachedContext) return;
     let disposed = false;
+    let receivedSnapshot = false;
+    let retryTimer: number | null = null;
     let unlisten: (() => void) | null = null;
 
     const setup = async () => {
@@ -7486,6 +7782,14 @@ export default function App() {
           (event) => {
             const payload = event.payload;
             if (!payload) return;
+            receivedSnapshot = true;
+            if (retryTimer !== null) {
+              window.clearInterval(retryTimer);
+              retryTimer = null;
+            }
+            if (payload.project !== undefined) {
+              lastSyncedProjectRef.current = payload.project ?? null;
+            }
             if (detachedContext.tabId) {
               if (!tabInitializedRef.current) {
                 tabInitializedRef.current = true;
@@ -7531,15 +7835,29 @@ export default function App() {
           unlisten();
           return;
         }
-        await relayWindowMessage(
-          detachedContext.hostWindowLabel,
-          MODULE_SYNC_REQUEST_EVENT,
-          {
-            childLabel: win.label,
-            module: detachedContext.module,
-            tabId: detachedContext.tabId,
-          },
-        );
+        const sendSyncRequest = () =>
+          relayWindowMessage(
+            detachedContext.hostWindowLabel,
+            MODULE_SYNC_REQUEST_EVENT,
+            {
+              childLabel: win.label,
+              module: detachedContext.module,
+              tabId: detachedContext.tabId,
+            },
+          );
+        await sendSyncRequest();
+        let retries = 0;
+        retryTimer = window.setInterval(() => {
+          if (disposed || receivedSnapshot || retries >= 8) {
+            if (retryTimer !== null) {
+              window.clearInterval(retryTimer);
+              retryTimer = null;
+            }
+            return;
+          }
+          retries += 1;
+          void sendSyncRequest();
+        }, 250);
       } catch {
         // Ignore outside Tauri runtime
       }
@@ -7548,6 +7866,7 @@ export default function App() {
     void setup();
     return () => {
       disposed = true;
+      if (retryTimer !== null) window.clearInterval(retryTimer);
       if (unlisten) unlisten();
     };
   }, [detachedContext, applySyncStateFields]);
@@ -7556,6 +7875,8 @@ export default function App() {
   useEffect(() => {
     if (!partWindowContext) return;
     let disposed = false;
+    let receivedSnapshot = false;
+    let retryTimer: number | null = null;
     let unlisten: (() => void) | null = null;
 
     const setup = async () => {
@@ -7566,6 +7887,11 @@ export default function App() {
           (event) => {
             const payload = event.payload;
             if (!payload) return;
+            receivedSnapshot = true;
+            if (retryTimer !== null) {
+              window.clearInterval(retryTimer);
+              retryTimer = null;
+            }
             if (!partWindowInitializedRef.current) {
               partWindowInitializedRef.current = true;
               const targetPart =
@@ -7611,6 +7937,7 @@ export default function App() {
                 activeMeasurementDatasetId: firstMeasId,
                 activeMeasurementTab: "dimensions",
               });
+              lastSyncedProjectRef.current = payload.project ?? null;
               resetTabsState({
                 partId: partWindowContext.partId,
                 drawingId: latestDrwId,
@@ -7625,6 +7952,7 @@ export default function App() {
               });
               return;
             }
+            lastSyncedProjectRef.current = payload.project ?? null;
             applySyncStateFields({
               project: payload.project,
               projectFilePath: payload.projectFilePath,
@@ -7637,15 +7965,29 @@ export default function App() {
           unlisten();
           return;
         }
-        await relayWindowMessage(
-          partWindowContext.hostWindowLabel,
-          MODULE_SYNC_REQUEST_EVENT,
-          {
-            childLabel: win.label,
-            module: "part",
-            tabId: partWindowContext.partId,
-          },
-        );
+        const sendSyncRequest = () =>
+          relayWindowMessage(
+            partWindowContext.hostWindowLabel,
+            MODULE_SYNC_REQUEST_EVENT,
+            {
+              childLabel: win.label,
+              module: "part",
+              tabId: partWindowContext.partId,
+            },
+          );
+        await sendSyncRequest();
+        let retries = 0;
+        retryTimer = window.setInterval(() => {
+          if (disposed || receivedSnapshot || retries >= 8) {
+            if (retryTimer !== null) {
+              window.clearInterval(retryTimer);
+              retryTimer = null;
+            }
+            return;
+          }
+          retries += 1;
+          void sendSyncRequest();
+        }, 250);
       } catch {
         // Ignore outside Tauri runtime
       }
@@ -7654,6 +7996,7 @@ export default function App() {
     void setup();
     return () => {
       disposed = true;
+      if (retryTimer !== null) window.clearInterval(retryTimer);
       if (unlisten) unlisten();
     };
   }, [partWindowContext, applySyncStateFields, resetTabsState]);
@@ -7665,7 +8008,7 @@ export default function App() {
       applyingSyncRef.current = false;
       return;
     }
-    if (!project) return;
+    if (!project || project === lastSyncedProjectRef.current) return;
     const shouldMarkDirty = pendingChildDirtyRef.current;
     pendingChildDirtyRef.current = false;
     syncRevisionRef.current += 1;
@@ -7721,18 +8064,20 @@ export default function App() {
     const rev = syncRevisionRef.current;
     const timer = window.setTimeout(() => {
       if (detachedContext.tabId) {
-        void relayWindowMessage(
-          detachedContext.hostWindowLabel,
-          MODULE_SYNC_PATCH_EVENT,
-          {
-            kind: "state",
-            sourceWindow: getCurrentWindow().label,
-            sourceModule: detachedContext.module,
-            revision: rev,
-            markDirty: shouldMarkDirty,
-            state: { project },
-          } satisfies ModuleSyncPatchPayload,
-        );
+        if (project !== lastSyncedProjectRef.current) {
+          void relayWindowMessage(
+            detachedContext.hostWindowLabel,
+            MODULE_SYNC_PATCH_EVENT,
+            {
+              kind: "state",
+              sourceWindow: getCurrentWindow().label,
+              sourceModule: detachedContext.module,
+              revision: rev,
+              markDirty: shouldMarkDirty,
+              state: { project },
+            } satisfies ModuleSyncPatchPayload,
+          );
+        }
         if (isTabbedModule(detachedContext.module)) {
           void relayWindowMessage(
             detachedContext.hostWindowLabel,

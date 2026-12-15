@@ -530,6 +530,32 @@ export interface PointGroup {
   calibration?: PointGroupCalibration | null;
 }
 
+export interface PersistedWindowBounds {
+  x: number;
+  y: number;
+  width: number;
+  height: number;
+}
+
+export interface PersistedMultiWindowState {
+  hostBounds?: PersistedWindowBounds | null;
+  tabsByModule?: Record<string, unknown[]>;
+  activeTabIdByModule?: Record<string, string>;
+  detachedModules?: Array<{
+    module: string;
+    bounds?: PersistedWindowBounds | null;
+  }>;
+  detachedTabs?: Array<{
+    module: string;
+    tabId: string;
+    bounds?: PersistedWindowBounds | null;
+  }>;
+  partWindows?: Array<{
+    partId: string;
+    bounds?: PersistedWindowBounds | null;
+  }>;
+}
+
 export interface ProjectWorkspaceState {
   activeModule?: ActiveModule;
   selectedPartId?: string | null;
@@ -558,6 +584,7 @@ export interface ProjectWorkspaceState {
   activeMetrologyDesignId?: string | null;
   activeMetrologySubModule?: MetrologySubModule;
   activeMetrologyDimensionId?: string | null;
+  multiWindow?: PersistedMultiWindowState | null;
 }
 
 export interface ProjectData {
