@@ -102,29 +102,36 @@ export interface DeletePartResult {
   remainingParts: Part[];
   removedPartIds: string[];
   removedDrawingIds: string[];
+  detachedChildIds: string[];
 }
 
-export function deletePartSubtree(
+/**
+ * Deletes only the target part and detaches its direct children as root parts
+ * (`parentId: null`), preserving all downstream subtrees intact.
+ */
+export function deletePart(
   parts: readonly Part[],
-  rootPartId: string,
+  partId: string,
 ): DeletePartResult {
-  const toRemove = new Set<string>([rootPartId]);
-  let expanded = true;
-  while (expanded) {
-    expanded = false;
-    for (const p of parts) {
-      if (p.parentId !== null && toRemove.has(p.parentId) && !toRemove.has(p.id)) {
-        toRemove.add(p.id);
-        expanded = true;
-      }
-    }
+  const target = parts.find((p) => p.id === partId);
+  if (!target) {
+    return {
+      remainingParts: [...parts],
+      removedPartIds: [],
+      removedDrawingIds: [],
+      detachedChildIds: [],
+    };
   }
 
-  const removedDrawingIds: string[] = [];
   const remainingParts: Part[] = [];
+  const detachedChildIds: string[] = [];
   for (const p of parts) {
-    if (toRemove.has(p.id)) {
-      removedDrawingIds.push(...p.drawingIds);
+    if (p.id === partId) {
+      continue;
+    }
+    if (p.parentId === partId) {
+      detachedChildIds.push(p.id);
+      remainingParts.push({ ...p, parentId: null });
     } else {
       remainingParts.push(p);
     }
@@ -132,8 +139,9 @@ export function deletePartSubtree(
 
   return {
     remainingParts,
-    removedPartIds: Array.from(toRemove),
-    removedDrawingIds,
+    removedPartIds: [partId],
+    removedDrawingIds: [...target.drawingIds],
+    detachedChildIds,
   };
 }
 

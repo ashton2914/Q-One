@@ -3,7 +3,7 @@ import {
   canReparentPart,
   createEmptyProject,
   createPart,
-  deletePartSubtree,
+  deletePart,
   layoutPartTree,
   normalizeLoadedProject,
   reorderDrawingIds,
@@ -72,14 +72,68 @@ describe("partTree", () => {
     expect(unchanged.find((p) => p.id === "root-a")?.parentId).toBeNull();
   });
 
-  it("deletes a part along with its entire descendant subtree and returns removed drawing IDs", () => {
-    const result = deletePartSubtree(sampleParts, "child-1");
+  it("deletes only the target part and detaches its direct children as root parts", () => {
+    const result = deletePart(sampleParts, "child-1");
+    expect(result.removedPartIds).toEqual(["child-1"]);
+    expect(result.removedDrawingIds).toEqual(["d-2"]);
+    expect(result.detachedChildIds).toEqual(["grandchild-1"]);
     expect(result.remainingParts.map((p) => p.id)).toEqual([
       "root-a",
+      "grandchild-1",
       "root-b",
     ]);
-    expect(result.removedPartIds.sort()).toEqual(["child-1", "grandchild-1"]);
-    expect(result.removedDrawingIds.sort()).toEqual(["d-2", "d-3"]);
+    expect(
+      result.remainingParts.find((p) => p.id === "grandchild-1")?.parentId,
+    ).toBeNull();
+  });
+
+  it("detaches multiple direct children of a deleted root while preserving deeper subtrees", () => {
+    const multiChildParts: Part[] = [
+      ...sampleParts,
+      {
+        id: "child-2",
+        parentId: "root-a",
+        name: "Sub-part 2",
+        partNumber: "A-102",
+        revision: "",
+        notes: "",
+        drawingIds: ["d-4"],
+      },
+    ];
+    const result = deletePart(multiChildParts, "root-a");
+    expect(result.removedPartIds).toEqual(["root-a"]);
+    expect(result.removedDrawingIds).toEqual(["d-1"]);
+    expect(result.detachedChildIds).toEqual(["child-1", "child-2"]);
+    expect(
+      result.remainingParts.find((p) => p.id === "child-1")?.parentId,
+    ).toBeNull();
+    expect(
+      result.remainingParts.find((p) => p.id === "child-2")?.parentId,
+    ).toBeNull();
+    // Grandchild keeps its connection to child-1
+    expect(
+      result.remainingParts.find((p) => p.id === "grandchild-1")?.parentId,
+    ).toBe("child-1");
+  });
+
+  it("deletes a leaf part cleanly with no detached children", () => {
+    const result = deletePart(sampleParts, "grandchild-1");
+    expect(result.removedPartIds).toEqual(["grandchild-1"]);
+    expect(result.removedDrawingIds).toEqual(["d-3"]);
+    expect(result.detachedChildIds).toEqual([]);
+    expect(result.remainingParts.map((p) => p.id)).toEqual([
+      "root-a",
+      "child-1",
+      "root-b",
+    ]);
+  });
+
+  it("returns unchanged parts when deleting a non-existent part ID", () => {
+    const result = deletePart(sampleParts, "missing-id");
+    expect(result.removedPartIds).toEqual([]);
+    expect(result.removedDrawingIds).toEqual([]);
+    expect(result.detachedChildIds).toEqual([]);
+    expect(result.remainingParts).toEqual(sampleParts);
   });
 
   it("computes deterministic non-overlapping left-to-right tree layout and respects collapsed subtrees", () => {

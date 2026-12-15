@@ -192,7 +192,7 @@ import {
 import {
   createEmptyProject,
   createPart,
-  deletePartSubtree,
+  deletePart,
   normalizeLoadedProject,
   reparentPart,
   resolveLatestDrawingId,
@@ -2890,24 +2890,36 @@ export default function App() {
       if (!project) return;
       const targetPart = project.parts.find((p) => p.id === partId);
       const partLabel = targetPart?.name.trim() || "Untitled Part";
-      const preview = deletePartSubtree(project.parts, partId);
+      const preview = deletePart(project.parts, partId);
+      if (preview.removedPartIds.length === 0) return;
       const removedSet = new Set(preview.removedDrawingIds);
       const affectedDims = project.dimensions.filter((d) =>
         removedSet.has(d.drawingId ?? d.marker?.drawingId ?? ""),
       ).length;
 
-      const hasNestedImpact =
-        preview.removedPartIds.length > 1 ||
-        preview.removedDrawingIds.length > 0 ||
-        affectedDims > 0;
-      const message = hasNestedImpact
-        ? t("app.confirmDeletePartNested", {
-            partLabel,
-            subParts: preview.removedPartIds.length - 1,
-            drawings: preview.removedDrawingIds.length,
-            dimensions: affectedDims,
-          })
-        : t("app.confirmDeletePart", { partLabel });
+      const detachedChildren = preview.detachedChildIds.length;
+      const removedDrawings = preview.removedDrawingIds.length;
+      const hasDrawingsImpact = removedDrawings > 0 || affectedDims > 0;
+      const message =
+        detachedChildren > 0 && hasDrawingsImpact
+          ? t("app.confirmDeletePartWithChildrenAndDrawings", {
+              partLabel,
+              subParts: detachedChildren,
+              drawings: removedDrawings,
+              dimensions: affectedDims,
+            })
+          : detachedChildren > 0
+            ? t("app.confirmDeletePartWithChildren", {
+                partLabel,
+                subParts: detachedChildren,
+              })
+            : hasDrawingsImpact
+              ? t("app.confirmDeletePartWithDrawings", {
+                  partLabel,
+                  drawings: removedDrawings,
+                  dimensions: affectedDims,
+                })
+              : t("app.confirmDeletePart", { partLabel });
       const ok = await confirmAction(message, {
         title: t("app.deletePartTitle"),
         kind: "warning",
@@ -2924,12 +2936,15 @@ export default function App() {
 
       setProject((prev) => {
         if (!prev) return prev;
+        const latest = deletePart(prev.parts, partId);
+        const latestRemovedSet = new Set(latest.removedDrawingIds);
         return {
           ...prev,
-          parts: preview.remainingParts,
-          drawings: prev.drawings.filter((d) => !removedSet.has(d.id)),
+          parts: latest.remainingParts,
+          drawings: prev.drawings.filter((d) => !latestRemovedSet.has(d.id)),
           dimensions: prev.dimensions.filter(
-            (d) => !removedSet.has(d.drawingId ?? d.marker?.drawingId ?? ""),
+            (d) =>
+              !latestRemovedSet.has(d.drawingId ?? d.marker?.drawingId ?? ""),
           ),
         };
       });
