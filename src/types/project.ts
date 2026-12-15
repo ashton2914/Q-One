@@ -3,7 +3,6 @@ export type DimensionUnit = "" | "mm" | "in" | "deg";
 export type ActiveModule =
   | "project"
   | "drawing"
-  | "annotations"
   | "metrology"
   | "measurement";
 

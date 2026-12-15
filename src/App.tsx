@@ -20,6 +20,7 @@ import {
 } from "lucide-react";
 import { AboutModal, type AboutModalMode } from "./components/AboutModal";
 import { ActivityBar } from "./components/ActivityBar";
+import { WorkspaceTabBar } from "./components/WorkspaceTabBar";
 import { AnnotationsWorkspace } from "./components/AnnotationsWorkspace";
 import { DimensionSidebar } from "./components/DimensionSidebar";
 import { DiscussionSidebar } from "./components/DiscussionSidebar";
@@ -232,6 +233,7 @@ import {
   createNewWindow,
   focusHostWindow,
   focusProjectWindowIfOpen,
+  focusWindowByLabel,
   getDrawingBytes,
   getMcpStatus,
   importPdf,
@@ -261,12 +263,32 @@ import {
   MODULE_SYNC_PATCH_EVENT,
   MODULE_SYNC_REQUEST_EVENT,
   MODULE_SYNC_STATE_EVENT,
+  MODULE_TAB_META_EVENT,
   parseDetachedWindowContext,
   resolveModuleNavigationTarget,
   type DetachableModule,
+  type DetachedTabMetaPayload,
   type ModuleSyncPatchPayload,
   type ModuleSyncStatePayload,
 } from "./lib/detachedModules";
+import {
+  addWorkspaceTab,
+  cloneTabViewport,
+  closeWorkspaceTab,
+  createDefaultTabViewport,
+  createInitialTabsState,
+  createWorkspaceTab,
+  findMatchingTabForJump,
+  formatWorkspaceTabTitle,
+  isTabbedModule,
+  reorderWorkspaceTabs,
+  type ActiveTabIdByModule,
+  type TabbedModule,
+  type TabJumpTarget,
+  type TabsByModule,
+  type WorkspaceTab,
+  type WorkspaceTabViewport,
+} from "./lib/workspaceTabs";
 import {
   buildDimensionHighlightScrollRequest,
   computeHighlightUnionRegion,
@@ -341,10 +363,35 @@ export default function App() {
   const applyingSyncRef = useRef(false);
   const syncRevisionRef = useRef(0);
   const pendingChildDirtyRef = useRef(false);
+  const tabInitializedRef = useRef(false);
   const lastAppliedScrollPageKeyRef = useRef<number | null>(null);
   const lastAppliedScrollSidebarKeyRef = useRef<number | null>(null);
   const lastAppliedAnnotLocateKeyRef = useRef<number | null>(null);
   const projectNameForSyncRef = useRef<string | null>(null);
+
+  const [tabsByModule, setTabsByModule] = useState<TabsByModule>(
+    () => createInitialTabsState().tabsByModule,
+  );
+  const [activeTabIdByModule, setActiveTabIdByModule] =
+    useState<ActiveTabIdByModule>(
+      () => createInitialTabsState().activeTabIdByModule,
+    );
+  const tabsByModuleRef = useRef(tabsByModule);
+  tabsByModuleRef.current = tabsByModule;
+  const activeTabIdByModuleRef = useRef(activeTabIdByModule);
+  activeTabIdByModuleRef.current = activeTabIdByModule;
+  const tabViewportMapRef = useRef<Record<string, WorkspaceTabViewport>>({});
+  const restoreKeySeqRef = useRef(0);
+
+  const resetTabsState = useCallback(
+    (seed?: Partial<Omit<WorkspaceTab, "id" | "module">>) => {
+      tabViewportMapRef.current = {};
+      const initial = createInitialTabsState(seed);
+      setTabsByModule(initial.tabsByModule);
+      setActiveTabIdByModule(initial.activeTabIdByModule);
+    },
+    [],
+  );
 
   const [activeModule, setActiveModuleState] = useState<ActiveModule>(
     () => detachedContext?.module ?? "project",
@@ -426,6 +473,8 @@ export default function App() {
   const [activeMetrologyDimensionId, setActiveMetrologyDimensionId] = useState<
     string | null
   >(null);
+  const [annotationsOverlayOpen, setAnnotationsOverlayOpen] =
+    useState<boolean>(false);
   const [annotationsLocateRequest, setAnnotationsLocateRequest] = useState<{
     id: string;
     key: number;
@@ -571,12 +620,29 @@ export default function App() {
       viewportSnapshotRef.current.pdfScrollLeft = state.scrollLeft;
       viewportSnapshotRef.current.pdfScrollTop = state.scrollTop;
       viewportSnapshotRef.current.pdfCurrentPage = state.page;
+      const tabId = activeTabIdByModuleRef.current.drawing;
+      if (tabId) {
+        tabViewportMapRef.current[tabId] = {
+          ...(tabViewportMapRef.current[tabId] ?? createDefaultTabViewport()),
+          pdfZoom: state.zoom,
+          pdfScrollLeft: state.scrollLeft,
+          pdfScrollTop: state.scrollTop,
+          pdfCurrentPage: state.page,
+        };
+      }
     },
     [],
   );
 
   const handleDimSidebarScrollChange = useCallback((scrollTop: number) => {
     viewportSnapshotRef.current.dimensionSidebarScrollTop = scrollTop;
+    const tabId = activeTabIdByModuleRef.current.drawing;
+    if (tabId) {
+      tabViewportMapRef.current[tabId] = {
+        ...(tabViewportMapRef.current[tabId] ?? createDefaultTabViewport()),
+        dimensionSidebarScrollTop: scrollTop,
+      };
+    }
   }, []);
 
   const handleProjectViewportChange = useCallback(
@@ -593,6 +659,15 @@ export default function App() {
       viewportSnapshotRef.current.annotationsMode = state.mode;
       viewportSnapshotRef.current.annotationsCategory = state.category;
       viewportSnapshotRef.current.annotationsScrollTop = state.scrollTop;
+      const tabId = activeTabIdByModuleRef.current.drawing;
+      if (tabId) {
+        tabViewportMapRef.current[tabId] = {
+          ...(tabViewportMapRef.current[tabId] ?? createDefaultTabViewport()),
+          annotationsMode: state.mode,
+          annotationsCategory: state.category,
+          annotationsScrollTop: state.scrollTop,
+        };
+      }
     },
     [],
   );
@@ -601,6 +676,14 @@ export default function App() {
     (scrollLeft: number, scrollTop: number) => {
       viewportSnapshotRef.current.measurementScrollLeft = scrollLeft;
       viewportSnapshotRef.current.measurementScrollTop = scrollTop;
+      const tabId = activeTabIdByModuleRef.current.measurement;
+      if (tabId) {
+        tabViewportMapRef.current[tabId] = {
+          ...(tabViewportMapRef.current[tabId] ?? createDefaultTabViewport()),
+          measurementScrollLeft: scrollLeft,
+          measurementScrollTop: scrollTop,
+        };
+      }
     },
     [],
   );
@@ -1342,6 +1425,7 @@ export default function App() {
         }
         await closeAllDetachedWindows();
         setDetachedModules(new Set());
+        resetTabsState();
         await latestWorkspaceFlushRef.current?.();
         const opened = await openProject(path, options);
         setIsProjectEncrypted(Boolean(opened.isEncrypted));
@@ -1378,14 +1462,15 @@ export default function App() {
           ? ws.activeAnnotsetId
           : resolveLatestAnnotsetId(restoredDrawing);
 
+      const rawWsModule = ws?.activeModule as string | undefined;
       const restoredModule: ActiveModule =
-        ws?.activeModule === "drawing" ||
-        ws?.activeModule === "annotations" ||
-        ws?.activeModule === "metrology" ||
-        ws?.activeModule === "measurement" ||
-        ws?.activeModule === "project"
-          ? ws.activeModule
-          : "project";
+        rawWsModule === "drawing" || rawWsModule === "annotations"
+          ? "drawing"
+          : rawWsModule === "metrology" ||
+              rawWsModule === "measurement" ||
+              rawWsModule === "project"
+            ? rawWsModule
+            : "project";
 
       const restoredSidebarView: "drawings" | "dimensions" =
         ws?.drawingSidebarView === "dimensions" && restoredDrawingId
@@ -2250,14 +2335,15 @@ export default function App() {
       const restoredDrw = restoredDrwId
         ? assembled.drawings.find((d) => d.id === restoredDrwId) ?? null
         : null;
+      const rawRemoteMod = remoteWs?.activeModule as string | undefined;
       const restoredMod: ActiveModule =
-        remoteWs?.activeModule === "drawing" ||
-        remoteWs?.activeModule === "annotations" ||
-        remoteWs?.activeModule === "metrology" ||
-        remoteWs?.activeModule === "measurement" ||
-        remoteWs?.activeModule === "project"
-          ? remoteWs.activeModule
-          : "project";
+        rawRemoteMod === "drawing" || rawRemoteMod === "annotations"
+          ? "drawing"
+          : rawRemoteMod === "metrology" ||
+              rawRemoteMod === "measurement" ||
+              rawRemoteMod === "project"
+            ? rawRemoteMod
+            : "project";
 
       setSelectedPartId(restoredSelectedPart);
       setActivePartId(restoredActivePart);
@@ -2444,6 +2530,7 @@ export default function App() {
     if (!(await confirmDiscardIfDirty())) return;
     await closeAllDetachedWindows();
     setDetachedModules(new Set());
+    resetTabsState();
     await latestWorkspaceFlushRef.current?.();
     restoredRemoteWsRef.current = null;
     try {
@@ -6433,11 +6520,11 @@ export default function App() {
     [project, activeDrawingId, pdfBytes, showStatus],
   );
 
-  // Keep remoteProjectRef in sync & lazily load active drawing PDF when entering Drawing/Annotations
+  // Keep remoteProjectRef in sync & lazily load active drawing PDF when entering Drawing
   remoteProjectRef.current = project;
   useEffect(() => {
     if (!project || !activeDrawingId || pdfBytes) return;
-    if (activeModule !== "drawing" && activeModule !== "annotations") return;
+    if (activeModule !== "drawing") return;
     const seq = ++drawingLoadSeqRef.current;
     void getDrawingBytes(activeDrawingId)
       .then((bytes) => {
@@ -6450,21 +6537,108 @@ export default function App() {
       });
   }, [project, activeDrawingId, activeModule, pdfBytes]);
 
+  const jumpToModuleTarget = useCallback(
+    async (params: {
+      targetModule: TabbedModule;
+      jumpTarget: TabJumpTarget;
+      applyLocal: () => void | Promise<void>;
+      buildSyncState: () => Partial<Omit<ModuleSyncStatePayload, "revision">>;
+    }) => {
+      if (detachedContext) {
+        if (detachedContext.module === params.targetModule) {
+          await params.applyLocal();
+          return;
+        }
+        void relayWindowMessage(
+          detachedContext.hostWindowLabel,
+          MODULE_SYNC_PATCH_EVENT,
+          {
+            kind: "navigate",
+            sourceWindow: getCurrentWindow().label,
+            sourceModule: detachedContext.module,
+            targetModule: params.targetModule,
+            focusHost: true,
+            state: params.buildSyncState(),
+          } satisfies ModuleSyncPatchPayload,
+        );
+        return;
+      }
+
+      const matchedTab = findMatchingTabForJump(
+        tabsByModuleRef.current[params.targetModule],
+        params.jumpTarget,
+        activeTabIdByModuleRef.current[params.targetModule],
+      );
+      if (matchedTab?.detachedWindowLabel) {
+        void focusWindowByLabel(matchedTab.detachedWindowLabel);
+        void relayWindowMessage(
+          matchedTab.detachedWindowLabel,
+          MODULE_SYNC_STATE_EVENT,
+          {
+            ...buildSyncSnapshotRef.current(),
+            ...params.buildSyncState(),
+            targetTabId: matchedTab.id,
+          },
+        );
+        return;
+      }
+      if (matchedTab && !matchedTab.detachedWindowLabel) {
+        setActiveTabIdByModule((prev) => ({
+          ...prev,
+          [params.targetModule]: matchedTab.id,
+        }));
+      }
+      await params.applyLocal();
+      setActiveModule(params.targetModule);
+    },
+    [detachedContext, setActiveModule],
+  );
+
   const handleLocateAnnotationOnDrawing = useCallback(
     (dimensionId: string) => {
-      setCompareTarget(null);
-      setCompareBasePdfBytes(null);
-      setDrawingAnnotsetMode("annotation");
-      setDrawingSidebarView("dimensions");
-      setActiveModule("drawing");
-      handleSelectFromSidebar(dimensionId);
-      setScrollSidebarRequest({
+      const sidebarReq = {
         id: dimensionId,
         key: Date.now(),
-        block: "center",
+        block: "center" as ScrollLogicalPosition,
+      };
+      const req = buildDimensionHighlightScrollRequest(
+        activeDrawingDimensions,
+        dimensionId,
+      );
+      void jumpToModuleTarget({
+        targetModule: "drawing",
+        jumpTarget: {
+          drawingId: activeDrawingId,
+          annotsetId: resolvedActiveRevisionId,
+        },
+        applyLocal: () => {
+          setAnnotationsOverlayOpen(false);
+          setCompareTarget(null);
+          setCompareBasePdfBytes(null);
+          setDrawingAnnotsetMode("annotation");
+          setDrawingSidebarView("dimensions");
+          handleSelectFromSidebar(dimensionId);
+          setScrollSidebarRequest(sidebarReq);
+        },
+        buildSyncState: () => ({
+          activeDrawingId,
+          activeAnnotsetId: resolvedActiveRevisionId,
+          drawingAnnotsetMode: "annotation",
+          drawingSidebarView: "dimensions",
+          selectedDimensionId: dimensionId,
+          selectedDimensionIds: [dimensionId],
+          ...(req ? { currentPage: req.page, scrollToPageRequest: req } : {}),
+          scrollSidebarRequest: sidebarReq,
+        }),
       });
     },
-    [handleSelectFromSidebar],
+    [
+      activeDrawingDimensions,
+      activeDrawingId,
+      resolvedActiveRevisionId,
+      handleSelectFromSidebar,
+      jumpToModuleTarget,
+    ],
   );
 
   const projectForWorkspace = useMemo<ProjectData | null>(() => {
@@ -6574,12 +6748,23 @@ export default function App() {
   );
   const handleMeasurementGoToDrawing = useCallback(
     (drwId?: string, revId?: string) => {
-      setActiveModule("drawing");
-      if (drwId) {
-        void handleOpenDrawing(drwId, revId);
-      }
+      const targetDrwId = drwId ?? activeDrawingId;
+      const targetRevId = revId ?? resolvedActiveRevisionId;
+      void jumpToModuleTarget({
+        targetModule: "drawing",
+        jumpTarget: { drawingId: targetDrwId, annotsetId: targetRevId },
+        applyLocal: async () => {
+          if (drwId) {
+            await handleOpenDrawing(drwId, revId);
+          }
+        },
+        buildSyncState: () => ({
+          activeDrawingId: targetDrwId,
+          activeAnnotsetId: targetRevId,
+        }),
+      });
     },
-    [handleOpenDrawing],
+    [activeDrawingId, resolvedActiveRevisionId, handleOpenDrawing, jumpToModuleTarget],
   );
   const handleMeasurementLocateInDrawing = useCallback(
     async (drawingId: string, revisionId: string, dimensionId: string) => {
@@ -6590,34 +6775,49 @@ export default function App() {
         if (!revisionId) return true;
         return (d.annotsetId ?? revisionId) === revisionId;
       });
-
-      if (
-        drawingId !== activeDrawingId ||
-        revisionId !== resolvedActiveRevisionId ||
-        !pdfBytes
-      ) {
-        await handleOpenDrawing(drawingId, revisionId);
-      }
-      setCompareTarget(null);
-      setCompareBasePdfBytes(null);
-      setDrawingAnnotsetMode("annotation");
-      setDrawingSidebarView("dimensions");
-      setActiveModule("drawing");
-      setSelectedDimensionId(dimensionId);
-      setSelectedDimensionIds([dimensionId]);
       const req = buildDimensionHighlightScrollRequest(
         targetDimensions,
         dimensionId,
       );
-      if (req) {
-        suppressPdfToSidebarSyncUntilRef.current = performance.now() + 750;
-        setCurrentPage(req.page);
-        setScrollToPageRequest(req);
-      }
-      setScrollSidebarRequest({
+      const sidebarReq = {
         id: dimensionId,
         key: Date.now(),
-        block: "center",
+        block: "center" as ScrollLogicalPosition,
+      };
+      await jumpToModuleTarget({
+        targetModule: "drawing",
+        jumpTarget: { drawingId, annotsetId: revisionId },
+        applyLocal: async () => {
+          if (
+            drawingId !== activeDrawingId ||
+            revisionId !== resolvedActiveRevisionId ||
+            !pdfBytes
+          ) {
+            await handleOpenDrawing(drawingId, revisionId);
+          }
+          setCompareTarget(null);
+          setCompareBasePdfBytes(null);
+          setDrawingAnnotsetMode("annotation");
+          setDrawingSidebarView("dimensions");
+          setSelectedDimensionId(dimensionId);
+          setSelectedDimensionIds([dimensionId]);
+          if (req) {
+            suppressPdfToSidebarSyncUntilRef.current = performance.now() + 750;
+            setCurrentPage(req.page);
+            setScrollToPageRequest(req);
+          }
+          setScrollSidebarRequest(sidebarReq);
+        },
+        buildSyncState: () => ({
+          activeDrawingId: drawingId,
+          activeAnnotsetId: revisionId,
+          drawingAnnotsetMode: "annotation",
+          drawingSidebarView: "dimensions",
+          selectedDimensionId: dimensionId,
+          selectedDimensionIds: [dimensionId],
+          ...(req ? { currentPage: req.page, scrollToPageRequest: req } : {}),
+          scrollSidebarRequest: sidebarReq,
+        }),
       });
     },
     [
@@ -6626,20 +6826,35 @@ export default function App() {
       resolvedActiveRevisionId,
       pdfBytes,
       handleOpenDrawing,
+      jumpToModuleTarget,
     ],
   );
   const handleMeasurementLocateInAnnotations = useCallback(
     async (drawingId: string, revisionId: string, dimensionId: string) => {
-      if (
-        drawingId !== activeDrawingId ||
-        revisionId !== resolvedActiveRevisionId
-      ) {
-        await handleOpenDrawing(drawingId, revisionId);
-      }
-      setActiveModule("annotations");
-      setAnnotationsLocateRequest({ id: dimensionId, key: Date.now() });
+      const locateReq = { id: dimensionId, key: Date.now() };
+      await jumpToModuleTarget({
+        targetModule: "drawing",
+        jumpTarget: { drawingId, annotsetId: revisionId },
+        applyLocal: async () => {
+          if (
+            drawingId !== activeDrawingId ||
+            revisionId !== resolvedActiveRevisionId
+          ) {
+            await handleOpenDrawing(drawingId, revisionId);
+          }
+          setDrawingSidebarView("dimensions");
+          setAnnotationsOverlayOpen(true);
+          setAnnotationsLocateRequest(locateReq);
+        },
+        buildSyncState: () => ({
+          activeDrawingId: drawingId,
+          activeAnnotsetId: revisionId,
+          drawingSidebarView: "dimensions",
+          annotationsLocateRequest: locateReq,
+        }),
+      });
     },
-    [activeDrawingId, resolvedActiveRevisionId, handleOpenDrawing],
+    [activeDrawingId, resolvedActiveRevisionId, handleOpenDrawing, jumpToModuleTarget],
   );
   const handleBackToDrawings = useCallback(() => {
     if (editingDimensionId) {
@@ -6804,8 +7019,6 @@ export default function App() {
           return t("activity.project");
         case "drawing":
           return t("activity.drawing");
-        case "annotations":
-          return t("activity.annotations");
         case "metrology":
           return t("activity.metrology");
         case "measurement":
@@ -6918,6 +7131,7 @@ export default function App() {
         patch.annotationsLocateRequest.key !== lastAppliedAnnotLocateKeyRef.current
       ) {
         lastAppliedAnnotLocateKeyRef.current = patch.annotationsLocateRequest.key;
+        setAnnotationsOverlayOpen(true);
         setAnnotationsLocateRequest(patch.annotationsLocateRequest);
       }
       if (patch.activeMeasurementDatasetId !== undefined)
@@ -6944,32 +7158,72 @@ export default function App() {
       try {
         const win = getCurrentWindow();
         unlisteners.push(
-          await win.listen<{ module?: DetachableModule }>(
-            DETACHED_MODULE_CLOSED_EVENT,
-            (event) => {
-              const mod = event.payload?.module;
-              if (!mod) return;
-              setDetachedModules((prev) => {
-                if (!prev.has(mod)) return prev;
-                const next = new Set(prev);
-                next.delete(mod);
-                return next;
-              });
-            },
-          ),
+          await win.listen<{
+            module?: DetachableModule;
+            tabId?: string | null;
+          }>(DETACHED_MODULE_CLOSED_EVENT, (event) => {
+            const mod = event.payload?.module;
+            const closedTabId = event.payload?.tabId ?? null;
+            if (!mod) return;
+            if (closedTabId && isTabbedModule(mod)) {
+              setTabsByModule((prev) => ({
+                ...prev,
+                [mod]: prev[mod].map((t) =>
+                  t.id === closedTabId ? { ...t, detachedWindowLabel: null } : t,
+                ),
+              }));
+              return;
+            }
+            setDetachedModules((prev) => {
+              if (!prev.has(mod)) return prev;
+              const next = new Set(prev);
+              next.delete(mod);
+              return next;
+            });
+          }),
         );
 
         unlisteners.push(
-          await win.listen<{ childLabel?: string }>(
-            MODULE_SYNC_REQUEST_EVENT,
+          await win.listen<{
+            childLabel?: string;
+            module?: DetachableModule;
+            tabId?: string | null;
+          }>(MODULE_SYNC_REQUEST_EVENT, (event) => {
+            const childLabel = event.payload?.childLabel;
+            const reqMod = event.payload?.module;
+            const reqTabId = event.payload?.tabId ?? null;
+            if (!childLabel) return;
+            const snapshot = buildSyncSnapshotRef.current();
+            if (reqTabId && reqMod && isTabbedModule(reqMod)) {
+              const foundTab =
+                tabsByModuleRef.current[reqMod].find((t) => t.id === reqTabId) ??
+                null;
+              snapshot.targetTabId = reqTabId;
+              snapshot.initialTab = foundTab;
+            }
+            void relayWindowMessage(
+              childLabel,
+              MODULE_SYNC_STATE_EVENT,
+              snapshot,
+            );
+          }),
+        );
+
+        unlisteners.push(
+          await win.listen<DetachedTabMetaPayload>(
+            MODULE_TAB_META_EVENT,
             (event) => {
-              const childLabel = event.payload?.childLabel;
-              if (!childLabel) return;
-              void relayWindowMessage(
-                childLabel,
-                MODULE_SYNC_STATE_EVENT,
-                buildSyncSnapshotRef.current(),
-              );
+              const meta = event.payload;
+              if (!meta?.tabId || !isTabbedModule(meta.module)) return;
+              const mod = meta.module;
+              setTabsByModule((prev) => ({
+                ...prev,
+                [mod]: prev[mod].map((t) =>
+                  t.id === meta.tabId
+                    ? { ...meta.tab, detachedWindowLabel: t.detachedWindowLabel }
+                    : t,
+                ),
+              }));
             },
           ),
         );
@@ -6985,10 +7239,46 @@ export default function App() {
                 return;
               }
               if (patch.kind === "navigate") {
+                const targetMod = patch.targetModule;
+                if (isTabbedModule(targetMod)) {
+                  const jumpTarget: TabJumpTarget = {
+                    drawingId: patch.state?.activeDrawingId,
+                    annotsetId: patch.state?.activeAnnotsetId,
+                    metrologyDesignId: patch.state?.activeMetrologyDesignId,
+                    measurementDatasetId:
+                      patch.state?.activeMeasurementDatasetId,
+                  };
+                  const matchedTab = findMatchingTabForJump(
+                    tabsByModuleRef.current[targetMod],
+                    jumpTarget,
+                    activeTabIdByModuleRef.current[targetMod],
+                  );
+                  if (matchedTab?.detachedWindowLabel) {
+                    void focusWindowByLabel(matchedTab.detachedWindowLabel);
+                    if (patch.state) {
+                      void relayWindowMessage(
+                        matchedTab.detachedWindowLabel,
+                        MODULE_SYNC_STATE_EVENT,
+                        {
+                          ...buildSyncSnapshotRef.current(),
+                          ...patch.state,
+                          targetTabId: matchedTab.id,
+                        },
+                      );
+                    }
+                    return;
+                  }
+                  if (matchedTab && !matchedTab.detachedWindowLabel) {
+                    setActiveTabIdByModule((prev) => ({
+                      ...prev,
+                      [targetMod]: matchedTab.id,
+                    }));
+                    applyTabViewStateRef.current(matchedTab);
+                  }
+                }
                 if (patch.state) {
                   applySyncStateFields(patch.state);
                 }
-                const targetMod = patch.targetModule;
                 if (detachedModulesRef.current.has(targetMod)) {
                   void openModuleWindow({
                     module: targetMod,
@@ -7036,9 +7326,13 @@ export default function App() {
     project?.name,
   ]);
 
-  // Host window: broadcast state updates to all open detached module windows
+  // Host window: broadcast state updates to all open detached module & tab windows
   useEffect(() => {
-    if (isDetachedWindow || detachedModules.size === 0) return;
+    if (isDetachedWindow) return;
+    const hasDetachedTabs = Object.values(tabsByModuleRef.current).some((list) =>
+      list.some((t) => Boolean(t.detachedWindowLabel)),
+    );
+    if (detachedModules.size === 0 && !hasDetachedTabs) return;
     if (applyingSyncRef.current) {
       applyingSyncRef.current = false;
     }
@@ -7049,11 +7343,23 @@ export default function App() {
         const childLabel = buildDetachedWindowLabel(hostLabel, mod);
         void relayWindowMessage(childLabel, MODULE_SYNC_STATE_EVENT, snapshot);
       }
+      for (const list of Object.values(tabsByModuleRef.current)) {
+        for (const tab of list) {
+          if (tab.detachedWindowLabel) {
+            void relayWindowMessage(
+              tab.detachedWindowLabel,
+              MODULE_SYNC_STATE_EVENT,
+              snapshot,
+            );
+          }
+        }
+      }
     }, 40);
     return () => window.clearTimeout(timer);
   }, [
     isDetachedWindow,
     detachedModules,
+    tabsByModule,
     project,
     projectFilePath,
     isDirty,
@@ -7091,6 +7397,44 @@ export default function App() {
           (event) => {
             const payload = event.payload;
             if (!payload) return;
+            if (detachedContext.tabId) {
+              if (!tabInitializedRef.current) {
+                tabInitializedRef.current = true;
+                const initTab = payload.initialTab;
+                applySyncStateFields({
+                  ...payload,
+                  ...(initTab
+                    ? {
+                        activePartId: initTab.partId,
+                        activeDrawingId: initTab.drawingId,
+                        activeAnnotsetId: initTab.annotsetId,
+                        currentPage: initTab.currentPage,
+                        selectedDimensionId: initTab.selectedDimensionId,
+                        drawingSidebarView: initTab.drawingSidebarView,
+                        drawingAnnotsetMode: initTab.drawingAnnotsetMode,
+                        activeMetrologyDesignId: initTab.metrologyDesignId,
+                        activeMetrologyTab: initTab.metrologySubModule,
+                        activeMetrologyDimensionId: initTab.metrologyDimensionId,
+                        activeMeasurementDatasetId: initTab.measurementDatasetId,
+                        activeMeasurementTab: initTab.measurementKindTab,
+                      }
+                    : {}),
+                });
+                if (initTab) {
+                  restoreTabViewportRef.current(initTab);
+                }
+              } else if (payload.targetTabId === detachedContext.tabId) {
+                applySyncStateFields(payload);
+              } else {
+                applySyncStateFields({
+                  project: payload.project,
+                  projectFilePath: payload.projectFilePath,
+                  isDirty: payload.isDirty,
+                  isProjectEncrypted: payload.isProjectEncrypted,
+                });
+              }
+              return;
+            }
             applySyncStateFields(payload);
           },
         );
@@ -7101,7 +7445,11 @@ export default function App() {
         await relayWindowMessage(
           detachedContext.hostWindowLabel,
           MODULE_SYNC_REQUEST_EVENT,
-          { childLabel: win.label, module: detachedContext.module },
+          {
+            childLabel: win.label,
+            module: detachedContext.module,
+            tabId: detachedContext.tabId,
+          },
         );
       } catch {
         // Ignore outside Tauri runtime
@@ -7148,6 +7496,48 @@ export default function App() {
     syncRevisionRef.current += 1;
     const rev = syncRevisionRef.current;
     const timer = window.setTimeout(() => {
+      if (detachedContext.tabId) {
+        void relayWindowMessage(
+          detachedContext.hostWindowLabel,
+          MODULE_SYNC_PATCH_EVENT,
+          {
+            kind: "state",
+            sourceWindow: getCurrentWindow().label,
+            sourceModule: detachedContext.module,
+            revision: rev,
+            markDirty: shouldMarkDirty,
+            state: { project },
+          } satisfies ModuleSyncPatchPayload,
+        );
+        if (isTabbedModule(detachedContext.module)) {
+          void relayWindowMessage(
+            detachedContext.hostWindowLabel,
+            MODULE_TAB_META_EVENT,
+            {
+              tabId: detachedContext.tabId,
+              module: detachedContext.module,
+              tab: {
+                id: detachedContext.tabId,
+                module: detachedContext.module,
+                partId: activePartId,
+                drawingId: activeDrawingId,
+                annotsetId: activeAnnotsetId,
+                currentPage,
+                selectedDimensionId,
+                drawingSidebarView,
+                drawingAnnotsetMode,
+                annotationsOverlayOpen,
+                metrologyDesignId: activeMetrologyDesignId,
+                metrologySubModule: activeMetrologySubModule,
+                metrologyDimensionId: activeMetrologyDimensionId,
+                measurementDatasetId: activeMeasurementDatasetId,
+                measurementKindTab,
+              },
+            } satisfies DetachedTabMetaPayload,
+          );
+        }
+        return;
+      }
       void relayWindowMessage(
         detachedContext.hostWindowLabel,
         MODULE_SYNC_PATCH_EVENT,
@@ -7203,6 +7593,435 @@ export default function App() {
     activeMetrologyDimensionId,
   ]);
 
+  // Host window: keep the active docked tab synchronized with current view state
+  useEffect(() => {
+    if (isDetachedWindow || !project || !isTabbedModule(activeModule)) return;
+    if (detachedModules.has(activeModule)) return;
+    const currentTabId = activeTabIdByModule[activeModule];
+    setTabsByModule((prev) => {
+      const list = prev[activeModule];
+      const target = list.find(
+        (t) => t.id === currentTabId && !t.detachedWindowLabel,
+      );
+      if (!target) return prev;
+      if (
+        target.partId === activePartId &&
+        target.drawingId === activeDrawingId &&
+        target.annotsetId === activeAnnotsetId &&
+        target.currentPage === currentPage &&
+        target.selectedDimensionId === selectedDimensionId &&
+        target.drawingSidebarView === drawingSidebarView &&
+        target.drawingAnnotsetMode === drawingAnnotsetMode &&
+        Boolean(target.annotationsOverlayOpen) === annotationsOverlayOpen &&
+        target.metrologyDesignId === activeMetrologyDesignId &&
+        target.metrologySubModule === activeMetrologySubModule &&
+        target.metrologyDimensionId === activeMetrologyDimensionId &&
+        target.measurementDatasetId === activeMeasurementDatasetId &&
+        target.measurementKindTab === measurementKindTab
+      ) {
+        return prev;
+      }
+      return {
+        ...prev,
+        [activeModule]: list.map((t) =>
+          t.id === target.id
+            ? {
+                ...t,
+                partId: activePartId,
+                drawingId: activeDrawingId,
+                annotsetId: activeAnnotsetId,
+                currentPage,
+                selectedDimensionId,
+                drawingSidebarView,
+                drawingAnnotsetMode,
+                annotationsOverlayOpen,
+                metrologyDesignId: activeMetrologyDesignId,
+                metrologySubModule: activeMetrologySubModule,
+                metrologyDimensionId: activeMetrologyDimensionId,
+                measurementDatasetId: activeMeasurementDatasetId,
+                measurementKindTab,
+              }
+            : t,
+        ),
+      };
+    });
+  }, [
+    isDetachedWindow,
+    project,
+    activeModule,
+    detachedModules,
+    activeTabIdByModule,
+    activePartId,
+    activeDrawingId,
+    activeAnnotsetId,
+    currentPage,
+    selectedDimensionId,
+    drawingSidebarView,
+    drawingAnnotsetMode,
+    annotationsOverlayOpen,
+    activeMetrologyDesignId,
+    activeMetrologySubModule,
+    activeMetrologyDimensionId,
+    activeMeasurementDatasetId,
+    measurementKindTab,
+  ]);
+
+  const saveCurrentTabViewport = useCallback(
+    (mod: TabbedModule, tabId: string): WorkspaceTabViewport => {
+      const vp = viewportSnapshotRef.current;
+      const existing =
+        tabViewportMapRef.current[tabId] ?? createDefaultTabViewport();
+      const updated: WorkspaceTabViewport = { ...existing };
+      if (mod === "drawing") {
+        updated.pdfZoom = vp.pdfZoom;
+        updated.pdfScrollLeft = vp.pdfScrollLeft ?? 0;
+        updated.pdfScrollTop = vp.pdfScrollTop ?? 0;
+        updated.pdfCurrentPage = vp.pdfCurrentPage ?? 1;
+        updated.dimensionSidebarScrollTop = vp.dimensionSidebarScrollTop ?? 0;
+        updated.annotationsMode = vp.annotationsMode;
+        updated.annotationsCategory = vp.annotationsCategory;
+        updated.annotationsScrollTop = vp.annotationsScrollTop ?? 0;
+      } else if (mod === "measurement") {
+        updated.measurementScrollLeft = vp.measurementScrollLeft ?? 0;
+        updated.measurementScrollTop = vp.measurementScrollTop ?? 0;
+      }
+      tabViewportMapRef.current[tabId] = updated;
+      return updated;
+    },
+    [],
+  );
+
+  const restoreTabViewport = useCallback(
+    (tab: WorkspaceTab) => {
+      const vp =
+        tabViewportMapRef.current[tab.id] ??
+        tab.viewport ??
+        createDefaultTabViewport();
+      tabViewportMapRef.current[tab.id] = { ...vp };
+      const restoreKey =
+        Date.now() * 1000 + (++restoreKeySeqRef.current % 1000);
+      if (tab.module === "drawing") {
+        viewportSnapshotRef.current.pdfZoom = vp.pdfZoom ?? null;
+        viewportSnapshotRef.current.pdfScrollLeft = vp.pdfScrollLeft ?? 0;
+        viewportSnapshotRef.current.pdfScrollTop = vp.pdfScrollTop ?? 0;
+        viewportSnapshotRef.current.pdfCurrentPage =
+          vp.pdfCurrentPage ?? tab.currentPage;
+        viewportSnapshotRef.current.dimensionSidebarScrollTop =
+          vp.dimensionSidebarScrollTop ?? 0;
+        viewportSnapshotRef.current.annotationsMode =
+          vp.annotationsMode ?? "view";
+        viewportSnapshotRef.current.annotationsCategory =
+          vp.annotationsCategory ?? "all";
+        viewportSnapshotRef.current.annotationsScrollTop =
+          vp.annotationsScrollTop ?? 0;
+        setPdfRestoreState({
+          key: restoreKey,
+          zoom: vp.pdfZoom ?? zoom,
+          scrollLeft: vp.pdfScrollLeft ?? 0,
+          scrollTop: vp.pdfScrollTop ?? 0,
+          page: vp.pdfCurrentPage ?? tab.currentPage,
+        });
+        setDimSidebarRestoreScroll({
+          key: restoreKey,
+          scrollTop: vp.dimensionSidebarScrollTop ?? 0,
+        });
+        setAnnotationsRestoreState({
+          key: restoreKey,
+          mode: vp.annotationsMode ?? "view",
+          category: vp.annotationsCategory ?? "all",
+          scrollTop: vp.annotationsScrollTop ?? 0,
+        });
+      } else if (tab.module === "measurement") {
+        viewportSnapshotRef.current.measurementScrollLeft =
+          vp.measurementScrollLeft ?? 0;
+        viewportSnapshotRef.current.measurementScrollTop =
+          vp.measurementScrollTop ?? 0;
+        setMeasurementRestoreScroll({
+          key: restoreKey,
+          scrollLeft: vp.measurementScrollLeft ?? 0,
+          scrollTop: vp.measurementScrollTop ?? 0,
+        });
+      }
+    },
+    [zoom],
+  );
+  const restoreTabViewportRef = useRef(restoreTabViewport);
+  restoreTabViewportRef.current = restoreTabViewport;
+
+  const applyTabViewState = useCallback(
+    (tab: WorkspaceTab) => {
+      if (tab.partId !== undefined) setActivePartId(tab.partId);
+      if (tab.drawingId !== activeDrawingId) {
+        setActiveDrawingId(tab.drawingId);
+        if (tab.drawingId) {
+          const seq = ++drawingLoadSeqRef.current;
+          void getDrawingBytes(tab.drawingId)
+            .then((bytes) => {
+              if (drawingLoadSeqRef.current === seq) {
+                setPdfBytes(bytes);
+              }
+            })
+            .catch(() => {
+              // ignore
+            });
+        } else {
+          setPdfBytes(null);
+        }
+      }
+      setActiveAnnotsetId(tab.annotsetId);
+      setCurrentPage(tab.currentPage);
+      setSelectedDimensionId(tab.selectedDimensionId);
+      setSelectedDimensionIds(
+        tab.selectedDimensionId ? [tab.selectedDimensionId] : [],
+      );
+      setDrawingSidebarView(tab.drawingSidebarView);
+      setDrawingAnnotsetMode(tab.drawingAnnotsetMode);
+      if (tab.module === "drawing") {
+        setAnnotationsOverlayOpen(Boolean(tab.annotationsOverlayOpen));
+      }
+      setActiveMetrologyDesignId(tab.metrologyDesignId);
+      setActiveMetrologySubModule(tab.metrologySubModule);
+      setActiveMetrologyDimensionId(tab.metrologyDimensionId);
+      setActiveMeasurementDatasetId(tab.measurementDatasetId);
+      setMeasurementKindTab(tab.measurementKindTab);
+    },
+    [activeDrawingId],
+  );
+  const applyTabViewStateRef = useRef(applyTabViewState);
+  applyTabViewStateRef.current = applyTabViewState;
+
+  const handleSelectTab = useCallback(
+    (tabId: string) => {
+      if (!isTabbedModule(activeModule)) return;
+      const currentActiveId = activeTabIdByModuleRef.current[activeModule];
+      if (currentActiveId === tabId) return;
+      const target = tabsByModuleRef.current[activeModule].find(
+        (t) => t.id === tabId && !t.detachedWindowLabel,
+      );
+      if (!target) return;
+      if (currentActiveId) {
+        saveCurrentTabViewport(activeModule, currentActiveId);
+      }
+      activeTabIdByModuleRef.current = {
+        ...activeTabIdByModuleRef.current,
+        [activeModule]: tabId,
+      };
+      setActiveTabIdByModule((prev) => ({ ...prev, [activeModule]: tabId }));
+      applyTabViewState(target);
+      restoreTabViewport(target);
+    },
+    [activeModule, saveCurrentTabViewport, applyTabViewState, restoreTabViewport],
+  );
+
+  const handleNewTab = useCallback(() => {
+    if (!isTabbedModule(activeModule)) return;
+    const currentActiveId = activeTabIdByModuleRef.current[activeModule];
+    if (currentActiveId) {
+      saveCurrentTabViewport(activeModule, currentActiveId);
+    }
+    const freshViewport = createDefaultTabViewport();
+    const newTab = createWorkspaceTab(activeModule, {
+      partId: activePartId,
+      drawingId: activeDrawingId,
+      annotsetId: activeAnnotsetId,
+      currentPage: 1,
+      metrologyDesignId: activeMetrologyDesignId,
+      metrologySubModule: activeMetrologySubModule,
+      measurementDatasetId: activeMeasurementDatasetId,
+      measurementKindTab,
+      viewport: freshViewport,
+    });
+    tabViewportMapRef.current[newTab.id] = freshViewport;
+    activeTabIdByModuleRef.current = {
+      ...activeTabIdByModuleRef.current,
+      [activeModule]: newTab.id,
+    };
+    setTabsByModule((prev) => ({
+      ...prev,
+      [activeModule]: addWorkspaceTab(
+        prev[activeModule],
+        newTab,
+        currentActiveId,
+      ),
+    }));
+    setActiveTabIdByModule((prev) => ({
+      ...prev,
+      [activeModule]: newTab.id,
+    }));
+    applyTabViewState(newTab);
+    restoreTabViewport(newTab);
+  }, [
+    activeModule,
+    activePartId,
+    activeDrawingId,
+    activeAnnotsetId,
+    activeMetrologyDesignId,
+    activeMetrologySubModule,
+    activeMeasurementDatasetId,
+    measurementKindTab,
+    saveCurrentTabViewport,
+    applyTabViewState,
+    restoreTabViewport,
+  ]);
+
+  const handleDuplicateTab = useCallback(
+    (tabId: string) => {
+      if (!isTabbedModule(activeModule)) return;
+      const currentActiveId = activeTabIdByModuleRef.current[activeModule];
+      if (currentActiveId) {
+        saveCurrentTabViewport(activeModule, currentActiveId);
+      }
+      const source = tabsByModuleRef.current[activeModule].find(
+        (t) => t.id === tabId,
+      );
+      if (!source) return;
+      const sourceVp = cloneTabViewport(
+        tabViewportMapRef.current[tabId] ?? source.viewport,
+      );
+      const { id: _id, detachedWindowLabel: _det, ...rest } = source;
+      const cloned = createWorkspaceTab(activeModule, {
+        ...rest,
+        viewport: sourceVp,
+      });
+      tabViewportMapRef.current[cloned.id] = sourceVp;
+      activeTabIdByModuleRef.current = {
+        ...activeTabIdByModuleRef.current,
+        [activeModule]: cloned.id,
+      };
+      setTabsByModule((prev) => ({
+        ...prev,
+        [activeModule]: addWorkspaceTab(prev[activeModule], cloned, tabId),
+      }));
+      setActiveTabIdByModule((prev) => ({
+        ...prev,
+        [activeModule]: cloned.id,
+      }));
+      applyTabViewState(cloned);
+      restoreTabViewport(cloned);
+    },
+    [activeModule, saveCurrentTabViewport, applyTabViewState, restoreTabViewport],
+  );
+
+  const handleCloseTab = useCallback(
+    (tabId: string) => {
+      if (!isTabbedModule(activeModule)) return;
+      const currentList = tabsByModuleRef.current[activeModule];
+      const currentActive = activeTabIdByModuleRef.current[activeModule];
+      const { tabs, activeTabId } = closeWorkspaceTab(
+        currentList,
+        tabId,
+        currentActive,
+      );
+      delete tabViewportMapRef.current[tabId];
+      setTabsByModule((prev) => ({ ...prev, [activeModule]: tabs }));
+      if (activeTabId !== currentActive) {
+        activeTabIdByModuleRef.current = {
+          ...activeTabIdByModuleRef.current,
+          [activeModule]: activeTabId,
+        };
+        setActiveTabIdByModule((prev) => ({
+          ...prev,
+          [activeModule]: activeTabId,
+        }));
+        const nextTab = tabs.find((t) => t.id === activeTabId);
+        if (nextTab) {
+          applyTabViewState(nextTab);
+          restoreTabViewport(nextTab);
+        }
+      }
+    },
+    [activeModule, applyTabViewState, restoreTabViewport],
+  );
+
+  const handleReorderTabs = useCallback(
+    (fromId: string, toId: string) => {
+      if (!isTabbedModule(activeModule)) return;
+      setTabsByModule((prev) => ({
+        ...prev,
+        [activeModule]: reorderWorkspaceTabs(prev[activeModule], fromId, toId),
+      }));
+    },
+    [activeModule],
+  );
+
+  const handleDetachTab = useCallback(
+    async (tabId: string) => {
+      if (!project || remoteSession || !isTabbedModule(activeModule)) return;
+      const mod = activeModule;
+      if (activeTabIdByModuleRef.current[mod] === tabId) {
+        saveCurrentTabViewport(mod, tabId);
+      }
+      const list = tabsByModuleRef.current[mod];
+      const targetTab = list.find((t) => t.id === tabId);
+      if (!targetTab) return;
+      const targetVp = cloneTabViewport(
+        tabViewportMapRef.current[tabId] ?? targetTab.viewport,
+      );
+      const { title } = formatWorkspaceTabTitle(
+        targetTab,
+        project,
+        moduleDisplayLabel(mod),
+      );
+      try {
+        const childLabel = await openModuleWindow({
+          module: mod,
+          projectName: project.name,
+          moduleLabel: `${moduleDisplayLabel(mod)} · ${title}`,
+          tabId,
+        });
+        if (!childLabel) return;
+        const dockedRemaining = list.filter(
+          (t) => !t.detachedWindowLabel && t.id !== tabId,
+        );
+        let fallbackTab = dockedRemaining[0] ?? null;
+        let nextList = list.map((t) =>
+          t.id === tabId
+            ? { ...t, detachedWindowLabel: childLabel, viewport: targetVp }
+            : t,
+        );
+        if (!fallbackTab) {
+          const { id: _id, detachedWindowLabel: _det, ...seedRest } = targetTab;
+          const freshVp = createDefaultTabViewport();
+          fallbackTab = createWorkspaceTab(mod, {
+            ...seedRest,
+            viewport: freshVp,
+          });
+          tabViewportMapRef.current[fallbackTab.id] = freshVp;
+          nextList = [...nextList, fallbackTab];
+        }
+        setTabsByModule((prev) => ({ ...prev, [mod]: nextList }));
+        if (activeTabIdByModuleRef.current[mod] === tabId && fallbackTab) {
+          activeTabIdByModuleRef.current = {
+            ...activeTabIdByModuleRef.current,
+            [mod]: fallbackTab.id,
+          };
+          setActiveTabIdByModule((prev) => ({
+            ...prev,
+            [mod]: fallbackTab!.id,
+          }));
+          applyTabViewState(fallbackTab);
+          restoreTabViewport(fallbackTab);
+        }
+      } catch (err) {
+        showStatus("error", err instanceof Error ? err.message : String(err));
+      }
+    },
+    [
+      project,
+      remoteSession,
+      activeModule,
+      moduleDisplayLabel,
+      saveCurrentTabViewport,
+      applyTabViewState,
+      restoreTabViewport,
+      showStatus,
+    ],
+  );
+
+  const handleFocusDetachedTab = useCallback((windowLabel: string) => {
+    void focusWindowByLabel(windowLabel);
+  }, []);
+
   const handleOpenInSeparateWindow = useCallback(
     async (mod: DetachableModule) => {
       if (!project || remoteSession) return;
@@ -7250,6 +8069,30 @@ export default function App() {
   const isActiveModuleDetached =
     !isDetachedWindow && detachedModules.has(activeModule);
 
+  useEffect(() => {
+    if (!annotationsOverlayOpen || activeModule !== "drawing" || isActiveModuleDetached) {
+      return;
+    }
+    const handleKeyDown = (e: KeyboardEvent) => {
+      if (e.isComposing || e.defaultPrevented || e.key !== "Escape") return;
+      const target = e.target;
+      if (
+        target instanceof HTMLElement &&
+        (target.tagName === "INPUT" ||
+          target.tagName === "TEXTAREA" ||
+          target.tagName === "SELECT" ||
+          target.isContentEditable)
+      ) {
+        return;
+      }
+      setAnnotationsOverlayOpen(false);
+    };
+    window.addEventListener("keydown", handleKeyDown);
+    return () => {
+      window.removeEventListener("keydown", handleKeyDown);
+    };
+  }, [annotationsOverlayOpen, activeModule, isActiveModuleDetached]);
+
   return (
     <I18nProvider language={appSettings.language}>
       <PdfDisplayProvider
@@ -7290,7 +8133,10 @@ export default function App() {
               size="sm"
               onClick={() => {
                 void focusHostWindow();
-                void closeModuleWindow(detachedContext.module);
+                void closeModuleWindow(
+                  detachedContext.module,
+                  detachedContext.tabId,
+                );
               }}
             >
               <Minimize2 className="h-3.5 w-3.5" />
@@ -7474,7 +8320,6 @@ export default function App() {
             activeModule={activeModule}
             onSelectModule={handleSelectModule}
             hasActiveDrawing={activeDrawingId !== null}
-            hasAnnotations={activeDrawingDimensions.length > 0}
             hasMetrology={activePartMetrologyDesigns.length > 0}
             hasMeasurements={activePartMeasurements.length > 0}
             detachedModules={detachedModules}
@@ -7527,7 +8372,26 @@ export default function App() {
             />
           </main>
         ) : (
-          <>
+          <div className="flex min-h-0 min-w-0 flex-1 flex-col">
+            {!isDetachedWindow &&
+              isTabbedModule(activeModule) &&
+              !isActiveModuleDetached && (
+                <WorkspaceTabBar
+                  module={activeModule}
+                  moduleLabel={moduleDisplayLabel(activeModule)}
+                  tabs={tabsByModule[activeModule]}
+                  activeTabId={activeTabIdByModule[activeModule]}
+                  project={project}
+                  canDetachTabs={!remoteSession}
+                  onSelectTab={handleSelectTab}
+                  onNewTab={handleNewTab}
+                  onDuplicateTab={handleDuplicateTab}
+                  onCloseTab={handleCloseTab}
+                  onReorderTabs={handleReorderTabs}
+                  onDetachTab={(id) => void handleDetachTab(id)}
+                  onFocusDetachedTab={handleFocusDetachedTab}
+                />
+              )}
             {isActiveModuleDetached && isDetachableModule(activeModule) && (
               <main className="flex min-h-0 min-w-0 flex-1 items-center justify-center bg-surface-canvas p-8">
                 <EmptyState
@@ -7592,43 +8456,17 @@ export default function App() {
 
             <div
               className={
-                !isActiveModuleDetached && activeModule === "annotations"
-                  ? "flex min-h-0 min-w-0 flex-1"
-                  : "hidden"
-              }
-            >
-              <AnnotationsWorkspace
-                isActive={!isActiveModuleDetached && activeModule === "annotations"}
-                readOnly={isActiveRevisionLocked || !canEditAnnotsets}
-                onDuplicateToEdit={handleDuplicateActiveRevisionToEdit}
-                activeDrawing={activeDrawing}
-                drawingOptions={drawingSwitchOptions}
-                dimensions={activeDrawingDimensions}
-                pointGroups={activeDrawingPointGroups}
-                pageGrids={activePageGrids}
-                onSwitchDrawing={handleSwitchDrawingInAnnotationsCb}
-                onGoToProject={handleGoToProject}
-                onReplaceDrawingDimensions={handleReplaceDrawingDimensions}
-                onAddAnnotationRow={handleAddAnnotationRow}
-                onInsertAnnotationRows={handleInsertAnnotationRows}
-                onDuplicateRows={handleDuplicateDimensions}
-                onDeleteRows={handleDeleteDimensionsBatchCb}
-                onLocateOnDrawing={handleLocateAnnotationOnDrawing}
-                locateDimensionRequest={annotationsLocateRequest}
-                onNotify={showStatus}
-                restoreState={annotationsRestoreState}
-                onStateChange={handleAnnotationsStateChange}
-              />
-            </div>
-
-            <div
-              className={
                 !isActiveModuleDetached && activeModule === "metrology"
                   ? "flex min-h-0 min-w-0 flex-1"
                   : "hidden"
               }
             >
               <MetrologyWorkspace
+                key={
+                  isDetachedWindow
+                    ? "detached"
+                    : activeTabIdByModule.metrology
+                }
                 activePart={activePart}
                 readOnly={!canEditMetrology}
                 drawings={project.drawings}
@@ -7705,7 +8543,7 @@ export default function App() {
             <div
               className={
                 !isActiveModuleDetached && activeModule === "drawing"
-                  ? "flex min-h-0 min-w-0 flex-1"
+                  ? "relative flex min-h-0 min-w-0 flex-1"
                   : "hidden"
               }
             >
@@ -7945,6 +8783,9 @@ export default function App() {
                           onDismissFlaggedReview={handleDismissFlaggedReviewCb}
                           restoreScrollTop={dimSidebarRestoreScroll}
                           onScrollTopChange={handleDimSidebarScrollChange}
+                          onOpenAnnotationsOverlay={() =>
+                            setAnnotationsOverlayOpen(true)
+                          }
                         />
                           );
                         })()}
@@ -8013,7 +8854,12 @@ export default function App() {
 
             {activeDrawing && pdfBytes ? (
               <PdfViewer
-                isActive={!isActiveModuleDetached && activeModule === "drawing" && !isComparing}
+                isActive={
+                  !isActiveModuleDetached &&
+                  activeModule === "drawing" &&
+                  !isComparing &&
+                  !annotationsOverlayOpen
+                }
                 pdfBytes={pdfBytes}
                 drawingId={activeDrawing.id}
                 drawingFilename={activeDrawing.filename}
@@ -8153,11 +8999,56 @@ export default function App() {
                 />
               </main>
             )}
+            {annotationsOverlayOpen && (
+              <div
+                className="absolute inset-0 z-40 flex bg-black/55 p-3 backdrop-blur-[1px]"
+                onMouseDown={(e) => {
+                  if (e.target === e.currentTarget) {
+                    setAnnotationsOverlayOpen(false);
+                  }
+                }}
+              >
+                <div
+                  role="dialog"
+                  aria-modal="true"
+                  aria-label={t("activity.annotations")}
+                  className="flex min-h-0 min-w-0 flex-1 overflow-hidden rounded-xl border border-border-default bg-surface-canvas shadow-2xl"
+                >
+                  <AnnotationsWorkspace
+                    isActive={
+                      !isActiveModuleDetached &&
+                      activeModule === "drawing" &&
+                      annotationsOverlayOpen
+                    }
+                    onClose={() => setAnnotationsOverlayOpen(false)}
+                    readOnly={isActiveRevisionLocked || !canEditAnnotsets}
+                    onDuplicateToEdit={handleDuplicateActiveRevisionToEdit}
+                    activeDrawing={activeDrawing}
+                    drawingOptions={drawingSwitchOptions}
+                    dimensions={activeDrawingDimensions}
+                    pointGroups={activeDrawingPointGroups}
+                    pageGrids={activePageGrids}
+                    onSwitchDrawing={handleSwitchDrawingInAnnotationsCb}
+                    onGoToProject={handleGoToProject}
+                    onReplaceDrawingDimensions={handleReplaceDrawingDimensions}
+                    onAddAnnotationRow={handleAddAnnotationRow}
+                    onInsertAnnotationRows={handleInsertAnnotationRows}
+                    onDuplicateRows={handleDuplicateDimensions}
+                    onDeleteRows={handleDeleteDimensionsBatchCb}
+                    onLocateOnDrawing={handleLocateAnnotationOnDrawing}
+                    locateDimensionRequest={annotationsLocateRequest}
+                    onNotify={showStatus}
+                    restoreState={annotationsRestoreState}
+                    onStateChange={handleAnnotationsStateChange}
+                  />
+                </div>
+              </div>
+            )}
               </div>
           </div>
               );
             })()}
-          </>
+          </div>
         )}
       </div>
 

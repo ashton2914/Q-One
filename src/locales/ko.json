@@ -740,6 +740,12 @@
   "activity.openedInSeparateWindow": "{module} 모듈이 별도 창에서 열려 있습니다",
   "activity.separateWindowHint": "편집 내용이 기본 프로젝트 창과 실시간으로 동기화됩니다.",
   "activity.remoteDetachDisabled": "별도 모듈 창은 로컬 프로젝트에서만 지원됩니다.",
+  "tabs.newTab": "새 탭",
+  "tabs.duplicateTab": "탭 복제",
+  "tabs.closeTab": "탭 닫기",
+  "tabs.openInSeparateWindow": "별도 창에서 열기",
+  "tabs.dragOutToDetachHint": "놓으면 별도 창에서 열립니다",
+  "tabs.detachedCount": "별도 창 {count}개",
   "drawings.lock": "잠금",
   "drawings.locked": "잠김",
   "drawings.lockAnnotset": "Annotset 잠금",
@@ -1332,5 +1338,6 @@
   "metrology.planDelete": "Delete plan",
   "metrology.planDeleteConfirm": "Delete measurement plan \"{name}\"?",
   "metrology.planAtLeastOneSelected": "At least one measurement plan must remain selected",
-  "metrology.toolTransform": "크기 조절 및 이동"
+  "metrology.toolTransform": "크기 조절 및 이동",
+  "dimensions.openTableView": "테이블 보기"
 }

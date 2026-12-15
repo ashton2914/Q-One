@@ -740,6 +740,12 @@
   "activity.openedInSeparateWindow": "{module} đang mở trong cửa sổ riêng",
   "activity.separateWindowHint": "Mọi chỉnh sửa được đồng bộ trực tiếp với cửa sổ dự án chính.",
   "activity.remoteDetachDisabled": "Cửa sổ mô-đun riêng chỉ khả dụng cho dự án cục bộ.",
+  "tabs.newTab": "Thẻ mới",
+  "tabs.duplicateTab": "Nhân đôi thẻ",
+  "tabs.closeTab": "Đóng thẻ",
+  "tabs.openInSeparateWindow": "Mở trong cửa sổ riêng",
+  "tabs.dragOutToDetachHint": "Thả để mở trong cửa sổ riêng",
+  "tabs.detachedCount": "{count} cửa sổ riêng",
   "drawings.lock": "Khóa",
   "drawings.locked": "Đã khóa",
   "drawings.lockAnnotset": "Khóa Annotset",
@@ -1332,5 +1338,6 @@
   "metrology.planDelete": "Delete plan",
   "metrology.planDeleteConfirm": "Delete measurement plan \"{name}\"?",
   "metrology.planAtLeastOneSelected": "At least one measurement plan must remain selected",
-  "metrology.toolTransform": "Thu phóng & Di chuyển"
+  "metrology.toolTransform": "Thu phóng & Di chuyển",
+  "dimensions.openTableView": "Chế độ xem bảng"
 }

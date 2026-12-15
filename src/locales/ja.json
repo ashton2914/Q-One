@@ -740,6 +740,12 @@
   "activity.openedInSeparateWindow": "{module} は別ウィンドウで開いています",
   "activity.separateWindowHint": "編集内容はメインのプロジェクトウィンドウとリアルタイムに同期されます。",
   "activity.remoteDetachDisabled": "別ウィンドウ表示はローカルプロジェクトでのみ利用できます。",
+  "tabs.newTab": "新しいタブ",
+  "tabs.duplicateTab": "タブを複製",
+  "tabs.closeTab": "タブを閉じる",
+  "tabs.openInSeparateWindow": "別ウィンドウで開く",
+  "tabs.dragOutToDetachHint": "離すと別ウィンドウで開きます",
+  "tabs.detachedCount": "{count} 個の別ウィンドウ",
   "drawings.lock": "ロック",
   "drawings.locked": "ロック済",
   "drawings.lockAnnotset": "Annotsetをロック",
@@ -1332,5 +1338,6 @@
   "metrology.planDelete": "Delete plan",
   "metrology.planDeleteConfirm": "Delete measurement plan \"{name}\"?",
   "metrology.planAtLeastOneSelected": "At least one measurement plan must remain selected",
-  "metrology.toolTransform": "拡大縮小・移動"
+  "metrology.toolTransform": "拡大縮小・移動",
+  "dimensions.openTableView": "テーブル表示"
 }

@@ -32,6 +32,7 @@ import {
   Plus,
   ScanText,
   Search,
+  Table2,
   Trash2,
   X,
 } from "lucide-react";
@@ -150,6 +151,7 @@ export interface DimensionSidebarProps {
   onDismissFlaggedReview?: (dimensionId: string) => void;
   restoreScrollTop?: { key: number; scrollTop: number } | null;
   onScrollTopChange?: (scrollTop: number) => void;
+  onOpenAnnotationsOverlay?: () => void;
 }
 
 interface InlineEditCardProps {
@@ -2438,6 +2440,7 @@ export const DimensionSidebar = memo(function DimensionSidebar({
   onDismissFlaggedReview,
   restoreScrollTop,
   onScrollTopChange,
+  onOpenAnnotationsOverlay,
 }: DimensionSidebarProps) {
   const { t } = useI18n();
   const [contextMenu, setContextMenu] = useState<{
@@ -3068,6 +3071,17 @@ export const DimensionSidebar = memo(function DimensionSidebar({
           )}
         </div>
         <div className="flex items-center gap-1.5">
+          {onOpenAnnotationsOverlay && (
+            <button
+              type="button"
+              onClick={onOpenAnnotationsOverlay}
+              title={t("dimensions.openTableView")}
+              aria-label={t("dimensions.openTableView")}
+              className="inline-flex items-center justify-center rounded border border-neutral-800 bg-neutral-900 p-1 text-neutral-300 transition-colors hover:border-neutral-700 hover:bg-neutral-800 hover:text-white"
+            >
+              <Table2 className="h-3.5 w-3.5" />
+            </button>
+          )}
           {onSetAllPointGroupsCollapsed && (() => {
             const allGroupsCollapsed =
               pointGroups.length > 0 &&

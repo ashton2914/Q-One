@@ -740,6 +740,12 @@
   "activity.openedInSeparateWindow": "{module} 已在獨立視窗中開啟",
   "activity.separateWindowHint": "獨立視窗中的編輯會與主專案視窗即時同步。",
   "activity.remoteDetachDisabled": "獨立模組視窗僅支援本地專案。",
+  "tabs.newTab": "新增分頁",
+  "tabs.duplicateTab": "複製分頁",
+  "tabs.closeTab": "關閉分頁",
+  "tabs.openInSeparateWindow": "在獨立視窗中開啟",
+  "tabs.dragOutToDetachHint": "放開以在獨立視窗中開啟",
+  "tabs.detachedCount": "{count} 個獨立視窗",
   "drawings.lock": "鎖定",
   "drawings.locked": "已鎖定",
   "drawings.lockAnnotset": "鎖定標註集",
@@ -1332,5 +1338,6 @@
   "metrology.planDelete": "Delete plan",
   "metrology.planDeleteConfirm": "Delete measurement plan \"{name}\"?",
   "metrology.planAtLeastOneSelected": "At least one measurement plan must remain selected",
-  "metrology.toolTransform": "縮放移動"
+  "metrology.toolTransform": "縮放移動",
+  "dimensions.openTableView": "列表檢視"
 }

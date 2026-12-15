@@ -6,7 +6,6 @@ import {
   Minimize2,
   Network,
   Ruler,
-  Table2,
 } from "lucide-react";
 import type { ActiveModule } from "../types/project";
 import { useI18n } from "../contexts/I18nContext";
@@ -20,7 +19,6 @@ export interface ActivityBarProps {
   activeModule: ActiveModule;
   onSelectModule: (module: ActiveModule) => void;
   hasActiveDrawing: boolean;
-  hasAnnotations?: boolean;
   hasMetrology?: boolean;
   hasMeasurements?: boolean;
   detachedModules?: ReadonlySet<DetachableModule>;
@@ -35,7 +33,6 @@ export function ActivityBar({
   activeModule,
   onSelectModule,
   hasActiveDrawing,
-  hasAnnotations = false,
   hasMetrology = false,
   hasMeasurements = false,
   detachedModules,
@@ -85,13 +82,6 @@ export function ActivityBar({
       label: t("activity.drawing"),
       icon: FileText,
       indicator: hasActiveDrawing,
-    },
-    {
-      id: "annotations",
-      label: t("activity.annotations"),
-      shortLabel: t("activity.annotationsShort"),
-      icon: Table2,
-      indicator: hasAnnotations,
     },
     {
       id: "metrology",

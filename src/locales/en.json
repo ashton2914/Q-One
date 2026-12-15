@@ -740,6 +740,12 @@
   "activity.openedInSeparateWindow": "{module} is open in a separate window",
   "activity.separateWindowHint": "Edits synchronize live with the main project window.",
   "activity.remoteDetachDisabled": "Separate module windows are available for local projects.",
+  "tabs.newTab": "New Tab",
+  "tabs.duplicateTab": "Duplicate Tab",
+  "tabs.closeTab": "Close Tab",
+  "tabs.openInSeparateWindow": "Open in Separate Window",
+  "tabs.dragOutToDetachHint": "Release to open in separate window",
+  "tabs.detachedCount": "{count} in window",
   "drawings.lock": "Lock",
   "drawings.locked": "Locked",
   "drawings.lockAnnotset": "Lock Annotset",
@@ -1332,5 +1338,6 @@
   "server.confirmSwitchAccount": "Sign out of @{username} and switch account on \"{label}\"?",
   "server.confirmDisconnect": "Disconnect from \"{label}\" and close the remote project?",
   "server.autoSaveActiveNotice": "Auto-save is enabled — changes are saved to the server automatically.",
-  "metrology.toolTransform": "Move & Scale"
+  "metrology.toolTransform": "Move & Scale",
+  "dimensions.openTableView": "Table View"
 }

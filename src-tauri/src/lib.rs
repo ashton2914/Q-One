@@ -111,6 +111,7 @@ pub fn run() {
                         serde_json::json!({
                             "module": detached_info.module,
                             "childLabel": label,
+                            "tabId": detached_info.tab_id,
                         }),
                     );
                 } else {
@@ -167,6 +168,7 @@ pub fn run() {
             windows::close_module_window,
             windows::close_all_detached_windows,
             windows::focus_host_window,
+            windows::focus_window_by_label,
             windows::relay_window_message
         ])
         .build(tauri::generate_context!())
