@@ -521,6 +521,63 @@ export async function setWindowTitle(projectName: string | null): Promise<void> 
   }
 }
 
+export async function openModuleWindow(params: {
+  module: string;
+  projectName?: string | null;
+  moduleLabel?: string | null;
+}): Promise<string | null> {
+  if (!isTauriRuntime()) return null;
+  return await invoke<string>("open_module_window", {
+    module: params.module,
+    projectName: params.projectName ?? null,
+    moduleLabel: params.moduleLabel ?? null,
+  });
+}
+
+export async function closeModuleWindow(module: string): Promise<void> {
+  if (!isTauriRuntime()) return;
+  try {
+    await invoke<void>("close_module_window", { module });
+  } catch {
+    // Ignore outside Tauri runtime
+  }
+}
+
+export async function closeAllDetachedWindows(): Promise<void> {
+  if (!isTauriRuntime()) return;
+  try {
+    await invoke<void>("close_all_detached_windows");
+  } catch {
+    // Ignore outside Tauri runtime
+  }
+}
+
+export async function focusHostWindow(): Promise<void> {
+  if (!isTauriRuntime()) return;
+  try {
+    await invoke<void>("focus_host_window");
+  } catch {
+    // Ignore outside Tauri runtime
+  }
+}
+
+export async function relayWindowMessage(
+  targetLabel: string,
+  eventName: string,
+  payload: unknown,
+): Promise<void> {
+  if (!isTauriRuntime()) return;
+  try {
+    await invoke<void>("relay_window_message", {
+      targetLabel,
+      eventName,
+      payload,
+    });
+  } catch {
+    // Ignore if target window closed
+  }
+}
+
 export async function loadAppSettings(): Promise<AppSettings> {
   try {
     const raw = await invoke<Partial<AppSettings>>("load_app_settings");

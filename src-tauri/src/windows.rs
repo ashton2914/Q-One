@@ -9,6 +9,41 @@ use std::sync::Mutex;
 use tauri::{AppHandle, Emitter, Manager, WebviewUrl, WebviewWindow, WebviewWindowBuilder};
 
 pub const OPEN_PROJECT_FILE_EVENT: &str = "qone://open-project-file";
+pub const DETACHED_MODULE_CLOSED_EVENT: &str = "qone://detached-module-closed";
+pub const MODULE_SYNC_REQUEST_EVENT: &str = "qone://module-sync-request";
+pub const MODULE_SYNC_STATE_EVENT: &str = "qone://module-sync-state";
+pub const MODULE_SYNC_PATCH_EVENT: &str = "qone://module-sync-patch";
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct DetachedWindowInfo {
+    pub host_label: String,
+    pub module: String,
+}
+
+pub fn is_detachable_module(module: &str) -> bool {
+    matches!(
+        module,
+        "project" | "drawing" | "annotations" | "metrology" | "measurement"
+    )
+}
+
+pub fn detached_window_label(host_label: &str, module: &str) -> String {
+    format!("panel-{host_label}-{module}")
+}
+
+pub fn detached_module_title(
+    base_title: &str,
+    project_name: Option<&str>,
+    module_label: &str,
+) -> String {
+    let base = base_title.trim();
+    let effective_base = if base.is_empty() { "Q-One" } else { base };
+    let mod_name = module_label.trim();
+    match project_name.map(str::trim).filter(|s| !s.is_empty()) {
+        Some(name) => format!("{mod_name} — {name} — {effective_base}"),
+        None => format!("{mod_name} — {effective_base}"),
+    }
+}
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum OpenFileRoute {
@@ -63,6 +98,7 @@ pub fn base_window_title() -> String {
 pub struct WindowRegistry {
     next_seq: AtomicU64,
     pending_startup_paths: Mutex<HashMap<String, String>>,
+    detached_children: Mutex<HashMap<String, DetachedWindowInfo>>,
 }
 
 impl Default for WindowRegistry {
@@ -76,6 +112,7 @@ impl WindowRegistry {
         Self {
             next_seq: AtomicU64::new(1),
             pending_startup_paths: Mutex::new(HashMap::new()),
+            detached_children: Mutex::new(HashMap::new()),
         }
     }
 
@@ -97,10 +134,55 @@ impl WindowRegistry {
             .and_then(|mut guard| guard.remove(label))
     }
 
-    pub fn remove_window(&self, label: &str) {
+    pub fn register_detached(&self, child_label: &str, host_label: &str, module: &str) {
+        if let Ok(mut guard) = self.detached_children.lock() {
+            guard.insert(
+                child_label.to_string(),
+                DetachedWindowInfo {
+                    host_label: host_label.to_string(),
+                    module: module.to_string(),
+                },
+            );
+        }
+    }
+
+    pub fn owner_label_for(&self, label: &str) -> String {
+        self.detached_children
+            .lock()
+            .ok()
+            .and_then(|guard| guard.get(label).map(|info| info.host_label.clone()))
+            .unwrap_or_else(|| label.to_string())
+    }
+
+    pub fn is_detached_window(&self, label: &str) -> bool {
+        self.detached_children
+            .lock()
+            .ok()
+            .is_some_and(|guard| guard.contains_key(label))
+    }
+
+    pub fn children_of_host(&self, host_label: &str) -> Vec<(String, String)> {
+        self.detached_children
+            .lock()
+            .ok()
+            .map(|guard| {
+                guard
+                    .iter()
+                    .filter(|(_, info)| info.host_label == host_label)
+                    .map(|(child, info)| (child.clone(), info.module.clone()))
+                    .collect()
+            })
+            .unwrap_or_default()
+    }
+
+    pub fn remove_window(&self, label: &str) -> Option<DetachedWindowInfo> {
         if let Ok(mut guard) = self.pending_startup_paths.lock() {
             guard.remove(label);
         }
+        self.detached_children
+            .lock()
+            .ok()
+            .and_then(|mut guard| guard.remove(label))
     }
 
     pub fn has_pending_path(&self, label: &str) -> bool {
@@ -175,7 +257,8 @@ fn find_empty_window(app: &AppHandle) -> Option<String> {
     });
 
     labels.into_iter().find(|label| {
-        !app_state.window_has_project_path(label)
+        !registry.is_detached_window(label)
+            && !app_state.window_has_project_path(label)
             && !mcp_state.window_has_project(label)
             && !registry.has_pending_path(label)
     })
@@ -275,6 +358,109 @@ pub fn set_window_title(
         .map_err(|e| format!("Failed to set window title: {e}"))
 }
 
+#[tauri::command]
+pub fn open_module_window(
+    app: AppHandle,
+    window: WebviewWindow,
+    module: String,
+    project_name: Option<String>,
+    module_label: Option<String>,
+) -> Result<String, String> {
+    if !is_detachable_module(&module) {
+        return Err(format!("Module '{module}' cannot be detached."));
+    }
+    let registry = app.state::<WindowRegistry>();
+    let host_label = registry.owner_label_for(window.label());
+    let child_label = detached_window_label(&host_label, &module);
+
+    if app.get_webview_window(&child_label).is_some() {
+        focus_window(&app, &child_label);
+        return Ok(child_label);
+    }
+
+    registry.register_detached(&child_label, &host_label, &module);
+    let title = detached_module_title(
+        &base_window_title(),
+        project_name.as_deref(),
+        module_label.as_deref().unwrap_or(&module),
+    );
+    let url = format!("index.html?detachedModule={module}&hostWindow={host_label}");
+    let child = WebviewWindowBuilder::new(&app, &child_label, WebviewUrl::App(url.into()))
+        .title(&title)
+        .inner_size(1180.0, 780.0)
+        .min_inner_size(760.0, 520.0)
+        .resizable(true)
+        .build()
+        .map_err(|e| {
+            registry.remove_window(&child_label);
+            format!("Failed to open detached module window: {e}")
+        })?;
+
+    let zoom =
+        settings::normalize_ui_zoom(settings::load_app_settings().unwrap_or_default().ui_zoom);
+    let _ = child.set_zoom(zoom);
+    focus_window(&app, &child_label);
+    Ok(child_label)
+}
+
+#[tauri::command]
+pub fn close_module_window(
+    app: AppHandle,
+    window: WebviewWindow,
+    module: String,
+) -> Result<(), String> {
+    let registry = app.state::<WindowRegistry>();
+    let host_label = registry.owner_label_for(window.label());
+    let child_label = detached_window_label(&host_label, &module);
+    if let Some(child) = app.get_webview_window(&child_label) {
+        child
+            .destroy()
+            .map_err(|e| format!("Failed to close detached module window: {e}"))?;
+    } else {
+        registry.remove_window(&child_label);
+    }
+    Ok(())
+}
+
+#[tauri::command]
+pub fn close_all_detached_windows(app: AppHandle, window: WebviewWindow) -> Result<(), String> {
+    let registry = app.state::<WindowRegistry>();
+    let host_label = registry.owner_label_for(window.label());
+    for (child_label, _) in registry.children_of_host(&host_label) {
+        if let Some(child) = app.get_webview_window(&child_label) {
+            let _ = child.destroy();
+        } else {
+            registry.remove_window(&child_label);
+        }
+    }
+    Ok(())
+}
+
+#[tauri::command]
+pub fn focus_host_window(app: AppHandle, window: WebviewWindow) -> Result<(), String> {
+    let registry = app.state::<WindowRegistry>();
+    let host_label = registry.owner_label_for(window.label());
+    focus_window(&app, &host_label);
+    Ok(())
+}
+
+#[tauri::command]
+pub fn relay_window_message(
+    app: AppHandle,
+    target_label: String,
+    event_name: String,
+    payload: serde_json::Value,
+) -> Result<(), String> {
+    if !matches!(
+        event_name.as_str(),
+        MODULE_SYNC_REQUEST_EVENT | MODULE_SYNC_STATE_EVENT | MODULE_SYNC_PATCH_EVENT
+    ) {
+        return Err(format!("Unsupported relay event '{event_name}'."));
+    }
+    app.emit_to(&target_label, &event_name, payload)
+        .map_err(|e| format!("Failed to relay message to window '{target_label}': {e}"))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -348,5 +534,40 @@ mod tests {
         assert!(taken.is_some());
         assert!(!registry.has_pending_path("project-1"));
         assert!(registry.find_pending_window_by_path(&file).is_none());
+    }
+
+    #[test]
+    fn detached_module_registry_resolves_owner_and_children() {
+        assert!(is_detachable_module("project"));
+        assert!(is_detachable_module("drawing"));
+        assert!(is_detachable_module("annotations"));
+        assert!(is_detachable_module("metrology"));
+        assert!(is_detachable_module("measurement"));
+        assert!(!is_detachable_module("unknown"));
+
+        assert_eq!(
+            detached_module_title("Q-One [Issue #151]", Some("Bracket"), "Drawing"),
+            "Drawing — Bracket — Q-One [Issue #151]"
+        );
+
+        let registry = WindowRegistry::new();
+        let child = detached_window_label("main", "metrology");
+        assert_eq!(child, "panel-main-metrology");
+
+        registry.register_detached(&child, "main", "metrology");
+        assert!(registry.is_detached_window(&child));
+        assert!(!registry.is_detached_window("main"));
+        assert_eq!(registry.owner_label_for(&child), "main");
+        assert_eq!(registry.owner_label_for("main"), "main");
+        assert_eq!(
+            registry.children_of_host("main"),
+            vec![(child.clone(), "metrology".to_string())]
+        );
+
+        let removed = registry.remove_window(&child).unwrap();
+        assert_eq!(removed.host_label, "main");
+        assert_eq!(removed.module, "metrology");
+        assert!(!registry.is_detached_window(&child));
+        assert!(registry.children_of_host("main").is_empty());
     }
 }

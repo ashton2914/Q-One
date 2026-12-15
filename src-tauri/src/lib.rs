@@ -1,4 +1,4 @@
-use tauri::Manager;
+use tauri::{Emitter, Manager};
 
 pub mod blob_cache;
 pub mod external_url;
@@ -103,9 +103,26 @@ pub fn run() {
             if let tauri::WindowEvent::Destroyed = event {
                 let label = window.label().to_string();
                 let app = window.app_handle();
-                app.state::<project::AppState>().remove_window(&label);
-                app.state::<mcp::McpState>().remove_window(&label);
-                app.state::<windows::WindowRegistry>().remove_window(&label);
+                let registry = app.state::<windows::WindowRegistry>();
+                if let Some(detached_info) = registry.remove_window(&label) {
+                    let _ = app.emit_to(
+                        &detached_info.host_label,
+                        windows::DETACHED_MODULE_CLOSED_EVENT,
+                        serde_json::json!({
+                            "module": detached_info.module,
+                            "childLabel": label,
+                        }),
+                    );
+                } else {
+                    for (child_label, _) in registry.children_of_host(&label) {
+                        if let Some(child) = app.get_webview_window(&child_label) {
+                            let _ = child.destroy();
+                        }
+                        registry.remove_window(&child_label);
+                    }
+                    app.state::<project::AppState>().remove_window(&label);
+                    app.state::<mcp::McpState>().remove_window(&label);
+                }
                 if app.webview_windows().is_empty() {
                     app.exit(0);
                 }
@@ -145,7 +162,12 @@ pub fn run() {
             windows::create_new_window,
             windows::open_project_in_new_window,
             windows::focus_project_window_if_open,
-            windows::set_window_title
+            windows::set_window_title,
+            windows::open_module_window,
+            windows::close_module_window,
+            windows::close_all_detached_windows,
+            windows::focus_host_window,
+            windows::relay_window_message
         ])
         .build(tauri::generate_context!())
         .expect("error while building Q-One application")

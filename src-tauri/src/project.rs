@@ -183,8 +183,9 @@ pub fn import_pdf(
     path: String,
     window: tauri::WebviewWindow,
     state: tauri::State<'_, AppState>,
+    registry: tauri::State<'_, crate::windows::WindowRegistry>,
 ) -> Result<ImportedPdfPayload, String> {
-    let win_state = state.window_state(window.label());
+    let win_state = state.window_state(&registry.owner_label_for(window.label()));
     let pdf_path = Path::new(&path);
     let pdf_bytes = fs::read(pdf_path)
         .map_err(|e| format!("Failed to read PDF '{}': {}", pdf_path.display(), e))?;
@@ -260,8 +261,9 @@ pub fn get_drawing_bytes(
     drawing_id: String,
     window: tauri::WebviewWindow,
     state: tauri::State<'_, AppState>,
+    registry: tauri::State<'_, crate::windows::WindowRegistry>,
 ) -> Result<tauri::ipc::Response, String> {
-    let win_state = state.window_state(window.label());
+    let win_state = state.window_state(&registry.owner_label_for(window.label()));
     let bytes = get_drawing_bytes_inner(&drawing_id, &win_state)?;
     Ok(tauri::ipc::Response::new(bytes))
 }
@@ -271,8 +273,9 @@ pub fn remove_drawing_bytes(
     drawing_id: String,
     window: tauri::WebviewWindow,
     state: tauri::State<'_, AppState>,
+    registry: tauri::State<'_, crate::windows::WindowRegistry>,
 ) -> Result<(), String> {
-    let win_state = state.window_state(window.label());
+    let win_state = state.window_state(&registry.owner_label_for(window.label()));
     if let Ok(mut guard) = win_state.drawings.lock() {
         guard.remove(&drawing_id);
     }
@@ -286,8 +289,9 @@ pub fn remove_drawing_bytes(
 pub fn clear_drawings(
     window: tauri::WebviewWindow,
     state: tauri::State<'_, AppState>,
+    registry: tauri::State<'_, crate::windows::WindowRegistry>,
 ) -> Result<(), String> {
-    let win_state = state.window_state(window.label());
+    let win_state = state.window_state(&registry.owner_label_for(window.label()));
     if let Ok(mut guard) = win_state.drawings.lock() {
         guard.clear();
     }
@@ -314,11 +318,12 @@ pub fn import_project_asset_bytes(
     bytes: Vec<u8>,
     window: tauri::WebviewWindow,
     state: tauri::State<'_, AppState>,
+    registry: tauri::State<'_, crate::windows::WindowRegistry>,
 ) -> Result<ProjectAssetEntry, String> {
     if bytes.is_empty() {
         return Err("Image asset cannot be empty.".to_string());
     }
-    let win_state = state.window_state(window.label());
+    let win_state = state.window_state(&registry.owner_label_for(window.label()));
     let ext = asset_extension_for_mime(&mime_type, &filename)?;
     let asset_id = Uuid::new_v4().to_string();
     let archive_path = format!("assets/{}.{}", asset_id, ext);
@@ -391,8 +396,9 @@ pub fn get_project_asset_bytes(
     asset_id: String,
     window: tauri::WebviewWindow,
     state: tauri::State<'_, AppState>,
+    registry: tauri::State<'_, crate::windows::WindowRegistry>,
 ) -> Result<tauri::ipc::Response, String> {
-    let win_state = state.window_state(window.label());
+    let win_state = state.window_state(&registry.owner_label_for(window.label()));
     let bytes = get_project_asset_bytes_inner(&asset_id, &win_state)?;
     Ok(tauri::ipc::Response::new(bytes))
 }
@@ -402,8 +408,9 @@ pub fn remove_project_asset_bytes(
     asset_id: String,
     window: tauri::WebviewWindow,
     state: tauri::State<'_, AppState>,
+    registry: tauri::State<'_, crate::windows::WindowRegistry>,
 ) -> Result<(), String> {
-    let win_state = state.window_state(window.label());
+    let win_state = state.window_state(&registry.owner_label_for(window.label()));
     if let Ok(mut guard) = win_state.assets.lock() {
         guard.remove(&asset_id);
     }
@@ -417,8 +424,9 @@ pub fn remove_project_asset_bytes(
 pub fn clear_project_assets(
     window: tauri::WebviewWindow,
     state: tauri::State<'_, AppState>,
+    registry: tauri::State<'_, crate::windows::WindowRegistry>,
 ) -> Result<(), String> {
-    let win_state = state.window_state(window.label());
+    let win_state = state.window_state(&registry.owner_label_for(window.label()));
     if let Ok(mut guard) = win_state.assets.lock() {
         guard.clear();
     }
@@ -432,8 +440,9 @@ pub fn clear_project_assets(
 pub fn release_project_lock(
     window: tauri::WebviewWindow,
     state: tauri::State<'_, AppState>,
+    registry: tauri::State<'_, crate::windows::WindowRegistry>,
 ) -> Result<(), String> {
-    let win_state = state.window_state(window.label());
+    let win_state = state.window_state(&registry.owner_label_for(window.label()));
     win_state.release_active_lock();
     Ok(())
 }
@@ -557,8 +566,9 @@ pub fn save_project(
     project: ProjectData,
     window: tauri::WebviewWindow,
     state: tauri::State<'_, AppState>,
+    registry: tauri::State<'_, crate::windows::WindowRegistry>,
 ) -> Result<(), String> {
-    let win_state = state.window_state(window.label());
+    let win_state = state.window_state(&registry.owner_label_for(window.label()));
     save_project_inner(Path::new(&path), project, &win_state)
 }
 
@@ -685,8 +695,9 @@ pub fn open_project(
     password: Option<String>,
     window: tauri::WebviewWindow,
     state: tauri::State<'_, AppState>,
+    registry: tauri::State<'_, crate::windows::WindowRegistry>,
 ) -> Result<OpenedProjectPayload, String> {
-    let win_state = state.window_state(window.label());
+    let win_state = state.window_state(&registry.owner_label_for(window.label()));
     open_project_inner(Path::new(&path), force_unlock, password, &win_state)
 }
 
@@ -755,8 +766,9 @@ pub fn set_project_password(
     new_password: Option<String>,
     window: tauri::WebviewWindow,
     state: tauri::State<'_, AppState>,
+    registry: tauri::State<'_, crate::windows::WindowRegistry>,
 ) -> Result<bool, String> {
-    let win_state = state.window_state(window.label());
+    let win_state = state.window_state(&registry.owner_label_for(window.label()));
     set_project_password_inner(
         path.as_deref().map(Path::new),
         current_password.as_deref(),
@@ -778,8 +790,9 @@ pub fn clear_project_password_inner(state: &WindowProjectState) -> Result<(), St
 pub fn clear_project_password(
     window: tauri::WebviewWindow,
     state: tauri::State<'_, AppState>,
+    registry: tauri::State<'_, crate::windows::WindowRegistry>,
 ) -> Result<(), String> {
-    let win_state = state.window_state(window.label());
+    let win_state = state.window_state(&registry.owner_label_for(window.label()));
     clear_project_password_inner(&win_state)
 }
 
