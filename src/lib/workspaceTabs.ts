@@ -300,3 +300,145 @@ export function findMatchingTabForJump(
   }
   return best;
 }
+
+/**
+ * Restores persisted tabs for a project while validating all referenced IDs against
+ * the current project, clearing stale detached labels, and guaranteeing >= 1 docked tab per module.
+ */
+export function restorePersistedTabsState(params: {
+  persistedTabsByModule?: Record<string, unknown[]> | null;
+  persistedActiveTabIdByModule?: Record<string, string> | null;
+  project: ProjectData;
+  fallbackSeed?: Partial<Omit<WorkspaceTab, "id" | "module">>;
+}): { tabsByModule: TabsByModule; activeTabIdByModule: ActiveTabIdByModule } {
+  const {
+    persistedTabsByModule,
+    persistedActiveTabIdByModule,
+    project,
+    fallbackSeed,
+  } = params;
+  const fallback = createInitialTabsState(fallbackSeed);
+  if (!persistedTabsByModule) {
+    return fallback;
+  }
+
+  const validPartIds = new Set(project.parts.map((p) => p.id));
+  const validDrawings = new Map(project.drawings.map((d) => [d.id, d]));
+  const validMtdIds = new Set((project.metrologyDesigns ?? []).map((d) => d.id));
+  const validMeasIds = new Set((project.measurements ?? []).map((m) => m.id));
+
+  const nextTabsByModule: TabsByModule = {
+    drawing: [],
+    metrology: [],
+    measurement: [],
+  };
+  const nextActiveTabIdByModule: ActiveTabIdByModule = {
+    drawing: fallback.activeTabIdByModule.drawing,
+    metrology: fallback.activeTabIdByModule.metrology,
+    measurement: fallback.activeTabIdByModule.measurement,
+  };
+
+  const seenIds = new Set<string>();
+  for (const mod of TABBED_MODULES) {
+    const rawList = Array.isArray(persistedTabsByModule[mod])
+      ? persistedTabsByModule[mod]
+      : [];
+    const sanitized: WorkspaceTab[] = [];
+    for (const entry of rawList) {
+      if (!entry || typeof entry !== "object") continue;
+      const raw = entry as Partial<WorkspaceTab>;
+      const id = typeof raw.id === "string" ? raw.id.trim() : "";
+      if (!id || seenIds.has(id)) continue;
+      seenIds.add(id);
+
+      const partId =
+        typeof raw.partId === "string" && validPartIds.has(raw.partId)
+          ? raw.partId
+          : (fallbackSeed?.partId ?? null);
+      const drawingId =
+        typeof raw.drawingId === "string" && validDrawings.has(raw.drawingId)
+          ? raw.drawingId
+          : null;
+      const drawing = drawingId ? validDrawings.get(drawingId) ?? null : null;
+      const annotsetId =
+        drawing &&
+        typeof raw.annotsetId === "string" &&
+        (drawing.annotsets ?? []).some((a) => a.id === raw.annotsetId)
+          ? raw.annotsetId
+          : (drawing?.latestAnnotsetId ?? drawing?.annotsets?.[0]?.id ?? null);
+      const metrologyDesignId =
+        typeof raw.metrologyDesignId === "string" &&
+        validMtdIds.has(raw.metrologyDesignId)
+          ? raw.metrologyDesignId
+          : null;
+      const measurementDatasetId =
+        typeof raw.measurementDatasetId === "string" &&
+        validMeasIds.has(raw.measurementDatasetId)
+          ? raw.measurementDatasetId
+          : null;
+
+      sanitized.push({
+        id,
+        module: mod,
+        partId,
+        drawingId,
+        annotsetId,
+        currentPage:
+          typeof raw.currentPage === "number" &&
+          Number.isFinite(raw.currentPage) &&
+          raw.currentPage >= 1
+            ? Math.floor(raw.currentPage)
+            : 1,
+        selectedDimensionId:
+          typeof raw.selectedDimensionId === "string"
+            ? raw.selectedDimensionId
+            : null,
+        drawingSidebarView:
+          raw.drawingSidebarView === "dimensions" && drawingId
+            ? "dimensions"
+            : "drawings",
+        drawingAnnotsetMode:
+          raw.drawingAnnotsetMode === "pages" ||
+          raw.drawingAnnotsetMode === "grid" ||
+          raw.drawingAnnotsetMode === "annotation" ||
+          raw.drawingAnnotsetMode === "discussion"
+            ? raw.drawingAnnotsetMode
+            : "annotation",
+        annotationsOverlayOpen: Boolean(raw.annotationsOverlayOpen),
+        metrologyDesignId,
+        metrologySubModule:
+          raw.metrologySubModule === "design" ||
+          raw.metrologySubModule === "verify" ||
+          raw.metrologySubModule === "analyze"
+            ? raw.metrologySubModule
+            : "design",
+        metrologyDimensionId:
+          typeof raw.metrologyDimensionId === "string"
+            ? raw.metrologyDimensionId
+            : null,
+        measurementDatasetId,
+        measurementKindTab:
+          typeof raw.measurementKindTab === "string" && raw.measurementKindTab
+            ? raw.measurementKindTab
+            : "dimensions",
+        detachedWindowLabel: null,
+        viewport: raw.viewport ? cloneTabViewport(raw.viewport) : undefined,
+      });
+    }
+
+    if (sanitized.length === 0) {
+      sanitized.push(...fallback.tabsByModule[mod]);
+    }
+    nextTabsByModule[mod] = sanitized;
+    const desiredActive = persistedActiveTabIdByModule?.[mod];
+    nextActiveTabIdByModule[mod] =
+      desiredActive && sanitized.some((t) => t.id === desiredActive)
+        ? desiredActive
+        : sanitized[0].id;
+  }
+
+  return {
+    tabsByModule: nextTabsByModule,
+    activeTabIdByModule: nextActiveTabIdByModule,
+  };
+}

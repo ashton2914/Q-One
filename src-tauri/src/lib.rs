@@ -170,6 +170,8 @@ pub fn run() {
             windows::close_all_detached_windows,
             windows::focus_host_window,
             windows::focus_window_by_label,
+            windows::get_project_window_bounds,
+            windows::apply_window_bounds,
             windows::relay_window_message
         ])
         .build(tauri::generate_context!())

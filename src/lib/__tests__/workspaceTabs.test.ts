@@ -11,6 +11,7 @@ import {
   formatWorkspaceTabTitle,
   isTabbedModule,
   reorderWorkspaceTabs,
+  restorePersistedTabsState,
 } from "../workspaceTabs";
 
 describe("workspaceTabs", () => {
@@ -178,5 +179,72 @@ describe("workspaceTabs", () => {
     expect(cloned.pdfZoom).toBe(1.5);
     cloned.pdfScrollTop = 999;
     expect(def.pdfScrollTop).toBe(0);
+  });
+
+  it("restores persisted tabs while pruning deleted IDs and clearing stale detached labels", () => {
+    const project = {
+      schemaVersion: 1,
+      projectId: "p1",
+      name: "Demo",
+      createdAt: "",
+      updatedAt: "",
+      parts: [{ id: "part-1", name: "P1", notes: "", parentId: null, drawingIds: ["drw-1"] }],
+      drawings: [
+        {
+          id: "drw-1",
+          version: "Rev A",
+          filename: "a.pdf",
+          archivePath: "drawings/drw-1.pdf",
+          pageCount: 2,
+          annotsets: [{ id: "rev-1", name: "Annotset 1", createdAt: "", locked: false }],
+          latestAnnotsetId: "rev-1",
+        },
+      ],
+      dimensions: [],
+      pointGroups: [],
+      measurements: [],
+      metrologyDesigns: [],
+    } as unknown as ProjectData;
+
+    const restored = restorePersistedTabsState({
+      project,
+      persistedTabsByModule: {
+        drawing: [
+          {
+            id: "drawing-tab-10",
+            module: "drawing",
+            partId: "part-1",
+            drawingId: "drw-1",
+            annotsetId: "rev-1",
+            currentPage: 2,
+            drawingSidebarView: "dimensions",
+            annotationsOverlayOpen: true,
+            detachedWindowLabel: "panel-main-drawing-tab-10",
+            viewport: { pdfScrollTop: 320, pdfZoom: 1.25 },
+          },
+          {
+            id: "drawing-tab-11",
+            module: "drawing",
+            partId: "deleted-part",
+            drawingId: "deleted-drw",
+            currentPage: 5,
+          },
+        ],
+      },
+      persistedActiveTabIdByModule: {
+        drawing: "drawing-tab-10",
+        metrology: "missing-id",
+      },
+    });
+
+    expect(restored.tabsByModule.drawing).toHaveLength(2);
+    expect(restored.tabsByModule.drawing[0].detachedWindowLabel).toBeNull();
+    expect(restored.tabsByModule.drawing[0].annotationsOverlayOpen).toBe(true);
+    expect(restored.tabsByModule.drawing[0].viewport?.pdfScrollTop).toBe(320);
+    expect(restored.tabsByModule.drawing[1].drawingId).toBeNull();
+    expect(restored.tabsByModule.drawing[1].drawingSidebarView).toBe("drawings");
+    expect(restored.activeTabIdByModule.drawing).toBe("drawing-tab-10");
+    expect(restored.tabsByModule.metrology).toHaveLength(1);
+    expect(restored.activeTabIdByModule.metrology).toBe(restored.tabsByModule.metrology[0].id);
   });
 });
