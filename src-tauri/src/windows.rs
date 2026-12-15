@@ -13,22 +13,38 @@ pub const DETACHED_MODULE_CLOSED_EVENT: &str = "qone://detached-module-closed";
 pub const MODULE_SYNC_REQUEST_EVENT: &str = "qone://module-sync-request";
 pub const MODULE_SYNC_STATE_EVENT: &str = "qone://module-sync-state";
 pub const MODULE_SYNC_PATCH_EVENT: &str = "qone://module-sync-patch";
+pub const MODULE_TAB_META_EVENT: &str = "qone://module-tab-meta";
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct DetachedWindowInfo {
     pub host_label: String,
     pub module: String,
+    pub tab_id: Option<String>,
 }
 
 pub fn is_detachable_module(module: &str) -> bool {
     matches!(
         module,
-        "project" | "drawing" | "annotations" | "metrology" | "measurement"
+        "project" | "drawing" | "metrology" | "measurement"
     )
 }
 
 pub fn detached_window_label(host_label: &str, module: &str) -> String {
     format!("panel-{host_label}-{module}")
+}
+
+pub fn detached_tab_window_label(host_label: &str, module: &str, tab_id: &str) -> String {
+    let safe_tab_id: String = tab_id
+        .chars()
+        .map(|c| {
+            if c.is_ascii_alphanumeric() || c == '-' || c == '_' {
+                c
+            } else {
+                '_'
+            }
+        })
+        .collect();
+    format!("panel-{host_label}-{module}-{safe_tab_id}")
 }
 
 pub fn detached_module_title(
@@ -134,13 +150,20 @@ impl WindowRegistry {
             .and_then(|mut guard| guard.remove(label))
     }
 
-    pub fn register_detached(&self, child_label: &str, host_label: &str, module: &str) {
+    pub fn register_detached(
+        &self,
+        child_label: &str,
+        host_label: &str,
+        module: &str,
+        tab_id: Option<String>,
+    ) {
         if let Ok(mut guard) = self.detached_children.lock() {
             guard.insert(
                 child_label.to_string(),
                 DetachedWindowInfo {
                     host_label: host_label.to_string(),
                     module: module.to_string(),
+                    tab_id,
                 },
             );
         }
@@ -365,26 +388,38 @@ pub fn open_module_window(
     module: String,
     project_name: Option<String>,
     module_label: Option<String>,
+    tab_id: Option<String>,
 ) -> Result<String, String> {
     if !is_detachable_module(&module) {
         return Err(format!("Module '{module}' cannot be detached."));
     }
+    let normalized_tab_id = tab_id
+        .map(|s| s.trim().to_string())
+        .filter(|s| !s.is_empty());
     let registry = app.state::<WindowRegistry>();
     let host_label = registry.owner_label_for(window.label());
-    let child_label = detached_window_label(&host_label, &module);
+    let child_label = match normalized_tab_id.as_deref() {
+        Some(tid) => detached_tab_window_label(&host_label, &module, tid),
+        None => detached_window_label(&host_label, &module),
+    };
 
     if app.get_webview_window(&child_label).is_some() {
         focus_window(&app, &child_label);
         return Ok(child_label);
     }
 
-    registry.register_detached(&child_label, &host_label, &module);
+    registry.register_detached(&child_label, &host_label, &module, normalized_tab_id.clone());
     let title = detached_module_title(
         &base_window_title(),
         project_name.as_deref(),
         module_label.as_deref().unwrap_or(&module),
     );
-    let url = format!("index.html?detachedModule={module}&hostWindow={host_label}");
+    let url = match normalized_tab_id.as_deref() {
+        Some(tid) => format!(
+            "index.html?detachedModule={module}&hostWindow={host_label}&tabId={tid}"
+        ),
+        None => format!("index.html?detachedModule={module}&hostWindow={host_label}"),
+    };
     let child = WebviewWindowBuilder::new(&app, &child_label, WebviewUrl::App(url.into()))
         .title(&title)
         .inner_size(1180.0, 780.0)
@@ -408,10 +443,17 @@ pub fn close_module_window(
     app: AppHandle,
     window: WebviewWindow,
     module: String,
+    tab_id: Option<String>,
 ) -> Result<(), String> {
     let registry = app.state::<WindowRegistry>();
     let host_label = registry.owner_label_for(window.label());
-    let child_label = detached_window_label(&host_label, &module);
+    let normalized_tab_id = tab_id
+        .map(|s| s.trim().to_string())
+        .filter(|s| !s.is_empty());
+    let child_label = match normalized_tab_id.as_deref() {
+        Some(tid) => detached_tab_window_label(&host_label, &module, tid),
+        None => detached_window_label(&host_label, &module),
+    };
     if let Some(child) = app.get_webview_window(&child_label) {
         child
             .destroy()
@@ -419,6 +461,12 @@ pub fn close_module_window(
     } else {
         registry.remove_window(&child_label);
     }
+    Ok(())
+}
+
+#[tauri::command]
+pub fn focus_window_by_label(app: AppHandle, label: String) -> Result<(), String> {
+    focus_window(&app, &label);
     Ok(())
 }
 
@@ -453,7 +501,10 @@ pub fn relay_window_message(
 ) -> Result<(), String> {
     if !matches!(
         event_name.as_str(),
-        MODULE_SYNC_REQUEST_EVENT | MODULE_SYNC_STATE_EVENT | MODULE_SYNC_PATCH_EVENT
+        MODULE_SYNC_REQUEST_EVENT
+            | MODULE_SYNC_STATE_EVENT
+            | MODULE_SYNC_PATCH_EVENT
+            | MODULE_TAB_META_EVENT
     ) {
         return Err(format!("Unsupported relay event '{event_name}'."));
     }
@@ -540,7 +591,7 @@ mod tests {
     fn detached_module_registry_resolves_owner_and_children() {
         assert!(is_detachable_module("project"));
         assert!(is_detachable_module("drawing"));
-        assert!(is_detachable_module("annotations"));
+        assert!(!is_detachable_module("annotations"));
         assert!(is_detachable_module("metrology"));
         assert!(is_detachable_module("measurement"));
         assert!(!is_detachable_module("unknown"));
@@ -553,8 +604,12 @@ mod tests {
         let registry = WindowRegistry::new();
         let child = detached_window_label("main", "metrology");
         assert_eq!(child, "panel-main-metrology");
+        assert_eq!(
+            detached_tab_window_label("main", "measurement", "tab-1"),
+            "panel-main-measurement-tab-1"
+        );
 
-        registry.register_detached(&child, "main", "metrology");
+        registry.register_detached(&child, "main", "metrology", Some("tab-9".to_string()));
         assert!(registry.is_detached_window(&child));
         assert!(!registry.is_detached_window("main"));
         assert_eq!(registry.owner_label_for(&child), "main");
@@ -567,6 +622,7 @@ mod tests {
         let removed = registry.remove_window(&child).unwrap();
         assert_eq!(removed.host_label, "main");
         assert_eq!(removed.module, "metrology");
+        assert_eq!(removed.tab_id.as_deref(), Some("tab-9"));
         assert!(!registry.is_detached_window(&child));
         assert!(registry.children_of_host("main").is_empty());
     }

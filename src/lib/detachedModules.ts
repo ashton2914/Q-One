@@ -1,21 +1,16 @@
-import type {
-  ActiveModule,
-  DrawingAnnotsetMode,
-  ProjectData,
-} from "../types/project";
+import type { ActiveModule, DrawingAnnotsetMode, ProjectData } from "../types/project";
 import type { MeasurementViewTab } from "./measurements";
+import type { WorkspaceTab } from "./workspaceTabs";
 
 export type DetachableModule =
   | "project"
   | "drawing"
-  | "annotations"
   | "metrology"
   | "measurement";
 
 export const DETACHABLE_MODULES: readonly DetachableModule[] = [
   "project",
   "drawing",
-  "annotations",
   "metrology",
   "measurement",
 ] as const;
@@ -24,10 +19,18 @@ export const DETACHED_MODULE_CLOSED_EVENT = "qone://detached-module-closed";
 export const MODULE_SYNC_REQUEST_EVENT = "qone://module-sync-request";
 export const MODULE_SYNC_STATE_EVENT = "qone://module-sync-state";
 export const MODULE_SYNC_PATCH_EVENT = "qone://module-sync-patch";
+export const MODULE_TAB_META_EVENT = "qone://module-tab-meta";
 
 export interface DetachedWindowContext {
   module: DetachableModule;
   hostWindowLabel: string;
+  tabId: string | null;
+}
+
+export interface DetachedTabMetaPayload {
+  tabId: string;
+  module: DetachableModule;
+  tab: WorkspaceTab;
 }
 
 export interface ModuleSyncScrollToPageRequest {
@@ -49,6 +52,8 @@ export interface ModuleSyncLocateRequest {
 
 export interface ModuleSyncStatePayload {
   revision: number;
+  targetTabId?: string | null;
+  initialTab?: WorkspaceTab | null;
   project: ProjectData | null;
   projectFilePath: string | null;
   isDirty: boolean;
@@ -125,7 +130,6 @@ export function isDetachableModule(
   return (
     value === "project" ||
     value === "drawing" ||
-    value === "annotations" ||
     value === "metrology" ||
     value === "measurement"
   );
@@ -146,11 +150,13 @@ export function parseDetachedWindowContext(
   );
   const mod = params.get("detachedModule");
   const host = params.get("hostWindow")?.trim();
+  const tabId = params.get("tabId")?.trim() || null;
   if (!isDetachableModule(mod) || !host) {
     return null;
   }
   return {
     module: mod,
     hostWindowLabel: host,
+    tabId,
   };
 }

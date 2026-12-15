@@ -740,6 +740,12 @@
   "activity.openedInSeparateWindow": "{module} 已在独立视窗中打开",
   "activity.separateWindowHint": "独立视窗中的编辑会与主项目视窗实时同步。",
   "activity.remoteDetachDisabled": "独立模块视窗仅支持本地项目。",
+  "tabs.newTab": "新建标签页",
+  "tabs.duplicateTab": "复制标签页",
+  "tabs.closeTab": "关闭标签页",
+  "tabs.openInSeparateWindow": "在独立视窗中打开",
+  "tabs.dragOutToDetachHint": "松开以在独立视窗中打开",
+  "tabs.detachedCount": "{count} 个独立视窗",
   "drawings.lock": "锁定",
   "drawings.locked": "已锁定",
   "drawings.lockAnnotset": "锁定标注集",
@@ -1332,5 +1338,6 @@
   "server.confirmSwitchAccount": "确定退出 @{username} 并在“{label}”上切换账户吗？",
   "server.confirmDisconnect": "确定断开与“{label}”的连接并关闭当前远程项目吗？",
   "server.autoSaveActiveNotice": "自动保存已开启，更改已自动保存到服务器，无需手动保存。",
-  "metrology.toolTransform": "缩放移动"
+  "metrology.toolTransform": "缩放移动",
+  "dimensions.openTableView": "列表视图"
 }

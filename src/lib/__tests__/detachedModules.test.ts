@@ -7,10 +7,10 @@ import {
 } from "../detachedModules";
 
 describe("detachedModules", () => {
-  it("recognizes all five detachable modules and rejects invalid values", () => {
+  it("recognizes all four detachable modules and rejects invalid values", () => {
     expect(isDetachableModule("project")).toBe(true);
     expect(isDetachableModule("drawing")).toBe(true);
-    expect(isDetachableModule("annotations")).toBe(true);
+    expect(isDetachableModule("annotations")).toBe(false);
     expect(isDetachableModule("metrology")).toBe(true);
     expect(isDetachableModule("measurement")).toBe(true);
     expect(isDetachableModule("unknown")).toBe(false);
@@ -23,12 +23,23 @@ describe("detachedModules", () => {
     ).toEqual({
       module: "metrology",
       hostWindowLabel: "main",
+      tabId: null,
+    });
+    expect(
+      parseDetachedWindowContext(
+        "?detachedModule=measurement&hostWindow=main&tabId=measurement-tab-2",
+      ),
+    ).toEqual({
+      module: "measurement",
+      hostWindowLabel: "main",
+      tabId: "measurement-tab-2",
     });
     expect(
       parseDetachedWindowContext("?detachedModule=project&hostWindow=main"),
     ).toEqual({
       module: "project",
       hostWindowLabel: "main",
+      tabId: null,
     });
     expect(
       parseDetachedWindowContext("?detachedModule=invalid&hostWindow=main"),
@@ -38,8 +49,8 @@ describe("detachedModules", () => {
   });
 
   it("builds deterministic child window labels", () => {
-    expect(buildDetachedWindowLabel("main", "annotations")).toBe(
-      "panel-main-annotations",
+    expect(buildDetachedWindowLabel("main", "drawing")).toBe(
+      "panel-main-drawing",
     );
     expect(buildDetachedWindowLabel("project-1", "measurement")).toBe(
       "panel-project-1-measurement",
@@ -60,7 +71,7 @@ describe("detachedModules", () => {
     expect(
       resolveModuleNavigationTarget({
         currentWindow: "host",
-        targetModule: "annotations",
+        targetModule: "measurement",
         hostDetachedModules: detached,
       }),
     ).toBe("switch_local");

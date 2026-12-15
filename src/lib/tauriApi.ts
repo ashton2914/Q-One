@@ -525,19 +525,36 @@ export async function openModuleWindow(params: {
   module: string;
   projectName?: string | null;
   moduleLabel?: string | null;
+  tabId?: string | null;
 }): Promise<string | null> {
   if (!isTauriRuntime()) return null;
   return await invoke<string>("open_module_window", {
     module: params.module,
     projectName: params.projectName ?? null,
     moduleLabel: params.moduleLabel ?? null,
+    tabId: params.tabId ?? null,
   });
 }
 
-export async function closeModuleWindow(module: string): Promise<void> {
+export async function closeModuleWindow(
+  module: string,
+  tabId?: string | null,
+): Promise<void> {
   if (!isTauriRuntime()) return;
   try {
-    await invoke<void>("close_module_window", { module });
+    await invoke<void>("close_module_window", {
+      module,
+      tabId: tabId ?? null,
+    });
+  } catch {
+    // Ignore outside Tauri runtime
+  }
+}
+
+export async function focusWindowByLabel(label: string): Promise<void> {
+  if (!isTauriRuntime()) return;
+  try {
+    await invoke<void>("focus_window_by_label", { label });
   } catch {
     // Ignore outside Tauri runtime
   }

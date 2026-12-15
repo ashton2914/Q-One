@@ -740,6 +740,12 @@
   "activity.openedInSeparateWindow": "{module} est ouvert dans une fenêtre séparée",
   "activity.separateWindowHint": "Les modifications sont synchronisées en direct avec la fenêtre principale.",
   "activity.remoteDetachDisabled": "Les fenêtres séparées sont disponibles uniquement pour les projets locaux.",
+  "tabs.newTab": "Nouvel onglet",
+  "tabs.duplicateTab": "Dupliquer l'onglet",
+  "tabs.closeTab": "Fermer l'onglet",
+  "tabs.openInSeparateWindow": "Ouvrir dans une fenêtre séparée",
+  "tabs.dragOutToDetachHint": "Relâcher pour ouvrir dans une fenêtre séparée",
+  "tabs.detachedCount": "{count} en fenêtre",
   "drawings.lock": "Verrouiller",
   "drawings.locked": "Verrouillé",
   "drawings.lockAnnotset": "Verrouiller la Annotset",
@@ -1332,5 +1338,6 @@
   "metrology.planDelete": "Delete plan",
   "metrology.planDeleteConfirm": "Delete measurement plan \"{name}\"?",
   "metrology.planAtLeastOneSelected": "At least one measurement plan must remain selected",
-  "metrology.toolTransform": "Redimensionner et déplacer"
+  "metrology.toolTransform": "Redimensionner et déplacer",
+  "dimensions.openTableView": "Vue tableau"
 }

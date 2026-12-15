@@ -92,6 +92,7 @@ export interface AnnotationsWorkspaceProps {
     category: string;
     scrollTop: number;
   }) => void;
+  onClose?: () => void;
 }
 
 type CategoryTab = "all" | AnnotationKind;
@@ -163,6 +164,7 @@ export const AnnotationsWorkspace = memo(function AnnotationsWorkspace({
   onNotify,
   restoreState,
   onStateChange,
+  onClose,
 }: AnnotationsWorkspaceProps) {
   const { t } = useI18n();
   const [mode, setMode] = useState<DisplayMode>("view");
@@ -537,7 +539,20 @@ export const AnnotationsWorkspace = memo(function AnnotationsWorkspace({
 
   if (!activeDrawing) {
     return (
-      <main className="flex flex-1 items-center justify-center bg-surface-canvas p-8">
+      <main className="relative flex flex-1 items-center justify-center bg-surface-canvas p-8">
+        {onClose && (
+          <div className="absolute top-3 right-3">
+            <IconButton
+              variant="ghost"
+              size="xs"
+              aria-label={t("common.close")}
+              title={t("common.close")}
+              onClick={onClose}
+            >
+              <X className="h-4 w-4" />
+            </IconButton>
+          </div>
+        )}
         <EmptyState
           size="sm"
           icon={<Table2 className="h-5 w-5" />}
@@ -1232,6 +1247,20 @@ export const AnnotationsWorkspace = memo(function AnnotationsWorkspace({
                     count: totalFilteredCount,
                   })}
             </span>
+          )}
+          {onClose && (
+            <>
+              <div className="mx-1 h-4 w-px bg-border-subtle" />
+              <IconButton
+                variant="ghost"
+                size="xs"
+                aria-label={t("common.close")}
+                title={t("common.close")}
+                onClick={onClose}
+              >
+                <X className="h-4 w-4" />
+              </IconButton>
+            </>
           )}
         </div>
       </div>
