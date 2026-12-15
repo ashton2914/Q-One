@@ -858,8 +858,6 @@ pub fn list_part_groups(
     #[derive(Clone)]
     struct RawMember {
         id: String,
-        part_id: String,
-        group_key: String,
         principal_type: String,
         principal_id: String,
         include_downstream: bool,
@@ -870,12 +868,10 @@ pub fn list_part_groups(
         let (id, pid, gkey, ptype, prid, inc) =
             row.map_err(|e| format!("Failed to decode part group member: {e}"))?;
         by_part_group
-            .entry((pid.clone(), gkey.clone()))
+            .entry((pid, gkey))
             .or_default()
             .push(RawMember {
                 id,
-                part_id: pid,
-                group_key: gkey,
                 principal_type: ptype,
                 principal_id: prid,
                 include_downstream: inc,

@@ -2,6 +2,7 @@ use clap::{Parser, Subcommand};
 use qone_server::build_router;
 use qone_server::config::{
     default_config_path, load_or_create_identity_key, load_or_init_config, save_config,
+    ServerConfig,
 };
 use qone_server::db::Db;
 use qone_server::keychain::{
@@ -25,6 +26,10 @@ enum Commands {
     Init {
         #[arg(long, default_value = "./qone-server-data")]
         data_dir: PathBuf,
+        #[arg(long)]
+        host: Option<String>,
+        #[arg(long)]
+        port: Option<u16>,
     },
     /// Start Q-One Server
     Serve {
@@ -32,6 +37,10 @@ enum Commands {
         config: Option<PathBuf>,
         #[arg(long, default_value = "./qone-server-data")]
         data_dir: PathBuf,
+        #[arg(long)]
+        host: Option<String>,
+        #[arg(long)]
+        port: Option<u16>,
         #[arg(long)]
         unlock: bool,
     },
@@ -92,9 +101,16 @@ enum ConfigCommands {
 fn main() {
     let cli = Cli::parse();
     match cli.command {
-        Commands::Init { data_dir } => {
+        Commands::Init {
+            data_dir,
+            host,
+            port,
+        } => {
             let cfg_path = default_config_path(&data_dir);
-            let cfg = load_or_init_config(&cfg_path, &data_dir).expect("init config failed");
+            let mut cfg = load_or_init_config(&cfg_path, &data_dir).expect("init config failed");
+            if apply_network_overrides(&mut cfg, host, port) {
+                save_config(&cfg_path, &cfg).expect("save config failed");
+            }
             let (_, fp) = load_or_create_identity_key(&data_dir).expect("identity key failed");
             println!("Initialized Q-One Server in {}", data_dir.display());
             println!("Listen: {}:{}", cfg.host, cfg.port);
@@ -167,10 +183,13 @@ fn main() {
         Commands::Serve {
             config,
             data_dir,
+            host,
+            port,
             unlock,
         } => {
             let cfg_path = config.unwrap_or_else(|| default_config_path(&data_dir));
-            let cfg = load_or_init_config(&cfg_path, &data_dir).expect("load config failed");
+            let mut cfg = load_or_init_config(&cfg_path, &data_dir).expect("load config failed");
+            apply_network_overrides(&mut cfg, host, port);
             let (identity_key, fp) =
                 load_or_create_identity_key(&data_dir).expect("identity key failed");
             let db = Db::open(&data_dir).expect("open db failed");
@@ -268,6 +287,27 @@ fn main() {
     }
 }
 
+fn apply_network_overrides(
+    cfg: &mut ServerConfig,
+    host: Option<String>,
+    port: Option<u16>,
+) -> bool {
+    let mut changed = false;
+    if let Some(h) = host {
+        if cfg.host != h {
+            cfg.host = h;
+            changed = true;
+        }
+    }
+    if let Some(p) = port {
+        if cfg.port != p {
+            cfg.port = p;
+            changed = true;
+        }
+    }
+    changed
+}
+
 fn prompt_line(prompt: &str) -> String {
     use std::io::{self, Write};
     print!("{prompt}");
@@ -275,4 +315,122 @@ fn prompt_line(prompt: &str) -> String {
     let mut line = String::new();
     io::stdin().read_line(&mut line).expect("read line failed");
     line.trim().to_string()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::path::Path;
+
+    #[test]
+    fn init_parses_optional_host_and_port() {
+        let cli = Cli::try_parse_from([
+            "q-one-server",
+            "init",
+            "--data-dir",
+            "/tmp/d",
+            "--host",
+            "0.0.0.0",
+            "--port",
+            "8742",
+        ])
+        .expect("init with --host and --port should parse");
+        match cli.command {
+            Commands::Init {
+                data_dir,
+                host,
+                port,
+            } => {
+                assert_eq!(data_dir, PathBuf::from("/tmp/d"));
+                assert_eq!(host.as_deref(), Some("0.0.0.0"));
+                assert_eq!(port, Some(8742));
+            }
+            _ => panic!("expected Commands::Init"),
+        }
+
+        let cli_default = Cli::try_parse_from(["q-one-server", "init", "--data-dir", "/tmp/d"])
+            .expect("init without --host/--port should parse");
+        match cli_default.command {
+            Commands::Init {
+                data_dir,
+                host,
+                port,
+            } => {
+                assert_eq!(data_dir, PathBuf::from("/tmp/d"));
+                assert_eq!(host, None);
+                assert_eq!(port, None);
+            }
+            _ => panic!("expected Commands::Init"),
+        }
+    }
+
+    #[test]
+    fn serve_parses_optional_host_and_port() {
+        let cli = Cli::try_parse_from([
+            "q-one-server",
+            "serve",
+            "--data-dir",
+            "/tmp/d",
+            "--host",
+            "0.0.0.0",
+            "--port",
+            "8742",
+        ])
+        .expect("serve with --host and --port should parse");
+        match cli.command {
+            Commands::Serve {
+                data_dir,
+                host,
+                port,
+                ..
+            } => {
+                assert_eq!(data_dir, PathBuf::from("/tmp/d"));
+                assert_eq!(host.as_deref(), Some("0.0.0.0"));
+                assert_eq!(port, Some(8742));
+            }
+            _ => panic!("expected Commands::Serve"),
+        }
+
+        let cli_default = Cli::try_parse_from(["q-one-server", "serve", "--data-dir", "/tmp/d"])
+            .expect("serve without --host/--port should parse");
+        match cli_default.command {
+            Commands::Serve {
+                data_dir,
+                host,
+                port,
+                ..
+            } => {
+                assert_eq!(data_dir, PathBuf::from("/tmp/d"));
+                assert_eq!(host, None);
+                assert_eq!(port, None);
+            }
+            _ => panic!("expected Commands::Serve"),
+        }
+    }
+
+    #[test]
+    fn apply_network_overrides_updates_only_provided_fields() {
+        let mut cfg = ServerConfig::default_for_dir(Path::new("/tmp/d"));
+        assert!(!apply_network_overrides(&mut cfg, None, None));
+        assert_eq!(cfg.host, "127.0.0.1");
+        assert_eq!(cfg.port, 7480);
+
+        assert!(apply_network_overrides(
+            &mut cfg,
+            Some("0.0.0.0".to_string()),
+            None
+        ));
+        assert_eq!(cfg.host, "0.0.0.0");
+        assert_eq!(cfg.port, 7480);
+
+        assert!(apply_network_overrides(&mut cfg, None, Some(8742)));
+        assert_eq!(cfg.host, "0.0.0.0");
+        assert_eq!(cfg.port, 8742);
+
+        assert!(!apply_network_overrides(
+            &mut cfg,
+            Some("0.0.0.0".to_string()),
+            Some(8742)
+        ));
+    }
 }

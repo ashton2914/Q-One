@@ -124,7 +124,7 @@ else
 fi
 
 mkdir -p "$DATA_DIR"
-"$BIN_PATH" init --data-dir "$DATA_DIR" --host "$HOST" --port "$PORT" || true
+"$BIN_PATH" init --data-dir "$DATA_DIR" --host "$HOST" --port "$PORT"
 
 if [[ "$NO_SERVICE" == "0" ]]; then
   if [[ "$OS" == "Linux" ]] && command -v systemctl >/dev/null 2>&1; then
@@ -136,7 +136,7 @@ After=network.target
 
 [Service]
 Type=simple
-ExecStart=${BIN_PATH} serve --data-dir ${DATA_DIR} --host ${HOST} --port ${PORT}
+ExecStart=${BIN_PATH} serve --data-dir "${DATA_DIR}" --host ${HOST} --port ${PORT}
 Restart=on-failure
 RestartSec=3
 
@@ -155,7 +155,7 @@ After=network.target
 
 [Service]
 Type=simple
-ExecStart=${BIN_PATH} serve --data-dir ${DATA_DIR} --host ${HOST} --port ${PORT}
+ExecStart=${BIN_PATH} serve --data-dir "${DATA_DIR}" --host ${HOST} --port ${PORT}
 Restart=on-failure
 RestartSec=3
 
