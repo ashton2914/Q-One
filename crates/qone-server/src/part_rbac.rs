@@ -16,8 +16,14 @@ pub const PART_GROUP_KEYS: [&str; 6] = [
     "measurement_admin",
 ];
 
+pub const PROJECT_GROUP_KEYS: [&str; 2] = ["project_access", "project_admin"];
+
 pub fn is_valid_group_key(key: &str) -> bool {
     PART_GROUP_KEYS.contains(&key)
+}
+
+pub fn is_valid_project_group_key(key: &str) -> bool {
+    PROJECT_GROUP_KEYS.contains(&key)
 }
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq, Eq)]
@@ -80,13 +86,23 @@ pub struct PartGroupMemberEntry {
     pub principal_id: String,
     pub principal_name: String,
     pub principal_subtitle: Option<String>,
+    pub include_downstream: bool,
+    pub inherited: bool,
+    pub inherited_from_part_id: Option<String>,
+    pub inherited_from_part_name: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct PartGroupState {
     pub group_key: String,
-    pub include_downstream: bool,
+    pub members: Vec<PartGroupMemberEntry>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ProjectGroupState {
+    pub group_key: String,
     pub members: Vec<PartGroupMemberEntry>,
 }
 
@@ -105,7 +121,9 @@ fn load_user_display_map(db: &Db, keychain: &KeychainState) -> HashMap<String, (
     }
     if let Ok(conn) = db.conn.lock() {
         if let Ok(mut stmt) = conn.prepare("SELECT id, username FROM users") {
-            if let Ok(rows) = stmt.query_map([], |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?))) {
+            if let Ok(rows) =
+                stmt.query_map([], |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?)))
+            {
                 for row in rows.flatten() {
                     map.insert(row.0, (row.1.clone(), row.1));
                 }
@@ -155,6 +173,71 @@ fn load_team_full_paths(conn: &Connection) -> Result<HashMap<String, String>, St
         paths.insert(id.clone(), segments.join(" / "));
     }
     Ok(paths)
+}
+
+fn resolve_principal_label(
+    conn: &Connection,
+    user_map: &HashMap<String, (String, String)>,
+    team_paths: &HashMap<String, String>,
+    principal_type: &str,
+    principal_id: &str,
+) -> Result<(String, Option<String>), String> {
+    if principal_type == "team" {
+        let name = team_paths
+            .get(principal_id)
+            .cloned()
+            .unwrap_or_else(|| principal_id.to_string());
+        Ok((name, None))
+    } else if let Some((dn, un)) = user_map.get(principal_id) {
+        Ok((dn.clone(), Some(format!("@{un}"))))
+    } else {
+        let un: Option<String> = conn
+            .query_row(
+                "SELECT username FROM users WHERE id = ?1",
+                params![principal_id],
+                |r| r.get(0),
+            )
+            .optional()
+            .map_err(|e| format!("Failed to resolve username: {e}"))?;
+        match un {
+            Some(u) => Ok((u.clone(), Some(format!("@{u}")))),
+            None => Ok((principal_id.to_string(), None)),
+        }
+    }
+}
+
+fn validate_principal_exists(
+    conn: &Connection,
+    user_map: &HashMap<String, (String, String)>,
+    team_paths: &HashMap<String, String>,
+    principal_type: &str,
+    principal_id: &str,
+) -> Result<(String, Option<String>), String> {
+    if principal_type == "team" {
+        let Some(full_name) = team_paths.get(principal_id).cloned() else {
+            return Err("Team not found".to_string());
+        };
+        Ok((full_name, None))
+    } else if principal_type == "user" {
+        let un: Option<String> = conn
+            .query_row(
+                "SELECT username FROM users WHERE id = ?1",
+                params![principal_id],
+                |r| r.get(0),
+            )
+            .optional()
+            .map_err(|e| format!("Failed to check user: {e}"))?;
+        let Some(un) = un else {
+            return Err("User not found".to_string());
+        };
+        let (dn, u) = user_map
+            .get(principal_id)
+            .cloned()
+            .unwrap_or_else(|| (un.clone(), un));
+        Ok((dn, Some(format!("@{u}"))))
+    } else {
+        Err("principalType must be 'team' or 'user'".to_string())
+    }
 }
 
 pub fn list_teams(db: &Db, keychain: &KeychainState) -> Result<Vec<TeamSummary>, String> {
@@ -372,12 +455,16 @@ pub fn delete_team(db: &Db, team_id: &str) -> Result<(), String> {
             }
         }
     }
-    // Promote direct child teams to the deleted team's parent so they are not orphaned.
     conn.execute(
         "UPDATE teams SET parent_id = ?1 WHERE parent_id = ?2",
         params![parent_of_deleted, team_id],
     )
     .map_err(|e| format!("Failed to reparent child teams: {e}"))?;
+    conn.execute(
+        "DELETE FROM project_group_members WHERE principal_type = 'team' AND principal_id = ?1",
+        params![team_id],
+    )
+    .map_err(|e| format!("Failed to remove team project memberships: {e}"))?;
     conn.execute(
         "DELETE FROM part_group_members WHERE principal_type = 'team' AND principal_id = ?1",
         params![team_id],
@@ -463,160 +550,7 @@ pub fn user_effective_team_ids(conn: &Connection, user_id: &str) -> Result<HashS
     Ok(result)
 }
 
-fn load_group_settings_map(
-    conn: &Connection,
-    project_id: &str,
-) -> Result<HashMap<(String, String), bool>, String> {
-    let mut stmt = conn
-        .prepare(
-            "SELECT part_id, group_key, include_downstream FROM part_group_settings WHERE project_id = ?1",
-        )
-        .map_err(|e| format!("Failed to query part group settings: {e}"))?;
-    let rows = stmt
-        .query_map(params![project_id], |r| {
-            Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?, r.get::<_, i64>(2)? != 0))
-        })
-        .map_err(|e| format!("Failed to read part group settings: {e}"))?;
-    let mut map = HashMap::new();
-    for row in rows {
-        let (part_id, group_key, inc) =
-            row.map_err(|e| format!("Failed to decode part group setting: {e}"))?;
-        map.insert((part_id, group_key), inc);
-    }
-    Ok(map)
-}
-
-pub fn list_part_groups(
-    db: &Db,
-    keychain: &KeychainState,
-    project_id: &str,
-    part_id: &str,
-) -> Result<Vec<PartGroupState>, String> {
-    let user_map = load_user_display_map(db, keychain);
-    let conn = db.conn.lock().map_err(|_| "DB lock poisoned".to_string())?;
-    let team_paths = load_team_full_paths(&conn)?;
-    let settings = load_group_settings_map(&conn, project_id)?;
-
-    let mut stmt = conn
-        .prepare(
-            r#"
-            SELECT id, group_key, principal_type, principal_id
-            FROM part_group_members
-            WHERE project_id = ?1 AND part_id = ?2
-            ORDER BY CASE principal_type WHEN 'team' THEN 0 ELSE 1 END, id ASC
-            "#,
-        )
-        .map_err(|e| format!("Failed to query part group members: {e}"))?;
-    let rows = stmt
-        .query_map(params![project_id, part_id], |r| {
-            Ok((
-                r.get::<_, String>(0)?,
-                r.get::<_, String>(1)?,
-                r.get::<_, String>(2)?,
-                r.get::<_, String>(3)?,
-            ))
-        })
-        .map_err(|e| format!("Failed to read part group members: {e}"))?;
-
-    let mut by_group: HashMap<String, Vec<PartGroupMemberEntry>> = HashMap::new();
-    for row in rows {
-        let (id, group_key, principal_type, principal_id) =
-            row.map_err(|e| format!("Failed to decode part group member: {e}"))?;
-        let (principal_name, principal_subtitle) = if principal_type == "team" {
-            let name = team_paths
-                .get(&principal_id)
-                .cloned()
-                .unwrap_or_else(|| principal_id.clone());
-            (name, None)
-        } else {
-            if let Some((dn, un)) = user_map.get(&principal_id) {
-                (dn.clone(), Some(format!("@{un}")))
-            } else {
-                let un: Option<String> = conn
-                    .query_row(
-                        "SELECT username FROM users WHERE id = ?1",
-                        params![principal_id],
-                        |r| r.get(0),
-                    )
-                    .optional()
-                    .map_err(|e| format!("Failed to resolve username: {e}"))?;
-                match un {
-                    Some(u) => (u.clone(), Some(format!("@{u}"))),
-                    None => (principal_id.clone(), None),
-                }
-            }
-        };
-        by_group
-            .entry(group_key)
-            .or_default()
-            .push(PartGroupMemberEntry {
-                id,
-                principal_type,
-                principal_id,
-                principal_name,
-                principal_subtitle,
-            });
-    }
-
-    let mut out = Vec::with_capacity(PART_GROUP_KEYS.len());
-    for key in PART_GROUP_KEYS {
-        let include_downstream = settings
-            .get(&(part_id.to_string(), key.to_string()))
-            .copied()
-            .unwrap_or(false);
-        let mut members = by_group.remove(key).unwrap_or_default();
-        members.sort_by(|a, b| {
-            let a_rank = if a.principal_type == "team" { 0 } else { 1 };
-            let b_rank = if b.principal_type == "team" { 0 } else { 1 };
-            a_rank
-                .cmp(&b_rank)
-                .then_with(|| a.principal_name.to_lowercase().cmp(&b.principal_name.to_lowercase()))
-        });
-        out.push(PartGroupState {
-            group_key: key.to_string(),
-            include_downstream,
-            members,
-        });
-    }
-    Ok(out)
-}
-
-pub fn set_part_group_downstream(
-    db: &Db,
-    project_id: &str,
-    part_id: &str,
-    group_key: &str,
-    include_downstream: bool,
-) -> Result<(), String> {
-    if !is_valid_group_key(group_key) {
-        return Err(format!("Invalid part group key '{group_key}'"));
-    }
-    let conn = db.conn.lock().map_err(|_| "DB lock poisoned".to_string())?;
-    conn.execute(
-        r#"
-        INSERT INTO part_group_settings (project_id, part_id, group_key, include_downstream)
-        VALUES (?1, ?2, ?3, ?4)
-        ON CONFLICT(project_id, part_id, group_key) DO UPDATE SET include_downstream = excluded.include_downstream
-        "#,
-        params![project_id, part_id, group_key, if include_downstream { 1 } else { 0 }],
-    )
-    .map_err(|e| format!("Failed to update part group setting: {e}"))?;
-    Ok(())
-}
-
-/// Checks whether `(principal_type, principal_id)` already has `Part Access` on `part_id`
-/// directly or inherited from an upstream part whose `access` group has `include_downstream = true`
-/// (including parent teams for nested teams, and team membership for users).
-fn principal_has_part_access(
-    conn: &Connection,
-    project_id: &str,
-    part_id: &str,
-    principal_type: &str,
-    principal_id: &str,
-    part_parents: &HashMap<String, Option<String>>,
-) -> Result<bool, String> {
-    let settings = load_group_settings_map(conn, project_id)?;
-
+fn load_team_ancestors_map(conn: &Connection) -> Result<HashMap<String, Option<String>>, String> {
     let mut parent_by_team: HashMap<String, Option<String>> = HashMap::new();
     let mut team_stmt = conn
         .prepare("SELECT id, parent_id FROM teams")
@@ -628,8 +562,16 @@ fn principal_has_part_access(
         let (tid, pid) = row.map_err(|e| format!("Failed to decode team: {e}"))?;
         parent_by_team.insert(tid, pid);
     }
+    Ok(parent_by_team)
+}
 
-    let allowed_teams: HashSet<String> = if principal_type == "team" {
+fn principal_allowed_teams(
+    conn: &Connection,
+    principal_type: &str,
+    principal_id: &str,
+) -> Result<HashSet<String>, String> {
+    if principal_type == "team" {
+        let parent_by_team = load_team_ancestors_map(conn)?;
         let mut set = HashSet::new();
         let mut cursor = Some(principal_id.to_string());
         while let Some(tid) = cursor {
@@ -638,25 +580,480 @@ fn principal_has_part_access(
             }
             cursor = parent_by_team.get(&tid).cloned().flatten();
         }
-        set
+        Ok(set)
     } else {
-        user_effective_team_ids(conn, principal_id)?
+        user_effective_team_ids(conn, principal_id)
+    }
+}
+
+fn has_project_group_match(
+    conn: &Connection,
+    project_id: &str,
+    group_keys: &[&str],
+    principal_type: &str,
+    principal_id: &str,
+) -> Result<bool, String> {
+    let allowed_teams = principal_allowed_teams(conn, principal_type, principal_id)?;
+    let mut stmt = conn
+        .prepare(
+            "SELECT group_key, principal_type, principal_id FROM project_group_members WHERE project_id = ?1",
+        )
+        .map_err(|e| format!("Failed to query project group members: {e}"))?;
+    let rows = stmt
+        .query_map(params![project_id], |r| {
+            Ok((
+                r.get::<_, String>(0)?,
+                r.get::<_, String>(1)?,
+                r.get::<_, String>(2)?,
+            ))
+        })
+        .map_err(|e| format!("Failed to read project group members: {e}"))?;
+    for row in rows {
+        let (gk, pt, pid) = row.map_err(|e| format!("Failed to decode project group member: {e}"))?;
+        if !group_keys.contains(&gk.as_str()) {
+            continue;
+        }
+        if (principal_type == "user" && pt == "user" && pid == principal_id)
+            || (pt == "team" && allowed_teams.contains(&pid))
+        {
+            return Ok(true);
+        }
+    }
+    Ok(false)
+}
+
+pub fn is_effective_project_admin(
+    db: &Db,
+    project_id: &str,
+    user: &AuthenticatedUser,
+) -> Result<bool, String> {
+    if user.is_server_admin {
+        return Ok(true);
+    }
+    let conn = db.conn.lock().map_err(|_| "DB lock poisoned".to_string())?;
+    let legacy_pa: bool = conn
+        .query_row(
+            "SELECT COALESCE((SELECT is_project_admin FROM project_members WHERE project_id = ?1 AND user_id = ?2), 0)",
+            params![project_id, user.user_id],
+            |r| Ok(r.get::<_, i64>(0)? != 0),
+        )
+        .map_err(|e| format!("Failed to check project membership: {e}"))?;
+    if legacy_pa {
+        return Ok(true);
+    }
+    has_project_group_match(&conn, project_id, &["project_admin"], "user", &user.user_id)
+}
+
+pub fn has_effective_project_access(
+    db: &Db,
+    project_id: &str,
+    user_id: &str,
+) -> Result<bool, String> {
+    let conn = db.conn.lock().map_err(|_| "DB lock poisoned".to_string())?;
+    has_project_group_match(
+        &conn,
+        project_id,
+        &["project_access", "project_admin"],
+        "user",
+        user_id,
+    )
+}
+
+pub fn list_project_groups(
+    db: &Db,
+    keychain: &KeychainState,
+    project_id: &str,
+) -> Result<Vec<ProjectGroupState>, String> {
+    let user_map = load_user_display_map(db, keychain);
+    let conn = db.conn.lock().map_err(|_| "DB lock poisoned".to_string())?;
+    let team_paths = load_team_full_paths(&conn)?;
+
+    let mut stmt = conn
+        .prepare(
+            r#"
+            SELECT id, group_key, principal_type, principal_id
+            FROM project_group_members
+            WHERE project_id = ?1
+            ORDER BY CASE principal_type WHEN 'team' THEN 0 ELSE 1 END, id ASC
+            "#,
+        )
+        .map_err(|e| format!("Failed to query project group members: {e}"))?;
+    let rows = stmt
+        .query_map(params![project_id], |r| {
+            Ok((
+                r.get::<_, String>(0)?,
+                r.get::<_, String>(1)?,
+                r.get::<_, String>(2)?,
+                r.get::<_, String>(3)?,
+            ))
+        })
+        .map_err(|e| format!("Failed to read project group members: {e}"))?;
+
+    let mut by_group: HashMap<String, Vec<PartGroupMemberEntry>> = HashMap::new();
+    for row in rows {
+        let (id, group_key, principal_type, principal_id) =
+            row.map_err(|e| format!("Failed to decode project group member: {e}"))?;
+        let (principal_name, principal_subtitle) = resolve_principal_label(
+            &conn,
+            &user_map,
+            &team_paths,
+            &principal_type,
+            &principal_id,
+        )?;
+        by_group
+            .entry(group_key)
+            .or_default()
+            .push(PartGroupMemberEntry {
+                id,
+                principal_type,
+                principal_id,
+                principal_name,
+                principal_subtitle,
+                include_downstream: false,
+                inherited: false,
+                inherited_from_part_id: None,
+                inherited_from_part_name: None,
+            });
+    }
+
+    let mut out = Vec::with_capacity(PROJECT_GROUP_KEYS.len());
+    for key in PROJECT_GROUP_KEYS {
+        let mut members = by_group.remove(key).unwrap_or_default();
+        members.sort_by(|a, b| {
+            let a_rank = if a.principal_type == "team" { 0 } else { 1 };
+            let b_rank = if b.principal_type == "team" { 0 } else { 1 };
+            a_rank
+                .cmp(&b_rank)
+                .then_with(|| a.principal_name.to_lowercase().cmp(&b.principal_name.to_lowercase()))
+        });
+        out.push(ProjectGroupState {
+            group_key: key.to_string(),
+            members,
+        });
+    }
+    Ok(out)
+}
+
+pub fn add_project_group_member(
+    db: &Db,
+    keychain: &KeychainState,
+    project_id: &str,
+    group_key: &str,
+    principal_type: &str,
+    principal_id: &str,
+) -> Result<PartGroupMemberEntry, String> {
+    if !is_valid_project_group_key(group_key) {
+        return Err(format!("Invalid project group key '{group_key}'"));
+    }
+    let user_map = if principal_type == "user" {
+        load_user_display_map(db, keychain)
+    } else {
+        HashMap::new()
+    };
+    let conn = db.conn.lock().map_err(|_| "DB lock poisoned".to_string())?;
+    let team_paths = load_team_full_paths(&conn)?;
+    let (principal_name, principal_subtitle) = validate_principal_exists(
+        &conn,
+        &user_map,
+        &team_paths,
+        principal_type,
+        principal_id,
+    )?;
+
+    let id = format!("prgm_{}", Uuid::new_v4().simple());
+    conn.execute(
+        r#"
+        INSERT INTO project_group_members (id, project_id, group_key, principal_type, principal_id)
+        VALUES (?1, ?2, ?3, ?4, ?5)
+        ON CONFLICT(project_id, group_key, principal_type, principal_id) DO NOTHING
+        "#,
+        params![id, project_id, group_key, principal_type, principal_id],
+    )
+    .map_err(|e| format!("Failed to add project group member: {e}"))?;
+
+    let stored_id: String = conn
+        .query_row(
+            r#"
+            SELECT id FROM project_group_members
+            WHERE project_id = ?1 AND group_key = ?2 AND principal_type = ?3 AND principal_id = ?4
+            "#,
+            params![project_id, group_key, principal_type, principal_id],
+            |r| r.get(0),
+        )
+        .map_err(|e| format!("Failed to reload project group member: {e}"))?;
+
+    Ok(PartGroupMemberEntry {
+        id: stored_id,
+        principal_type: principal_type.to_string(),
+        principal_id: principal_id.to_string(),
+        principal_name,
+        principal_subtitle,
+        include_downstream: false,
+        inherited: false,
+        inherited_from_part_id: None,
+        inherited_from_part_name: None,
+    })
+}
+
+pub fn remove_project_group_member(
+    db: &Db,
+    project_id: &str,
+    group_key: &str,
+    principal_type: &str,
+    principal_id: &str,
+) -> Result<(), String> {
+    let conn = db.conn.lock().map_err(|_| "DB lock poisoned".to_string())?;
+    conn.execute(
+        r#"
+        DELETE FROM project_group_members
+        WHERE project_id = ?1 AND group_key = ?2 AND principal_type = ?3 AND principal_id = ?4
+        "#,
+        params![project_id, group_key, principal_type, principal_id],
+    )
+    .map_err(|e| format!("Failed to remove project group member: {e}"))?;
+    Ok(())
+}
+
+pub fn list_part_groups(
+    db: &Db,
+    keychain: &KeychainState,
+    project_id: &str,
+    part_id: &str,
+    parts: &[Part],
+) -> Result<Vec<PartGroupState>, String> {
+    let user_map = load_user_display_map(db, keychain);
+    let conn = db.conn.lock().map_err(|_| "DB lock poisoned".to_string())?;
+    let team_paths = load_team_full_paths(&conn)?;
+
+    let mut stmt = conn
+        .prepare(
+            r#"
+            SELECT id, part_id, group_key, principal_type, principal_id, include_downstream
+            FROM part_group_members
+            WHERE project_id = ?1
+            ORDER BY CASE principal_type WHEN 'team' THEN 0 ELSE 1 END, id ASC
+            "#,
+        )
+        .map_err(|e| format!("Failed to query part group members: {e}"))?;
+    let rows = stmt
+        .query_map(params![project_id], |r| {
+            Ok((
+                r.get::<_, String>(0)?,
+                r.get::<_, String>(1)?,
+                r.get::<_, String>(2)?,
+                r.get::<_, String>(3)?,
+                r.get::<_, String>(4)?,
+                r.get::<_, i64>(5)? != 0,
+            ))
+        })
+        .map_err(|e| format!("Failed to read part group members: {e}"))?;
+
+    #[derive(Clone)]
+    struct RawMember {
+        id: String,
+        part_id: String,
+        group_key: String,
+        principal_type: String,
+        principal_id: String,
+        include_downstream: bool,
+    }
+
+    let mut by_part_group: HashMap<(String, String), Vec<RawMember>> = HashMap::new();
+    for row in rows {
+        let (id, pid, gkey, ptype, prid, inc) =
+            row.map_err(|e| format!("Failed to decode part group member: {e}"))?;
+        by_part_group
+            .entry((pid.clone(), gkey.clone()))
+            .or_default()
+            .push(RawMember {
+                id,
+                part_id: pid,
+                group_key: gkey,
+                principal_type: ptype,
+                principal_id: prid,
+                include_downstream: inc,
+            });
+    }
+
+    let part_by_id: HashMap<&str, &Part> = parts.iter().map(|p| (p.id.as_str(), p)).collect();
+    let mut ancestors = Vec::new();
+    let mut cursor = part_by_id.get(part_id).and_then(|p| p.parent_id.as_deref());
+    let mut visited = HashSet::new();
+    visited.insert(part_id);
+    while let Some(anc_id) = cursor {
+        if !visited.insert(anc_id) {
+            break;
+        }
+        ancestors.push(anc_id.to_string());
+        cursor = part_by_id.get(anc_id).and_then(|p| p.parent_id.as_deref());
+    }
+
+    let sort_members = |list: &mut Vec<PartGroupMemberEntry>| {
+        list.sort_by(|a, b| {
+            a.inherited
+                .cmp(&b.inherited)
+                .then_with(|| {
+                    let a_rank = if a.principal_type == "team" { 0 } else { 1 };
+                    let b_rank = if b.principal_type == "team" { 0 } else { 1 };
+                    a_rank.cmp(&b_rank)
+                })
+                .then_with(|| a.principal_name.to_lowercase().cmp(&b.principal_name.to_lowercase()))
+        });
     };
 
-    let mut access_members_by_part: HashMap<String, Vec<(String, String)>> = HashMap::new();
+    let mut out = Vec::with_capacity(PART_GROUP_KEYS.len());
+    for key in PART_GROUP_KEYS {
+        let mut members = Vec::new();
+
+        if let Some(direct) = by_part_group.get(&(part_id.to_string(), key.to_string())) {
+            for m in direct {
+                let (principal_name, principal_subtitle) = resolve_principal_label(
+                    &conn,
+                    &user_map,
+                    &team_paths,
+                    &m.principal_type,
+                    &m.principal_id,
+                )?;
+                members.push(PartGroupMemberEntry {
+                    id: m.id.clone(),
+                    principal_type: m.principal_type.clone(),
+                    principal_id: m.principal_id.clone(),
+                    principal_name,
+                    principal_subtitle,
+                    include_downstream: m.include_downstream,
+                    inherited: false,
+                    inherited_from_part_id: None,
+                    inherited_from_part_name: None,
+                });
+            }
+        }
+
+        let mut seen_inherited: HashSet<(String, String)> = HashSet::new();
+        for anc_id in &ancestors {
+            if let Some(anc_members) = by_part_group.get(&(anc_id.clone(), key.to_string())) {
+                let anc_name = part_by_id
+                    .get(anc_id.as_str())
+                    .map(|p| p.name.clone())
+                    .unwrap_or_else(|| anc_id.clone());
+                for m in anc_members {
+                    if !m.include_downstream {
+                        continue;
+                    }
+                    if !seen_inherited.insert((m.principal_type.clone(), m.principal_id.clone())) {
+                        continue;
+                    }
+                    let (principal_name, principal_subtitle) = resolve_principal_label(
+                        &conn,
+                        &user_map,
+                        &team_paths,
+                        &m.principal_type,
+                        &m.principal_id,
+                    )?;
+                    members.push(PartGroupMemberEntry {
+                        id: format!("inherited:{}:{}", anc_id, m.id),
+                        principal_type: m.principal_type.clone(),
+                        principal_id: m.principal_id.clone(),
+                        principal_name,
+                        principal_subtitle,
+                        include_downstream: true,
+                        inherited: true,
+                        inherited_from_part_id: Some(anc_id.clone()),
+                        inherited_from_part_name: Some(anc_name.clone()),
+                    });
+                }
+            }
+        }
+
+        sort_members(&mut members);
+        out.push(PartGroupState {
+            group_key: key.to_string(),
+            members,
+        });
+    }
+    Ok(out)
+}
+
+pub fn set_part_group_member_downstream(
+    db: &Db,
+    project_id: &str,
+    part_id: &str,
+    group_key: &str,
+    principal_type: &str,
+    principal_id: &str,
+    include_downstream: bool,
+) -> Result<(), String> {
+    if !is_valid_group_key(group_key) {
+        return Err(format!("Invalid part group key '{group_key}'"));
+    }
+    let conn = db.conn.lock().map_err(|_| "DB lock poisoned".to_string())?;
+    let affected = conn
+        .execute(
+            r#"
+            UPDATE part_group_members
+            SET include_downstream = ?1
+            WHERE project_id = ?2 AND part_id = ?3 AND group_key = ?4 AND principal_type = ?5 AND principal_id = ?6
+            "#,
+            params![
+                if include_downstream { 1 } else { 0 },
+                project_id,
+                part_id,
+                group_key,
+                principal_type,
+                principal_id
+            ],
+        )
+        .map_err(|e| format!("Failed to update member downstream flag: {e}"))?;
+    if affected == 0 {
+        return Err("Direct part group member not found".to_string());
+    }
+    Ok(())
+}
+
+/// Checks whether `(principal_type, principal_id)` already has `Part Access` on `part_id`
+/// directly, inherited from an upstream part whose member has `include_downstream = true`,
+/// or via project-wide `project_access` / `project_admin`.
+fn principal_has_part_access(
+    conn: &Connection,
+    project_id: &str,
+    part_id: &str,
+    principal_type: &str,
+    principal_id: &str,
+    part_parents: &HashMap<String, Option<String>>,
+) -> Result<bool, String> {
+    if has_project_group_match(
+        conn,
+        project_id,
+        &["project_access", "project_admin"],
+        principal_type,
+        principal_id,
+    )? {
+        return Ok(true);
+    }
+
+    let allowed_teams = principal_allowed_teams(conn, principal_type, principal_id)?;
+    let mut access_members_by_part: HashMap<String, Vec<(String, String, bool)>> = HashMap::new();
     let mut m_stmt = conn
         .prepare(
-            "SELECT part_id, principal_type, principal_id FROM part_group_members WHERE project_id = ?1 AND group_key = 'access'",
+            "SELECT part_id, principal_type, principal_id, include_downstream FROM part_group_members WHERE project_id = ?1 AND group_key = 'access'",
         )
         .map_err(|e| format!("Failed to query access group members: {e}"))?;
     for row in m_stmt
         .query_map(params![project_id], |r| {
-            Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?, r.get::<_, String>(2)?))
+            Ok((
+                r.get::<_, String>(0)?,
+                r.get::<_, String>(1)?,
+                r.get::<_, String>(2)?,
+                r.get::<_, i64>(3)? != 0,
+            ))
         })
         .map_err(|e| format!("Failed to read access group members: {e}"))?
     {
-        let (pid, pt, prid) = row.map_err(|e| format!("Failed to decode access member: {e}"))?;
-        access_members_by_part.entry(pid).or_default().push((pt, prid));
+        let (pid, pt, prid, inc) =
+            row.map_err(|e| format!("Failed to decode access member: {e}"))?;
+        access_members_by_part
+            .entry(pid)
+            .or_default()
+            .push((pt, prid, inc));
     }
 
     let mut cursor = Some(part_id.to_string());
@@ -666,19 +1063,16 @@ fn principal_has_part_access(
             break;
         }
         let is_direct = cur == part_id;
-        let inc_downstream = settings
-            .get(&(cur.clone(), "access".to_string()))
-            .copied()
-            .unwrap_or(false);
-        if is_direct || inc_downstream {
-            if let Some(members) = access_members_by_part.get(&cur) {
-                for (pt, prid) in members {
-                    if principal_type == "user" && pt == "user" && prid == principal_id {
-                        return Ok(true);
-                    }
-                    if pt == "team" && allowed_teams.contains(prid) {
-                        return Ok(true);
-                    }
+        if let Some(members) = access_members_by_part.get(&cur) {
+            for (pt, prid, inc_downstream) in members {
+                if !is_direct && !*inc_downstream {
+                    continue;
+                }
+                if principal_type == "user" && pt == "user" && prid == principal_id {
+                    return Ok(true);
+                }
+                if pt == "team" && allowed_teams.contains(prid) {
+                    return Ok(true);
                 }
             }
         }
@@ -695,15 +1089,12 @@ pub fn add_part_group_member(
     group_key: &str,
     principal_type: &str,
     principal_id: &str,
+    include_downstream: bool,
     part_parents: &HashMap<String, Option<String>>,
 ) -> Result<PartGroupMemberEntry, String> {
     if !is_valid_group_key(group_key) {
         return Err(format!("Invalid part group key '{group_key}'"));
     }
-    if principal_type != "team" && principal_type != "user" {
-        return Err("principalType must be 'team' or 'user'".to_string());
-    }
-
     let user_map = if principal_type == "user" {
         load_user_display_map(db, keychain)
     } else {
@@ -711,30 +1102,14 @@ pub fn add_part_group_member(
     };
 
     let conn = db.conn.lock().map_err(|_| "DB lock poisoned".to_string())?;
-    let (principal_name, principal_subtitle) = if principal_type == "team" {
-        let team_paths = load_team_full_paths(&conn)?;
-        let Some(full_name) = team_paths.get(principal_id).cloned() else {
-            return Err("Team not found".to_string());
-        };
-        (full_name, None)
-    } else {
-        let un: Option<String> = conn
-            .query_row(
-                "SELECT username FROM users WHERE id = ?1",
-                params![principal_id],
-                |r| r.get(0),
-            )
-            .optional()
-            .map_err(|e| format!("Failed to check user: {e}"))?;
-        let Some(un) = un else {
-            return Err("User not found".to_string());
-        };
-        let (dn, u) = user_map
-            .get(principal_id)
-            .cloned()
-            .unwrap_or_else(|| (un.clone(), un));
-        (dn, Some(format!("@{u}")))
-    };
+    let team_paths = load_team_full_paths(&conn)?;
+    let (principal_name, principal_subtitle) = validate_principal_exists(
+        &conn,
+        &user_map,
+        &team_paths,
+        principal_type,
+        principal_id,
+    )?;
 
     if group_key != "access"
         && !principal_has_part_access(
@@ -746,28 +1121,36 @@ pub fn add_part_group_member(
             part_parents,
         )?
     {
-        return Err("Principal must have Part Access on this part before being added to an admin group".to_string());
+        return Err("Principal must have Part Access (or Project Access) before being added to an admin group".to_string());
     }
 
     let id = format!("pgm_{}", Uuid::new_v4().simple());
     conn.execute(
         r#"
-        INSERT INTO part_group_members (id, project_id, part_id, group_key, principal_type, principal_id)
-        VALUES (?1, ?2, ?3, ?4, ?5, ?6)
+        INSERT INTO part_group_members (id, project_id, part_id, group_key, principal_type, principal_id, include_downstream)
+        VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)
         ON CONFLICT(project_id, part_id, group_key, principal_type, principal_id) DO NOTHING
         "#,
-        params![id, project_id, part_id, group_key, principal_type, principal_id],
+        params![
+            id,
+            project_id,
+            part_id,
+            group_key,
+            principal_type,
+            principal_id,
+            if include_downstream { 1 } else { 0 }
+        ],
     )
     .map_err(|e| format!("Failed to add part group member: {e}"))?;
 
-    let stored_id: String = conn
+    let (stored_id, stored_inc): (String, bool) = conn
         .query_row(
             r#"
-            SELECT id FROM part_group_members
+            SELECT id, include_downstream FROM part_group_members
             WHERE project_id = ?1 AND part_id = ?2 AND group_key = ?3 AND principal_type = ?4 AND principal_id = ?5
             "#,
             params![project_id, part_id, group_key, principal_type, principal_id],
-            |r| r.get(0),
+            |r| Ok((r.get(0)?, r.get::<_, i64>(1)? != 0)),
         )
         .map_err(|e| format!("Failed to reload part group member: {e}"))?;
 
@@ -777,6 +1160,10 @@ pub fn add_part_group_member(
         principal_id: principal_id.to_string(),
         principal_name,
         principal_subtitle,
+        include_downstream: stored_inc,
+        inherited: false,
+        inherited_from_part_id: None,
+        inherited_from_part_name: None,
     })
 }
 
@@ -803,7 +1190,10 @@ pub fn remove_part_group_member(
 pub fn project_has_part_acls(db: &Db, project_id: &str) -> Result<bool, String> {
     let conn = db.conn.lock().map_err(|_| "DB lock poisoned".to_string())?;
     conn.query_row(
-        "SELECT EXISTS(SELECT 1 FROM part_group_members WHERE project_id = ?1 AND group_key = 'access')",
+        r#"
+        SELECT EXISTS(SELECT 1 FROM part_group_members WHERE project_id = ?1 AND group_key = 'access')
+            OR EXISTS(SELECT 1 FROM project_group_members WHERE project_id = ?1)
+        "#,
         params![project_id],
         |r| r.get(0),
     )
@@ -812,6 +1202,15 @@ pub fn project_has_part_acls(db: &Db, project_id: &str) -> Result<bool, String> 
 
 pub fn user_has_any_part_access(db: &Db, project_id: &str, user_id: &str) -> Result<bool, String> {
     let conn = db.conn.lock().map_err(|_| "DB lock poisoned".to_string())?;
+    if has_project_group_match(
+        &conn,
+        project_id,
+        &["project_access", "project_admin"],
+        "user",
+        user_id,
+    )? {
+        return Ok(true);
+    }
     let effective_teams = user_effective_team_ids(&conn, user_id)?;
     let mut stmt = conn
         .prepare(
@@ -838,35 +1237,23 @@ pub fn resolve_project_part_caps(
     user: &AuthenticatedUser,
     parts: &[Part],
 ) -> Result<HashMap<String, PartCapabilities>, String> {
-    if user.is_server_admin {
+    if is_effective_project_admin(db, project_id, user)? {
         return Ok(parts
             .iter()
             .map(|p| (p.id.clone(), PartCapabilities::admin_full()))
             .collect());
     }
-    let (is_member, is_pa) = {
+    let is_legacy_member = {
         let conn = db.conn.lock().map_err(|_| "DB lock poisoned".to_string())?;
-        let row: Option<bool> = conn
-            .query_row(
-                "SELECT is_project_admin FROM project_members WHERE project_id = ?1 AND user_id = ?2",
-                params![project_id, user.user_id],
-                |r| Ok(r.get::<_, i64>(0)? != 0),
-            )
-            .optional()
-            .map_err(|e| format!("Failed to check project membership: {e}"))?;
-        match row {
-            Some(pa) => (true, pa),
-            None => (false, false),
-        }
+        conn.query_row(
+            "SELECT EXISTS(SELECT 1 FROM project_members WHERE project_id = ?1 AND user_id = ?2)",
+            params![project_id, user.user_id],
+            |r| r.get::<_, bool>(0),
+        )
+        .map_err(|e| format!("Failed to check project membership: {e}"))?
     };
-    if is_pa {
-        return Ok(parts
-            .iter()
-            .map(|p| (p.id.clone(), PartCapabilities::admin_full()))
-            .collect());
-    }
     if !project_has_part_acls(db, project_id)? {
-        let cap = if is_member {
+        let cap = if is_legacy_member {
             PartCapabilities::admin_full()
         } else {
             PartCapabilities::default()
@@ -911,13 +1298,21 @@ pub fn resolve_part_caps_by_parents(
     part_parents: &HashMap<String, Option<String>>,
 ) -> Result<HashMap<String, PartCapabilities>, String> {
     let conn = db.conn.lock().map_err(|_| "DB lock poisoned".to_string())?;
+    if has_project_group_match(&conn, project_id, &["project_admin"], "user", user_id)? {
+        return Ok(part_parents
+            .keys()
+            .map(|k| (k.clone(), PartCapabilities::admin_full()))
+            .collect());
+    }
+    let has_proj_access =
+        has_project_group_match(&conn, project_id, &["project_access"], "user", user_id)?;
     let effective_teams = user_effective_team_ids(&conn, user_id)?;
-    let settings = load_group_settings_map(&conn, project_id)?;
 
-    let mut members_by_part_group: HashMap<(String, String), Vec<(String, String)>> = HashMap::new();
+    let mut members_by_part_group: HashMap<(String, String), Vec<(String, String, bool)>> =
+        HashMap::new();
     let mut stmt = conn
         .prepare(
-            "SELECT part_id, group_key, principal_type, principal_id FROM part_group_members WHERE project_id = ?1",
+            "SELECT part_id, group_key, principal_type, principal_id, include_downstream FROM part_group_members WHERE project_id = ?1",
         )
         .map_err(|e| format!("Failed to query part group members: {e}"))?;
     for row in stmt
@@ -927,22 +1322,18 @@ pub fn resolve_part_caps_by_parents(
                 r.get::<_, String>(1)?,
                 r.get::<_, String>(2)?,
                 r.get::<_, String>(3)?,
+                r.get::<_, i64>(4)? != 0,
             ))
         })
         .map_err(|e| format!("Failed to read part group members: {e}"))?
     {
-        let (pid, gkey, pt, prid) = row.map_err(|e| format!("Failed to decode part group member: {e}"))?;
+        let (pid, gkey, pt, prid, inc) =
+            row.map_err(|e| format!("Failed to decode part group member: {e}"))?;
         members_by_part_group
             .entry((pid, gkey))
             .or_default()
-            .push((pt, prid));
+            .push((pt, prid, inc));
     }
-
-    let matches_user = |members: &[(String, String)]| -> bool {
-        members.iter().any(|(pt, prid)| {
-            (pt == "user" && prid == user_id) || (pt == "team" && effective_teams.contains(prid))
-        })
-    };
 
     let mut out = HashMap::with_capacity(part_parents.len());
     for part_id in part_parents.keys() {
@@ -959,24 +1350,25 @@ pub fn resolve_part_caps_by_parents(
 
         let has_group = |group_key: &str| -> bool {
             for (depth, anc_id) in chain.iter().enumerate() {
-                let inc_downstream = settings
-                    .get(&(anc_id.clone(), group_key.to_string()))
-                    .copied()
-                    .unwrap_or(false);
-                if depth > 0 && !inc_downstream {
-                    continue;
-                }
-                if let Some(members) = members_by_part_group.get(&(anc_id.clone(), group_key.to_string()))
+                if let Some(members) =
+                    members_by_part_group.get(&(anc_id.clone(), group_key.to_string()))
                 {
-                    if matches_user(members) {
-                        return true;
+                    for (pt, prid, inc_downstream) in members {
+                        if depth > 0 && !*inc_downstream {
+                            continue;
+                        }
+                        if (pt == "user" && prid == user_id)
+                            || (pt == "team" && effective_teams.contains(prid))
+                        {
+                            return true;
+                        }
                     }
                 }
             }
             false
         };
 
-        if !has_group("access") {
+        if !has_proj_access && !has_group("access") {
             out.insert(part_id.clone(), PartCapabilities::default());
             continue;
         }
@@ -1013,8 +1405,21 @@ pub fn resolve_part_caps_by_parents(
 mod tests {
     use super::*;
 
+    fn mk_part(id: &str, parent_id: Option<&str>, name: &str) -> Part {
+        serde_json::from_value(serde_json::json!({
+            "id": id,
+            "parentId": parent_id,
+            "name": name,
+            "partNumber": "",
+            "revision": "A",
+            "notes": "",
+            "drawingIds": []
+        }))
+        .unwrap()
+    }
+
     #[test]
-    fn nested_team_and_per_group_downstream_caps() {
+    fn nested_team_and_per_member_downstream_caps() {
         let dir = std::env::temp_dir().join(format!("qone_part_rbac_{}", Uuid::new_v4().simple()));
         std::fs::create_dir_all(&dir).unwrap();
         let db = Db::open(&dir).unwrap();
@@ -1034,20 +1439,23 @@ mod tests {
         }
 
         let jdm1 = create_team(&db, "JDM1 Team", "Top OEM team", None).unwrap();
-        let fernvale = create_team(&db, "Fernvale Dev Team", "Product team", Some(&jdm1.id)).unwrap();
-        let other_proj = create_team(&db, "Other Dev Team", "Another project", Some(&jdm1.id)).unwrap();
+        let fernvale =
+            create_team(&db, "Fernvale Dev Team", "Product team", Some(&jdm1.id)).unwrap();
+        let other_proj =
+            create_team(&db, "Other Dev Team", "Another project", Some(&jdm1.id)).unwrap();
         let pm_team = create_team(&db, "PM Team", "PM sub-team", Some(&fernvale.id)).unwrap();
-        let pm_team_other = create_team(&db, "PM Team", "Other PM sub-team", Some(&other_proj.id)).unwrap();
+        let pm_team_other =
+            create_team(&db, "PM Team", "Other PM sub-team", Some(&other_proj.id)).unwrap();
         assert_eq!(pm_team.full_path, "JDM1 Team / Fernvale Dev Team / PM Team");
-        assert_eq!(pm_team_other.full_path, "JDM1 Team / Other Dev Team / PM Team");
-        // Duplicate sibling name under the same parent must fail
+        assert_eq!(
+            pm_team_other.full_path,
+            "JDM1 Team / Other Dev Team / PM Team"
+        );
         assert!(create_team(&db, "PM Team", "Duplicate sibling", Some(&fernvale.id)).is_err());
 
-        // Same user can belong to multiple teams
         add_team_member(&db, &pm_team.id, &alice_id).unwrap();
         add_team_member(&db, &pm_team_other.id, &alice_id).unwrap();
 
-        // Cycle rejection
         assert!(update_team(&db, &jdm1.id, "JDM1 Team", "", Some(&pm_team.id)).is_err());
 
         let conn = db.conn.lock().unwrap();
@@ -1058,23 +1466,82 @@ mod tests {
         .unwrap();
         drop(conn);
 
+        let parts = vec![
+            mk_part("root", None, "System"),
+            mk_part("sub", Some("root"), "Sub-Assembly"),
+            mk_part("leaf", Some("sub"), "Component"),
+        ];
         let mut parents = HashMap::new();
         parents.insert("root".to_string(), None);
         parents.insert("sub".to_string(), Some("root".to_string()));
         parents.insert("leaf".to_string(), Some("sub".to_string()));
 
-        // Bob cannot be added to drawing_admin without Part Access
-        assert!(add_part_group_member(&db, &kc, "proj1", "sub", "drawing_admin", "user", &bob_id, &parents).is_err());
+        // Bob cannot be added to drawing_admin without Part Access or Project Access
+        assert!(add_part_group_member(
+            &db,
+            &kc,
+            "proj1",
+            "sub",
+            "drawing_admin",
+            "user",
+            &bob_id,
+            false,
+            &parents
+        )
+        .is_err());
 
         // Grant JDM1 Team Part Access on sub (include_downstream = false by default)
-        add_part_group_member(&db, &kc, "proj1", "sub", "access", "team", &jdm1.id, &parents).unwrap();
+        add_part_group_member(
+            &db,
+            &kc,
+            "proj1",
+            "sub",
+            "access",
+            "team",
+            &jdm1.id,
+            false,
+            &parents,
+        )
+        .unwrap();
         let caps_default = resolve_part_caps_by_parents(&db, "proj1", &alice_id, &parents).unwrap();
         assert!(caps_default["sub"].can_view);
         assert!(!caps_default["leaf"].can_view, "downstream should be off by default");
 
-        // Enable include_downstream for access on sub; leave drawing_admin default (false)
-        set_part_group_downstream(&db, "proj1", "sub", "access", true).unwrap();
-        add_part_group_member(&db, &kc, "proj1", "sub", "drawing_admin", "team", &pm_team.id, &parents).unwrap();
+        // Enable per-member include_downstream for JDM1 Team on sub
+        set_part_group_member_downstream(
+            &db,
+            "proj1",
+            "sub",
+            "access",
+            "team",
+            &jdm1.id,
+            true,
+        )
+        .unwrap();
+
+        // Leaf part must list JDM1 Team as inherited (read-only) in access group
+        let leaf_groups = list_part_groups(&db, &kc, "proj1", "leaf", &parts).unwrap();
+        let leaf_access = leaf_groups.iter().find(|g| g.group_key == "access").unwrap();
+        assert_eq!(leaf_access.members.len(), 1);
+        assert!(leaf_access.members[0].inherited);
+        assert_eq!(
+            leaf_access.members[0].inherited_from_part_name.as_deref(),
+            Some("Sub-Assembly")
+        );
+
+        // Add PM Team to drawing_admin on sub (include_downstream = false)
+        add_part_group_member(
+            &db,
+            &kc,
+            "proj1",
+            "sub",
+            "drawing_admin",
+            "team",
+            &pm_team.id,
+            false,
+            &parents,
+        )
+        .unwrap();
 
         let alice_caps = resolve_part_caps_by_parents(&db, "proj1", &alice_id, &parents).unwrap();
         assert!(!alice_caps["root"].can_view);
@@ -1082,6 +1549,13 @@ mod tests {
         assert!(alice_caps["sub"].can_manage_drawings);
         assert!(alice_caps["leaf"].can_view);
         assert!(!alice_caps["leaf"].can_manage_drawings);
+
+        // Project Access grants Bob global read-only visibility across root, sub, leaf
+        add_project_group_member(&db, &kc, "proj1", "project_access", "user", &bob_id).unwrap();
+        let bob_caps = resolve_part_caps_by_parents(&db, "proj1", &bob_id, &parents).unwrap();
+        assert!(bob_caps["root"].can_view);
+        assert!(!bob_caps["root"].can_manage_parts);
+        assert!(bob_caps["leaf"].can_view);
 
         let _ = std::fs::remove_dir_all(&dir);
     }

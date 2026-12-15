@@ -1322,17 +1322,9 @@ async fn supply_chain_teams_roles_and_part_subtree_isolation_e2e() {
     }
 
     // Grant Vendor A team Part Access to `sub`, Vendor A Drawing sub-team to Drawing Admin on `sub`,
-    // and v_part to Part Access + Part Admin on `sub` (explicitly enable includeDownstream for access & part_admin)
+    // and v_part to Part Access + Part Admin on `sub` (per-member includeDownstream)
     let (st, _) = admin
-        .call("project.partGroups.setDownstream", json!({ "projectId": pid, "partId": "sub", "groupKey": "access", "includeDownstream": true }))
-        .await;
-    assert_eq!(st, 200);
-    let (st, _) = admin
-        .call("project.partGroups.setDownstream", json!({ "projectId": pid, "partId": "sub", "groupKey": "part_admin", "includeDownstream": true }))
-        .await;
-    assert_eq!(st, 200);
-    let (st, _) = admin
-        .call("project.partGroups.addMember", json!({ "projectId": pid, "partId": "sub", "groupKey": "access", "principalType": "team", "principalId": team_id }))
+        .call("project.partGroups.addMember", json!({ "projectId": pid, "partId": "sub", "groupKey": "access", "principalType": "team", "principalId": team_id, "includeDownstream": true }))
         .await;
     assert_eq!(st, 200);
     let (st, _) = admin
@@ -1344,7 +1336,11 @@ async fn supply_chain_teams_roles_and_part_subtree_isolation_e2e() {
         .await;
     assert_eq!(st, 200);
     let (st, _) = admin
-        .call("project.partGroups.addMember", json!({ "projectId": pid, "partId": "sub", "groupKey": "part_admin", "principalType": "user", "principalId": part_admin_id }))
+        .call("project.partGroups.setMemberDownstream", json!({ "projectId": pid, "partId": "sub", "groupKey": "access", "principalType": "user", "principalId": part_admin_id, "includeDownstream": true }))
+        .await;
+    assert_eq!(st, 200);
+    let (st, _) = admin
+        .call("project.partGroups.addMember", json!({ "projectId": pid, "partId": "sub", "groupKey": "part_admin", "principalType": "user", "principalId": part_admin_id, "includeDownstream": true }))
         .await;
     assert_eq!(st, 200);
 
@@ -1394,12 +1390,19 @@ async fn supply_chain_teams_roles_and_part_subtree_isolation_e2e() {
         .await;
     assert_eq!(st, 403);
 
-    // Sub-assembly Part Admin can add a child under `sub` without losing upstream `sys`!
+    // Part Admin on `sub` can manage module admins on `sub`, but CANNOT modify the global BOM (`project.savePartTree` -> 403)
     let (mut part_client, _) = E2eeTestClient::connect(&base_url, Some(&fp)).await;
     let (st, pl) = part_client.call("auth.login", json!({ "username": "v_part", "password": "pw" })).await;
     assert_eq!(st, 200);
     part_client.auth_token = Some(pl["result"]["token"].as_str().unwrap().to_string());
-    let (st, pt_res) = part_client
+    let (st, _) = part_client
+        .call(
+            "project.partGroups.addMember",
+            json!({ "projectId": pid, "partId": "sub", "groupKey": "annotset_admin", "principalType": "user", "principalId": view_id }),
+        )
+        .await;
+    assert_eq!(st, 200);
+    let (st, _) = part_client
         .call(
             "project.savePartTree",
             json!({
@@ -1412,8 +1415,32 @@ async fn supply_chain_teams_roles_and_part_subtree_isolation_e2e() {
             }),
         )
         .await;
+    assert_eq!(st, 403, "Part Admin must not edit BOM part tree");
+
+    // Grant v_part Project Admin via project.projectGroups.addMember -> can now edit global BOM
+    let (st, _) = admin
+        .call(
+            "project.projectGroups.addMember",
+            json!({ "projectId": pid, "groupKey": "project_admin", "principalType": "user", "principalId": part_admin_id }),
+        )
+        .await;
     assert_eq!(st, 200);
-    assert_eq!(pt_res["result"]["payload"].as_array().unwrap().len(), 3);
+    let (st, pt_res) = part_client
+        .call(
+            "project.savePartTree",
+            json!({
+                "projectId": pid,
+                "parts": [
+                    { "id": "sys", "parentId": null, "name": "System Assembly", "partNumber": "SYS-1", "revision": "A", "notes": "", "drawingIds": ["drw-sys"] },
+                    { "id": "sub", "parentId": "sys", "name": "Sub-Assembly A", "partNumber": "SUB-A", "revision": "A", "notes": "", "drawingIds": ["drw-sub"] },
+                    { "id": "comp", "parentId": "sub", "name": "Component A1", "partNumber": "CMP-1", "revision": "A", "notes": "", "drawingIds": [] },
+                    { "id": "comp2", "parentId": "sub", "name": "Component A2", "partNumber": "CMP-2", "revision": "A", "notes": "", "drawingIds": [] }
+                ]
+            }),
+        )
+        .await;
+    assert_eq!(st, 200);
+    assert_eq!(pt_res["result"]["payload"].as_array().unwrap().len(), 4);
 
     // Admin still sees all 4 parts including `sys`, and `sub` still has parentId == "sys"
     let (st, admin_pt) = admin.call("project.getUnit", json!({ "projectId": pid, "unitKey": "part_tree" })).await;

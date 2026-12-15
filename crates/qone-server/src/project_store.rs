@@ -5,8 +5,8 @@ use crate::keychain::{
     verify_password, KeychainState,
 };
 use crate::part_rbac::{
-    filter_parts_rooted_subtree, project_has_part_acls, resolve_project_part_caps,
-    user_has_any_part_access, EffectivePartCaps,
+    filter_parts_rooted_subtree, is_effective_project_admin, project_has_part_acls,
+    resolve_project_part_caps, user_has_any_part_access, EffectivePartCaps,
 };
 use chrono::Utc;
 use qone_core::archive::{stream_assemble_qone_from_blobs, stream_extract_qone_to_blobs};
@@ -878,13 +878,14 @@ pub fn get_unit(
     let has_acls = project_has_part_acls(db, project_id)?;
     let (_, all_parts) = load_all_parts(db, keychain, project_id)?;
     let caps = resolve_project_part_caps(db, project_id, user, &all_parts)?;
-    if !user.is_server_admin {
+    let is_pa = is_effective_project_admin(db, project_id, user)?;
+    if !is_pa {
         let ctx = load_permission_context(db, project_id, &user.user_id, None, None, false)?;
         let has_any_visible = caps.values().any(|c| c.can_view);
         if !ctx.is_member && !has_any_visible {
             return Err("Forbidden: user is not a member of this project.".to_string());
         }
-        if has_acls && !ctx.is_project_admin && !has_any_visible {
+        if has_acls && !has_any_visible {
             return Err("Forbidden: no visible parts in this project.".to_string());
         }
     }
@@ -916,7 +917,7 @@ pub fn get_unit(
     if unit_key == "part_tree" {
         let filtered = filter_parts_rooted_subtree(&all_parts, &caps);
         payload = serde_json::to_value(filtered).map_err(|e| e.to_string())?;
-    } else if has_acls && !user.is_server_admin {
+    } else if has_acls && !is_pa {
         let drw_map = build_drawing_part_map(&all_parts);
         if let Some(pid) = resolve_unit_part_id(unit_key, Some(&payload), &drw_map) {
             if !caps.get(&pid).is_some_and(|c| c.can_view) {
@@ -943,15 +944,14 @@ pub fn get_project_outline(
     let has_acls = project_has_part_acls(db, project_id)?;
     let (_, all_parts) = load_all_parts(db, keychain, project_id)?;
     let caps = resolve_project_part_caps(db, project_id, user, &all_parts)?;
-    let mut is_pa = user.is_server_admin;
-    if !user.is_server_admin {
+    let is_pa = is_effective_project_admin(db, project_id, user)?;
+    if !is_pa {
         let ctx = load_permission_context(db, project_id, &user.user_id, None, None, false)?;
-        is_pa = ctx.is_project_admin;
         let has_any_visible = caps.values().any(|c| c.can_view);
         if !ctx.is_member && !has_any_visible {
             return Err("Forbidden: user is not a member of this project.".to_string());
         }
-        if has_acls && !is_pa && !has_any_visible {
+        if has_acls && !has_any_visible {
             return Err("Forbidden: no visible parts in this project.".to_string());
         }
     }
@@ -1464,97 +1464,16 @@ pub async fn update_part_tree_for_user(
     let project_mutex = locks.get(project_id);
     let _guard = project_mutex.lock().await;
 
-    let (current_version, all_parts) =
+    if !is_effective_project_admin(db, project_id, actor).map_err(CommitError::Other)? {
+        return Err(CommitError::Forbidden(
+            "Forbidden: Project Admin or Server Admin permission required to edit the BOM part tree."
+                .to_string(),
+        ));
+    }
+
+    let (current_version, _) =
         load_all_parts(db, keychain, project_id).map_err(CommitError::Other)?;
-    let caps =
-        resolve_project_part_caps(db, project_id, actor, &all_parts).map_err(CommitError::Other)?;
-    let is_pa = if actor.is_server_admin {
-        true
-    } else {
-        let ctx = load_permission_context(db, project_id, &actor.user_id, None, None, false)
-            .map_err(CommitError::Other)?;
-        ctx.is_project_admin
-    };
-
-    let merged_parts: Vec<Part> = if is_pa {
-        updated_visible_parts
-    } else {
-        let can_manage_any = caps.values().any(|c| c.can_manage_parts);
-        if !can_manage_any {
-            return Err(CommitError::Forbidden(
-                "Forbidden: Part Admin or Project Admin permission required.".to_string(),
-            ));
-        }
-        let visible_set: std::collections::HashSet<&str> = caps
-            .iter()
-            .filter(|(_, c)| c.can_view)
-            .map(|(id, _)| id.as_str())
-            .collect();
-        let manageable_set: std::collections::HashSet<&str> = caps
-            .iter()
-            .filter(|(_, c)| c.can_manage_parts)
-            .map(|(id, _)| id.as_str())
-            .collect();
-
-        let existing_by_id: HashMap<&str, &Part> =
-            all_parts.iter().map(|p| (p.id.as_str(), p)).collect();
-        let mut incoming_by_id: HashMap<String, Part> = updated_visible_parts
-            .iter()
-            .map(|p| (p.id.clone(), p.clone()))
-            .collect();
-
-        // Preserve original upstream parentId for exposed roots whose parentId was stripped on read
-        for (pid, inc) in incoming_by_id.iter_mut() {
-            if let Some(orig) = existing_by_id.get(pid.as_str()) {
-                if !manageable_set.contains(pid.as_str()) && inc != *orig {
-                    return Err(CommitError::Forbidden(format!(
-                        "Forbidden: cannot modify part '{pid}' outside your managed subtree."
-                    )));
-                }
-                if inc.parent_id.is_none() {
-                    if let Some(ref orig_parent) = orig.parent_id {
-                        if !visible_set.contains(orig_parent.as_str()) {
-                            inc.parent_id = Some(orig_parent.clone());
-                        }
-                    }
-                }
-            } else {
-                // Newly added part: parent_id must be inside manageable_set
-                let Some(ref p_parent) = inc.parent_id else {
-                    return Err(CommitError::Forbidden(
-                        "Forbidden: Part Admin can only add child parts under a managed part."
-                            .to_string(),
-                    ));
-                };
-                if !manageable_set.contains(p_parent.as_str()) {
-                    return Err(CommitError::Forbidden(
-                        "Forbidden: parent part is outside your managed subtree.".to_string(),
-                    ));
-                }
-            }
-        }
-
-        let mut out = Vec::new();
-        for orig in &all_parts {
-            if !visible_set.contains(orig.id.as_str()) {
-                out.push(orig.clone());
-            } else if let Some(updated) = incoming_by_id.remove(&orig.id) {
-                out.push(updated);
-            } else if !manageable_set.contains(orig.id.as_str()) {
-                return Err(CommitError::Forbidden(format!(
-                    "Forbidden: cannot delete part '{}' outside your managed subtree.",
-                    orig.id
-                )));
-            }
-        }
-        // Append newly created parts
-        for p in updated_visible_parts {
-            if let Some(new_part) = incoming_by_id.remove(&p.id) {
-                out.push(new_part);
-            }
-        }
-        out
-    };
+    let merged_parts = updated_visible_parts;
 
     let enc_mode = is_encrypted_mode(db).map_err(CommitError::Other)?;
     let new_payload = serde_json::to_value(&merged_parts).map_err(|e| CommitError::Other(e.to_string()))?;
@@ -1606,19 +1525,12 @@ pub async fn update_part_tree_for_user(
     tx.commit().map_err(|e| CommitError::Other(e.to_string()))?;
     drop(conn);
 
-    let filtered_for_caller = if is_pa {
-        merged_parts
-    } else {
-        let next_caps = resolve_project_part_caps(db, project_id, actor, &merged_parts)
-            .map_err(CommitError::Other)?;
-        filter_parts_rooted_subtree(&merged_parts, &next_caps)
-    };
     Ok(UnitEnvelope {
         unit_key: "part_tree".to_string(),
         version: new_version,
         updated_at: now,
         updated_by: actor.username.clone(),
-        payload: serde_json::to_value(filtered_for_caller).unwrap(),
+        payload: serde_json::to_value(merged_parts).unwrap(),
     })
 }
 
@@ -1870,6 +1782,15 @@ pub fn list_projects(
                     WHERE pgm.project_id = p.id AND pgm.group_key = 'access' AND pgm.principal_type = 'team'
                       AND pgm.principal_id IN (SELECT team_id FROM effective_teams)
                 )
+                OR EXISTS (
+                    SELECT 1 FROM project_group_members prgm
+                    WHERE prgm.project_id = p.id AND prgm.principal_type = 'user' AND prgm.principal_id = ?1
+                )
+                OR EXISTS (
+                    SELECT 1 FROM project_group_members prgm
+                    WHERE prgm.project_id = p.id AND prgm.principal_type = 'team'
+                      AND prgm.principal_id IN (SELECT team_id FROM effective_teams)
+                )
              ORDER BY p.updated_at DESC"
         };
         let mut stmt = conn.prepare(sql).map_err(|e| e.to_string())?;
@@ -1889,8 +1810,10 @@ pub fn list_projects(
     };
 
     let mut out = Vec::new();
-    for (id, name, created_at, updated_at, member_count, is_project_admin) in raw_rows {
-        let can_manage_parts = if actor.is_server_admin || is_project_admin {
+    for (id, name, created_at, updated_at, member_count, is_pa_col) in raw_rows {
+        let is_project_admin =
+            is_pa_col || is_effective_project_admin(db, &id, actor).unwrap_or(false);
+        let can_manage_parts = if is_project_admin {
             true
         } else {
             let (_, parts) = load_all_parts(db, keychain, &id).unwrap_or((0, Vec::new()));

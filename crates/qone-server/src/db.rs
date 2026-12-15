@@ -201,13 +201,27 @@ impl Db {
                 group_key TEXT NOT NULL,
                 principal_type TEXT NOT NULL,
                 principal_id TEXT NOT NULL,
+                include_downstream INTEGER NOT NULL DEFAULT 0,
                 UNIQUE(project_id, part_id, group_key, principal_type, principal_id)
+            );
+
+            CREATE TABLE IF NOT EXISTS project_group_members (
+                id TEXT PRIMARY KEY,
+                project_id TEXT NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
+                group_key TEXT NOT NULL,
+                principal_type TEXT NOT NULL,
+                principal_id TEXT NOT NULL,
+                UNIQUE(project_id, group_key, principal_type, principal_id)
             );
             "#,
         )
         .map_err(|e| format!("Failed to run SQLite migrations: {e}"))?;
         let _ = conn.execute(
             "ALTER TABLE teams ADD COLUMN parent_id TEXT REFERENCES teams(id) ON DELETE SET NULL",
+            [],
+        );
+        let _ = conn.execute(
+            "ALTER TABLE part_group_members ADD COLUMN include_downstream INTEGER NOT NULL DEFAULT 0",
             [],
         );
         let teams_ddl: String = conn

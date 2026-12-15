@@ -135,17 +135,27 @@ export type PartGroupKey =
   | "metrology_admin"
   | "measurement_admin";
 
+export type ProjectGroupKey = "project_access" | "project_admin";
+
 export interface PartGroupMemberEntry {
   id: string;
   principalType: "team" | "user";
   principalId: string;
   principalName: string;
   principalSubtitle?: string | null;
+  includeDownstream: boolean;
+  inherited: boolean;
+  inheritedFromPartId?: string | null;
+  inheritedFromPartName?: string | null;
 }
 
 export interface PartGroupState {
   groupKey: PartGroupKey;
-  includeDownstream: boolean;
+  members: PartGroupMemberEntry[];
+}
+
+export interface ProjectGroupState {
+  groupKey: ProjectGroupKey;
   members: PartGroupMemberEntry[];
 }
 

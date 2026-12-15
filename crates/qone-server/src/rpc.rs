@@ -14,9 +14,10 @@ use crate::keychain::{
     unlock_with_admin_password, KeychainState,
 };
 use crate::part_rbac::{
-    add_part_group_member, add_team_member, create_team, delete_team,
-    filter_parts_rooted_subtree, list_part_groups, list_teams, remove_part_group_member,
-    remove_team_member, resolve_project_part_caps, set_part_group_downstream, update_team,
+    add_part_group_member, add_project_group_member, add_team_member, create_team, delete_team,
+    filter_parts_rooted_subtree, is_effective_project_admin, list_part_groups,
+    list_project_groups, list_teams, remove_part_group_member, remove_project_group_member,
+    remove_team_member, resolve_project_part_caps, set_part_group_member_downstream, update_team,
 };
 use crate::project_store::{
     commit_unit, create_empty_project, delete_project, delete_unit, disable_encrypted_mode,
@@ -957,17 +958,29 @@ async fn dispatch_authed_rpc(
             if !user.is_server_admin && visible_parts.is_empty() && !all_parts.is_empty() {
                 return RpcInnerResponse::err(403, "Forbidden: no visible parts in this project.");
             }
+            let can_edit_part_tree =
+                is_effective_project_admin(&state.db, project_id, user).unwrap_or(false);
             let mut part_groups = std::collections::HashMap::new();
             for p in &visible_parts {
-                if let Ok(groups) = list_part_groups(&state.db, &state.keychain, project_id, &p.id) {
+                if let Ok(groups) =
+                    list_part_groups(&state.db, &state.keychain, project_id, &p.id, &all_parts)
+                {
                     part_groups.insert(p.id.clone(), groups);
                 }
             }
+            let project_groups = if can_edit_part_tree {
+                list_project_groups(&state.db, &state.keychain, project_id).unwrap_or_default()
+            } else {
+                Vec::new()
+            };
             let teams = list_teams(&state.db, &state.keychain).unwrap_or_default();
             let users = list_users(&state.db, &state.keychain).unwrap_or_default();
             RpcInnerResponse::ok(serde_json::json!({
                 "parts": visible_parts,
                 "capabilities": caps,
+                "canEditPartTree": can_edit_part_tree,
+                "canManageProjectPermissions": can_edit_part_tree,
+                "projectGroups": project_groups,
                 "partGroups": part_groups,
                 "teams": teams,
                 "users": users,
@@ -1011,10 +1024,53 @@ async fn dispatch_authed_rpc(
                 Err(CommitError::Other(e)) => RpcInnerResponse::err(400, e),
             }
         }
-        "project.partGroups.setDownstream" => {
+        "project.projectGroups.addMember" => {
+            let project_id = params["projectId"].as_str().unwrap_or("");
+            let group_key = params["groupKey"].as_str().unwrap_or("");
+            let principal_type = params["principalType"].as_str().unwrap_or("");
+            let principal_id = params["principalId"].as_str().unwrap_or("");
+
+            if !is_effective_project_admin(&state.db, project_id, user).unwrap_or(false) {
+                return RpcInnerResponse::err(403, "Forbidden: Project Admin or Server Admin required.");
+            }
+            match add_project_group_member(
+                &state.db,
+                &state.keychain,
+                project_id,
+                group_key,
+                principal_type,
+                principal_id,
+            ) {
+                Ok(entry) => RpcInnerResponse::ok(serde_json::to_value(entry).unwrap()),
+                Err(e) => RpcInnerResponse::err(400, e),
+            }
+        }
+        "project.projectGroups.removeMember" => {
+            let project_id = params["projectId"].as_str().unwrap_or("");
+            let group_key = params["groupKey"].as_str().unwrap_or("");
+            let principal_type = params["principalType"].as_str().unwrap_or("");
+            let principal_id = params["principalId"].as_str().unwrap_or("");
+
+            if !is_effective_project_admin(&state.db, project_id, user).unwrap_or(false) {
+                return RpcInnerResponse::err(403, "Forbidden: Project Admin or Server Admin required.");
+            }
+            match remove_project_group_member(
+                &state.db,
+                project_id,
+                group_key,
+                principal_type,
+                principal_id,
+            ) {
+                Ok(_) => RpcInnerResponse::ok(serde_json::json!({ "ok": true })),
+                Err(e) => RpcInnerResponse::err(400, e),
+            }
+        }
+        "project.partGroups.setMemberDownstream" => {
             let project_id = params["projectId"].as_str().unwrap_or("");
             let part_id = params["partId"].as_str().unwrap_or("");
             let group_key = params["groupKey"].as_str().unwrap_or("");
+            let principal_type = params["principalType"].as_str().unwrap_or("");
+            let principal_id = params["principalId"].as_str().unwrap_or("");
             let include_downstream = params["includeDownstream"].as_bool().unwrap_or(false);
 
             let (_, all_parts) = match load_all_parts(&state.db, &state.keychain, project_id) {
@@ -1028,7 +1084,15 @@ async fn dispatch_authed_rpc(
             if !caps.get(part_id).is_some_and(|c| c.can_manage_parts) {
                 return RpcInnerResponse::err(403, "Forbidden: Part Admin or Project Admin required.");
             }
-            match set_part_group_downstream(&state.db, project_id, part_id, group_key, include_downstream) {
+            match set_part_group_member_downstream(
+                &state.db,
+                project_id,
+                part_id,
+                group_key,
+                principal_type,
+                principal_id,
+                include_downstream,
+            ) {
                 Ok(_) => RpcInnerResponse::ok(serde_json::json!({ "ok": true })),
                 Err(e) => RpcInnerResponse::err(400, e),
             }
@@ -1039,6 +1103,7 @@ async fn dispatch_authed_rpc(
             let group_key = params["groupKey"].as_str().unwrap_or("");
             let principal_type = params["principalType"].as_str().unwrap_or("");
             let principal_id = params["principalId"].as_str().unwrap_or("");
+            let include_downstream = params["includeDownstream"].as_bool().unwrap_or(false);
 
             let (_, all_parts) = match load_all_parts(&state.db, &state.keychain, project_id) {
                 Ok(r) => r,
@@ -1063,6 +1128,7 @@ async fn dispatch_authed_rpc(
                 group_key,
                 principal_type,
                 principal_id,
+                include_downstream,
                 &part_parents,
             ) {
                 Ok(entry) => RpcInnerResponse::ok(serde_json::to_value(entry).unwrap()),
