@@ -25,13 +25,13 @@ const TARGET_MAP = {
     triple: "aarch64-apple-darwin",
     hostPlatform: "darwin",
     label: "macOS (Apple Silicon / arm64)",
-    bundleDir: "src-tauri/target/aarch64-apple-darwin/release/bundle",
+    bundleDir: "target/aarch64-apple-darwin/release/bundle",
   },
   "windows-x64": {
     triple: "x86_64-pc-windows-msvc",
     hostPlatform: "win32",
     label: "Windows (x86_64)",
-    bundleDir: "src-tauri/target/x86_64-pc-windows-msvc/release/bundle",
+    bundleDir: "target/x86_64-pc-windows-msvc/release/bundle",
   },
 };
 
