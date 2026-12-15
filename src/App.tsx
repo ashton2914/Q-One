@@ -4,12 +4,15 @@ import { getCurrentWebview } from "@tauri-apps/api/webview";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import {
   Download,
+  ExternalLink,
   FilePlus2,
   FileWarning,
   FolderOpen,
   FolderPlus,
   History,
+  Minimize2,
   Network,
+  Save,
   Server,
   ShieldCheck,
   Users,
@@ -223,17 +226,22 @@ import {
   applyUiZoom,
   clearDrawings,
   clearProjectPassword,
+  closeAllDetachedWindows,
+  closeModuleWindow,
   completeMcpRenderRequest,
   createNewWindow,
+  focusHostWindow,
   focusProjectWindowIfOpen,
   getDrawingBytes,
   getMcpStatus,
   importPdf,
   loadAppSettings,
+  openModuleWindow,
   openProject,
   pickOpenProjectFile,
   pickPdfFile,
   pickSaveProjectFile,
+  relayWindowMessage,
   releaseProjectLock,
   removeDrawingBytes,
   removeProjectAssetBytes,
@@ -246,6 +254,19 @@ import {
   takeStartupProjectPath,
   type AppSettings,
 } from "./lib/tauriApi";
+import {
+  buildDetachedWindowLabel,
+  DETACHED_MODULE_CLOSED_EVENT,
+  isDetachableModule,
+  MODULE_SYNC_PATCH_EVENT,
+  MODULE_SYNC_REQUEST_EVENT,
+  MODULE_SYNC_STATE_EVENT,
+  parseDetachedWindowContext,
+  resolveModuleNavigationTarget,
+  type DetachableModule,
+  type ModuleSyncPatchPayload,
+  type ModuleSyncStatePayload,
+} from "./lib/detachedModules";
 import {
   buildDimensionHighlightScrollRequest,
   computeHighlightUnionRegion,
@@ -304,7 +325,67 @@ interface StatusMessage {
 }
 
 export default function App() {
-  const [activeModule, setActiveModule] = useState<ActiveModule>("project");
+  const detachedContext = useMemo(
+    () =>
+      parseDetachedWindowContext(
+        typeof window !== "undefined" ? window.location.search : "",
+      ),
+    [],
+  );
+  const isDetachedWindow = detachedContext !== null;
+  const [detachedModules, setDetachedModules] = useState<Set<DetachableModule>>(
+    () => new Set(),
+  );
+  const detachedModulesRef = useRef(detachedModules);
+  detachedModulesRef.current = detachedModules;
+  const applyingSyncRef = useRef(false);
+  const syncRevisionRef = useRef(0);
+  const pendingChildDirtyRef = useRef(false);
+  const lastAppliedScrollPageKeyRef = useRef<number | null>(null);
+  const lastAppliedScrollSidebarKeyRef = useRef<number | null>(null);
+  const lastAppliedAnnotLocateKeyRef = useRef<number | null>(null);
+  const projectNameForSyncRef = useRef<string | null>(null);
+
+  const [activeModule, setActiveModuleState] = useState<ActiveModule>(
+    () => detachedContext?.module ?? "project",
+  );
+  const setActiveModule = useCallback(
+    (nextModule: ActiveModule) => {
+      const target = resolveModuleNavigationTarget({
+        currentWindow: detachedContext ? "detached" : "host",
+        detachedModule: detachedContext?.module ?? null,
+        targetModule: nextModule,
+        hostDetachedModules: detachedModulesRef.current,
+      });
+      if (target === "noop") {
+        return;
+      }
+      if (target === "relay_to_host" && detachedContext) {
+        void relayWindowMessage(
+          detachedContext.hostWindowLabel,
+          MODULE_SYNC_PATCH_EVENT,
+          {
+            kind: "navigate",
+            sourceWindow: getCurrentWindow().label,
+            sourceModule: detachedContext.module,
+            targetModule: nextModule,
+            focusHost: true,
+          } satisfies ModuleSyncPatchPayload,
+        );
+        return;
+      }
+      if (target === "focus_detached") {
+        void openModuleWindow({
+          module: nextModule,
+          projectName: projectNameForSyncRef.current,
+          moduleLabel: moduleDisplayLabelRef.current(nextModule),
+        });
+        return;
+      }
+      setActiveModuleState(nextModule);
+    },
+    [detachedContext],
+  );
   const [project, setProject] = useState<ProjectData | null>(null);
   const [projectFilePath, setProjectFilePath] = useState<string | null>(null);
   const [selectedPartId, setSelectedPartId] = useState<string | null>(null);
@@ -643,6 +724,7 @@ export default function App() {
   mcpProjectRef.current = project;
 
   useEffect(() => {
+    if (isDetachedWindow) return;
     const currentId = project?.projectId ?? null;
     if (!project || currentId !== lastSyncedMcpProjectIdRef.current) {
       lastSyncedMcpProjectIdRef.current = currentId;
@@ -653,11 +735,12 @@ export default function App() {
       void syncMcpProjectState(project, projectFilePath);
     }, 150);
     return () => window.clearTimeout(timer);
-  }, [project, projectFilePath]);
+  }, [isDetachedWindow, project, projectFilePath]);
 
   useEffect(() => {
+    if (isDetachedWindow) return;
     void setWindowTitle(project?.name ?? null);
-  }, [project?.name]);
+  }, [isDetachedWindow, project?.name]);
   const [pdfBytes, setPdfBytes] = useState<Uint8Array | null>(null);
   const [currentPage, setCurrentPage] = useState<number>(1);
   const [zoom, setZoom] = useState<number>(1);
@@ -752,8 +835,11 @@ export default function App() {
 
   const markDirty = useCallback(() => {
     editRevisionRef.current += 1;
+    if (isDetachedWindow) {
+      pendingChildDirtyRef.current = true;
+    }
     setIsDirty(true);
-  }, []);
+  }, [isDetachedWindow]);
 
   useEffect(() => {
     let unlisten: (() => void) | null = null;
@@ -1254,6 +1340,8 @@ export default function App() {
         if (await focusProjectWindowIfOpen(path)) {
           return true;
         }
+        await closeAllDetachedWindows();
+        setDetachedModules(new Set());
         await latestWorkspaceFlushRef.current?.();
         const opened = await openProject(path, options);
         setIsProjectEncrypted(Boolean(opened.isEncrypted));
@@ -1559,16 +1647,17 @@ export default function App() {
 
   const startupProjectCheckedRef = useRef(false);
   useEffect(() => {
-    if (startupProjectCheckedRef.current) return;
+    if (isDetachedWindow || startupProjectCheckedRef.current) return;
     startupProjectCheckedRef.current = true;
     void takeStartupProjectPath().then((startupPath) => {
       if (startupPath) {
         void openProjectFromPath(startupPath);
       }
     });
-  }, [openProjectFromPath]);
+  }, [isDetachedWindow, openProjectFromPath]);
 
   useEffect(() => {
+    if (isDetachedWindow) return;
     let unlisten: (() => void) | null = null;
     let disposed = false;
 
@@ -1797,6 +1886,7 @@ export default function App() {
   // Instant per-step auto-save for local .qone projects when enabled in Preferences
   useEffect(() => {
     if (
+      isDetachedWindow ||
       remoteSession ||
       !appSettings.autoSaveEnabled ||
       !isDirty ||
@@ -1831,6 +1921,7 @@ export default function App() {
 
   // Guard window close when there are unsaved changes
   useEffect(() => {
+    if (isDetachedWindow) return;
     let unlisten: (() => void) | null = null;
     try {
       const appWindow = getCurrentWindow();
@@ -2324,6 +2415,18 @@ export default function App() {
   );
 
   const handleSave = useCallback(() => {
+    if (detachedContext) {
+      void relayWindowMessage(
+        detachedContext.hostWindowLabel,
+        MODULE_SYNC_PATCH_EVENT,
+        {
+          kind: "save",
+          sourceWindow: getCurrentWindow().label,
+          sourceModule: detachedContext.module,
+        } satisfies ModuleSyncPatchPayload,
+      );
+      return;
+    }
     if (remoteSession) {
       void commitRemoteDirtyUnits();
       showStatus("info", t("server.autoSaveActiveNotice"));
@@ -2339,6 +2442,8 @@ export default function App() {
   const handleCloseProject = useCallback(async () => {
     if (!project) return;
     if (!(await confirmDiscardIfDirty())) return;
+    await closeAllDetachedWindows();
+    setDetachedModules(new Set());
     await latestWorkspaceFlushRef.current?.();
     restoredRemoteWsRef.current = null;
     try {
@@ -6692,6 +6797,459 @@ export default function App() {
     void handleAutoGridAllPages();
   }, [handleAutoGridAllPages]);
 
+  const moduleDisplayLabel = useCallback(
+    (mod: DetachableModule): string => {
+      switch (mod) {
+        case "project":
+          return t("activity.project");
+        case "drawing":
+          return t("activity.drawing");
+        case "annotations":
+          return t("activity.annotations");
+        case "metrology":
+          return t("activity.metrology");
+        case "measurement":
+          return t("activity.measurement");
+      }
+    },
+    [t],
+  );
+  const moduleDisplayLabelRef = useRef(moduleDisplayLabel);
+  moduleDisplayLabelRef.current = moduleDisplayLabel;
+  projectNameForSyncRef.current = project?.name ?? null;
+
+  const buildSyncSnapshot = useCallback((): ModuleSyncStatePayload => {
+    syncRevisionRef.current += 1;
+    return {
+      revision: syncRevisionRef.current,
+      project,
+      projectFilePath,
+      isDirty,
+      isProjectEncrypted,
+      activePartId,
+      selectedPartId,
+      activeDrawingId,
+      activeAnnotsetId,
+      selectedDimensionId,
+      selectedDimensionIds,
+      currentPage,
+      drawingSidebarView,
+      drawingAnnotsetMode,
+      scrollToPageRequest,
+      scrollSidebarRequest,
+      annotationsLocateRequest,
+      activeMeasurementDatasetId,
+      activeMeasurementTab: measurementKindTab,
+      activeMetrologyDesignId,
+      activeMetrologyTab: activeMetrologySubModule,
+      activeMetrologyDimensionId,
+    };
+  }, [
+    project,
+    projectFilePath,
+    isDirty,
+    isProjectEncrypted,
+    activePartId,
+    selectedPartId,
+    activeDrawingId,
+    activeAnnotsetId,
+    selectedDimensionId,
+    selectedDimensionIds,
+    currentPage,
+    drawingSidebarView,
+    drawingAnnotsetMode,
+    scrollToPageRequest,
+    scrollSidebarRequest,
+    annotationsLocateRequest,
+    activeMeasurementDatasetId,
+    measurementKindTab,
+    activeMetrologyDesignId,
+    activeMetrologySubModule,
+    activeMetrologyDimensionId,
+  ]);
+
+  const buildSyncSnapshotRef = useRef(buildSyncSnapshot);
+  buildSyncSnapshotRef.current = buildSyncSnapshot;
+
+  const applySyncStateFields = useCallback(
+    (patch: Partial<Omit<ModuleSyncStatePayload, "revision">>) => {
+      applyingSyncRef.current = true;
+      if (patch.project !== undefined) setProject(patch.project);
+      if (patch.projectFilePath !== undefined)
+        setProjectFilePath(patch.projectFilePath);
+      if (patch.isDirty !== undefined) setIsDirty(patch.isDirty);
+      if (patch.isProjectEncrypted !== undefined)
+        setIsProjectEncrypted(patch.isProjectEncrypted);
+      if (patch.activePartId !== undefined) setActivePartId(patch.activePartId);
+      if (patch.selectedPartId !== undefined)
+        setSelectedPartId(patch.selectedPartId);
+      if (patch.activeDrawingId !== undefined)
+        setActiveDrawingId(patch.activeDrawingId);
+      if (patch.activeAnnotsetId !== undefined)
+        setActiveAnnotsetId(patch.activeAnnotsetId);
+      if (patch.selectedDimensionId !== undefined)
+        setSelectedDimensionId(patch.selectedDimensionId);
+      if (patch.selectedDimensionIds !== undefined)
+        setSelectedDimensionIds(patch.selectedDimensionIds);
+      if (patch.currentPage !== undefined) setCurrentPage(patch.currentPage);
+      if (patch.drawingSidebarView !== undefined)
+        setDrawingSidebarView(patch.drawingSidebarView);
+      if (patch.drawingAnnotsetMode !== undefined)
+        setDrawingAnnotsetMode(patch.drawingAnnotsetMode);
+      if (
+        patch.scrollToPageRequest !== undefined &&
+        patch.scrollToPageRequest !== null &&
+        patch.scrollToPageRequest.key !== lastAppliedScrollPageKeyRef.current
+      ) {
+        lastAppliedScrollPageKeyRef.current = patch.scrollToPageRequest.key;
+        setScrollToPageRequest(patch.scrollToPageRequest);
+      }
+      if (
+        patch.scrollSidebarRequest !== undefined &&
+        patch.scrollSidebarRequest !== null &&
+        patch.scrollSidebarRequest.key !== lastAppliedScrollSidebarKeyRef.current
+      ) {
+        lastAppliedScrollSidebarKeyRef.current = patch.scrollSidebarRequest.key;
+        setScrollSidebarRequest(patch.scrollSidebarRequest);
+      }
+      if (
+        patch.annotationsLocateRequest !== undefined &&
+        patch.annotationsLocateRequest !== null &&
+        patch.annotationsLocateRequest.key !== lastAppliedAnnotLocateKeyRef.current
+      ) {
+        lastAppliedAnnotLocateKeyRef.current = patch.annotationsLocateRequest.key;
+        setAnnotationsLocateRequest(patch.annotationsLocateRequest);
+      }
+      if (patch.activeMeasurementDatasetId !== undefined)
+        setActiveMeasurementDatasetId(patch.activeMeasurementDatasetId);
+      if (patch.activeMeasurementTab !== undefined)
+        setMeasurementKindTab(patch.activeMeasurementTab);
+      if (patch.activeMetrologyDesignId !== undefined)
+        setActiveMetrologyDesignId(patch.activeMetrologyDesignId);
+      if (patch.activeMetrologyTab !== undefined)
+        setActiveMetrologySubModule(patch.activeMetrologyTab);
+      if (patch.activeMetrologyDimensionId !== undefined)
+        setActiveMetrologyDimensionId(patch.activeMetrologyDimensionId);
+    },
+    [],
+  );
+
+  // Host window: handle detached child lifecycle, sync requests, and patches
+  useEffect(() => {
+    if (isDetachedWindow) return;
+    let disposed = false;
+    const unlisteners: Array<() => void> = [];
+
+    const setup = async () => {
+      try {
+        const win = getCurrentWindow();
+        unlisteners.push(
+          await win.listen<{ module?: DetachableModule }>(
+            DETACHED_MODULE_CLOSED_EVENT,
+            (event) => {
+              const mod = event.payload?.module;
+              if (!mod) return;
+              setDetachedModules((prev) => {
+                if (!prev.has(mod)) return prev;
+                const next = new Set(prev);
+                next.delete(mod);
+                return next;
+              });
+            },
+          ),
+        );
+
+        unlisteners.push(
+          await win.listen<{ childLabel?: string }>(
+            MODULE_SYNC_REQUEST_EVENT,
+            (event) => {
+              const childLabel = event.payload?.childLabel;
+              if (!childLabel) return;
+              void relayWindowMessage(
+                childLabel,
+                MODULE_SYNC_STATE_EVENT,
+                buildSyncSnapshotRef.current(),
+              );
+            },
+          ),
+        );
+
+        unlisteners.push(
+          await win.listen<ModuleSyncPatchPayload>(
+            MODULE_SYNC_PATCH_EVENT,
+            (event) => {
+              const patch = event.payload;
+              if (!patch) return;
+              if (patch.kind === "save") {
+                handleSave();
+                return;
+              }
+              if (patch.kind === "navigate") {
+                if (patch.state) {
+                  applySyncStateFields(patch.state);
+                }
+                const targetMod = patch.targetModule;
+                if (detachedModulesRef.current.has(targetMod)) {
+                  void openModuleWindow({
+                    module: targetMod,
+                    projectName: projectNameForSyncRef.current,
+                    moduleLabel: moduleDisplayLabelRef.current(targetMod),
+                  });
+                } else {
+                  setActiveModuleState(targetMod);
+                  if (patch.focusHost) {
+                    void win.unminimize();
+                    void win.show();
+                    void win.setFocus();
+                  }
+                }
+                return;
+              }
+              if (patch.kind === "state") {
+                applySyncStateFields(patch.state);
+                if (patch.markDirty) {
+                  editRevisionRef.current += 1;
+                  setIsDirty(true);
+                }
+              }
+            },
+          ),
+        );
+      } catch {
+        // Ignore outside Tauri runtime
+      }
+      if (disposed) {
+        unlisteners.forEach((fn) => fn());
+      }
+    };
+
+    void setup();
+    return () => {
+      disposed = true;
+      unlisteners.forEach((fn) => fn());
+    };
+  }, [
+    isDetachedWindow,
+    applySyncStateFields,
+    handleSave,
+    moduleDisplayLabel,
+    project?.name,
+  ]);
+
+  // Host window: broadcast state updates to all open detached module windows
+  useEffect(() => {
+    if (isDetachedWindow || detachedModules.size === 0) return;
+    if (applyingSyncRef.current) {
+      applyingSyncRef.current = false;
+    }
+    const hostLabel = getCurrentWindow().label;
+    const timer = window.setTimeout(() => {
+      const snapshot = buildSyncSnapshotRef.current();
+      for (const mod of detachedModulesRef.current) {
+        const childLabel = buildDetachedWindowLabel(hostLabel, mod);
+        void relayWindowMessage(childLabel, MODULE_SYNC_STATE_EVENT, snapshot);
+      }
+    }, 40);
+    return () => window.clearTimeout(timer);
+  }, [
+    isDetachedWindow,
+    detachedModules,
+    project,
+    projectFilePath,
+    isDirty,
+    isProjectEncrypted,
+    activePartId,
+    selectedPartId,
+    activeDrawingId,
+    activeAnnotsetId,
+    selectedDimensionId,
+    selectedDimensionIds,
+    currentPage,
+    drawingSidebarView,
+    drawingAnnotsetMode,
+    scrollToPageRequest,
+    scrollSidebarRequest,
+    annotationsLocateRequest,
+    activeMeasurementDatasetId,
+    measurementKindTab,
+    activeMetrologyDesignId,
+    activeMetrologySubModule,
+    activeMetrologyDimensionId,
+  ]);
+
+  // Detached window: request initial state and listen for host snapshots
+  useEffect(() => {
+    if (!detachedContext) return;
+    let disposed = false;
+    let unlisten: (() => void) | null = null;
+
+    const setup = async () => {
+      try {
+        const win = getCurrentWindow();
+        unlisten = await win.listen<ModuleSyncStatePayload>(
+          MODULE_SYNC_STATE_EVENT,
+          (event) => {
+            const payload = event.payload;
+            if (!payload) return;
+            applySyncStateFields(payload);
+          },
+        );
+        if (disposed) {
+          unlisten();
+          return;
+        }
+        await relayWindowMessage(
+          detachedContext.hostWindowLabel,
+          MODULE_SYNC_REQUEST_EVENT,
+          { childLabel: win.label, module: detachedContext.module },
+        );
+      } catch {
+        // Ignore outside Tauri runtime
+      }
+    };
+
+    void setup();
+    return () => {
+      disposed = true;
+      if (unlisten) unlisten();
+    };
+  }, [detachedContext, applySyncStateFields]);
+
+  // Detached window: load drawing PDF bytes from shared host WindowProjectState when activeDrawingId changes
+  useEffect(() => {
+    if (!isDetachedWindow) return;
+    if (!activeDrawingId) {
+      setPdfBytes(null);
+      return;
+    }
+    let cancelled = false;
+    void getDrawingBytes(activeDrawingId)
+      .then((bytes) => {
+        if (!cancelled) setPdfBytes(bytes);
+      })
+      .catch(() => {
+        if (!cancelled) setPdfBytes(null);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [isDetachedWindow, activeDrawingId]);
+
+  // Detached window: push local edits & selection changes back to host
+  useEffect(() => {
+    if (!detachedContext) return;
+    if (applyingSyncRef.current) {
+      applyingSyncRef.current = false;
+      return;
+    }
+    if (!project) return;
+    const shouldMarkDirty = pendingChildDirtyRef.current;
+    pendingChildDirtyRef.current = false;
+    syncRevisionRef.current += 1;
+    const rev = syncRevisionRef.current;
+    const timer = window.setTimeout(() => {
+      void relayWindowMessage(
+        detachedContext.hostWindowLabel,
+        MODULE_SYNC_PATCH_EVENT,
+        {
+          kind: "state",
+          sourceWindow: getCurrentWindow().label,
+          sourceModule: detachedContext.module,
+          revision: rev,
+          markDirty: shouldMarkDirty,
+          state: {
+            project,
+            activePartId,
+            selectedPartId,
+            activeDrawingId,
+            activeAnnotsetId,
+            selectedDimensionId,
+            selectedDimensionIds,
+            currentPage,
+            drawingSidebarView,
+            drawingAnnotsetMode,
+            scrollToPageRequest,
+            scrollSidebarRequest,
+            annotationsLocateRequest,
+            activeMeasurementDatasetId,
+            activeMeasurementTab: measurementKindTab,
+            activeMetrologyDesignId,
+            activeMetrologyTab: activeMetrologySubModule,
+            activeMetrologyDimensionId,
+          },
+        } satisfies ModuleSyncPatchPayload,
+      );
+    }, 40);
+    return () => window.clearTimeout(timer);
+  }, [
+    detachedContext,
+    project,
+    activePartId,
+    selectedPartId,
+    activeDrawingId,
+    activeAnnotsetId,
+    selectedDimensionId,
+    selectedDimensionIds,
+    currentPage,
+    drawingSidebarView,
+    drawingAnnotsetMode,
+    scrollToPageRequest,
+    scrollSidebarRequest,
+    annotationsLocateRequest,
+    activeMeasurementDatasetId,
+    measurementKindTab,
+    activeMetrologyDesignId,
+    activeMetrologySubModule,
+    activeMetrologyDimensionId,
+  ]);
+
+  const handleOpenInSeparateWindow = useCallback(
+    async (mod: DetachableModule) => {
+      if (!project || remoteSession) return;
+      try {
+        await openModuleWindow({
+          module: mod,
+          projectName: project.name,
+          moduleLabel: moduleDisplayLabel(mod),
+        });
+        setDetachedModules((prev) => {
+          const next = new Set(prev);
+          next.add(mod);
+          return next;
+        });
+      } catch (err) {
+        showStatus("error", err instanceof Error ? err.message : String(err));
+      }
+    },
+    [project, remoteSession, moduleDisplayLabel, showStatus],
+  );
+
+  const handleFocusSeparateWindow = useCallback(
+    async (mod: DetachableModule) => {
+      if (!project) return;
+      await openModuleWindow({
+        module: mod,
+        projectName: project.name,
+        moduleLabel: moduleDisplayLabel(mod),
+      });
+    },
+    [project, moduleDisplayLabel],
+  );
+
+  const handleDockBackToMain = useCallback(async (mod: DetachableModule) => {
+    await closeModuleWindow(mod);
+    setDetachedModules((prev) => {
+      if (!prev.has(mod)) return prev;
+      const next = new Set(prev);
+      next.delete(mod);
+      return next;
+    });
+    setActiveModuleState(mod);
+  }, []);
+
+  const isActiveModuleDetached =
+    !isDetachedWindow && detachedModules.has(activeModule);
+
   return (
     <I18nProvider language={appSettings.language}>
       <PdfDisplayProvider
@@ -6699,6 +7257,48 @@ export default function App() {
         onUpdateDisplaySettings={handleUpdatePdfDisplay}
       >
         <div className="flex h-full flex-col bg-neutral-950 text-neutral-100">
+      {isDetachedWindow && detachedContext ? (
+        <header className="flex h-9 shrink-0 select-none items-center justify-between border-b border-border-subtle bg-surface-chrome px-3 text-xs text-ink-primary">
+          <div className="flex min-w-0 items-center gap-2">
+            <QOneLogo className="h-[18px] w-[18px] shrink-0 text-ink-primary" />
+            <span className="font-semibold text-ink-primary">
+              {moduleDisplayLabel(detachedContext.module)}
+            </span>
+            <span className="text-ink-muted">—</span>
+            <span className="truncate font-mono text-ink-secondary">
+              {displayedProjectName}
+            </span>
+            {isDirty && (
+              <span
+                className="h-2 w-2 shrink-0 rounded-full bg-accent-warning"
+                title={t("app.unsavedChangesTitle")}
+              />
+            )}
+          </div>
+          <div className="flex items-center gap-2">
+            <Button
+              variant="secondary"
+              size="sm"
+              disabled={!project}
+              onClick={handleSave}
+            >
+              <Save className="h-3.5 w-3.5" />
+              {t("menu.save")}
+            </Button>
+            <Button
+              variant="secondary"
+              size="sm"
+              onClick={() => {
+                void focusHostWindow();
+                void closeModuleWindow(detachedContext.module);
+              }}
+            >
+              <Minimize2 className="h-3.5 w-3.5" />
+              {t("activity.dockBackToMain")}
+            </Button>
+          </div>
+        </header>
+      ) : (
       <MenuBar
         projectName={displayedProjectName}
         partName={activePart ? activePart.name.trim() || "Untitled Part" : null}
@@ -6731,6 +7331,7 @@ export default function App() {
         onOpenAbout={() => setAboutModalMode("about")}
         onCheckUpdates={() => setAboutModalMode("update")}
       />
+      )}
 
       {remoteSession && (
         <div className="flex h-8 shrink-0 items-center justify-between border-b border-border-subtle bg-surface-chrome px-3 text-xs">
@@ -6868,14 +7469,24 @@ export default function App() {
       )}
 
       <div className="flex min-h-0 flex-1">
-        <ActivityBar
-          activeModule={activeModule}
-          onSelectModule={handleSelectModule}
-          hasActiveDrawing={activeDrawingId !== null}
-          hasAnnotations={activeDrawingDimensions.length > 0}
-          hasMetrology={activePartMetrologyDesigns.length > 0}
-          hasMeasurements={activePartMeasurements.length > 0}
-        />
+        {!isDetachedWindow && (
+          <ActivityBar
+            activeModule={activeModule}
+            onSelectModule={handleSelectModule}
+            hasActiveDrawing={activeDrawingId !== null}
+            hasAnnotations={activeDrawingDimensions.length > 0}
+            hasMetrology={activePartMetrologyDesigns.length > 0}
+            hasMeasurements={activePartMeasurements.length > 0}
+            detachedModules={detachedModules}
+            canDetachModules={project !== null && !remoteSession}
+            detachDisabledReason={
+              remoteSession ? t("activity.remoteDetachDisabled") : undefined
+            }
+            onOpenInSeparateWindow={(mod) => void handleOpenInSeparateWindow(mod)}
+            onFocusSeparateWindow={(mod) => void handleFocusSeparateWindow(mod)}
+            onDockBackToMain={(mod) => void handleDockBackToMain(mod)}
+          />
+        )}
 
         {!project ? (
           <main className="relative flex flex-1 items-center justify-center overflow-hidden bg-surface-canvas p-8">
@@ -6917,9 +7528,42 @@ export default function App() {
           </main>
         ) : (
           <>
+            {isActiveModuleDetached && isDetachableModule(activeModule) && (
+              <main className="flex min-h-0 min-w-0 flex-1 items-center justify-center bg-surface-canvas p-8">
+                <EmptyState
+                  size="lg"
+                  icon={<ExternalLink className="h-6 w-6 text-accent-blue" />}
+                  title={t("activity.openedInSeparateWindow", {
+                    module: moduleDisplayLabel(activeModule),
+                  })}
+                  description={t("activity.separateWindowHint")}
+                  actions={
+                    <>
+                      <Button
+                        variant="primary"
+                        size="md"
+                        onClick={() => void handleFocusSeparateWindow(activeModule)}
+                      >
+                        <ExternalLink className="h-4 w-4" />
+                        {t("activity.focusSeparateWindow")}
+                      </Button>
+                      <Button
+                        variant="secondary"
+                        size="md"
+                        onClick={() => void handleDockBackToMain(activeModule)}
+                      >
+                        <Minimize2 className="h-4 w-4" />
+                        {t("activity.dockBackToMain")}
+                      </Button>
+                    </>
+                  }
+                />
+              </main>
+            )}
+
             <div
               className={
-                activeModule === "project"
+                !isActiveModuleDetached && activeModule === "project"
                   ? "flex min-h-0 min-w-0 flex-1"
                   : "hidden"
               }
@@ -6948,13 +7592,13 @@ export default function App() {
 
             <div
               className={
-                activeModule === "annotations"
+                !isActiveModuleDetached && activeModule === "annotations"
                   ? "flex min-h-0 min-w-0 flex-1"
                   : "hidden"
               }
             >
               <AnnotationsWorkspace
-                isActive={activeModule === "annotations"}
+                isActive={!isActiveModuleDetached && activeModule === "annotations"}
                 readOnly={isActiveRevisionLocked || !canEditAnnotsets}
                 onDuplicateToEdit={handleDuplicateActiveRevisionToEdit}
                 activeDrawing={activeDrawing}
@@ -6979,7 +7623,7 @@ export default function App() {
 
             <div
               className={
-                activeModule === "metrology"
+                !isActiveModuleDetached && activeModule === "metrology"
                   ? "flex min-h-0 min-w-0 flex-1"
                   : "hidden"
               }
@@ -7013,13 +7657,13 @@ export default function App() {
 
             <div
               className={
-                activeModule === "measurement"
+                !isActiveModuleDetached && activeModule === "measurement"
                   ? "flex min-h-0 min-w-0 flex-1"
                   : "hidden"
               }
             >
               <MeasurementWorkspace
-                isActive={activeModule === "measurement"}
+                isActive={!isActiveModuleDetached && activeModule === "measurement"}
                 readOnly={!canEditMeasurements}
                 activePart={activePart}
                 drawings={project.drawings}
@@ -7060,7 +7704,7 @@ export default function App() {
               return (
             <div
               className={
-                activeModule === "drawing"
+                !isActiveModuleDetached && activeModule === "drawing"
                   ? "flex min-h-0 min-w-0 flex-1"
                   : "hidden"
               }
@@ -7369,7 +8013,7 @@ export default function App() {
 
             {activeDrawing && pdfBytes ? (
               <PdfViewer
-                isActive={activeModule === "drawing" && !isComparing}
+                isActive={!isActiveModuleDetached && activeModule === "drawing" && !isComparing}
                 pdfBytes={pdfBytes}
                 drawingId={activeDrawing.id}
                 drawingFilename={activeDrawing.filename}

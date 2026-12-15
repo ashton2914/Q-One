@@ -1,0 +1,156 @@
+import type {
+  ActiveModule,
+  DrawingAnnotsetMode,
+  ProjectData,
+} from "../types/project";
+import type { MeasurementViewTab } from "./measurements";
+
+export type DetachableModule =
+  | "project"
+  | "drawing"
+  | "annotations"
+  | "metrology"
+  | "measurement";
+
+export const DETACHABLE_MODULES: readonly DetachableModule[] = [
+  "project",
+  "drawing",
+  "annotations",
+  "metrology",
+  "measurement",
+] as const;
+
+export const DETACHED_MODULE_CLOSED_EVENT = "qone://detached-module-closed";
+export const MODULE_SYNC_REQUEST_EVENT = "qone://module-sync-request";
+export const MODULE_SYNC_STATE_EVENT = "qone://module-sync-state";
+export const MODULE_SYNC_PATCH_EVENT = "qone://module-sync-patch";
+
+export interface DetachedWindowContext {
+  module: DetachableModule;
+  hostWindowLabel: string;
+}
+
+export interface ModuleSyncScrollToPageRequest {
+  page: number;
+  key: number;
+  highlight?: { x: number; y: number; width: number; height: number };
+}
+
+export interface ModuleSyncScrollSidebarRequest {
+  id: string;
+  key: number;
+  block?: ScrollLogicalPosition;
+}
+
+export interface ModuleSyncLocateRequest {
+  id: string;
+  key: number;
+}
+
+export interface ModuleSyncStatePayload {
+  revision: number;
+  project: ProjectData | null;
+  projectFilePath: string | null;
+  isDirty: boolean;
+  isProjectEncrypted: boolean;
+  activePartId: string | null;
+  selectedPartId: string | null;
+  activeDrawingId: string | null;
+  activeAnnotsetId: string | null;
+  selectedDimensionId: string | null;
+  selectedDimensionIds: string[];
+  currentPage: number;
+  drawingSidebarView: "drawings" | "dimensions";
+  drawingAnnotsetMode: DrawingAnnotsetMode;
+  scrollToPageRequest: ModuleSyncScrollToPageRequest | null;
+  scrollSidebarRequest: ModuleSyncScrollSidebarRequest | null;
+  annotationsLocateRequest: ModuleSyncLocateRequest | null;
+  activeMeasurementDatasetId: string | null;
+  activeMeasurementTab: MeasurementViewTab;
+  activeMetrologyDesignId: string | null;
+  activeMetrologyTab: "design" | "verify" | "analyze";
+  activeMetrologyDimensionId: string | null;
+}
+
+export type ModuleSyncPatchPayload =
+  | {
+      kind: "state";
+      sourceWindow: string;
+      sourceModule: DetachableModule;
+      revision: number;
+      markDirty: boolean;
+      state: Partial<Omit<ModuleSyncStatePayload, "revision">>;
+    }
+  | {
+      kind: "save";
+      sourceWindow: string;
+      sourceModule: DetachableModule;
+    }
+  | {
+      kind: "navigate";
+      sourceWindow: string;
+      sourceModule: DetachableModule;
+      targetModule: ActiveModule;
+      focusHost?: boolean;
+      state?: Partial<Omit<ModuleSyncStatePayload, "revision">>;
+    };
+
+export type ModuleNavigationTarget =
+  | "noop"
+  | "switch_local"
+  | "focus_detached"
+  | "relay_to_host";
+
+export function resolveModuleNavigationTarget(params: {
+  currentWindow: "host" | "detached";
+  detachedModule?: DetachableModule | null;
+  targetModule: ActiveModule;
+  hostDetachedModules: ReadonlySet<DetachableModule>;
+}): ModuleNavigationTarget {
+  if (params.currentWindow === "detached") {
+    if (params.detachedModule === params.targetModule) {
+      return "noop";
+    }
+    return "relay_to_host";
+  }
+  if (params.hostDetachedModules.has(params.targetModule)) {
+    return "focus_detached";
+  }
+  return "switch_local";
+}
+
+export function isDetachableModule(
+  value: string | null | undefined,
+): value is DetachableModule {
+  return (
+    value === "project" ||
+    value === "drawing" ||
+    value === "annotations" ||
+    value === "metrology" ||
+    value === "measurement"
+  );
+}
+
+export function buildDetachedWindowLabel(
+  hostLabel: string,
+  module: DetachableModule,
+): string {
+  return `panel-${hostLabel}-${module}`;
+}
+
+export function parseDetachedWindowContext(
+  search: string,
+): DetachedWindowContext | null {
+  const params = new URLSearchParams(
+    search.startsWith("?") ? search.slice(1) : search,
+  );
+  const mod = params.get("detachedModule");
+  const host = params.get("hostWindow")?.trim();
+  if (!isDetachableModule(mod) || !host) {
+    return null;
+  }
+  return {
+    module: mod,
+    hostWindowLabel: host,
+  };
+}
