@@ -811,6 +811,13 @@ pub fn remove_project_group_member(
         params![project_id, group_key, principal_type, principal_id],
     )
     .map_err(|e| format!("Failed to remove project group member: {e}"))?;
+    if group_key == "project_admin" && principal_type == "user" {
+        conn.execute(
+            "DELETE FROM project_members WHERE project_id = ?1 AND user_id = ?2",
+            params![project_id, principal_id],
+        )
+        .map_err(|e| format!("Failed to remove legacy project admin membership: {e}"))?;
+    }
     Ok(())
 }
 

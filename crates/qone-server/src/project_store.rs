@@ -1219,7 +1219,8 @@ pub async fn commit_unit(
     .map_err(CommitError::Other)?;
     let has_acls = project_has_part_acls(db, project_id).map_err(CommitError::Other)?;
     let via_part_acl = user_has_any_part_access(db, project_id, &actor.user_id).map_err(CommitError::Other)?;
-    if actor.is_server_admin || has_acls || via_part_acl {
+    let is_pa = is_effective_project_admin(db, project_id, actor).map_err(CommitError::Other)?;
+    if is_pa || has_acls || via_part_acl {
         let (_, all_parts) = load_all_parts(db, keychain, project_id).map_err(CommitError::Other)?;
         let caps = resolve_project_part_caps(db, project_id, actor, &all_parts)
             .map_err(CommitError::Other)?;
@@ -1227,13 +1228,13 @@ pub async fn commit_unit(
         let target_pid = authoritative_part_id
             .clone()
             .or_else(|| resolve_unit_part_id(unit_key, Some(&new_payload), &drw_map));
-        let part_caps = if actor.is_server_admin || ctx.is_project_admin {
+        let part_caps = if is_pa {
             Some(EffectivePartCaps::all())
         } else {
             target_pid.as_deref().and_then(|pid| caps.get(pid)).cloned()
         };
         let allowed = match &kind {
-            SyncUnitKind::PartTree => actor.is_server_admin || ctx.is_project_admin,
+            SyncUnitKind::PartTree => is_pa,
             SyncUnitKind::Drawing(_) => {
                 if current_snapshot.is_none() {
                     part_caps.is_some_and(|c| c.can_manage_drawings)

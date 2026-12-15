@@ -258,6 +258,16 @@ impl Db {
             [],
         )
         .map_err(|e| format!("Failed to create teams sibling unique index: {e}"))?;
+        conn.execute(
+            r#"
+            INSERT OR IGNORE INTO project_group_members (id, project_id, group_key, principal_type, principal_id)
+            SELECT 'prgm_legacy_' || project_id || '_' || user_id, project_id, 'project_admin', 'user', user_id
+            FROM project_members
+            WHERE is_project_admin = 1
+            "#,
+            [],
+        )
+        .map_err(|e| format!("Failed to backfill legacy project admins: {e}"))?;
         Ok(())
     }
 }

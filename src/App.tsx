@@ -988,7 +988,7 @@ export default function App() {
       dimensions: project?.dimensions,
       pointGroups: project?.pointGroups,
     };
-    if (!canEditAnnotsets || applyingRemoteRef.current) return;
+    if (isActiveRevisionLocked || !canEditAnnotsets || applyingRemoteRef.current) return;
     if (!scopeKey || prev.scopeKey !== scopeKey) return;
     if (
       prev.dimensions === project?.dimensions &&
@@ -1843,8 +1843,24 @@ export default function App() {
       };
 
       const nextUnits = extractUnitsFromProject(project);
+      const isLockedImmutableUnit = (unitKey: string): boolean => {
+        const prevUnit = lastSyncedUnitsRef.current[unitKey] as
+          | { annotset?: { locked?: boolean }; locked?: boolean }
+          | undefined;
+        const nextUnit = nextUnits[unitKey] as
+          | { annotset?: { locked?: boolean }; locked?: boolean }
+          | undefined;
+        if (unitKey.startsWith("annotset:")) {
+          return Boolean(prevUnit?.annotset?.locked) && Boolean(nextUnit?.annotset?.locked);
+        }
+        if (unitKey.startsWith("metrology:")) {
+          return Boolean(prevUnit?.locked) && Boolean(nextUnit?.locked);
+        }
+        return false;
+      };
+
       const dirtyKeys = diffDirtyUnits(lastSyncedUnitsRef.current, nextUnits).filter(
-        (k) => k !== "part_tree" && canCommitUnitKey(k),
+        (k) => k !== "part_tree" && canCommitUnitKey(k) && !isLockedImmutableUnit(k),
       );
       const deletedKeys = diffDeletedUnits(lastSyncedUnitsRef.current, nextUnits).filter(
         (k) => loadedUnitKeysRef.current.has(k) && canCommitUnitKey(k),
@@ -2027,7 +2043,7 @@ export default function App() {
               });
               window.setTimeout(() => {
                 applyingRemoteRef.current = false;
-              }, 0);
+              }, 100);
             } catch {
               // Best-effort background hydration
             }
