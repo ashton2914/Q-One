@@ -83,6 +83,62 @@ describe("releaseVersion", () => {
     ).toBe(false);
   });
 
+  it("supports parallel stable maintenance on main alongside higher-minor pre-releases on dev", () => {
+    // Stable patch release on main (v0.2.1) is allowed even when dev has v0.3.0-* pre-releases
+    expect(
+      validateReleaseTag({
+        tag: "v0.2.1",
+        branchesContainingTag: ["origin/main"],
+        existingTags: ["v0.1.0", "v0.2.0", "v0.3.0-alpha.1", "v0.3.0-beta.2"],
+      }).valid,
+    ).toBe(true);
+
+    // Pre-release on dev continues to advance strictly above all existing tags
+    expect(
+      validateReleaseTag({
+        tag: "v0.3.0-alpha.2",
+        branchesContainingTag: ["origin/dev"],
+        existingTags: ["v0.2.0", "v0.2.1", "v0.3.0-alpha.1"],
+      }).valid,
+    ).toBe(true);
+
+    // Promoting dev to main (v0.3.0) succeeds above v0.2.1 and v0.3.0-beta.1
+    expect(
+      validateReleaseTag({
+        tag: "v0.3.0",
+        branchesContainingTag: ["origin/main"],
+        existingTags: ["v0.2.0", "v0.2.1", "v0.3.0-beta.1"],
+      }).valid,
+    ).toBe(true);
+
+    // Rejects stable downgrade against another stable tag
+    expect(
+      validateReleaseTag({
+        tag: "v0.2.0",
+        branchesContainingTag: ["origin/main"],
+        existingTags: ["v0.2.1", "v0.3.0-alpha.1"],
+      }).valid,
+    ).toBe(false);
+
+    // Rejects stable downgrade against a pre-release in the same major.minor series
+    expect(
+      validateReleaseTag({
+        tag: "v0.2.0",
+        branchesContainingTag: ["origin/main"],
+        existingTags: ["v0.2.1-beta.1", "v0.3.0-alpha.1"],
+      }).valid,
+    ).toBe(false);
+
+    // Rejects dev pre-release below an existing higher-minor pre-release
+    expect(
+      validateReleaseTag({
+        tag: "v0.2.1-alpha.1",
+        branchesContainingTag: ["origin/dev"],
+        existingTags: ["v0.2.0", "v0.3.0-alpha.1"],
+      }).valid,
+    ).toBe(false);
+  });
+
   it("selects latest GitHub release respecting receivePreReleases preference", () => {
     const releases: GithubReleaseItem[] = [
       {

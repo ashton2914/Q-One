@@ -30,12 +30,17 @@ All development work follows a strict **Issue → Worktree → PR to `dev` → R
    - **Issue Titlebar Marker & Port Isolation**: `scripts/launch-acceptance.mjs` automatically resolves the Issue ID (from `--issue <id>`, `QONE_ACCEPTANCE_ISSUE`, or the branch name), allocates an available localhost port (preventing port `1420` collisions across concurrent worktrees), and sets `QONE_WINDOW_TITLE="Q-One [Issue #<id>]"` so the native window titlebar clearly identifies which Issue is under acceptance.
    - Notify the user that the full application is running with `Q-One [Issue #<id>]` in the titlebar and wait for manual acceptance feedback before declaring the Issue fully accepted.
 4. **All Development PRs Target `dev`**:
-   - Once implementation and all verification gates pass, push the feature branch and open a Pull Request targeting **`dev`** (never `main`).
+   - Once implementation and all verification gates pass, push the feature branch and open a Pull Request targeting **`dev`** (never `main`, except for stable maintenance hotfixes below).
    - Reference the originating Issue in the PR body (e.g., `Closes #<id>` or `Fixes #<id>`).
    - After the PR is merged into `dev`, clean up the temporary worktree and local branch when requested.
 5. **Promote `dev` → `main` Only When Stable**:
-   - `main` is the stable release branch. Feature/fix PRs must NEVER target `main` directly.
+   - `main` is the stable release branch. Regular feature/fix PRs must NEVER target `main` directly.
    - When `dev` has been validated as stable, open a consolidated release PR from **`dev` → `main`**.
+6. **Stable Maintenance Hotfix Path (`hotfix/<issue>-<slug>`)**:
+   - When fixing an urgent bug for an already-released stable minor line on `main` while `dev` has moved ahead (e.g., `0.2.x` fixes on `main` while `0.3.x` is developed on `dev`), cut `hotfix/<issue>-<slug>` from **`origin/main`** in `../Q-One.worktrees/<slug>`.
+   - Run full automated verification and `npm run accept -- --issue <id>` before opening a PR directly targeting **`main`** (the sole exception for non-release PRs).
+   - After merging into `main`, `.github/workflows/sync-main-to-dev.yml` automatically merges `main` back into `dev` (or opens a `main` → `dev` PR if branch protection or merge conflicts require manual resolution; obsolete hotfixes on `dev` can be marked resolved with `git merge -s ours origin/main`).
+   - **Release Tag Monotonicity**: Stable tags on `main` (`vX.Y.Z`, e.g., `v0.2.1`) remain valid even when `dev` already carries pre-release tags for the next minor series (`v0.3.0-alpha.N`); `dev` pre-release tags must continue to strictly exceed all existing tags.
 
 ---
 

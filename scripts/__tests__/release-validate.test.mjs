@@ -7,6 +7,7 @@ import {
   parseReleaseTag,
   readManifestVersions,
   syncManifestVersions,
+  validateMonotonicity,
 } from "../release-validate.mjs";
 
 describe("scripts/release-validate.mjs", () => {
@@ -72,5 +73,50 @@ describe("scripts/release-validate.mjs", () => {
     } finally {
       fs.rmSync(tmpRoot, { recursive: true, force: true });
     }
+  });
+
+  it("enforces parallel-maintenance tag monotonicity (main patch vs dev next-minor pre-release)", () => {
+    // Stable patch release on main (v0.2.1) is allowed when dev has v0.3.0-* pre-releases
+    expect(() =>
+      validateMonotonicity(parseReleaseTag("v0.2.1"), [
+        "v0.1.0",
+        "v0.2.0",
+        "v0.3.0-alpha.1",
+        "v0.3.0-beta.2",
+      ]),
+    ).not.toThrow();
+
+    // Pre-release on dev advances strictly above all existing tags
+    expect(() =>
+      validateMonotonicity(parseReleaseTag("v0.3.0-alpha.2"), [
+        "v0.2.0",
+        "v0.2.1",
+        "v0.3.0-alpha.1",
+      ]),
+    ).not.toThrow();
+
+    // Promoting dev to main (v0.3.0) succeeds above v0.2.1 and v0.3.0-beta.1
+    expect(() =>
+      validateMonotonicity(parseReleaseTag("v0.3.0"), [
+        "v0.2.0",
+        "v0.2.1",
+        "v0.3.0-beta.1",
+      ]),
+    ).not.toThrow();
+
+    // Rejects stable downgrade against another stable tag
+    expect(() =>
+      validateMonotonicity(parseReleaseTag("v0.2.0"), ["v0.2.1", "v0.3.0-alpha.1"]),
+    ).toThrow();
+
+    // Rejects stable downgrade against a pre-release in the same major.minor series
+    expect(() =>
+      validateMonotonicity(parseReleaseTag("v0.2.0"), ["v0.2.1-beta.1", "v0.3.0-alpha.1"]),
+    ).toThrow();
+
+    // Rejects dev pre-release below an existing higher-minor pre-release
+    expect(() =>
+      validateMonotonicity(parseReleaseTag("v0.2.1-alpha.1"), ["v0.2.0", "v0.3.0-alpha.1"]),
+    ).toThrow();
   });
 });

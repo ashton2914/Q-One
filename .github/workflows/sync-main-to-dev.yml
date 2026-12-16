@@ -1,0 +1,101 @@
+name: Sync main to dev
+
+on:
+  push:
+    branches:
+      - main
+  workflow_dispatch:
+
+permissions:
+  contents: write
+  pull-requests: write
+
+concurrency:
+  group: sync-main-to-dev
+  cancel-in-progress: false
+
+jobs:
+  sync:
+    name: Merge main back into dev
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout dev with full history
+        uses: actions/checkout@v4
+        with:
+          ref: dev
+          fetch-depth: 0
+
+      - name: Fetch origin/main and origin/dev
+        run: |
+          git fetch origin +refs/heads/main:refs/remotes/origin/main
+          git fetch origin +refs/heads/dev:refs/remotes/origin/dev
+
+      - name: Merge main into dev (or open PR on protection/conflict)
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          if git merge-base --is-ancestor origin/main origin/dev; then
+            echo "dev already contains origin/main; nothing to sync."
+            exit 0
+          fi
+
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+
+          MAIN_SHA="$(git rev-parse --short origin/main)"
+
+          if git merge --no-edit origin/main; then
+            if git push origin HEAD:dev; then
+              echo "Successfully merged main (${MAIN_SHA}) into dev."
+              exit 0
+            fi
+
+            echo "Direct push to dev failed (likely branch protection); opening a sync PR."
+            git push origin HEAD:refs/heads/sync/main-to-dev --force-with-lease
+
+            EXISTING_PR="$(gh pr list --base dev --head sync/main-to-dev --state open --json number --jq '.[0].number')"
+            if [ -n "$EXISTING_PR" ]; then
+              gh pr comment "$EXISTING_PR" --body "Updated \`sync/main-to-dev\` with latest \`main\` (\`${MAIN_SHA}\`). Ready to merge into \`dev\`."
+            else
+              gh pr create \
+                --base dev \
+                --head sync/main-to-dev \
+                --title "chore(sync): merge main (${MAIN_SHA}) into dev" \
+                --body "Automated merge-back from \`main\` (\`${MAIN_SHA}\`) into \`dev\` so maintenance fixes stay in sync. Direct push to \`dev\` was blocked (branch protection), so please review and merge this PR."
+            fi
+            exit 0
+          fi
+
+          # Merge conflict fallback
+          git merge --abort
+          echo "::warning::Automatic merge of main (${MAIN_SHA}) into dev hit conflicts. Manual resolution is required."
+
+          EXISTING_PR="$(gh pr list --base dev --head main --state open --json number --jq '.[0].number')"
+          if [ -n "$EXISTING_PR" ]; then
+            gh pr comment "$EXISTING_PR" --body "Latest \`main\` (\`${MAIN_SHA}\`) still conflicts with \`dev\`. Please resolve conflicts locally and merge."
+          else
+            gh pr create \
+              --base dev \
+              --head main \
+              --title "chore(sync): merge main into dev (conflicts require manual resolution)" \
+              --body "$(cat <<'EOF'
+          Automated merge-back from \`main\` into \`dev\` encountered merge conflicts and requires manual resolution.
+
+          ### How to resolve
+          - **Normal conflict resolution** (port the fix into \`dev\`):
+            \`\`\`bash
+            git checkout dev
+            git pull
+            git merge origin/main
+            # resolve conflicts, run npm test && npm run build, then commit & push
+            \`\`\`
+          - **If the hotfix is obsolete in \`dev\`** (already superseded by a refactor):
+            \`\`\`bash
+            git checkout dev
+            git pull
+            git merge -s ours origin/main
+            git push
+            \`\`\`
+          EOF
+          )"
+          fi
