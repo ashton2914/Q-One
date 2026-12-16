@@ -10,6 +10,7 @@ import {
   sortDrawings,
   reparentPart,
   resolveLatestDrawingId,
+  shouldStartCanvasPan,
 } from "../partTree";
 import type { Part, ProjectData } from "../../types/project";
 
@@ -381,5 +382,45 @@ describe("partTree", () => {
     ).toBeUndefined();
     expect(normalized.workspaceState?.annotationsCategory).toBe("requirement");
     expect(normalized.workspaceState?.measurementKindTab).toBe("requirement");
+  });
+});
+
+describe("shouldStartCanvasPan", () => {
+  const makeTarget = (matchedSelectors: string[]) => ({
+    closest: (selector: string) => {
+      const selectors = selector.split(",").map((s) => s.trim());
+      return selectors.some((s) => matchedSelectors.includes(s))
+        ? {}
+        : null;
+    },
+  });
+
+  it("returns false when the canvas has no parts", () => {
+    expect(shouldStartCanvasPan(makeTarget([]), 0)).toBe(false);
+    expect(shouldStartCanvasPan(makeTarget(["button"]), 0)).toBe(false);
+  });
+
+  it("returns false when target is null or undefined", () => {
+    expect(shouldStartCanvasPan(null, 2)).toBe(false);
+    expect(shouldStartCanvasPan(undefined, 2)).toBe(false);
+  });
+
+  it("returns false when target is inside an interactive or no-pan element", () => {
+    for (const sel of [
+      "[data-part-card-id]",
+      '[data-no-pan="true"]',
+      "button",
+      "a",
+      "input",
+      "textarea",
+      "select",
+      '[role="button"]',
+    ]) {
+      expect(shouldStartCanvasPan(makeTarget([sel]), 3)).toBe(false);
+    }
+  });
+
+  it("returns true when parts exist and target is the open canvas background", () => {
+    expect(shouldStartCanvasPan(makeTarget([]), 1)).toBe(true);
   });
 });

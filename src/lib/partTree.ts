@@ -538,3 +538,24 @@ export function normalizeLoadedProject(project: ProjectData): ProjectData {
     ...(workspaceState !== undefined ? { workspaceState } : {}),
   };
 }
+
+export const CANVAS_PAN_IGNORE_SELECTOR =
+  '[data-part-card-id], [data-no-pan="true"], button, a, input, textarea, select, [role="button"]';
+
+/**
+ * Returns true only when a pointerdown on the BOM canvas should begin
+ * panning (and capture the pointer), avoiding empty canvases and interactive controls.
+ */
+export function shouldStartCanvasPan(
+  target: { closest?: (selector: string) => unknown } | null | undefined,
+  partCount: number,
+): boolean {
+  if (partCount <= 0 || !target) return false;
+  if (
+    typeof target.closest === "function" &&
+    target.closest(CANVAS_PAN_IGNORE_SELECTOR)
+  ) {
+    return false;
+  }
+  return true;
+}
