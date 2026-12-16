@@ -6,6 +6,7 @@ import {
   generateMcpApiKey,
   isLoopbackHost,
   mergeMcpCreatedAnnotset,
+  mergeMcpCreatedAnnotsets,
   normalizeMcpSettings,
   type McpCreatedAnnotsetPayload,
 } from "../mcp";
@@ -299,5 +300,143 @@ describe("MCP frontend helpers", () => {
     expect(mergedRev!.pageGrids).toHaveLength(1);
     expect(mergedRev!.discussions).toHaveLength(1);
     expect(mergedRev!.discussions![0].content).toBe("Check @P1-A1");
+  });
+
+  it("merges batch annotsets across 3 drawings idempotently while preserving existing selections and reporting missing drawings", () => {
+    const base = makeSampleProject();
+    base.drawings.push(
+      {
+        id: "drw-2",
+        version: "Rev B",
+        filename: "drawing-b.pdf",
+        archivePath: "drawings/drw-2.pdf",
+        pageCount: 1,
+        annotsets: [
+          {
+            id: "rev-b1",
+            name: "Annotset 1",
+            createdAt: "2026-11-30T00:00:00Z",
+          },
+        ],
+        latestAnnotsetId: "rev-b1",
+      },
+      {
+        id: "drw-3",
+        version: "Rev C",
+        filename: "drawing-c.pdf",
+        archivePath: "drawings/drw-3.pdf",
+        pageCount: 1,
+        annotsets: [
+          {
+            id: "rev-c1",
+            name: "Annotset 1",
+            createdAt: "2026-11-30T00:00:00Z",
+          },
+        ],
+        latestAnnotsetId: "rev-c1",
+      },
+    );
+
+    const payloads: McpCreatedAnnotsetPayload[] = [
+      {
+        drawingId: "drw-1",
+        annotset: {
+          id: "rev-ai-a",
+          name: "AI Generate - A",
+          createdAt: "2026-12-16T00:00:00Z",
+        },
+        dimensions: [
+          {
+            ...base.dimensions[0],
+            id: "dim-ai-a",
+            drawingId: "drw-1",
+            annotsetId: "rev-ai-a",
+          },
+        ],
+        pointGroups: [],
+      },
+      {
+        drawingId: "drw-2",
+        annotset: {
+          id: "rev-ai-b",
+          name: "AI Generate - B",
+          createdAt: "2026-12-16T00:00:01Z",
+        },
+        dimensions: [
+          {
+            ...base.dimensions[0],
+            id: "dim-ai-b",
+            drawingId: "drw-2",
+            annotsetId: "rev-ai-b",
+          },
+        ],
+        pointGroups: [],
+      },
+      {
+        drawingId: "drw-3",
+        annotset: {
+          id: "rev-ai-c",
+          name: "AI Generate - C",
+          createdAt: "2026-12-16T00:00:02Z",
+        },
+        dimensions: [
+          {
+            ...base.dimensions[0],
+            id: "dim-ai-c",
+            drawingId: "drw-3",
+            annotsetId: "rev-ai-c",
+          },
+        ],
+        pointGroups: [],
+      },
+      {
+        drawingId: "drw-missing",
+        annotset: {
+          id: "rev-ai-missing",
+          name: "AI Generate - Missing",
+          createdAt: "2026-12-16T00:00:03Z",
+        },
+        dimensions: [],
+        pointGroups: [],
+      },
+    ];
+
+    const first = mergeMcpCreatedAnnotsets(base, payloads);
+    expect(first.mergedPayloads.map((p) => p.annotset.id)).toEqual([
+      "rev-ai-a",
+      "rev-ai-b",
+      "rev-ai-c",
+    ]);
+    expect(first.presentAnnotsetIds).toEqual([
+      "rev-ai-a",
+      "rev-ai-b",
+      "rev-ai-c",
+    ]);
+    expect(first.rejected).toHaveLength(1);
+    expect(first.rejected[0].annotsetId).toBe("rev-ai-missing");
+    expect(first.project!.drawings[0].latestAnnotsetId).toBe("rev-1");
+    expect(first.project!.drawings[1].latestAnnotsetId).toBe("rev-b1");
+    expect(first.project!.drawings[2].latestAnnotsetId).toBe("rev-c1");
+    expect(first.project!.drawings[0].annotsets).toHaveLength(2);
+    expect(first.project!.drawings[1].annotsets).toHaveLength(2);
+    expect(first.project!.drawings[2].annotsets).toHaveLength(2);
+
+    // Re-pulling the same valid payloads is idempotent and still reports present IDs for ACK
+    const second = mergeMcpCreatedAnnotsets(
+      first.project,
+      payloads.slice(0, 3),
+    );
+    expect(second.mergedPayloads).toHaveLength(0);
+    expect(second.presentAnnotsetIds).toEqual([
+      "rev-ai-a",
+      "rev-ai-b",
+      "rev-ai-c",
+    ]);
+    expect(second.rejected).toHaveLength(0);
+
+    // Null project rejects all payloads
+    const nullRes = mergeMcpCreatedAnnotsets(null, payloads.slice(0, 1));
+    expect(nullRes.project).toBeNull();
+    expect(nullRes.rejected).toHaveLength(1);
   });
 });

@@ -11,6 +11,7 @@ import {
   buildMcpEndpointUrl,
   isTauriRuntime,
   normalizeMcpSettings,
+  type McpCreatedAnnotsetPayload,
   type McpServerStatus,
   type McpSettings,
 } from "./mcp";
@@ -751,11 +752,40 @@ export async function applyUiZoom(scaleFactor: number): Promise<number> {
 export async function syncMcpProjectState(
   project: ProjectData | null,
   filePath?: string | null,
-): Promise<void> {
+): Promise<McpCreatedAnnotsetPayload[]> {
   try {
-    await invoke<void>("sync_mcp_project_state", {
+    return await invoke<McpCreatedAnnotsetPayload[]>("sync_mcp_project_state", {
       project,
       filePath: filePath ?? null,
+    });
+  } catch {
+    // Ignore outside Tauri runtime
+    return [];
+  }
+}
+
+export async function getPendingMcpAnnotsets(): Promise<
+  McpCreatedAnnotsetPayload[]
+> {
+  try {
+    return await invoke<McpCreatedAnnotsetPayload[]>(
+      "get_pending_mcp_annotsets",
+    );
+  } catch {
+    return [];
+  }
+}
+
+export async function ackMcpAnnotsetCreated(payload: {
+  ackedIds: string[];
+  rejected?: Array<{ annotsetId: string; reason: string }>;
+}): Promise<void> {
+  try {
+    await invoke<void>("ack_mcp_annotset_created", {
+      payload: {
+        ackedIds: payload.ackedIds,
+        rejected: payload.rejected ?? [],
+      },
     });
   } catch {
     // Ignore outside Tauri runtime

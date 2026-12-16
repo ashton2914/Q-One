@@ -154,6 +154,8 @@ pub fn run() {
             server_auth::delete_server_session_token,
             set_ui_zoom,
             mcp::sync_mcp_project_state,
+            mcp::get_pending_mcp_annotsets,
+            mcp::ack_mcp_annotset_created,
             mcp::get_mcp_status,
             mcp::apply_mcp_settings,
             mcp::complete_mcp_render_request,
