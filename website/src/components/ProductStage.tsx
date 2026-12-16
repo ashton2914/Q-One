@@ -32,17 +32,17 @@ const PRODUCT_COPY: Record<ProductTab, { title: string; description: string }> =
   desktop: {
     title: "Q-One Desktop",
     description:
-      "The unified quality management workstation—fast, offline-first, and built for precision.",
+      "The all-in-one quality management desktop app—unifying end-to-end quality workflows in a single workspace.",
   },
   server: {
     title: "Q-One Server",
     description:
-      "Self-hosted infrastructure for secure team collaboration and centralized project hosting.",
+      "Cloud project hosting, multi-user collaboration, and permission management for Q-One teams.",
   },
   sfc: {
     title: "Q-One SFC",
     description:
-      "Enterprise shop-floor control connecting quality specifications directly to production.",
+      "Shop-Floor Control system developed by Q-One for enterprise manufacturing.",
   },
 };
 
