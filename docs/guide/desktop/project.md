@@ -1,6 +1,6 @@
 # Q-One Desktop — Project & Part Tree
 
-[← Back to Q-One Documentation](../README.md) · [Repository README](../../../README.md)
+[← Back to Q-One Documentation](../README.md)
 
 The **Project** module is the foundation of every Q-One Desktop workspace. It manages your `.qone` project archive, security and locking, and the **Part Tree (Assembly BOM)** that organizes parts and their 2D engineering drawings.
 

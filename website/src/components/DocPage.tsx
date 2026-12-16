@@ -1,9 +1,17 @@
 import { useEffect, useMemo, useRef } from "react";
-import { FileText } from "lucide-react";
+import { FileText, Globe } from "lucide-react";
 import { marked } from "marked";
 import DOMPurify from "dompurify";
 import desktopIconUrl from "../../../assets/brand/q-one-desktop.svg";
-import { buildDocEntries, rewriteDocHtml, type DocEntry } from "../lib/docs";
+import {
+  GUIDE_LOCALES,
+  buildDocEntries,
+  getEntriesForLocale,
+  resolveLocalizedSlug,
+  rewriteDocHtml,
+  type DocEntry,
+  type GuideLocale,
+} from "../lib/docs";
 
 interface DocPageProps {
   docSlug?: string;
@@ -29,6 +37,13 @@ export function DocPage({ docSlug, onSelectDoc }: DocPageProps) {
     }
     return entries.find((entry) => entry.slug === "README.md") ?? entries[0];
   }, [availableSlugs, docSlug, entries]);
+
+  const activeLocale: GuideLocale = activeDoc?.locale ?? "en";
+
+  const localeEntries = useMemo(
+    () => getEntriesForLocale(entries, activeLocale),
+    [activeLocale, entries],
+  );
 
   const renderedHtml = useMemo(() => {
     if (!activeDoc) return "";
@@ -75,41 +90,95 @@ export function DocPage({ docSlug, onSelectDoc }: DocPageProps) {
 
   const groupedEntries = useMemo(() => {
     const groups = new Map<string, DocEntry[]>();
-    for (const entry of entries) {
+    for (const entry of localeEntries) {
       const list = groups.get(entry.section) ?? [];
       list.push(entry);
       groups.set(entry.section, list);
     }
     return Array.from(groups.entries());
-  }, [entries]);
+  }, [localeEntries]);
+
+  const handleLocaleChange = (nextLocale: GuideLocale) => {
+    const targetSlug = resolveLocalizedSlug(
+      activeDoc?.logicalSlug ?? "README.md",
+      nextLocale,
+      availableSlugs,
+    );
+    onSelectDoc(targetSlug);
+  };
 
   return (
     <div className="mx-auto flex w-full max-w-6xl flex-col gap-8 px-4 py-10 sm:px-6 lg:flex-row lg:gap-10">
-      {/* Mobile document selector */}
-      <div className="lg:hidden">
-        <label
-          htmlFor="doc-mobile-select"
-          className="mb-1.5 block font-mono text-[11px] uppercase tracking-wider text-ink-subtle"
-        >
-          Documentation
-        </label>
-        <select
-          id="doc-mobile-select"
-          value={activeDoc?.slug ?? ""}
-          onChange={(e) => onSelectDoc(e.target.value)}
-          className="w-full rounded-lg border border-border-control bg-surface-canvas px-3 py-2 text-xs text-ink-primary focus:border-border-focus focus:outline-none"
-        >
-          {entries.map((entry) => (
-            <option key={entry.slug} value={entry.slug}>
-              {entry.section === "Guide" ? entry.title : `${entry.section} / ${entry.title}`}
-            </option>
-          ))}
-        </select>
+      {/* Mobile document & language selector */}
+      <div className="flex flex-col gap-3 sm:flex-row lg:hidden">
+        <div className="sm:w-44">
+          <label
+            htmlFor="doc-mobile-lang"
+            className="mb-1.5 block font-mono text-[11px] uppercase tracking-wider text-ink-subtle"
+          >
+            Language
+          </label>
+          <select
+            id="doc-mobile-lang"
+            value={activeLocale}
+            onChange={(e) => handleLocaleChange(e.target.value as GuideLocale)}
+            className="w-full rounded-lg border border-border-control bg-surface-canvas px-3 py-2 text-xs text-ink-primary focus:border-border-focus focus:outline-none"
+          >
+            {GUIDE_LOCALES.map((loc) => (
+              <option key={loc.code} value={loc.code}>
+                {loc.nativeLabel}
+              </option>
+            ))}
+          </select>
+        </div>
+
+        <div className="flex-1">
+          <label
+            htmlFor="doc-mobile-select"
+            className="mb-1.5 block font-mono text-[11px] uppercase tracking-wider text-ink-subtle"
+          >
+            Documentation
+          </label>
+          <select
+            id="doc-mobile-select"
+            value={activeDoc?.slug ?? ""}
+            onChange={(e) => onSelectDoc(e.target.value)}
+            className="w-full rounded-lg border border-border-control bg-surface-canvas px-3 py-2 text-xs text-ink-primary focus:border-border-focus focus:outline-none"
+          >
+            {localeEntries.map((entry) => (
+              <option key={entry.slug} value={entry.slug}>
+                {entry.section === "Guide" ? entry.title : `${entry.section} / ${entry.title}`}
+              </option>
+            ))}
+          </select>
+        </div>
       </div>
 
       {/* Desktop sidebar */}
       <aside className="hidden w-64 shrink-0 lg:block">
-        <div className="sticky top-20 space-y-6 rounded-xl border border-border-subtle bg-surface-chrome p-4">
+        <div className="sticky top-20 space-y-5 rounded-xl border border-border-subtle bg-surface-chrome p-4">
+          <div>
+            <label
+              htmlFor="doc-desktop-lang"
+              className="mb-1.5 flex items-center gap-1.5 px-1 font-mono text-[10px] font-semibold uppercase tracking-wider text-ink-subtle"
+            >
+              <Globe className="h-3 w-3" />
+              <span>Language</span>
+            </label>
+            <select
+              id="doc-desktop-lang"
+              value={activeLocale}
+              onChange={(e) => handleLocaleChange(e.target.value as GuideLocale)}
+              className="w-full rounded-md border border-border-control bg-surface-canvas px-2.5 py-1.5 text-xs text-ink-primary focus:border-border-focus focus:outline-none"
+            >
+              {GUIDE_LOCALES.map((loc) => (
+                <option key={loc.code} value={loc.code}>
+                  {loc.nativeLabel}
+                </option>
+              ))}
+            </select>
+          </div>
+
           {groupedEntries.map(([section, items]) => (
             <div key={section}>
               <div className="mb-2 px-2 font-mono text-[10px] font-semibold uppercase tracking-wider text-ink-subtle">

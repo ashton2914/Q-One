@@ -1,6 +1,6 @@
 # Q-One Desktop — Metrology Design (MTD)
 
-[← Back to Q-One Documentation](../README.md) · [Repository README](../../../README.md)
+[← Back to Q-One Documentation](../README.md)
 
 The **Metrology (MTD)** module bridges engineering drawings and production quality data. It lets you design how each dimension will be measured in the lab and on the shop floor, validate measurement system capability through **Measurement System Analysis (MSA)**, and review statistical diagnostics before trusting production measurements.
 

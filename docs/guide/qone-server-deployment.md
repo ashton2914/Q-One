@@ -1,6 +1,6 @@
 # Q-One Server — Deployment Guide
 
-[← Back to Q-One Documentation](./README.md) · [Repository README](../../README.md)
+[← Back to Q-One Documentation](./README.md)
 
 Host **Q-One Server** on your internal network or cloud VM with end-to-end encrypted RPC/WebSocket transport (`E2EE`), optional server-side `.qone` encryption with a Server Keychain, nested Teams, and part-level access control.
 

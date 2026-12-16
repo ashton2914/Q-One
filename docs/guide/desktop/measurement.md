@@ -1,6 +1,6 @@
 # Q-One Desktop — Measurement & Analysis
 
-[← Back to Q-One Documentation](../README.md) · [Repository README](../../../README.md)
+[← Back to Q-One Documentation](../README.md)
 
 The **Measurement** module records actual inspection results—First Article Inspection (**FAI**), Process Capability (**CPK**), and **General** measurements—anchored to an immutable **Locked Annotset**, and provides real-time statistical analysis, distribution charts, and capability summaries.
 

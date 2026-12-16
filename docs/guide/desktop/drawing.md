@@ -1,6 +1,6 @@
 # Q-One Desktop — Drawing & Annotations
 
-[← Back to Q-One Documentation](../README.md) · [Repository README](../../../README.md)
+[← Back to Q-One Documentation](../README.md)
 
 The **Drawing** and **Annotations** modules form the core engineering inspection workspace in Q-One Desktop, turning static 2D PDF drawings into structured, revision-tracked **Annotsets** (annotation sets).
 

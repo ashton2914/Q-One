@@ -6,7 +6,15 @@
   <p><strong>Public user guides, deployment references, and platform documentation for the Q-One ecosystem</strong></p>
 
   <p>
-    <a href="../../README.md">← Back to Repository README</a>
+    <strong>English</strong> ·
+    <a href="./i18n/zh-CN/README.md">简体中文</a> ·
+    <a href="./i18n/zh-TW/README.md">繁體中文</a> ·
+    <a href="./i18n/vi/README.md">Tiếng Việt</a> ·
+    <a href="./i18n/ja/README.md">日本語</a> ·
+    <a href="./i18n/ko/README.md">한국어</a> ·
+    <a href="./i18n/fr/README.md">Français</a> ·
+    <a href="./i18n/de/README.md">Deutsch</a> ·
+    <a href="./i18n/es/README.md">Español</a>
   </p>
 </div>
 
