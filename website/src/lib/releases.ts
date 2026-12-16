@@ -9,6 +9,8 @@ export interface GitHubReleaseAsset {
 export interface GitHubRelease {
   tag_name: string;
   html_url: string;
+  prerelease?: boolean;
+  draft?: boolean;
   assets: GitHubReleaseAsset[];
 }
 
@@ -19,11 +21,18 @@ export interface SelectedDownload {
   assetName: string | null;
 }
 
+export interface ReleaseChannels {
+  stable: SelectedDownload;
+  prerelease: SelectedDownload;
+}
+
 export const RELEASES_PAGE_URL = "https://github.com/ashton2914/Q-One/releases";
 export const LATEST_RELEASE_PAGE_URL =
   "https://github.com/ashton2914/Q-One/releases/latest";
 export const LATEST_RELEASE_API_URL =
   "https://api.github.com/repos/ashton2914/Q-One/releases/latest";
+export const RELEASES_LIST_API_URL =
+  "https://api.github.com/repos/ashton2914/Q-One/releases?per_page=20";
 
 export function detectPlatform(userAgent: string): ClientPlatform {
   const ua = userAgent.toLowerCase();
@@ -43,18 +52,19 @@ export function getPlatformButtonLabel(platform: ClientPlatform): string {
     case "windows":
       return "Download for Windows";
     default:
-      return "Download Latest";
+      return "Download";
   }
 }
 
 export function selectReleaseDownload(
   release: GitHubRelease | null,
   platform: ClientPlatform,
+  fallbackUrl: string = LATEST_RELEASE_PAGE_URL,
 ): SelectedDownload {
   const platformLabel = getPlatformButtonLabel(platform);
   if (!release) {
     return {
-      url: LATEST_RELEASE_PAGE_URL,
+      url: fallbackUrl,
       versionLabel: null,
       platformLabel,
       assetName: null,
@@ -71,9 +81,30 @@ export function selectReleaseDownload(
   }
 
   return {
-    url: matchedAsset?.browser_download_url ?? release.html_url ?? LATEST_RELEASE_PAGE_URL,
+    url: matchedAsset?.browser_download_url ?? release.html_url ?? fallbackUrl,
     versionLabel: release.tag_name || null,
     platformLabel,
     assetName: matchedAsset?.name ?? null,
+  };
+}
+
+export function selectReleaseChannels(
+  latestStable: GitHubRelease | null,
+  recentReleases: GitHubRelease[],
+  platform: ClientPlatform,
+): ReleaseChannels {
+  const stableRelease =
+    (latestStable && !latestStable.draft && !latestStable.prerelease
+      ? latestStable
+      : null) ??
+    recentReleases.find((r) => !r.draft && !r.prerelease) ??
+    null;
+
+  const prereleaseRelease =
+    recentReleases.find((r) => !r.draft && r.prerelease) ?? null;
+
+  return {
+    stable: selectReleaseDownload(stableRelease, platform, LATEST_RELEASE_PAGE_URL),
+    prerelease: selectReleaseDownload(prereleaseRelease, platform, RELEASES_PAGE_URL),
   };
 }
