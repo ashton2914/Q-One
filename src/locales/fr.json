@@ -1343,5 +1343,11 @@
   "project.activateInNewWindow": "Activer dans une nouvelle fenêtre",
   "project.focusPartWindow": "Afficher la fenêtre de la pièce",
   "project.activateOptionsTooltip": "Options d'activation",
-  "project.openInNewWindowBadge": "Activée dans une fenêtre séparée (cliquer pour afficher)"
+  "project.openInNewWindowBadge": "Activée dans une fenêtre séparée (cliquer pour afficher)",
+  "project.renameProjectTooltip": "Cliquer pour renommer le projet",
+  "app.statusAnnotsetReferencedBy": "Suppression impossible : référencé par {referrers}.",
+  "app.annotsetRefMetrology": "Métrologie",
+  "app.annotsetRefMeasurement": "Mesure",
+  "app.confirmDeleteLockedAnnotset": "Supprimer l’Annotset verrouillé « {name} » ?",
+  "app.confirmDeleteLockedAnnotsetWithCount": "Supprimer l’Annotset verrouillé « {name} » et ses {count} annotation(s) ?"
 }

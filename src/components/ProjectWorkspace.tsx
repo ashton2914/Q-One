@@ -573,6 +573,19 @@ export const ProjectWorkspace = memo(function ProjectWorkspace({
   }, [zoom, onViewportChange]);
 
   const [isPanning, setIsPanning] = useState<boolean>(false);
+  const [isEditingProjectName, setIsEditingProjectName] =
+    useState<boolean>(false);
+  const [draftProjectName, setDraftProjectName] = useState<string>(
+    project.name,
+  );
+  const preEditProjectNameRef = useRef<string>(project.name);
+
+  useEffect(() => {
+    if (!isEditingProjectName) {
+      setDraftProjectName(project.name);
+      preEditProjectNameRef.current = project.name;
+    }
+  }, [project.name, isEditingProjectName]);
   const [editingPartId, setEditingPartId] = useState<string | null>(null);
   const [pointerDrag, setPointerDrag] = useState<PointerDragState | null>(null);
   const [hoveredTargetId, setHoveredTargetId] = useState<
@@ -926,16 +939,66 @@ export const ProjectWorkspace = memo(function ProjectWorkspace({
       {/* Top Project Bar */}
       <div className="flex h-10 shrink-0 items-center justify-between border-b border-neutral-800 bg-neutral-950/90 px-3 text-xs text-neutral-300">
         <div className="flex items-center gap-3">
-          <input
-            type="text"
-            aria-label={t("project.projectNameAria")}
-            value={project.name}
-            readOnly={readOnly}
-            onChange={(e) => {
-              if (!readOnly) onRenameProject(e.target.value);
-            }}
-            className="w-52 rounded border border-transparent bg-transparent px-1.5 py-0.5 text-xs font-semibold text-neutral-100 hover:border-neutral-800 focus:border-neutral-600 focus:bg-neutral-900 focus:outline-none"
-          />
+          <div
+            title={readOnly ? undefined : t("project.renameProjectTooltip")}
+            className={`group flex items-center gap-1.5 rounded border px-1.5 py-0.5 transition-colors ${
+              readOnly
+                ? "border-transparent bg-transparent"
+                : "border-border-subtle/60 bg-surface-raised/30 hover:border-border-control hover:bg-surface-raised/70 focus-within:border-accent-selection focus-within:bg-surface-canvas"
+            }`}
+          >
+            <input
+              type="text"
+              aria-label={t("project.projectNameAria")}
+              value={draftProjectName}
+              readOnly={readOnly}
+              onFocus={() => {
+                if (readOnly) return;
+                preEditProjectNameRef.current = project.name;
+                setDraftProjectName(project.name);
+                setIsEditingProjectName(true);
+              }}
+              onChange={(e) => {
+                if (readOnly) return;
+                const next = e.target.value;
+                setDraftProjectName(next);
+                onRenameProject(next);
+              }}
+              onKeyDown={(e) => {
+                if (readOnly || e.nativeEvent.isComposing) return;
+                if (e.key === "Enter") {
+                  e.preventDefault();
+                  e.currentTarget.blur();
+                } else if (e.key === "Escape") {
+                  e.preventDefault();
+                  const reverted = preEditProjectNameRef.current;
+                  setDraftProjectName(reverted);
+                  onRenameProject(reverted);
+                  setIsEditingProjectName(false);
+                  e.currentTarget.blur();
+                }
+              }}
+              onBlur={() => {
+                setIsEditingProjectName(false);
+                if (readOnly) return;
+                const trimmed = draftProjectName.trim();
+                if (!trimmed) {
+                  const reverted = preEditProjectNameRef.current;
+                  setDraftProjectName(reverted);
+                  onRenameProject(reverted);
+                  return;
+                }
+                if (trimmed !== draftProjectName) {
+                  setDraftProjectName(trimmed);
+                  onRenameProject(trimmed);
+                }
+              }}
+              className="w-48 bg-transparent text-xs font-semibold text-neutral-100 focus:outline-none"
+            />
+            {!readOnly && (
+              <Pencil className="h-3 w-3 shrink-0 text-ink-muted transition-colors group-hover:text-ink-secondary" />
+            )}
+          </div>
 
           {readOnly ? (
             <span className="inline-flex items-center gap-1.5 rounded border border-neutral-700 bg-neutral-900 px-2 py-0.5 text-[11px] text-neutral-300">

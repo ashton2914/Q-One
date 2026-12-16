@@ -1343,5 +1343,11 @@
   "project.activateInNewWindow": "Activate in New Window",
   "project.focusPartWindow": "Focus Part Window",
   "project.activateOptionsTooltip": "Activation options",
-  "project.openInNewWindowBadge": "Activated in separate window (click to focus)"
+  "project.openInNewWindowBadge": "Activated in separate window (click to focus)",
+  "project.renameProjectTooltip": "Click to rename project",
+  "app.statusAnnotsetReferencedBy": "Cannot delete: referenced by {referrers}.",
+  "app.annotsetRefMetrology": "Metrology",
+  "app.annotsetRefMeasurement": "Measurement",
+  "app.confirmDeleteLockedAnnotset": "Delete locked annotset \"{name}\"?",
+  "app.confirmDeleteLockedAnnotsetWithCount": "Delete locked annotset \"{name}\" and its {count} annotation(s)?"
 }

@@ -1343,5 +1343,11 @@
   "project.activateInNewWindow": "在新窗口中激活",
   "project.focusPartWindow": "聚焦零件窗口",
   "project.activateOptionsTooltip": "激活选项",
-  "project.openInNewWindowBadge": "已在新窗口中激活（点击聚焦）"
+  "project.openInNewWindowBadge": "已在新窗口中激活（点击聚焦）",
+  "project.renameProjectTooltip": "点击重命名项目",
+  "app.statusAnnotsetReferencedBy": "无法删除：已被 {referrers} 引用。",
+  "app.annotsetRefMetrology": "量测设计",
+  "app.annotsetRefMeasurement": "量测数据",
+  "app.confirmDeleteLockedAnnotset": "是否删除已锁定的标注集“{name}”？",
+  "app.confirmDeleteLockedAnnotsetWithCount": "是否删除已锁定的标注集“{name}”及其包含的 {count} 个标注？"
 }

@@ -1141,7 +1141,7 @@ export const DrawingListSidebar = memo(function DrawingListSidebar({
                     {t("drawings.markAsSelected")}
                   </button>
                 )}
-                {!rev.locked && revisions.length > 1 && (
+                {revisions.length > 1 && (
                   <>
                     <div className="my-1 border-t border-neutral-800" />
                     <button

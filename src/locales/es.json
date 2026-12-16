@@ -1343,5 +1343,11 @@
   "project.activateInNewWindow": "Activar en nueva ventana",
   "project.focusPartWindow": "Enfocar ventana de pieza",
   "project.activateOptionsTooltip": "Opciones de activación",
-  "project.openInNewWindowBadge": "Activada en ventana separada (clic para enfocar)"
+  "project.openInNewWindowBadge": "Activada en ventana separada (clic para enfocar)",
+  "project.renameProjectTooltip": "Haz clic para renombrar el proyecto",
+  "app.statusAnnotsetReferencedBy": "No se puede eliminar: referenciado por {referrers}.",
+  "app.annotsetRefMetrology": "Metrología",
+  "app.annotsetRefMeasurement": "Medición",
+  "app.confirmDeleteLockedAnnotset": "¿Eliminar el Annotset bloqueado \"{name}\"?",
+  "app.confirmDeleteLockedAnnotsetWithCount": "¿Eliminar el Annotset bloqueado \"{name}\" y sus {count} anotación(es)?"
 }

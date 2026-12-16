@@ -15,6 +15,7 @@ import {
   type McpServerStatus,
   type McpSettings,
 } from "./mcp";
+export { isTauriRuntime };
 import type { DrawingSortMode } from "./partTree";
 import {
   DEFAULT_LANGUAGE_PREFERENCE,
@@ -895,4 +896,45 @@ export async function openExternalUrl(url: string): Promise<void> {
       window.open(validated, "_blank", "noopener,noreferrer");
     },
   });
+}
+
+export const ANNOTSET_CLIPBOARD_CHANGED_EVENT =
+  "qone://annotset-clipboard-changed";
+export const ANNOTSET_CLIPBOARD_STORAGE_KEY = "qone:annotset-clipboard";
+
+export async function setSharedAnnotsetClipboard(
+  payload: unknown | null,
+): Promise<void> {
+  if (isTauriRuntime()) {
+    await invoke<void>("set_annotset_clipboard", { payload });
+    return;
+  }
+  try {
+    if (payload === null) {
+      window.localStorage.removeItem(ANNOTSET_CLIPBOARD_STORAGE_KEY);
+    } else {
+      window.localStorage.setItem(
+        ANNOTSET_CLIPBOARD_STORAGE_KEY,
+        JSON.stringify(payload),
+      );
+    }
+  } catch {
+    // Ignore storage quota/availability errors outside Tauri
+  }
+}
+
+export async function getSharedAnnotsetClipboard(): Promise<unknown | null> {
+  if (isTauriRuntime()) {
+    try {
+      return await invoke<unknown | null>("get_annotset_clipboard");
+    } catch {
+      return null;
+    }
+  }
+  try {
+    const raw = window.localStorage.getItem(ANNOTSET_CLIPBOARD_STORAGE_KEY);
+    return raw ? (JSON.parse(raw) as unknown) : null;
+  } catch {
+    return null;
+  }
 }

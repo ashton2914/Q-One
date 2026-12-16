@@ -1343,5 +1343,11 @@
   "project.activateInNewWindow": "In neuem Fenster aktivieren",
   "project.focusPartWindow": "Teilfenster fokussieren",
   "project.activateOptionsTooltip": "Aktivierungsoptionen",
-  "project.openInNewWindowBadge": "In separatem Fenster aktiv (klicken zum Fokussieren)"
+  "project.openInNewWindowBadge": "In separatem Fenster aktiv (klicken zum Fokussieren)",
+  "project.renameProjectTooltip": "Klicken, um das Projekt umzubenennen",
+  "app.statusAnnotsetReferencedBy": "Löschen nicht möglich: referenziert von {referrers}.",
+  "app.annotsetRefMetrology": "Messtechnik",
+  "app.annotsetRefMeasurement": "Messdaten",
+  "app.confirmDeleteLockedAnnotset": "Gesperrtes Annotset „{name}“ löschen?",
+  "app.confirmDeleteLockedAnnotsetWithCount": "Gesperrtes Annotset „{name}“ und seine {count} Anmerkung(en) löschen?"
 }
