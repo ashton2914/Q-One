@@ -77,16 +77,58 @@ const INSTALL_SCRIPTS: Array<{
   },
 ];
 
+const RELEASE_CACHE_KEY = "qone:releases:v1";
+const RELEASE_CACHE_TTL_MS = 10 * 60 * 1000;
+
+function getBuildTimeReleases(): {
+  stable: GitHubRelease | null;
+  prerelease: GitHubRelease | null;
+} {
+  if (typeof __INITIAL_RELEASES__ !== "undefined") {
+    return __INITIAL_RELEASES__;
+  }
+  return { stable: null, prerelease: null };
+}
+
+function readCachedReleases(): {
+  stable: GitHubRelease | null;
+  recent: GitHubRelease[];
+} | null {
+  try {
+    const raw = window.sessionStorage.getItem(RELEASE_CACHE_KEY);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw) as {
+      ts: number;
+      stable: GitHubRelease | null;
+      recent: GitHubRelease[];
+    };
+    if (Date.now() - parsed.ts > RELEASE_CACHE_TTL_MS) return null;
+    return { stable: parsed.stable, recent: parsed.recent };
+  } catch {
+    return null;
+  }
+}
+
 function DesktopAction() {
   const [platform] = useState(() =>
     typeof navigator !== "undefined" ? detectPlatform(navigator.userAgent) : "other",
   );
-  const [latestStable, setLatestStable] = useState<GitHubRelease | null>(null);
-  const [recentReleases, setRecentReleases] = useState<GitHubRelease[]>([]);
+  const [latestStable, setLatestStable] = useState<GitHubRelease | null>(() => {
+    const cached = typeof window !== "undefined" ? readCachedReleases() : null;
+    return cached?.stable ?? getBuildTimeReleases().stable;
+  });
+  const [recentReleases, setRecentReleases] = useState<GitHubRelease[]>(() => {
+    const cached = typeof window !== "undefined" ? readCachedReleases() : null;
+    if (cached?.recent?.length) return cached.recent;
+    const initialPre = getBuildTimeReleases().prerelease;
+    return initialPre ? [initialPre] : [];
+  });
   const [menuOpen, setMenuOpen] = useState(false);
   const menuContainerRef = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
+    if (readCachedReleases()) return;
+
     const controller = new AbortController();
     const headers = { Accept: "application/vnd.github+json" };
 
@@ -99,15 +141,37 @@ function DesktopAction() {
       ),
     ])
       .then(([stableRes, listRes]) => {
-        if (stableRes.status === "fulfilled" && stableRes.value) {
-          setLatestStable(stableRes.value);
-        }
-        if (listRes.status === "fulfilled" && Array.isArray(listRes.value)) {
-          setRecentReleases(listRes.value);
+        const nextStable =
+          stableRes.status === "fulfilled" && stableRes.value
+            ? stableRes.value
+            : null;
+        const nextRecent =
+          listRes.status === "fulfilled" &&
+          Array.isArray(listRes.value) &&
+          listRes.value.length > 0
+            ? listRes.value
+            : null;
+
+        if (nextStable) setLatestStable(nextStable);
+        if (nextRecent) setRecentReleases(nextRecent);
+
+        if (nextStable || nextRecent) {
+          try {
+            window.sessionStorage.setItem(
+              RELEASE_CACHE_KEY,
+              JSON.stringify({
+                ts: Date.now(),
+                stable: nextStable,
+                recent: nextRecent ?? [],
+              }),
+            );
+          } catch {
+            // Ignore sessionStorage quota errors
+          }
         }
       })
       .catch(() => {
-        // Fallback to Releases page URLs when offline or rate-limited
+        // Retain build-time snapshot when offline or rate-limited
       });
 
     return () => controller.abort();
