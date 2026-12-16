@@ -148,7 +148,11 @@ export interface TagValidationResult {
  * Validates that a release tag:
  * 1. Matches `vX.Y.Z` (on `main`) or `vX.Y.Z-(alpha|beta).N` (on `dev`)
  * 2. Belongs to a commit reachable from `main` or `dev`
- * 3. Is strictly greater than all existing valid tags (prevents version downgrade)
+ * 3. Satisfies monotonicity:
+ *    - Pre-release tags (`dev`) must be strictly greater than all existing valid tags.
+ *    - Stable tags (`main`) must be strictly greater than all existing stable tags and all
+ *      existing tags in the same `major.minor` series (allowing `v0.2.1` on `main` even when
+ *      `dev` already has `v0.3.0-alpha.N`).
  */
 export function validateReleaseTag(params: {
   tag: string;
@@ -192,12 +196,18 @@ export function validateReleaseTag(params: {
     };
   }
 
-  // Monotonicity check: must be strictly greater than all other existing valid tags
+  // Monotonicity check:
+  // - Pre-releases (dev) must strictly exceed all existing valid tags.
+  // - Stable releases (main) must strictly exceed all existing stable tags and same-minor tags.
   let highestExisting: ParsedReleaseVersion | null = null;
   for (const rawExisting of params.existingTags) {
     if (rawExisting.trim() === parsed.raw) continue;
     const ex = parseReleaseTag(rawExisting);
     if (!ex) continue;
+    const shouldCompare = parsed.isPrerelease
+      ? true
+      : !ex.isPrerelease || (ex.major === parsed.major && ex.minor === parsed.minor);
+    if (!shouldCompare) continue;
     if (!highestExisting || compareReleaseVersions(ex, highestExisting) > 0) {
       highestExisting = ex;
     }

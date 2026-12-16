@@ -7,7 +7,11 @@
  *    - `main` branch: `vX.Y.Z` (stable)
  *    - `dev` branch: `vX.Y.Z-alpha.N` or `vX.Y.Z-beta.N` (pre-release)
  * 2. Branch containment: commit must be on `main` or `dev`.
- * 3. Monotonicity: tag must be strictly greater than all previous valid `v*` tags.
+ * 3. Monotonicity:
+ *    - `dev` pre-release tags must be strictly greater than all previous valid `v*` tags.
+ *    - `main` stable tags must be strictly greater than all previous stable tags and all
+ *      previous tags in the same `major.minor` series (allowing parallel `0.2.x` hotfixes
+ *      after `0.3.0-alpha.N` tags exist on `dev`).
  * 4. Manifest consistency: `package.json`, `src-tauri/Cargo.toml`, and `src-tauri/tauri.conf.json`
  *    must match the tag version (or can be synced automatically with `--sync-version`).
  */
@@ -188,6 +192,29 @@ export function syncManifestVersions(version, { root = ROOT } = {}) {
   fs.writeFileSync(cargoPath, nextCargo, "utf8");
 }
 
+export function validateMonotonicity(parsed, existingTags) {
+  let highest = null;
+  for (const existing of existingTags) {
+    if (existing.trim() === parsed.raw) continue;
+    const exParsed = parseReleaseTag(existing);
+    if (!exParsed) continue;
+    const shouldCompare = parsed.isPrerelease
+      ? true
+      : !exParsed.isPrerelease ||
+        (exParsed.major === parsed.major && exParsed.minor === parsed.minor);
+    if (!shouldCompare) continue;
+    if (!highest || compareVersions(exParsed, highest) > 0) {
+      highest = exParsed;
+    }
+  }
+
+  if (highest && compareVersions(parsed, highest) <= 0) {
+    throw new Error(
+      `Tag "${parsed.raw}" must be strictly greater than the highest existing tag "${highest.raw}".`,
+    );
+  }
+}
+
 export function validateRelease({
   tag,
   ref = "HEAD",
@@ -229,23 +256,8 @@ export function validateRelease({
     );
   }
 
-  // Strictly increasing version guard (prevents accidental downgrade)
-  const existingTags = getExistingTags();
-  let highest = null;
-  for (const existing of existingTags) {
-    if (existing === parsed.raw) continue;
-    const exParsed = parseReleaseTag(existing);
-    if (!exParsed) continue;
-    if (!highest || compareVersions(exParsed, highest) > 0) {
-      highest = exParsed;
-    }
-  }
-
-  if (highest && compareVersions(parsed, highest) <= 0) {
-    throw new Error(
-      `Tag "${parsed.raw}" must be strictly greater than the highest existing tag "${highest.raw}".`,
-    );
-  }
+  // Strictly increasing version guard (supports parallel stable maintenance on main)
+  validateMonotonicity(parsed, getExistingTags());
 
   if (syncVersion) {
     syncManifestVersions(parsed.version);
