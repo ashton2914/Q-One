@@ -23,6 +23,7 @@ import {
   PART_CARD_HEIGHT,
   PART_CARD_WIDTH,
   resolveLatestDrawingId,
+  shouldStartCanvasPan,
 } from "../lib/partTree";
 import { useI18n } from "../contexts/I18nContext";
 import type { DrawingEntry, Part, ProjectData } from "../types/project";
@@ -826,7 +827,7 @@ export const ProjectWorkspace = memo(function ProjectWorkspace({
   const handleCanvasPointerDown = (e: React.PointerEvent<HTMLDivElement>) => {
     if (e.button !== 0 || !viewportRef.current) return;
     const target = e.target as HTMLElement;
-    if (target.closest("[data-part-card-id]")) return;
+    if (!shouldStartCanvasPan(target, project.parts.length)) return;
     if (editingPartId) {
       setEditingPartId(null);
     }
@@ -1075,14 +1076,19 @@ export const ProjectWorkspace = memo(function ProjectWorkspace({
           className={`relative flex-1 overflow-auto ${
             pointerDrag?.kind === "wire"
               ? "cursor-crosshair"
-              : isPanning || activeDraggingCardPart
-                ? "cursor-grabbing"
-                : "cursor-grab"
+              : project.parts.length === 0
+                ? "cursor-default"
+                : isPanning || activeDraggingCardPart
+                  ? "cursor-grabbing"
+                  : "cursor-grab"
           }`}
         >
           {project.parts.length === 0 ? (
             <div className="flex h-full items-center justify-center p-8">
-              <div className="max-w-sm rounded-xl border border-neutral-800 bg-neutral-950/90 p-6 text-center shadow-xl">
+              <div
+                data-no-pan="true"
+                className="max-w-sm rounded-xl border border-neutral-800 bg-neutral-950/90 p-6 text-center shadow-xl"
+              >
                 <div className="mx-auto mb-3 flex h-10 w-10 items-center justify-center rounded-lg bg-neutral-800 text-neutral-300">
                   <Box className="h-5 w-5" />
                 </div>
@@ -1092,14 +1098,16 @@ export const ProjectWorkspace = memo(function ProjectWorkspace({
                 <p className="mt-1.5 text-xs leading-relaxed text-neutral-400">
                   {t("project.emptyDescription")}
                 </p>
-                <button
-                  type="button"
-                  onClick={() => onAddPart(null)}
-                  className="mt-4 inline-flex items-center gap-1.5 rounded-md bg-neutral-100 px-4 py-2 text-xs font-medium text-neutral-950 hover:bg-white"
-                >
-                  <Plus className="h-3.5 w-3.5" />
-                  {t("project.addFirstPart")}
-                </button>
+                {!readOnly && (
+                  <button
+                    type="button"
+                    onClick={() => onAddPart(null)}
+                    className="mt-4 inline-flex items-center gap-1.5 rounded-md bg-neutral-100 px-4 py-2 text-xs font-medium text-neutral-950 hover:bg-white"
+                  >
+                    <Plus className="h-3.5 w-3.5" />
+                    {t("project.addFirstPart")}
+                  </button>
+                )}
               </div>
             </div>
           ) : (
