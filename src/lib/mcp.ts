@@ -165,6 +165,58 @@ export function generateMcpApiKey(): string {
   return Array.from(bytes, (b) => b.toString(16).padStart(2, "0")).join("");
 }
 
+export interface MergeMcpCreatedAnnotsetsResult {
+  project: ProjectData | null;
+  mergedPayloads: McpCreatedAnnotsetPayload[];
+  presentAnnotsetIds: string[];
+  rejected: Array<{ annotsetId: string; reason: string }>;
+}
+
+export function mergeMcpCreatedAnnotsets(
+  project: ProjectData | null,
+  payloads: readonly McpCreatedAnnotsetPayload[],
+): MergeMcpCreatedAnnotsetsResult {
+  if (!project) {
+    return {
+      project: null,
+      mergedPayloads: [],
+      presentAnnotsetIds: [],
+      rejected: payloads.map((p) => ({
+        annotsetId: p.annotset.id,
+        reason: "No project is currently open in the Q-One window.",
+      })),
+    };
+  }
+
+  let current = project;
+  const mergedPayloads: McpCreatedAnnotsetPayload[] = [];
+  const presentAnnotsetIds: string[] = [];
+  const rejected: Array<{ annotsetId: string; reason: string }> = [];
+
+  for (const payload of payloads) {
+    const res = mergeMcpCreatedAnnotset(current, payload);
+    if (!res) {
+      rejected.push({
+        annotsetId: payload.annotset.id,
+        reason: `Drawing '${payload.drawingId}' was not found in the open project.`,
+      });
+      continue;
+    }
+    presentAnnotsetIds.push(payload.annotset.id);
+    if (res.merged) {
+      current = res.project;
+      mergedPayloads.push(payload);
+    }
+  }
+
+  return {
+    project: current,
+    mergedPayloads,
+    presentAnnotsetIds,
+    rejected,
+  };
+}
+
 export function mergeMcpCreatedAnnotset(
   project: ProjectData | null,
   payload: McpCreatedAnnotsetPayload,

@@ -206,7 +206,7 @@ import {
 import type { AutoEditDrawingVersionRequest } from "./lib/drawingVersionEdit";
 import {
   DEFAULT_MCP_SETTINGS,
-  mergeMcpCreatedAnnotset,
+  mergeMcpCreatedAnnotsets,
   type McpCreatedAnnotsetPayload,
   type McpServerStatus,
   type McpSettings,
@@ -223,6 +223,7 @@ import {
   type ProjectLockConflict,
 } from "./lib/projectLock";
 import {
+  ackMcpAnnotsetCreated,
   applyMcpSettings,
   applyUiZoom,
   applyWindowBounds,
@@ -237,6 +238,7 @@ import {
   focusWindowByLabel,
   getDrawingBytes,
   getMcpStatus,
+  getPendingMcpAnnotsets,
   getProjectWindowBounds,
   importPdf,
   loadAppSettings,
@@ -834,21 +836,34 @@ export default function App() {
   }, []);
 
   const lastSyncedMcpProjectIdRef = useRef<string | null>(null);
-  const mcpProjectRef = useRef<ProjectData | null>(project);
-  mcpProjectRef.current = project;
+  const pendingAckAnnotsetIdsRef = useRef<Set<string>>(new Set());
+  const applyPendingMcpAnnotsetsRef = useRef<
+    (payloads: McpCreatedAnnotsetPayload[]) => void
+  >(() => {});
 
   useEffect(() => {
     if (isSubWindow) return;
+    let cancelled = false;
+    const runSync = () => {
+      void syncMcpProjectState(project, projectFilePath).then((missing) => {
+        if (!cancelled && missing.length > 0) {
+          applyPendingMcpAnnotsetsRef.current(missing);
+        }
+      });
+    };
     const currentId = project?.projectId ?? null;
     if (!project || currentId !== lastSyncedMcpProjectIdRef.current) {
       lastSyncedMcpProjectIdRef.current = currentId;
-      void syncMcpProjectState(project, projectFilePath);
-      return;
+      runSync();
+      return () => {
+        cancelled = true;
+      };
     }
-    const timer = window.setTimeout(() => {
-      void syncMcpProjectState(project, projectFilePath);
-    }, 150);
-    return () => window.clearTimeout(timer);
+    const timer = window.setTimeout(runSync, 150);
+    return () => {
+      cancelled = true;
+      window.clearTimeout(timer);
+    };
   }, [isSubWindow, project, projectFilePath]);
 
   useEffect(() => {
@@ -955,33 +970,95 @@ export default function App() {
     setIsDirty(true);
   }, [isSubWindow]);
 
+  const applyPendingMcpAnnotsets = useCallback(
+    (payloads: McpCreatedAnnotsetPayload[]) => {
+      if (payloads.length === 0) return;
+      let mergedResult: ReturnType<typeof mergeMcpCreatedAnnotsets> | null = null;
+      setProject((prev) => {
+        const res = mergeMcpCreatedAnnotsets(prev, payloads);
+        mergedResult = res;
+        return res.mergedPayloads.length > 0 && res.project ? res.project : prev;
+      });
+      if (!mergedResult) return;
+      const result: ReturnType<typeof mergeMcpCreatedAnnotsets> = mergedResult;
+      for (const id of result.presentAnnotsetIds) {
+        pendingAckAnnotsetIdsRef.current.add(id);
+      }
+      if (result.rejected.length > 0) {
+        void ackMcpAnnotsetCreated({
+          ackedIds: [],
+          rejected: result.rejected,
+        });
+      }
+      if (result.mergedPayloads.length > 0) {
+        markDirty();
+        if (result.mergedPayloads.length === 1) {
+          const single = result.mergedPayloads[0];
+          const count = single.dimensions.length;
+          setStatus({
+            kind: "info",
+            text: `AI created annotset "${single.annotset.name}" (${count} ${count === 1 ? "annotation" : "annotations"})`,
+          });
+        } else {
+          setStatus({
+            kind: "info",
+            text: `AI created ${result.mergedPayloads.length} annotsets`,
+          });
+        }
+      }
+    },
+    [markDirty],
+  );
+  applyPendingMcpAnnotsetsRef.current = applyPendingMcpAnnotsets;
+
+  const pullPendingMcpAnnotsets = useCallback(async () => {
+    if (isSubWindow) return;
+    const pending = await getPendingMcpAnnotsets();
+    if (pending.length > 0) {
+      applyPendingMcpAnnotsets(pending);
+    }
+  }, [applyPendingMcpAnnotsets, isSubWindow]);
+
   useEffect(() => {
+    if (isSubWindow || !project || pendingAckAnnotsetIdsRef.current.size === 0) {
+      return;
+    }
+    const presentIds = new Set<string>();
+    for (const drawing of project.drawings) {
+      for (const annotset of drawing.annotsets ?? []) {
+        presentIds.add(annotset.id);
+      }
+    }
+    const committedAckIds: string[] = [];
+    for (const id of pendingAckAnnotsetIdsRef.current) {
+      if (presentIds.has(id)) {
+        committedAckIds.push(id);
+      }
+    }
+    if (committedAckIds.length > 0) {
+      for (const id of committedAckIds) {
+        pendingAckAnnotsetIdsRef.current.delete(id);
+      }
+      void ackMcpAnnotsetCreated({ ackedIds: committedAckIds });
+    }
+  }, [isSubWindow, project]);
+
+  useEffect(() => {
+    if (isSubWindow) return;
     let unlisten: (() => void) | null = null;
     let disposed = false;
 
     try {
       void getCurrentWindow()
-        .listen<McpCreatedAnnotsetPayload>("mcp://annotset-created", (event) => {
-          const payload = event.payload;
-          if (!payload) return;
-          const preview = mergeMcpCreatedAnnotset(mcpProjectRef.current, payload);
-          if (!preview || !preview.merged) return;
-          setProject((prev) => {
-            const res = mergeMcpCreatedAnnotset(prev, payload);
-            return res && res.merged ? res.project : prev;
-          });
-          markDirty();
-          const count = payload.dimensions.length;
-          setStatus({
-            kind: "info",
-            text: `AI created annotset "${payload.annotset.name}" (${count} ${count === 1 ? "annotation" : "annotations"})`,
-          });
+        .listen("mcp://annotset-created", () => {
+          void pullPendingMcpAnnotsets();
         })
         .then((fn) => {
           if (disposed) {
             fn();
           } else {
             unlisten = fn;
+            void pullPendingMcpAnnotsets();
           }
         })
         .catch(() => {
@@ -995,7 +1072,7 @@ export default function App() {
       disposed = true;
       if (unlisten) unlisten();
     };
-  }, [markDirty]);
+  }, [isSubWindow, pullPendingMcpAnnotsets]);
 
   useEffect(() => {
     let unlisten: (() => void) | null = null;
@@ -2105,6 +2182,9 @@ export default function App() {
     ],
   );
 
+  const latestPersistProjectRef = useRef(persistProject);
+  latestPersistProjectRef.current = persistProject;
+
   // Instant per-step auto-save for local .qone projects when enabled in Preferences
   useEffect(() => {
     if (
@@ -2123,13 +2203,17 @@ export default function App() {
         return;
       }
       localAutoSaveInFlightRef.current = true;
-      void persistProject(false, true).finally(() => {
-        localAutoSaveInFlightRef.current = false;
-        if (localAutoSavePendingRef.current) {
-          localAutoSavePendingRef.current = false;
-          void persistProject(false, true);
+      void (async () => {
+        try {
+          await latestPersistProjectRef.current(false, true);
+          while (localAutoSavePendingRef.current) {
+            localAutoSavePendingRef.current = false;
+            await latestPersistProjectRef.current(false, true);
+          }
+        } finally {
+          localAutoSaveInFlightRef.current = false;
         }
-      });
+      })();
     }, 250);
     return () => window.clearTimeout(timer);
   }, [
@@ -2138,7 +2222,6 @@ export default function App() {
     isDirty,
     project,
     projectFilePath,
-    persistProject,
   ]);
 
   // Guard window close when there are unsaved changes

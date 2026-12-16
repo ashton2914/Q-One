@@ -19,7 +19,7 @@ use serde_json::{json, Value};
 use std::collections::HashMap;
 use std::future::Future;
 use std::pin::Pin;
-use std::sync::{Arc, Mutex, RwLock};
+use std::sync::{Arc, RwLock};
 use tokio::net::TcpListener;
 
 #[derive(Debug, Clone, Serialize, PartialEq)]
@@ -34,7 +34,9 @@ pub struct McpServerStatus {
     pub last_error: Option<String>,
 }
 
-pub type AnnotsetCreatedHook = Arc<dyn Fn(String, McpCreatedAnnotsetPayload) + Send + Sync>;
+pub type AnnotsetCreatedFuture = Pin<Box<dyn Future<Output = Result<(), String>> + Send>>;
+pub type AnnotsetCreatedHook =
+    Arc<dyn Fn(String, McpCreatedAnnotsetPayload) -> AnnotsetCreatedFuture + Send + Sync>;
 
 pub type PageRenderFuture = Pin<Box<dyn Future<Output = Result<RenderPageResult, String>> + Send>>;
 pub type PageRenderHook = Arc<dyn Fn(String, RenderPageRequest) -> PageRenderFuture + Send + Sync>;
@@ -434,8 +436,24 @@ async fn handle_post_mcp(
         handle_jsonrpc_message_multi(&mut guard, &body)
     };
 
+    let mut outcome = outcome;
     if let Some((window_label, payload)) = created_payload {
-        (state.on_annotset_created)(window_label, payload);
+        let annotset_name = payload.annotset.name.clone();
+        if let Err(err_msg) = (state.on_annotset_created)(window_label, payload).await {
+            if let JsonRpcOutcome::Response(ref mut val) = outcome {
+                val["result"] = json!({
+                    "content": [
+                        {
+                            "type": "text",
+                            "text": format!(
+                                "Failed to synchronize created annotset '{annotset_name}' to Q-One desktop window: {err_msg}. The change was rolled back so MCP and desktop stay in sync."
+                            )
+                        }
+                    ],
+                    "isError": true
+                });
+            }
+        }
     }
 
     let mut resp = match outcome {
@@ -552,6 +570,7 @@ mod tests {
     use serde_json::json;
     use std::collections::HashMap;
     use std::sync::atomic::{AtomicUsize, Ordering};
+    use std::sync::Mutex;
     use tokio::io::{AsyncReadExt, AsyncWriteExt};
     use tokio::net::{TcpListener, TcpStream};
 
@@ -691,6 +710,7 @@ mod tests {
             windows_map,
             Arc::new(move |_, _| {
                 cb_clone.fetch_add(1, Ordering::SeqCst);
+                Box::pin(async { Ok(()) })
             }),
             noop_renderer(),
         )
@@ -831,7 +851,7 @@ mod tests {
             &settings,
             Arc::new(RwLock::new(HashMap::new())),
             Arc::new(Mutex::new(HashMap::new())),
-            Arc::new(|_, _| {}),
+            Arc::new(|_, _| Box::pin(async { Ok(()) })),
             noop_renderer(),
         )
         .await;
@@ -853,7 +873,7 @@ mod tests {
             &initial,
             shared.clone(),
             bytes.clone(),
-            Arc::new(|_, _| {}),
+            Arc::new(|_, _| Box::pin(async { Ok(()) })),
             noop_renderer(),
         )
         .await
@@ -872,7 +892,7 @@ mod tests {
             &restarted,
             shared,
             bytes,
-            Arc::new(|_, _| {}),
+            Arc::new(|_, _| Box::pin(async { Ok(()) })),
             noop_renderer(),
         )
         .await
@@ -912,7 +932,7 @@ mod tests {
             &settings,
             Arc::new(RwLock::new(HashMap::new())),
             Arc::new(Mutex::new(HashMap::new())),
-            Arc::new(|_, _| {}),
+            Arc::new(|_, _| Box::pin(async { Ok(()) })),
             noop_renderer(),
         )
         .await
@@ -1009,6 +1029,7 @@ mod tests {
             windows_map,
             Arc::new(move |label, _| {
                 created_labels_ref.lock().unwrap().push(label);
+                Box::pin(async { Ok(()) })
             }),
             Arc::new(move |label, req| {
                 rendered_labels_ref.lock().unwrap().push(label);
@@ -1088,6 +1109,185 @@ mod tests {
         .await;
         assert_eq!(st3, 200);
         assert_eq!(*created_labels.lock().unwrap(), vec!["project-1".to_string()]);
+
+        server.shutdown().await;
+    }
+
+    #[tokio::test]
+    async fn create_annotset_returns_error_and_does_not_leak_split_brain_when_sync_hook_fails() {
+        let project = ProjectData {
+            schema_version: CURRENT_SCHEMA_VERSION,
+            project_id: "proj-rollback".to_string(),
+            name: "Rollback Test".to_string(),
+            created_at: "2026-12-16T00:00:00Z".to_string(),
+            updated_at: "2026-12-16T00:00:00Z".to_string(),
+            parts: vec![],
+            drawings: vec![
+                DrawingEntry {
+                    id: "drw-a".to_string(),
+                    version: "Rev A".to_string(),
+                    filename: "a.pdf".to_string(),
+                    archive_path: "drawings/drw-a.pdf".to_string(),
+                    page_count: 1,
+                    annotsets: vec![Annotset {
+                        id: "rev-a1".to_string(),
+                        name: "Annotset 1".to_string(),
+                        created_at: "2026-12-16T00:00:00Z".to_string(),
+                        updated_at: None,
+                        created_by: None,
+                        updated_by: None,
+                        locked: false,
+                        locked_at: None,
+                        review_results: HashMap::new(),
+                        page_grids: vec![],
+                        discussions: vec![],
+                    }],
+                    latest_annotset_id: Some("rev-a1".to_string()),
+                    created_by: None,
+                    created_at: None,
+                    updated_by: None,
+                    updated_at: None,
+                },
+                DrawingEntry {
+                    id: "drw-b".to_string(),
+                    version: "Rev A".to_string(),
+                    filename: "b.pdf".to_string(),
+                    archive_path: "drawings/drw-b.pdf".to_string(),
+                    page_count: 1,
+                    annotsets: vec![],
+                    latest_annotset_id: None,
+                    created_by: None,
+                    created_at: None,
+                    updated_by: None,
+                    updated_at: None,
+                },
+                DrawingEntry {
+                    id: "drw-c".to_string(),
+                    version: "Rev A".to_string(),
+                    filename: "c.pdf".to_string(),
+                    archive_path: "drawings/drw-c.pdf".to_string(),
+                    page_count: 1,
+                    annotsets: vec![],
+                    latest_annotset_id: None,
+                    created_by: None,
+                    created_at: None,
+                    updated_by: None,
+                    updated_at: None,
+                },
+            ],
+            dimensions: vec![],
+            point_groups: vec![],
+            measurements: vec![],
+            assets: vec![],
+            metrology_designs: vec![],
+            workspace_state: None,
+        };
+        let shared = Arc::new(RwLock::new(HashMap::from([(
+            "main".to_string(),
+            McpWindowProjectEntry {
+                window_label: "main".to_string(),
+                project,
+                file_path: None,
+            },
+        )])));
+        let shared_for_hook = shared.clone();
+        let settings = McpSettings {
+            enabled: true,
+            host: "127.0.0.1".to_string(),
+            port: 0,
+            api_key: String::new(),
+        };
+        let mut server = start_mcp_http_server(
+            &settings,
+            shared.clone(),
+            Arc::new(Mutex::new(HashMap::new())),
+            Arc::new(move |window_label, payload| {
+                let projects_ref = shared_for_hook.clone();
+                Box::pin(async move {
+                    if payload.drawing_id == "drw-a" {
+                        if let Ok(mut guard) = projects_ref.write() {
+                            if let Some(entry) = guard.get_mut(&window_label) {
+                                for d in &mut entry.project.drawings {
+                                    d.annotsets.retain(|r| r.id != payload.annotset.id);
+                                }
+                                entry
+                                    .project
+                                    .dimensions
+                                    .retain(|d| d.annotset_id.as_deref() != Some(payload.annotset.id.as_str()));
+                            }
+                        }
+                        return Err("Simulated unacknowledged frontend event".to_string());
+                    }
+                    Ok(())
+                })
+            }),
+            noop_renderer(),
+        )
+        .await
+        .unwrap();
+
+        let call_create = |id: u64, drawing_id: &str, title: &str| {
+            let addr = server.local_addr;
+            let body = json!({
+                "jsonrpc": "2.0",
+                "id": id,
+                "method": "tools/call",
+                "params": {
+                    "name": "create_annotset",
+                    "arguments": {
+                        "drawingId": drawing_id,
+                        "title": title,
+                        "dimensions": [{ "kind": "datum", "name": title }]
+                    }
+                }
+            })
+            .to_string();
+            async move {
+                raw_http(addr, "POST", &[("Content-Type", "application/json")], &body).await
+            }
+        };
+
+        let ((st_a, resp_a), (st_b, resp_b), (st_c, resp_c)) = tokio::join!(
+            call_create(1, "drw-a", "Fail A"),
+            call_create(2, "drw-b", "Pass B"),
+            call_create(3, "drw-c", "Pass C"),
+        );
+        assert_eq!(st_a, 200);
+        assert_eq!(st_b, 200);
+        assert_eq!(st_c, 200);
+
+        let parsed_a: serde_json::Value = serde_json::from_str(&resp_a).unwrap();
+        let parsed_b: serde_json::Value = serde_json::from_str(&resp_b).unwrap();
+        let parsed_c: serde_json::Value = serde_json::from_str(&resp_c).unwrap();
+        assert_eq!(parsed_a["result"]["isError"], true);
+        assert!(parsed_a["result"]["content"][0]["text"]
+            .as_str()
+            .unwrap()
+            .contains("rolled back"));
+        assert_eq!(parsed_b["result"]["isError"], false);
+        assert_eq!(parsed_c["result"]["isError"], false);
+
+        // Verify list_annotsets on drw-a does NOT contain the rolled-back annotset
+        let list_a = json!({
+            "jsonrpc": "2.0",
+            "id": 4,
+            "method": "tools/call",
+            "params": {
+                "name": "list_annotsets",
+                "arguments": { "drawingId": "drw-a" }
+            }
+        })
+        .to_string();
+        let (st_list, resp_list) = raw_http(
+            server.local_addr,
+            "POST",
+            &[("Content-Type", "application/json")],
+            &list_a,
+        )
+        .await;
+        assert_eq!(st_list, 200);
+        assert!(!resp_list.contains("Fail A"));
+        assert!(resp_list.contains("rev-a1"));
 
         server.shutdown().await;
     }
