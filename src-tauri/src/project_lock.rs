@@ -17,6 +17,8 @@ pub struct LockMetadata {
     pub hostname: String,
     pub username: String,
     pub acquired_at: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub machine_id: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
@@ -184,6 +186,121 @@ pub fn current_username() -> String {
         .map(|s| s.trim().to_string())
         .filter(|s| !s.is_empty())
         .unwrap_or_else(|| "unknown-user".to_string())
+}
+
+fn load_or_create_machine_id_at(path: &Path) -> Option<String> {
+    if let Ok(raw) = fs::read_to_string(path) {
+        let trimmed = raw.trim();
+        if !trimmed.is_empty() {
+            return Some(trimmed.to_string());
+        }
+    }
+    if let Some(parent) = path.parent() {
+        let _ = fs::create_dir_all(parent);
+    }
+    let generated = Uuid::new_v4().to_string();
+    let _ = fs::write(path, format!("{generated}\n"));
+    Some(generated)
+}
+
+pub fn current_machine_id() -> Option<&'static str> {
+    static MACHINE_ID: OnceLock<Option<String>> = OnceLock::new();
+    MACHINE_ID
+        .get_or_init(|| {
+            let settings_path = crate::settings::resolve_settings_path().ok()?;
+            let id_path = settings_path.parent()?.join("machine_id");
+            load_or_create_machine_id_at(&id_path)
+        })
+        .as_deref()
+}
+
+pub fn normalize_hostname(raw: &str) -> String {
+    let lower = raw.trim().to_ascii_lowercase();
+    lower.strip_suffix(".local").unwrap_or(&lower).to_string()
+}
+
+pub fn is_same_machine(
+    existing: Option<&LockMetadata>,
+    current_hostname: &str,
+    current_machine_id: Option<&str>,
+) -> bool {
+    let Some(meta) = existing else {
+        // Empty or truncated lockfile from an interrupted write belongs to no valid remote holder.
+        return true;
+    };
+    if let (Some(existing_id), Some(local_id)) = (
+        meta.machine_id.as_deref().map(str::trim).filter(|s| !s.is_empty()),
+        current_machine_id.map(str::trim).filter(|s| !s.is_empty()),
+    ) {
+        return existing_id.eq_ignore_ascii_case(local_id);
+    }
+    normalize_hostname(&meta.hostname) == normalize_hostname(current_hostname)
+}
+
+#[cfg(unix)]
+pub fn is_local_process_alive(pid: u32) -> Option<bool> {
+    if pid == 0 {
+        return Some(false);
+    }
+    let Ok(raw_pid) = i32::try_from(pid) else {
+        return Some(false);
+    };
+    extern "C" {
+        fn kill(pid: i32, sig: i32) -> i32;
+    }
+    // SAFETY: signal 0 performs only a kernel existence/permission check without delivering a signal.
+    let rc = unsafe { kill(raw_pid, 0) };
+    if rc == 0 {
+        return Some(true);
+    }
+    match std::io::Error::last_os_error().raw_os_error() {
+        Some(code) if code == 3 => Some(false), // ESRCH
+        Some(code) if code == 1 => Some(true),  // EPERM (alive under another user)
+        _ => None,
+    }
+}
+
+#[cfg(windows)]
+pub fn is_local_process_alive(pid: u32) -> Option<bool> {
+    if pid == 0 {
+        return Some(false);
+    }
+    use std::ffi::c_void;
+    const PROCESS_QUERY_LIMITED_INFORMATION: u32 = 0x1000;
+    const STILL_ACTIVE: u32 = 259;
+    const ERROR_INVALID_PARAMETER: i32 = 87;
+
+    #[link(name = "kernel32")]
+    extern "system" {
+        fn OpenProcess(dw_desired_access: u32, b_inherit_handle: i32, dw_process_id: u32) -> *mut c_void;
+        fn GetExitCodeProcess(h_process: *mut c_void, lp_exit_code: *mut u32) -> i32;
+        fn CloseHandle(h_object: *mut c_void) -> i32;
+    }
+
+    let handle = unsafe { OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, 0, pid) };
+    if handle.is_null() {
+        let err = std::io::Error::last_os_error().raw_os_error();
+        return if err == Some(ERROR_INVALID_PARAMETER) {
+            Some(false)
+        } else {
+            None
+        };
+    }
+    let mut exit_code: u32 = 0;
+    let ok = unsafe { GetExitCodeProcess(handle, &mut exit_code) };
+    unsafe {
+        CloseHandle(handle);
+    }
+    if ok != 0 {
+        Some(exit_code == STILL_ACTIVE)
+    } else {
+        None
+    }
+}
+
+#[cfg(not(any(unix, windows)))]
+pub fn is_local_process_alive(_pid: u32) -> Option<bool> {
+    None
 }
 
 pub fn format_unix_secs_rfc3339(secs: u64) -> String {
@@ -436,12 +553,13 @@ pub fn acquire_project_lock(
     project_path: &Path,
     force_unlock: bool,
 ) -> Result<ActiveProjectLock, String> {
-    acquire_project_lock_with_identity(
+    acquire_project_lock_with_machine_identity(
         project_path,
         force_unlock,
         current_hostname(),
         &current_username(),
         std::process::id(),
+        current_machine_id(),
     )
 }
 
@@ -452,6 +570,58 @@ pub fn acquire_project_lock_with_identity(
     username: &str,
     pid: u32,
 ) -> Result<ActiveProjectLock, String> {
+    acquire_project_lock_with_machine_identity(
+        project_path,
+        force_unlock,
+        hostname,
+        username,
+        pid,
+        None,
+    )
+}
+
+fn recreate_lock_file(
+    canonical_path: PathBuf,
+    lock_path: PathBuf,
+    metadata: LockMetadata,
+    allow_unsupported_flock: bool,
+) -> Result<ActiveProjectLock, String> {
+    displace_existing_lock_file(&lock_path)?;
+    let mut new_file = open_lock_file_create_new(&lock_path).map_err(|e| {
+        format!(
+            "Failed to recreate lock file '{}': {}",
+            lock_path.display(),
+            e
+        )
+    })?;
+    match try_lock_file(&new_file) {
+        Ok(()) => {}
+        Err(TryLockError::Error(_)) if allow_unsupported_flock => {}
+        Err(e) => {
+            return Err(format!(
+                "Failed to lock recreated lock file '{}': {:?}",
+                lock_path.display(),
+                e
+            ));
+        }
+    }
+    write_lock_metadata(&mut new_file, &metadata)?;
+    Ok(ActiveProjectLock {
+        project_path: canonical_path,
+        lock_path,
+        metadata,
+        file: Some(new_file),
+    })
+}
+
+pub fn acquire_project_lock_with_machine_identity(
+    project_path: &Path,
+    force_unlock: bool,
+    hostname: &str,
+    username: &str,
+    pid: u32,
+    machine_id: Option<&str>,
+) -> Result<ActiveProjectLock, String> {
     let canonical_path = canonical_project_path(project_path);
     let lock_path = lock_file_path(&canonical_path)?;
     let metadata = LockMetadata {
@@ -460,6 +630,7 @@ pub fn acquire_project_lock_with_identity(
         hostname: hostname.to_string(),
         username: username.to_string(),
         acquired_at: utc_now_rfc3339(),
+        machine_id: machine_id.map(|s| s.to_string()),
     };
 
     match open_lock_file_create_new(&lock_path) {
@@ -467,10 +638,7 @@ pub fn acquire_project_lock_with_identity(
             if let Err(err) = try_lock_file(&file) {
                 let os_locked = matches!(err, TryLockError::WouldBlock);
                 let holder = read_lock_metadata_from_path(&lock_path);
-                let same_host = holder
-                    .as_ref()
-                    .map(|m| m.hostname.eq_ignore_ascii_case(hostname))
-                    .unwrap_or(true);
+                let same_host = is_same_machine(holder.as_ref(), hostname, machine_id);
                 return Err(format_lock_conflict(LockConflictPayload {
                     path: canonical_path.display().to_string(),
                     lock_path: lock_path.display().to_string(),
@@ -489,14 +657,18 @@ pub fn acquire_project_lock_with_identity(
         }
         Err(err) if err.kind() == ErrorKind::AlreadyExists => {
             let existing = read_lock_metadata_from_path(&lock_path);
-            let same_host = existing
-                .as_ref()
-                .map(|m| m.hostname.eq_ignore_ascii_case(hostname))
-                .unwrap_or(true);
+            let same_host = is_same_machine(existing.as_ref(), hostname, machine_id);
+            let stale_dead_local_pid = same_host
+                && existing
+                    .as_ref()
+                    .is_some_and(|m| is_local_process_alive(m.pid) == Some(false));
 
             let mut file = match open_lock_file_existing(&lock_path) {
                 Ok(f) => f,
-                Err(_) if !force_unlock => {
+                Err(_) if force_unlock || stale_dead_local_pid => {
+                    return recreate_lock_file(canonical_path, lock_path, metadata, false);
+                }
+                Err(_) => {
                     return Err(format_lock_conflict(LockConflictPayload {
                         path: canonical_path.display().to_string(),
                         lock_path: lock_path.display().to_string(),
@@ -505,19 +677,12 @@ pub fn acquire_project_lock_with_identity(
                         os_locked: true,
                     }));
                 }
-                Err(open_err) => {
-                    return Err(format!(
-                        "Failed to open existing lock file '{}': {}",
-                        lock_path.display(),
-                        open_err
-                    ));
-                }
             };
 
             match try_lock_file(&file) {
                 Ok(()) => {
                     // OS lock is NOT held by any local process.
-                    // If the lockfile came from another host (SMB/cloud sync) and the user
+                    // If the lockfile came from another machine (SMB/cloud sync) and the user
                     // did not explicitly force-unlock, treat it as an active remote conflict.
                     if !force_unlock && !same_host {
                         let _ = unlock_file(&file);
@@ -530,9 +695,13 @@ pub fn acquire_project_lock_with_identity(
                         }));
                     }
 
-                    // Either same-host stale lock (previous local process crashed) or explicit
-                    // force-unlock on a remote/stale lockfile: reclaim cleanly in place.
-                    write_lock_metadata(&mut file, &metadata)?;
+                    // Either same-machine stale lock (previous local process crashed) or explicit
+                    // force-unlock on a remote/stale lockfile: reclaim cleanly in place, or
+                    // displace & recreate if the stale file cannot be overwritten in place.
+                    if write_lock_metadata(&mut file, &metadata).is_err() {
+                        drop(file);
+                        return recreate_lock_file(canonical_path, lock_path, metadata, false);
+                    }
                     Ok(ActiveProjectLock {
                         project_path: canonical_path,
                         lock_path,
@@ -555,44 +724,20 @@ pub fn acquire_project_lock_with_identity(
                     // and create a fresh inode with our new lockId so the displaced holder
                     // detects lock loss on its next save and cannot delete our new lockfile.
                     drop(file);
-                    displace_existing_lock_file(&lock_path)?;
-                    let mut new_file = open_lock_file_create_new(&lock_path).map_err(|e| {
-                        format!(
-                            "Failed to recreate lock file '{}': {}",
-                            lock_path.display(),
-                            e
-                        )
-                    })?;
-                    try_lock_file(&new_file).map_err(|e| {
-                        format!(
-                            "Failed to lock recreated lock file '{}': {:?}",
-                            lock_path.display(),
-                            e
-                        )
-                    })?;
-                    write_lock_metadata(&mut new_file, &metadata)?;
-                    Ok(ActiveProjectLock {
-                        project_path: canonical_path,
-                        lock_path,
-                        metadata,
-                        file: Some(new_file),
-                    })
+                    recreate_lock_file(canonical_path, lock_path, metadata, false)
                 }
-                Err(TryLockError::Error(io_err)) => {
-                    if !force_unlock {
-                        return Err(format_lock_conflict(LockConflictPayload {
-                            path: canonical_path.display().to_string(),
-                            lock_path: lock_path.display().to_string(),
-                            holder: existing,
-                            same_host,
-                            os_locked: false,
-                        }));
+                Err(TryLockError::Error(_)) => {
+                    if force_unlock || stale_dead_local_pid {
+                        drop(file);
+                        return recreate_lock_file(canonical_path, lock_path, metadata, true);
                     }
-                    Err(format!(
-                        "Failed to acquire OS lock on '{}': {}",
-                        lock_path.display(),
-                        io_err
-                    ))
+                    Err(format_lock_conflict(LockConflictPayload {
+                        path: canonical_path.display().to_string(),
+                        lock_path: lock_path.display().to_string(),
+                        holder: existing,
+                        same_host,
+                        os_locked: false,
+                    }))
                 }
             }
         }
@@ -685,6 +830,7 @@ mod tests {
             hostname: "host-a".to_string(),
             username: "alice".to_string(),
             acquired_at: "2026-12-01T00:00:00Z".to_string(),
+            machine_id: None,
         };
         fs::write(&lock_path, serde_json::to_vec(&stale).unwrap()).expect("write stale lock");
 
@@ -707,6 +853,7 @@ mod tests {
             hostname: "WIN-WORKSTATION".to_string(),
             username: "colleague".to_string(),
             acquired_at: "2026-12-01T05:00:00Z".to_string(),
+            machine_id: None,
         };
         fs::write(&lock_path, serde_json::to_vec(&remote).unwrap()).expect("write remote lock");
 
@@ -773,5 +920,132 @@ mod tests {
         assert_ne!(first, second);
         let name = first.file_name().and_then(|n| n.to_str()).unwrap();
         assert!(name.starts_with(".demo.qone.lock.displaced-"));
+    }
+
+    #[test]
+    fn same_machine_id_auto_reclaims_stale_lock_even_when_hostname_changes() {
+        let dir = tempdir().expect("tempdir");
+        let project = dir.path().join("vpn-drift.qone");
+        let lock_path = lock_file_path(&project).expect("lock path");
+
+        let stale = LockMetadata {
+            lock_id: "stale-vpn-lock".to_string(),
+            pid: 999_999,
+            hostname: "MacBook-Office.local".to_string(),
+            username: "ashton".to_string(),
+            acquired_at: "2026-12-16T07:00:00Z".to_string(),
+            machine_id: Some("machine-uuid-123".to_string()),
+        };
+        fs::write(&lock_path, serde_json::to_vec(&stale).unwrap()).expect("write stale");
+
+        let lock = acquire_project_lock_with_machine_identity(
+            &project,
+            false,
+            "192.168.1.42",
+            "ashton",
+            3002,
+            Some("machine-uuid-123"),
+        )
+        .expect("same machine_id should auto-reclaim even if hostname changed");
+        assert_eq!(lock.metadata().pid, 3002);
+        assert_eq!(lock.metadata().machine_id.as_deref(), Some("machine-uuid-123"));
+    }
+
+    #[test]
+    fn different_machine_id_blocks_as_remote_conflict_until_force_unlocked() {
+        let dir = tempdir().expect("tempdir");
+        let project = dir.path().join("shared-nas.qone");
+        let lock_path = lock_file_path(&project).expect("lock path");
+
+        let remote = LockMetadata {
+            lock_id: "other-machine-lock".to_string(),
+            pid: 1234,
+            hostname: "MacBook-Pro.local".to_string(),
+            username: "colleague".to_string(),
+            acquired_at: "2026-12-16T07:00:00Z".to_string(),
+            machine_id: Some("machine-uuid-other".to_string()),
+        };
+        fs::write(&lock_path, serde_json::to_vec(&remote).unwrap()).expect("write remote");
+
+        let err = acquire_project_lock_with_machine_identity(
+            &project,
+            false,
+            "MacBook-Pro.local",
+            "ashton",
+            3003,
+            Some("machine-uuid-mine"),
+        )
+        .err()
+        .expect("different machine_id must block");
+        let payload: LockConflictPayload =
+            serde_json::from_str(&err[LOCK_CONFLICT_PREFIX.len()..]).expect("conflict json");
+        assert!(!payload.same_host);
+
+        let lock = acquire_project_lock_with_machine_identity(
+            &project,
+            true,
+            "MacBook-Pro.local",
+            "ashton",
+            3003,
+            Some("machine-uuid-mine"),
+        )
+        .expect("force unlock should reclaim");
+        assert_eq!(lock.metadata().machine_id.as_deref(), Some("machine-uuid-mine"));
+    }
+
+    #[test]
+    fn legacy_lockfile_matches_hostname_ignoring_local_suffix() {
+        let dir = tempdir().expect("tempdir");
+        let project = dir.path().join("mdns.qone");
+        let lock_path = lock_file_path(&project).expect("lock path");
+
+        let legacy = LockMetadata {
+            lock_id: "legacy-id".to_string(),
+            pid: 999_999,
+            hostname: "Ashton-Mac.local".to_string(),
+            username: "ashton".to_string(),
+            acquired_at: "2026-12-16T07:00:00Z".to_string(),
+            machine_id: None,
+        };
+        fs::write(&lock_path, serde_json::to_vec(&legacy).unwrap()).expect("write legacy");
+
+        let lock = acquire_project_lock_with_machine_identity(
+            &project,
+            false,
+            "ashton-mac",
+            "ashton",
+            3004,
+            Some("machine-uuid-mine"),
+        )
+        .expect("normalized hostname should auto-reclaim legacy lockfile");
+        assert_eq!(lock.metadata().pid, 3004);
+    }
+
+    #[test]
+    fn corrupt_empty_stale_lockfile_is_auto_reclaimed() {
+        let dir = tempdir().expect("tempdir");
+        let project = dir.path().join("corrupt.qone");
+        let lock_path = lock_file_path(&project).expect("lock path");
+
+        fs::write(&lock_path, b"").expect("write empty corrupt lockfile");
+
+        let lock = acquire_project_lock_with_machine_identity(
+            &project,
+            false,
+            "host-a",
+            "ashton",
+            3005,
+            Some("machine-uuid-mine"),
+        )
+        .expect("corrupt/empty stale lockfile should auto-reclaim");
+        assert_eq!(lock.metadata().pid, 3005);
+    }
+
+    #[test]
+    fn local_process_liveness_detects_current_and_nonexistent_pid() {
+        assert_eq!(is_local_process_alive(0), Some(false));
+        assert_eq!(is_local_process_alive(std::process::id()), Some(true));
+        // PID 4_000_000 is outside normal Unix/Windows active PID space.
+        assert_eq!(is_local_process_alive(4_000_000), Some(false));
     }
 }
