@@ -45,7 +45,7 @@ jobs:
       - name: Build site
         working-directory: website
         env:
-          VITE_BASE_PATH: /Q-One/
+          VITE_BASE_PATH: "./"
         run: npm run build
 
       - name: Setup Pages
