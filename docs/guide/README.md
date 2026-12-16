@@ -6,7 +6,15 @@
   <p><strong>Public user guides, deployment references, and platform documentation for the Q-One ecosystem</strong></p>
 
   <p>
-    <a href="../../README.md">← Back to Repository README</a>
+    <strong>English</strong> ·
+    <a href="./i18n/zh-CN/README.md">简体中文</a> ·
+    <a href="./i18n/zh-TW/README.md">繁體中文</a> ·
+    <a href="./i18n/vi/README.md">Tiếng Việt</a> ·
+    <a href="./i18n/ja/README.md">日本語</a> ·
+    <a href="./i18n/ko/README.md">한국어</a> ·
+    <a href="./i18n/fr/README.md">Français</a> ·
+    <a href="./i18n/de/README.md">Deutsch</a> ·
+    <a href="./i18n/es/README.md">Español</a>
   </p>
 </div>
 
@@ -20,7 +28,10 @@ Welcome to the **Q-One** public documentation hub. This area hosts user-facing g
 
 The cross-platform desktop application serving as the primary workstation for engineering drawings, ballooning & annotation sets, metrology design (MTD), and measurement analysis.
 
-- *User guides and workflow tutorials will be published here.*
+- **[Project & Part Tree](./desktop/project.md)** — `.qone` archive structure, encryption, single-writer locks, and assembly BOM part-tree creation.
+- **[Drawing & Annotations](./desktop/drawing.md)** — Drawing version lifecycle, annotset authoring, batch spreadsheet editing, discussions, locking, copying, and comparison.
+- **[Metrology Design (MTD)](./desktop/metrology.md)** — Lab & Shop-Floor Gage measurement plans, CAD figures, GRR/ARR verification data entry, and MSA analysis dashboards.
+- **[Measurement & Analysis](./desktop/measurement.md)** — FAI/CPK/General datasets, non-destructive Measurement Scope, statistical analysis charts, and CPK Summary reports.
 
 ### Q-One Server
 

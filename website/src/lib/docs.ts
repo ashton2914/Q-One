@@ -1,5 +1,32 @@
+export const GUIDE_LOCALES = [
+  { code: "en", nativeLabel: "English" },
+  { code: "zh-CN", nativeLabel: "简体中文" },
+  { code: "zh-TW", nativeLabel: "繁體中文" },
+  { code: "vi", nativeLabel: "Tiếng Việt" },
+  { code: "ja", nativeLabel: "日本語" },
+  { code: "ko", nativeLabel: "한국어" },
+  { code: "fr", nativeLabel: "Français" },
+  { code: "de", nativeLabel: "Deutsch" },
+  { code: "es", nativeLabel: "Español" },
+] as const;
+
+export type GuideLocale = (typeof GUIDE_LOCALES)[number]["code"];
+
+const VALID_GUIDE_LOCALE_SET = new Set<string>(
+  GUIDE_LOCALES.map((item) => item.code),
+);
+
+const DESKTOP_WORKFLOW_ORDER = [
+  "desktop/project.md",
+  "desktop/drawing.md",
+  "desktop/metrology.md",
+  "desktop/measurement.md",
+];
+
 export interface DocEntry {
   slug: string;
+  locale: GuideLocale;
+  logicalSlug: string;
   title: string;
   raw: string;
   section: string;
@@ -18,6 +45,31 @@ export function normalizeGuideSlug(globPath: string): string {
     return globPath.slice(idx + marker.length);
   }
   return globPath.replace(/^(\.\.\/)+/, "");
+}
+
+/**
+ * Parse a guide-relative slug into `{ locale, logicalSlug }`.
+ * e.g. `"i18n/zh-CN/desktop/project.md"` -> `{ locale: "zh-CN", logicalSlug: "desktop/project.md" }`.
+ */
+export function parseGuideSlug(slug: string): {
+  locale: GuideLocale;
+  logicalSlug: string;
+} {
+  if (slug.startsWith("i18n/")) {
+    const rest = slug.slice("i18n/".length);
+    const slashIdx = rest.indexOf("/");
+    if (slashIdx > 0) {
+      const candidateLocale = rest.slice(0, slashIdx);
+      const logicalSlug = rest.slice(slashIdx + 1);
+      if (VALID_GUIDE_LOCALE_SET.has(candidateLocale) && logicalSlug) {
+        return {
+          locale: candidateLocale as GuideLocale,
+          logicalSlug,
+        };
+      }
+    }
+  }
+  return { locale: "en", logicalSlug: slug };
 }
 
 /**
@@ -43,16 +95,34 @@ export function extractDocTitle(raw: string, slug: string): string {
   return base.replace(/\.md$/i, "");
 }
 
+function compareLogicalSlugs(a: string, b: string): number {
+  if (a === "README.md") return -1;
+  if (b === "README.md") return 1;
+
+  const aDesktopIdx = DESKTOP_WORKFLOW_ORDER.indexOf(a);
+  const bDesktopIdx = DESKTOP_WORKFLOW_ORDER.indexOf(b);
+  if (aDesktopIdx >= 0 && bDesktopIdx >= 0) {
+    return aDesktopIdx - bDesktopIdx;
+  }
+  if (aDesktopIdx >= 0) return -1;
+  if (bDesktopIdx >= 0) return 1;
+
+  return a.localeCompare(b);
+}
+
 /**
  * Build ordered DocEntry list from a Vite `import.meta.glob` map.
  */
 export function buildDocEntries(globMap: Record<string, string>): DocEntry[] {
   const entries: DocEntry[] = Object.entries(globMap).map(([path, raw]) => {
     const slug = normalizeGuideSlug(path);
-    const parts = slug.split("/");
-    const section = parts.length > 1 ? parts[0] : "Guide";
+    const { locale, logicalSlug } = parseGuideSlug(slug);
+    const parts = logicalSlug.split("/");
+    const section = parts.length > 1 ? "Desktop" : "Guide";
     return {
       slug,
+      locale,
+      logicalSlug,
       title: extractDocTitle(raw, slug),
       raw,
       section,
@@ -60,10 +130,47 @@ export function buildDocEntries(globMap: Record<string, string>): DocEntry[] {
   });
 
   return entries.sort((a, b) => {
-    if (a.slug === "README.md") return -1;
-    if (b.slug === "README.md") return 1;
-    return a.slug.localeCompare(b.slug);
+    if (a.locale !== b.locale) {
+      if (a.locale === "en") return -1;
+      if (b.locale === "en") return 1;
+      return a.locale.localeCompare(b.locale);
+    }
+    return compareLogicalSlugs(a.logicalSlug, b.logicalSlug);
   });
+}
+
+/**
+ * Filter entries to the active guide locale.
+ */
+export function getEntriesForLocale(
+  entries: readonly DocEntry[],
+  locale: GuideLocale,
+): DocEntry[] {
+  return entries.filter((entry) => entry.locale === locale);
+}
+
+/**
+ * Resolve the target slug when switching languages on the current page.
+ */
+export function resolveLocalizedSlug(
+  logicalSlug: string,
+  targetLocale: GuideLocale,
+  availableSlugs: Set<string>,
+): string {
+  const candidate =
+    targetLocale === "en" ? logicalSlug : `i18n/${targetLocale}/${logicalSlug}`;
+  if (availableSlugs.has(candidate)) {
+    return candidate;
+  }
+  const localeReadme =
+    targetLocale === "en" ? "README.md" : `i18n/${targetLocale}/README.md`;
+  if (availableSlugs.has(localeReadme)) {
+    return localeReadme;
+  }
+  if (availableSlugs.has(logicalSlug)) {
+    return logicalSlug;
+  }
+  return "README.md";
 }
 
 function normalizePosixPath(baseDir: string, relPath: string): string {
