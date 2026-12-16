@@ -4,8 +4,10 @@ import type {
   DimensionReviewEntry,
   DiscussionThread,
   DrawingEntry,
+  MeasurementType,
   PageGridConfig,
   PointGroup,
+  ProjectData,
 } from "../types/project";
 
 export function makeDefaultAnnotsetId(drawingId: string): string {
@@ -446,4 +448,209 @@ export function duplicateAnnotsetData(params: {
   }));
 
   return { clonedDimensions, clonedPointGroups };
+}
+
+export interface AnnotsetReference {
+  kind: "metrology" | "measurement";
+  id: string;
+  name: string;
+  measurementType?: MeasurementType;
+}
+
+/**
+ * Finds all Metrology Designs and Measurement Datasets referencing `(drawingId, annotsetId)`.
+ */
+export function findAnnotsetReferences(
+  project: Pick<ProjectData, "metrologyDesigns" | "measurements">,
+  drawingId: string,
+  annotsetId: string,
+): AnnotsetReference[] {
+  const refs: AnnotsetReference[] = [];
+  for (const design of project.metrologyDesigns ?? []) {
+    if (design.drawingId === drawingId && design.annotsetId === annotsetId) {
+      refs.push({
+        kind: "metrology",
+        id: design.id,
+        name: design.name.trim() || design.id,
+      });
+    }
+  }
+  for (const meas of project.measurements ?? []) {
+    if (meas.drawingId === drawingId && meas.annotsetId === annotsetId) {
+      refs.push({
+        kind: "measurement",
+        id: meas.id,
+        name: meas.name.trim() || meas.id,
+        measurementType: meas.type,
+      });
+    }
+  }
+  return refs;
+}
+
+/**
+ * Formats a concise human-readable list of annotset referrers for error feedback.
+ */
+export function formatAnnotsetReferenceList(
+  refs: readonly AnnotsetReference[],
+  labels: { metrology: string; measurement: string },
+  maxVisible = 5,
+): string {
+  const visible = refs.slice(0, maxVisible).map((ref) => {
+    const category =
+      ref.kind === "metrology" ? labels.metrology : labels.measurement;
+    return `${category}: ${ref.name}`;
+  });
+  const remaining = refs.length - visible.length;
+  return remaining > 0 ? `${visible.join(", ")} (+${remaining})` : visible.join(", ");
+}
+
+export interface AnnotsetClipboardPayload {
+  version: 1;
+  sourceDrawingId: string;
+  sourceAnnotsetId: string;
+  name: string;
+  dimensions: Dimension[];
+  pointGroups: PointGroup[];
+  pageGrids?: PageGridConfig[];
+}
+
+export function isAnnotsetClipboardPayload(
+  value: unknown,
+): value is AnnotsetClipboardPayload {
+  if (!value || typeof value !== "object") return false;
+  const candidate = value as Record<string, unknown>;
+  return (
+    candidate.version === 1 &&
+    typeof candidate.sourceDrawingId === "string" &&
+    typeof candidate.sourceAnnotsetId === "string" &&
+    typeof candidate.name === "string" &&
+    Array.isArray(candidate.dimensions) &&
+    Array.isArray(candidate.pointGroups)
+  );
+}
+
+function clonePageGrids(
+  pageGrids: readonly PageGridConfig[] | undefined,
+  maxPage?: number,
+): PageGridConfig[] | undefined {
+  if (!pageGrids || pageGrids.length === 0) return undefined;
+  const filtered =
+    maxPage && maxPage > 0
+      ? pageGrids.filter((g) => g.page >= 1 && g.page <= maxPage)
+      : pageGrids;
+  if (filtered.length === 0) return undefined;
+  return filtered.map((g) => ({
+    ...g,
+    xLines: [...g.xLines],
+    yLines: [...g.yLines],
+    bounds: g.bounds ? { ...g.bounds } : g.bounds,
+    rowLabels: g.rowLabels ? [...g.rowLabels] : undefined,
+    colLabels: g.colLabels ? [...g.colLabels] : undefined,
+  }));
+}
+
+/**
+ * Builds a self-contained clipboard payload for an annotset so it can be pasted
+ * across drawings, windows, or distinct projects.
+ */
+export function buildAnnotsetClipboardPayload(params: {
+  drawingId: string;
+  annotset: Annotset;
+  dimensions: readonly Dimension[];
+  pointGroups: readonly PointGroup[];
+}): AnnotsetClipboardPayload {
+  const dimensions = params.dimensions
+    .filter(
+      (d) =>
+        (d.drawingId ?? d.marker?.drawingId ?? null) === params.drawingId &&
+        d.annotsetId === params.annotset.id,
+    )
+    .map((d) => ({
+      ...d,
+      gdt: d.gdt
+        ? { ...d.gdt, datums: d.gdt.datums.map((ref) => ({ ...ref })) }
+        : d.gdt,
+      point: d.point ? { ...d.point, datums: [...d.point.datums] } : d.point,
+      linkedPointIds: d.linkedPointIds ? [...d.linkedPointIds] : d.linkedPointIds,
+      linkedPointSets: d.linkedPointSets
+        ? d.linkedPointSets.map((s) => ({ ...s, pointIds: [...s.pointIds] }))
+        : d.linkedPointSets,
+      linkedNoteIds: d.linkedNoteIds ? [...d.linkedNoteIds] : d.linkedNoteIds,
+      marker: d.marker ? { ...d.marker } : d.marker,
+    }));
+
+  const pointGroups = params.pointGroups
+    .filter(
+      (g) =>
+        g.drawingId === params.drawingId &&
+        g.annotsetId === params.annotset.id,
+    )
+    .map((g) => ({
+      ...g,
+      pointIds: [...g.pointIds],
+      calibration: g.calibration ? { ...g.calibration } : g.calibration,
+    }));
+
+  return {
+    version: 1,
+    sourceDrawingId: params.drawingId,
+    sourceAnnotsetId: params.annotset.id,
+    name: params.annotset.name,
+    dimensions,
+    pointGroups,
+    pageGrids: clonePageGrids(params.annotset.pageGrids),
+  };
+}
+
+/**
+ * Materializes a copied annotset payload into a target drawing (same or different project)
+ * with fresh unlocked metadata, unique name, fresh IDs, and clamped pages.
+ */
+export function materializePastedAnnotset(params: {
+  payload: AnnotsetClipboardPayload;
+  targetDrawingId: string;
+  targetDrawingPageCount?: number;
+  targetAnnotsets: readonly Annotset[];
+  idFactory?: (prefix: string) => string;
+  timestamp?: string;
+}): {
+  annotset: Annotset;
+  clonedDimensions: Dimension[];
+  clonedPointGroups: PointGroup[];
+} {
+  const nextId = params.idFactory ?? makeFreshId;
+  const uniqueName = resolveUniqueAnnotsetName(
+    params.targetAnnotsets,
+    params.payload.name,
+  );
+  const baseAnnotset = createAnnotset(
+    uniqueName,
+    nextId("rev"),
+    params.timestamp,
+  );
+  const pageGrids = clonePageGrids(
+    params.payload.pageGrids,
+    params.targetDrawingPageCount,
+  );
+  const annotset: Annotset = pageGrids
+    ? { ...baseAnnotset, pageGrids }
+    : baseAnnotset;
+
+  const { clonedDimensions, clonedPointGroups } = duplicateAnnotsetData({
+    drawingId: params.payload.sourceDrawingId,
+    targetDrawingId: params.targetDrawingId,
+    targetDrawingPageCount: params.targetDrawingPageCount,
+    sourceAnnotsetId: params.payload.sourceAnnotsetId,
+    targetAnnotsetId: annotset.id,
+    dimensions: params.payload.dimensions,
+    pointGroups: params.payload.pointGroups,
+    idFactory: nextId,
+  });
+
+  return {
+    annotset,
+    clonedDimensions,
+    clonedPointGroups,
+  };
 }

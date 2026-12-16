@@ -1,5 +1,7 @@
+import { resolveWindowTitleLabel } from "./lib/windowTitle";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Util, getDocument, type PDFDocumentProxy } from "pdfjs-dist";
+import { listen } from "@tauri-apps/api/event";
 import { getCurrentWebview } from "@tauri-apps/api/webview";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import {
@@ -121,19 +123,23 @@ import {
   suggestNextPointIdForGroup,
 } from "./lib/pointGroups";
 import {
+  buildAnnotsetClipboardPayload,
   createAnnotset,
   duplicateAnnotsetData,
+  findAnnotsetReferences,
+  formatAnnotsetReferenceList,
+  isAnnotsetClipboardPayload,
   lockAnnotset,
   makeDefaultAnnotsetId,
+  materializePastedAnnotset,
   nextAnnotsetName,
   renameAnnotset,
-  resolveAnnotsetName,
   resolveLatestAnnotsetId,
-  resolveUniqueAnnotsetName,
   touchAnnotset,
   updateAnnotsetDiscussions,
   updateAnnotsetPageGrids,
   updateAnnotsetReviewResults,
+  type AnnotsetClipboardPayload,
 } from "./lib/annotsets";
 import {
   addGridLine,
@@ -160,7 +166,6 @@ import {
   createMeasurementDataset,
   duplicateMeasurementDataset,
   findMeasurementDatasetsForDrawing,
-  findMeasurementDatasetsForAnnotset,
   normalizeMeasurementViewTab,
   previewMeasurementDatasetRebind,
   rebindMeasurementDatasetToAnnotset,
@@ -239,8 +244,12 @@ import {
   getDrawingBytes,
   getMcpStatus,
   getPendingMcpAnnotsets,
+  ANNOTSET_CLIPBOARD_CHANGED_EVENT,
+  ANNOTSET_CLIPBOARD_STORAGE_KEY,
   getProjectWindowBounds,
+  getSharedAnnotsetClipboard,
   importPdf,
+  isTauriRuntime,
   loadAppSettings,
   openModuleWindow,
   openPartWindow,
@@ -256,6 +265,7 @@ import {
   saveAppSettings,
   saveProject,
   setProjectPassword,
+  setSharedAnnotsetClipboard,
   setWindowTitle,
   syncMcpProjectState,
   takeStartupProjectPath,
@@ -513,10 +523,8 @@ export default function App() {
     id: string;
     key: number;
   } | null>(null);
-  const [copiedAnnotset, setCopiedAnnotset] = useState<{
-    drawingId: string;
-    revisionId: string;
-  } | null>(null);
+  const [copiedAnnotset, setCopiedAnnotset] =
+    useState<AnnotsetClipboardPayload | null>(null);
   const [copiedPageGrid, setCopiedPageGrid] = useState<{
     grid: PageGridConfig;
     sourceLabel: string;
@@ -866,10 +874,60 @@ export default function App() {
     };
   }, [isSubWindow, project, projectFilePath]);
 
+  const windowTitleLabel = useMemo(
+    () => resolveWindowTitleLabel(projectFilePath, project?.name),
+    [projectFilePath, project?.name],
+  );
+
+  useEffect(() => {
+    let active = true;
+    void getSharedAnnotsetClipboard().then((raw) => {
+      if (!active) return;
+      setCopiedAnnotset(isAnnotsetClipboardPayload(raw) ? raw : null);
+    });
+
+    let unlisten: (() => void) | null = null;
+    if (isTauriRuntime()) {
+      void listen<unknown>(ANNOTSET_CLIPBOARD_CHANGED_EVENT, (event) => {
+        if (!active) return;
+        setCopiedAnnotset(
+          isAnnotsetClipboardPayload(event.payload) ? event.payload : null,
+        );
+      }).then((fn) => {
+        if (active) {
+          unlisten = fn;
+        } else {
+          fn();
+        }
+      });
+    }
+
+    const handleStorage = (event: StorageEvent) => {
+      if (event.key !== ANNOTSET_CLIPBOARD_STORAGE_KEY) return;
+      if (!event.newValue) {
+        setCopiedAnnotset(null);
+        return;
+      }
+      try {
+        const parsed = JSON.parse(event.newValue) as unknown;
+        setCopiedAnnotset(isAnnotsetClipboardPayload(parsed) ? parsed : null);
+      } catch {
+        setCopiedAnnotset(null);
+      }
+    };
+    window.addEventListener("storage", handleStorage);
+
+    return () => {
+      active = false;
+      unlisten?.();
+      window.removeEventListener("storage", handleStorage);
+    };
+  }, []);
+
   useEffect(() => {
     if (isSubWindow) return;
-    void setWindowTitle(project?.name ?? null);
-  }, [isSubWindow, project?.name]);
+    void setWindowTitle(windowTitleLabel);
+  }, [isSubWindow, windowTitleLabel]);
   const [pdfBytes, setPdfBytes] = useState<Uint8Array | null>(null);
   const [currentPage, setCurrentPage] = useState<number>(1);
   const [zoom, setZoom] = useState<number>(1);
@@ -1840,7 +1898,7 @@ export default function App() {
             nextDetachedMods.add(dm.module);
             void openModuleWindow({
               module: dm.module,
-              projectName: normalized.name,
+              projectName: resolveWindowTitleLabel(path, normalized.name),
               moduleLabel: moduleDisplayLabelRef.current(dm.module),
               bounds: dm.bounds ?? null,
             });
@@ -1858,7 +1916,7 @@ export default function App() {
           void openModuleWindow({
             module: mod,
             tabId: targetTab.id,
-            projectName: normalized.name,
+            projectName: resolveWindowTitleLabel(path, normalized.name),
             moduleLabel: moduleDisplayLabelRef.current(mod),
             bounds: dt.bounds ?? null,
           }).then((label) => {
@@ -1880,7 +1938,7 @@ export default function App() {
           if (!targetPart) continue;
           void openPartWindow({
             partId: pw.partId,
-            projectName: normalized.name,
+            projectName: resolveWindowTitleLabel(path, normalized.name),
             partName: targetPart.name.trim() || t("app.untitledPart"),
             bounds: pw.bounds ?? null,
           }).then((label) => {
@@ -3719,10 +3777,14 @@ export default function App() {
         (r) => r.id === revisionId,
       );
       if (!drawing || !rev) return;
-      setCopiedAnnotset({
+      const payload = buildAnnotsetClipboardPayload({
         drawingId,
-        revisionId,
+        annotset: rev,
+        dimensions: project.dimensions,
+        pointGroups: project.pointGroups ?? [],
       });
+      setCopiedAnnotset(payload);
+      void setSharedAnnotsetClipboard(payload);
       showStatus(
         "info",
         `Copied "${rev.name}" — right-click any drawing version to paste`,
@@ -3734,36 +3796,20 @@ export default function App() {
   const handlePasteAnnotationRevision = useCallback(
     (targetDrawingId: string) => {
       if (!project || !copiedAnnotset) return;
-      const sourceDrawing = project.drawings.find(
-        (d) => d.id === copiedAnnotset.drawingId,
-      );
-      const sourceRev = sourceDrawing?.annotsets?.find(
-        (r) => r.id === copiedAnnotset.revisionId,
-      );
       const targetDrawing = project.drawings.find(
         (d) => d.id === targetDrawingId,
       );
-      if (!sourceDrawing || !sourceRev || !targetDrawing) {
-        setCopiedAnnotset(null);
-        showStatus("error", "Copied review is no longer available");
+      if (!targetDrawing) {
+        showStatus("error", "Target drawing is no longer available");
         return;
       }
 
-      const targetRevisions = targetDrawing.annotsets ?? [];
-      const uniqueName = resolveUniqueAnnotsetName(
-        targetRevisions,
-        sourceRev.name,
-      );
-      const newRev = createAnnotset(uniqueName);
-      const { clonedDimensions, clonedPointGroups } =
-        duplicateAnnotsetData({
-          drawingId: copiedAnnotset.drawingId,
+      const { annotset: newRev, clonedDimensions, clonedPointGroups } =
+        materializePastedAnnotset({
+          payload: copiedAnnotset,
           targetDrawingId,
           targetDrawingPageCount: targetDrawing.pageCount,
-          sourceAnnotsetId: copiedAnnotset.revisionId,
-          targetAnnotsetId: newRev.id,
-          dimensions: project.dimensions,
-          pointGroups: project.pointGroups ?? [],
+          targetAnnotsets: targetDrawing.annotsets ?? [],
         });
 
       setProject((prev) => {
@@ -3899,21 +3945,15 @@ export default function App() {
       }
       const targetRev = revisions.find((r) => r.id === revisionId);
       if (!targetRev) return;
-      if (targetRev.locked) {
-        showStatus("error", t("app.statusCannotDeleteLockedAnnotset"));
-        return;
-      }
-      const linkedMeas = findMeasurementDatasetsForAnnotset(
-        project.measurements,
-        drawingId,
-        revisionId,
-      );
-      if (linkedMeas.length > 0) {
+      const refs = findAnnotsetReferences(project, drawingId, revisionId);
+      if (refs.length > 0) {
+        const referrers = formatAnnotsetReferenceList(refs, {
+          metrology: t("app.annotsetRefMetrology"),
+          measurement: t("app.annotsetRefMeasurement"),
+        });
         showStatus(
           "error",
-          t("app.statusAnnotsetReferencedByMeasurements", {
-            count: linkedMeas.length,
-          }),
+          t("app.statusAnnotsetReferencedBy", { referrers }),
         );
         return;
       }
@@ -3924,12 +3964,24 @@ export default function App() {
           d.annotsetId === revisionId,
       ).length;
 
-      const confirmed = await confirmAction(
-        count > 0
-          ? t("app.confirmDeleteAnnotsetWithCount", { name: targetRev.name, count })
-          : t("app.confirmDeleteAnnotset", { name: targetRev.name }),
-        { title: t("app.deleteAnnotsetTitle"), kind: "warning" },
-      );
+      const confirmMessage = targetRev.locked
+        ? count > 0
+          ? t("app.confirmDeleteLockedAnnotsetWithCount", {
+              name: targetRev.name,
+              count,
+            })
+          : t("app.confirmDeleteLockedAnnotset", { name: targetRev.name })
+        : count > 0
+          ? t("app.confirmDeleteAnnotsetWithCount", {
+              name: targetRev.name,
+              count,
+            })
+          : t("app.confirmDeleteAnnotset", { name: targetRev.name });
+
+      const confirmed = await confirmAction(confirmMessage, {
+        title: t("app.deleteAnnotsetTitle"),
+        kind: "warning",
+      });
       if (!confirmed) return;
 
       const remainingRevs = revisions.filter((r) => r.id !== revisionId);
@@ -7051,7 +7103,7 @@ export default function App() {
       try {
         const label = await openPartWindow({
           partId,
-          projectName: project.name,
+          projectName: windowTitleLabel,
           partName: part.name.trim() || t("app.untitledPart"),
         });
         if (label) {
@@ -7304,14 +7356,7 @@ export default function App() {
     },
     [activePart, handleDetachPdf],
   );
-  const copiedAnnotsetName = useMemo(() => {
-    if (!project?.drawings || !copiedAnnotset) return null;
-    return resolveAnnotsetName(
-      project.drawings,
-      copiedAnnotset.drawingId,
-      copiedAnnotset.revisionId,
-    );
-  }, [project?.drawings, copiedAnnotset]);
+  const copiedAnnotsetName = copiedAnnotset?.name ?? null;
   const handleLockRevisionCb = useCallback(
     (drwId: string, revId: string) => {
       void handleLockAnnotationRevision(drwId, revId);
@@ -7409,7 +7454,7 @@ export default function App() {
   );
   const moduleDisplayLabelRef = useRef(moduleDisplayLabel);
   moduleDisplayLabelRef.current = moduleDisplayLabel;
-  projectNameForSyncRef.current = project?.name ?? null;
+  projectNameForSyncRef.current = windowTitleLabel;
 
   const buildSyncSnapshot = useCallback((): ModuleSyncStatePayload => {
     syncRevisionRef.current += 1;
@@ -8631,7 +8676,7 @@ export default function App() {
       try {
         const childLabel = await openModuleWindow({
           module: mod,
-          projectName: project.name,
+          projectName: windowTitleLabel,
           moduleLabel: `${moduleDisplayLabel(mod)} · ${title}`,
           tabId,
         });
@@ -8694,7 +8739,7 @@ export default function App() {
       try {
         await openModuleWindow({
           module: mod,
-          projectName: project.name,
+          projectName: windowTitleLabel,
           moduleLabel: moduleDisplayLabel(mod),
         });
         setDetachedModules((prev) => {
@@ -8714,7 +8759,7 @@ export default function App() {
       if (!project) return;
       await openModuleWindow({
         module: mod,
-        projectName: project.name,
+        projectName: windowTitleLabel,
         moduleLabel: moduleDisplayLabel(mod),
       });
     },

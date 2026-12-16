@@ -1343,5 +1343,11 @@
   "project.activateInNewWindow": "新しいウィンドウで有効化",
   "project.focusPartWindow": "パーツウィンドウを表示",
   "project.activateOptionsTooltip": "有効化オプション",
-  "project.openInNewWindowBadge": "別ウィンドウで有効化中（クリックで表示）"
+  "project.openInNewWindowBadge": "別ウィンドウで有効化中（クリックで表示）",
+  "project.renameProjectTooltip": "クリックしてプロジェクト名を変更",
+  "app.statusAnnotsetReferencedBy": "削除できません：{referrers} から参照されています。",
+  "app.annotsetRefMetrology": "測定設計",
+  "app.annotsetRefMeasurement": "測定データ",
+  "app.confirmDeleteLockedAnnotset": "ロック済み Annotset \"{name}\" を削除しますか？",
+  "app.confirmDeleteLockedAnnotsetWithCount": "ロック済み Annotset \"{name}\" とその {count} 件の注記を削除しますか？"
 }

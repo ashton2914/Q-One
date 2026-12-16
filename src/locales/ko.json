@@ -1343,5 +1343,11 @@
   "project.activateInNewWindow": "새 창에서 활성화",
   "project.focusPartWindow": "파트 창으로 이동",
   "project.activateOptionsTooltip": "활성화 옵션",
-  "project.openInNewWindowBadge": "새 창에서 활성화됨 (클릭하여 이동)"
+  "project.openInNewWindowBadge": "새 창에서 활성화됨 (클릭하여 이동)",
+  "project.renameProjectTooltip": "클릭하여 프로젝트 이름 변경",
+  "app.statusAnnotsetReferencedBy": "삭제할 수 없습니다: {referrers}에서 참조 중입니다.",
+  "app.annotsetRefMetrology": "계측 설계",
+  "app.annotsetRefMeasurement": "측정 데이터",
+  "app.confirmDeleteLockedAnnotset": "잠긴 Annotset \"{name}\"을(를) 삭제하시겠습니까?",
+  "app.confirmDeleteLockedAnnotsetWithCount": "잠긴 Annotset \"{name}\" 및 주석 {count}개를 삭제하시겠습니까?"
 }

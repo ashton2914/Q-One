@@ -1,12 +1,17 @@
 import { describe, expect, it } from "vitest";
 import type { Dimension, DrawingEntry, PointGroup, ProjectData } from "../../types/project";
 import {
+  buildAnnotsetClipboardPayload,
   duplicateAnnotsetData,
   ensureDrawingAnnotsets,
+  findAnnotsetReferences,
+  formatAnnotsetReferenceList,
   formatAnnotsetTimestamp,
   hasAnnotsetNameCollision,
+  isAnnotsetClipboardPayload,
   isAnnotsetLocked,
   lockAnnotset,
+  materializePastedAnnotset,
   nextAnnotsetName,
   renameAnnotset,
   resolveAnnotsetName,
@@ -569,5 +574,188 @@ describe("annotsets", () => {
     expect(
       "activeAnnotationRevisionId" in (normalized.workspaceState ?? {}),
     ).toBe(false);
+  });
+
+  it("finds metrology and measurement references for an annotset and formats them", () => {
+    const project = {
+      metrologyDesigns: [
+        {
+          id: "md-1",
+          partId: "p-1",
+          drawingId: "drw-1",
+          annotsetId: "rev-1",
+          name: "CMM Plan A",
+          createdAt: "2026-12-01T00:00:00Z",
+          entries: {},
+        },
+        {
+          id: "md-2",
+          partId: "p-1",
+          drawingId: "drw-1",
+          annotsetId: "rev-2",
+          name: "Other Plan",
+          createdAt: "2026-12-01T00:00:00Z",
+          entries: {},
+        },
+      ],
+      measurements: [
+        {
+          id: "m-1",
+          partId: "p-1",
+          drawingId: "drw-1",
+          annotsetId: "rev-1",
+          type: "fai" as const,
+          name: "FAI Lot 1",
+          createdAt: "2026-12-01T00:00:00Z",
+          attributeColumns: [],
+          rows: [],
+        },
+        {
+          id: "m-2",
+          partId: "p-1",
+          drawingId: "drw-1",
+          annotsetId: "rev-1",
+          type: "cpk" as const,
+          name: "CPK Run 2",
+          createdAt: "2026-12-01T00:00:00Z",
+          attributeColumns: [],
+          rows: [],
+        },
+      ],
+    };
+
+    expect(findAnnotsetReferences(project, "drw-1", "rev-none")).toEqual([]);
+    const refs = findAnnotsetReferences(project, "drw-1", "rev-1");
+    expect(refs).toHaveLength(3);
+    expect(refs.map((r) => `${r.kind}:${r.name}`)).toEqual([
+      "metrology:CMM Plan A",
+      "measurement:FAI Lot 1",
+      "measurement:CPK Run 2",
+    ]);
+    expect(
+      formatAnnotsetReferenceList(
+        refs,
+        { metrology: "Metrology", measurement: "Measurement" },
+        2,
+      ),
+    ).toBe("Metrology: CMM Plan A, Measurement: FAI Lot 1 (+1)");
+  });
+
+  it("builds a self-contained clipboard payload and materializes it into another project", () => {
+    const sourceAnnotset = {
+      id: "rev-src",
+      name: "Baseline",
+      createdAt: "2026-12-01T00:00:00Z",
+      locked: true,
+      lockedAt: "2026-12-01T01:00:00Z",
+      pageGrids: [
+        { page: 1, xLines: [0.2, 0.8], yLines: [0.3, 0.7] },
+        { page: 4, xLines: [0.1, 0.9], yLines: [0.2, 0.8] },
+      ],
+    };
+    const dims: Dimension[] = [
+      {
+        id: "dim-p1",
+        drawingId: "drw-src",
+        annotsetId: "rev-src",
+        page: 3,
+        kind: "point",
+        balloonNumber: 1,
+        dimensionType: "Point",
+        name: "PT-1",
+        quantity: 1,
+        nominal: "",
+        upperTol: "",
+        lowerTol: "",
+        unit: "mm",
+        notes: "",
+        marker: { drawingId: "drw-src", page: 3, x: 0.2, y: 0.3, width: 0.05, height: 0.05 },
+      },
+      {
+        id: "dim-lin",
+        drawingId: "drw-src",
+        annotsetId: "rev-src",
+        page: 1,
+        kind: "linear",
+        balloonNumber: 2,
+        dimensionType: "Linear",
+        name: "Length",
+        quantity: 1,
+        nominal: "10",
+        upperTol: "0.1",
+        lowerTol: "-0.1",
+        unit: "mm",
+        notes: "",
+        linkedPointIds: ["dim-p1"],
+        marker: { drawingId: "drw-src", page: 1, x: 0.4, y: 0.5, width: 0.1, height: 0.1 },
+      },
+      {
+        id: "dim-other",
+        drawingId: "drw-src",
+        annotsetId: "rev-other",
+        page: 1,
+        kind: "linear",
+        balloonNumber: 1,
+        dimensionType: "Linear",
+        name: "Ignored",
+        quantity: 1,
+        nominal: "5",
+        upperTol: "0.1",
+        lowerTol: "-0.1",
+        unit: "mm",
+        notes: "",
+        marker: null,
+      },
+    ];
+    const groups: PointGroup[] = [
+      {
+        id: "pg-1",
+        drawingId: "drw-src",
+        annotsetId: "rev-src",
+        page: 3,
+        name: "Group A",
+        pointIds: ["dim-p1"],
+      },
+    ];
+
+    const payload = buildAnnotsetClipboardPayload({
+      drawingId: "drw-src",
+      annotset: sourceAnnotset,
+      dimensions: dims,
+      pointGroups: groups,
+    });
+
+    expect(isAnnotsetClipboardPayload(payload)).toBe(true);
+    expect(payload.dimensions).toHaveLength(2);
+    expect(payload.pointGroups).toHaveLength(1);
+
+    let seq = 0;
+    const materialized = materializePastedAnnotset({
+      payload,
+      targetDrawingId: "drw-dest",
+      targetDrawingPageCount: 2,
+      targetAnnotsets: [
+        { id: "rev-dest-1", name: "Baseline", createdAt: "2026-12-02T00:00:00Z" },
+      ],
+      idFactory: (prefix) => `${prefix}-${++seq}`,
+      timestamp: "2026-12-03T00:00:00Z",
+    });
+
+    expect(materialized.annotset.name).toBe("Baseline (2)");
+    expect(materialized.annotset.locked).toBeUndefined();
+    expect(materialized.annotset.pageGrids).toHaveLength(1);
+    expect(materialized.annotset.pageGrids?.[0].page).toBe(1);
+    expect(materialized.clonedDimensions).toHaveLength(2);
+    expect(materialized.clonedDimensions[0].drawingId).toBe("drw-dest");
+    expect(materialized.clonedDimensions[0].annotsetId).toBe(materialized.annotset.id);
+    expect(materialized.clonedDimensions[0].page).toBe(2);
+    expect(materialized.clonedDimensions[1].linkedPointIds).toEqual([
+      materialized.clonedDimensions[0].id,
+    ]);
+    expect(materialized.clonedPointGroups[0].drawingId).toBe("drw-dest");
+    expect(materialized.clonedPointGroups[0].page).toBe(2);
+    expect(materialized.clonedPointGroups[0].pointIds).toEqual([
+      materialized.clonedDimensions[0].id,
+    ]);
   });
 });

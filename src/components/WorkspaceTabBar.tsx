@@ -295,31 +295,33 @@ export function WorkspaceTabBar({
                     </svg>
                   </>
                 )}
-                <ModuleIcon module={module} active={isActive} />
-                <span className="truncate font-medium">{title}</span>
-                {subtitle && (
-                  <span className="shrink-0 truncate font-mono text-[10px] text-ink-muted">
-                    {subtitle}
-                  </span>
-                )}
-                {canClose && (
-                  <button
-                    type="button"
-                    data-tab-close="true"
-                    aria-label={t("tabs.closeTab")}
-                    onClick={(e) => {
-                      e.stopPropagation();
-                      onCloseTab(tab.id);
-                    }}
-                    className={`ml-0.5 rounded-full p-0.5 text-ink-muted transition-opacity hover:bg-surface-hover hover:text-ink-primary ${
-                      isActive
-                        ? "opacity-60 hover:opacity-100"
-                        : "opacity-0 group-hover:opacity-70 hover:!opacity-100"
-                    }`}
-                  >
-                    <X className="h-3 w-3" />
-                  </button>
-                )}
+                <div className="flex min-w-0 flex-1 items-center gap-1.5 overflow-hidden">
+                  <ModuleIcon module={module} active={isActive} />
+                  <span className="min-w-0 truncate font-medium">{title}</span>
+                  {subtitle && (
+                    <span className="min-w-0 max-w-[45%] shrink truncate font-mono text-[10px] text-ink-muted">
+                      {subtitle}
+                    </span>
+                  )}
+                  {canClose && (
+                    <button
+                      type="button"
+                      data-tab-close="true"
+                      aria-label={t("tabs.closeTab")}
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        onCloseTab(tab.id);
+                      }}
+                      className={`ml-0.5 shrink-0 rounded-full p-0.5 text-ink-muted transition-opacity hover:bg-surface-hover hover:text-ink-primary ${
+                        isActive
+                          ? "opacity-60 hover:opacity-100"
+                          : "opacity-0 group-hover:opacity-70 hover:!opacity-100"
+                      }`}
+                    >
+                      <X className="h-3 w-3" />
+                    </button>
+                  )}
+                </div>
               </div>
             </div>
           );
@@ -437,7 +439,7 @@ export function WorkspaceTabBar({
                   <span className="truncate">{title}</span>
                 </span>
                 {subtitle && (
-                  <span className="shrink-0 font-mono text-[10px] text-ink-muted">
+                  <span className="max-w-[110px] shrink-0 truncate font-mono text-[10px] text-ink-muted">
                     {subtitle}
                   </span>
                 )}
@@ -452,10 +454,12 @@ export function WorkspaceTabBar({
         createPortal(
           <div
             style={{ left: dragState.x + 12, top: dragState.y + 12 }}
-            className="pointer-events-none fixed z-[120] flex items-center gap-2 rounded-md border border-border-control bg-surface-chrome/95 px-2.5 py-1.5 text-xs text-ink-primary shadow-2xl backdrop-blur"
+            className="pointer-events-none fixed z-[120] flex max-w-[260px] items-center gap-2 rounded-md border border-border-control bg-surface-chrome/95 px-2.5 py-1.5 text-xs text-ink-primary shadow-2xl backdrop-blur"
           >
             <ModuleIcon module={module} active />
-            <span className="font-medium">{draggedInfo.title}</span>
+            <span className="min-w-0 truncate font-medium">
+              {draggedInfo.title}
+            </span>
             {dragState.detaching && (
               <span className="rounded bg-accent-selection/15 px-1.5 py-0.5 font-mono text-[10px] text-accent-selection">
                 {t("tabs.dragOutToDetachHint")}

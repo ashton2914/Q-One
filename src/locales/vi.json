@@ -1343,5 +1343,11 @@
   "project.activateInNewWindow": "Kích hoạt trong cửa sổ mới",
   "project.focusPartWindow": "Chuyển tới cửa sổ chi tiết",
   "project.activateOptionsTooltip": "Tùy chọn kích hoạt",
-  "project.openInNewWindowBadge": "Đang kích hoạt ở cửa sổ riêng (nhấn để chuyển tới)"
+  "project.openInNewWindowBadge": "Đang kích hoạt ở cửa sổ riêng (nhấn để chuyển tới)",
+  "project.renameProjectTooltip": "Nhấp để đổi tên dự án",
+  "app.statusAnnotsetReferencedBy": "Không thể xóa: đang được tham chiếu bởi {referrers}.",
+  "app.annotsetRefMetrology": "Thiết kế đo lường",
+  "app.annotsetRefMeasurement": "Dữ liệu đo",
+  "app.confirmDeleteLockedAnnotset": "Xóa Annotset đã khóa \"{name}\"?",
+  "app.confirmDeleteLockedAnnotsetWithCount": "Xóa Annotset đã khóa \"{name}\" và {count} chú thích của nó?"
 }

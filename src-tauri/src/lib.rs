@@ -78,6 +78,7 @@ pub fn run() {
         .manage(project_state)
         .manage(mcp_state)
         .manage(window_registry)
+        .manage(windows::AnnotsetClipboardState::new())
         .setup(move |app| {
             let initial_settings = settings::load_app_settings().unwrap_or_default();
             if let Some(window) = app.get_webview_window("main") {
@@ -174,7 +175,9 @@ pub fn run() {
             windows::focus_window_by_label,
             windows::get_project_window_bounds,
             windows::apply_window_bounds,
-            windows::relay_window_message
+            windows::relay_window_message,
+            windows::set_annotset_clipboard,
+            windows::get_annotset_clipboard
         ])
         .build(tauri::generate_context!())
         .expect("error while building Q-One application")

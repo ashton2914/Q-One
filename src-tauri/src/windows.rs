@@ -15,6 +15,33 @@ pub const MODULE_SYNC_REQUEST_EVENT: &str = "qone://module-sync-request";
 pub const MODULE_SYNC_STATE_EVENT: &str = "qone://module-sync-state";
 pub const MODULE_SYNC_PATCH_EVENT: &str = "qone://module-sync-patch";
 pub const MODULE_TAB_META_EVENT: &str = "qone://module-tab-meta";
+pub const ANNOTSET_CLIPBOARD_CHANGED_EVENT: &str = "qone://annotset-clipboard-changed";
+
+/// App-wide shared annotset clipboard so users can copy an annotset in one
+/// project/window and paste it into another open project/window.
+pub struct AnnotsetClipboardState(Mutex<Option<serde_json::Value>>);
+
+impl Default for AnnotsetClipboardState {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+impl AnnotsetClipboardState {
+    pub fn new() -> Self {
+        Self(Mutex::new(None))
+    }
+
+    pub fn set(&self, payload: Option<serde_json::Value>) {
+        if let Ok(mut guard) = self.0.lock() {
+            *guard = payload;
+        }
+    }
+
+    pub fn get(&self) -> Option<serde_json::Value> {
+        self.0.lock().ok().and_then(|guard| guard.clone())
+    }
+}
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct DetachedWindowInfo {
@@ -697,6 +724,24 @@ pub fn relay_window_message(
         .map_err(|e| format!("Failed to relay message to window '{target_label}': {e}"))
 }
 
+#[tauri::command]
+pub fn set_annotset_clipboard(
+    app: AppHandle,
+    state: tauri::State<'_, AnnotsetClipboardState>,
+    payload: Option<serde_json::Value>,
+) -> Result<(), String> {
+    state.set(payload.clone());
+    app.emit(ANNOTSET_CLIPBOARD_CHANGED_EVENT, payload)
+        .map_err(|e| format!("Failed to broadcast annotset clipboard update: {e}"))
+}
+
+#[tauri::command]
+pub fn get_annotset_clipboard(
+    state: tauri::State<'_, AnnotsetClipboardState>,
+) -> Result<Option<serde_json::Value>, String> {
+    Ok(state.get())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -842,5 +887,22 @@ mod tests {
             ),
             Some(WindowBounds { x: 40.0, y: 60.0, width: 760.0, height: 520.0 })
         );
+    }
+
+    #[test]
+    fn annotset_clipboard_state_stores_and_clears_payload() {
+        let clipboard = AnnotsetClipboardState::new();
+        assert!(clipboard.get().is_none());
+
+        let payload = serde_json::json!({
+            "version": 1,
+            "name": "Baseline",
+            "dimensions": []
+        });
+        clipboard.set(Some(payload.clone()));
+        assert_eq!(clipboard.get(), Some(payload));
+
+        clipboard.set(None);
+        assert!(clipboard.get().is_none());
     }
 }

@@ -1343,5 +1343,11 @@
   "project.activateInNewWindow": "在新視窗中啟用",
   "project.focusPartWindow": "聚焦零件視窗",
   "project.activateOptionsTooltip": "啟用選項",
-  "project.openInNewWindowBadge": "已在新視窗中啟用（點擊聚焦）"
+  "project.openInNewWindowBadge": "已在新視窗中啟用（點擊聚焦）",
+  "project.renameProjectTooltip": "點擊重新命名專案",
+  "app.statusAnnotsetReferencedBy": "無法刪除：已被 {referrers} 引用。",
+  "app.annotsetRefMetrology": "量測設計",
+  "app.annotsetRefMeasurement": "量測資料",
+  "app.confirmDeleteLockedAnnotset": "是否刪除已鎖定的標註集「{name}」？",
+  "app.confirmDeleteLockedAnnotsetWithCount": "是否刪除已鎖定的標註集「{name}」及其包含的 {count} 個標註？"
 }
