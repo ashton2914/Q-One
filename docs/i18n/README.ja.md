@@ -55,12 +55,9 @@ Q-One エコシステムは、以下の 3 つの統合コンポーネントで�
 
 **Q-One** は自由ソフトウェア（Libre Software）であり、MIT License のもとでオープンソースとして公開し続けます。**Q-One Server** はコア機能をオープンソースとして維持しつつ、将来的には企業向けの有償ライセンスを提供する予定です。**Q-One SFC** は企業利用向けに開発されており、商用ライセンスが必要です。
 
-## ドキュメント
+## 詳細情報
 
-公開ドキュメントハブから利用ガイドやデプロイ手順をご確認いただけます：
-
-- **[Q-One ドキュメント](../guide/README.md)** — Q-One Desktop、Q-One Server、Q-One SFC の公開ドキュメントハブ。
-- **[Q-One Server デプロイガイド](../guide/qone-server-deployment.md)** — Linux / macOS / Windows / Docker Compose ワンクリックデプロイと初期設定。
+詳細については公式サイトをご覧ください：[https://qone.statsplayground.org/](https://qone.statsplayground.org/)
 
 ## ライセンス
 

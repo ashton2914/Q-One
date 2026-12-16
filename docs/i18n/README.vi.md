@@ -55,12 +55,9 @@ Sứ mệnh của chúng tôi là trao cho các chuyên gia quản lý chất l�
 
 **Q-One** là phần mềm tự do (libre software) và sẽ tiếp tục được mở mã nguồn theo Giấy phép MIT. **Q-One Server** sẽ giữ các tính năng cốt lõi ở dạng mã nguồn mở, với kế hoạch cung cấp gói cấp phép doanh nghiệp trả phí trong tương lai. **Q-One SFC** được thiết kế cho doanh nghiệp và yêu cầu giấy phép thương mại.
 
-## Tài liệu & Triển khai
+## Thông tin thêm
 
-Khám phá trung tâm tài liệu công khai để xem hướng dẫn sử dụng, triển khai và tài liệu nền tảng:
-
-- **[Tài liệu Q-One](../guide/README.md)** — Trung tâm tài liệu cho Q-One Desktop, Q-One Server và Q-One SFC.
-- **[Hướng dẫn triển khai Q-One Server](../guide/qone-server-deployment.md)** — Script cài đặt một lần cho Linux, macOS, Windows, Docker Compose và thiết lập ban đầu.
+Để biết thêm thông tin, vui lòng truy cập trang web chính thức: [https://qone.statsplayground.org/](https://qone.statsplayground.org/)
 
 ## Giấy phép
 

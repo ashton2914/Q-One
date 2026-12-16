@@ -55,12 +55,9 @@ Q-One 생태계는 다음 세 가지 통합 구성 요소로 이루어집니다.
 
 **Q-One**은 자유 소프트웨어(Libre Software)로서 MIT License 하에 오픈 소스로 유지됩니다. **Q-One Server**는 핵심 기능을 오픈 소스로 유지하되 향후 기업용 유료 라이선스를 도입할 계획입니다. **Q-One SFC**는 기업 환경에 맞춰 개발되었으며 상용 라이선스가 필요합니다.
 
-## 문서 및 배포
+## 추가 정보
 
-공개 문서 허브에서 사용자 가이드와 배포 안내를 확인하세요:
-
-- **[Q-One 문서 허브](../guide/README.md)** — Q-One Desktop, Q-One Server 및 Q-One SFC 공개 문서 허브.
-- **[Q-One Server 배포 가이드](../guide/qone-server-deployment.md)** — Linux, macOS, Windows, Docker Compose 원클릭 배포 및 초기 설정.
+자세한 내용은 공식 웹사이트를 방문해 주세요: [https://qone.statsplayground.org/](https://qone.statsplayground.org/)
 
 ## 라이선스
 
