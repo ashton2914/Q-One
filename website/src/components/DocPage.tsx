@@ -1,48 +1,41 @@
 import { useEffect, useMemo, useRef } from "react";
-import { FileText, Globe } from "lucide-react";
+import { FileText } from "lucide-react";
 import { marked } from "marked";
 import DOMPurify from "dompurify";
 import desktopIconUrl from "../../../assets/brand/q-one-desktop.svg";
 import {
-  GUIDE_LOCALES,
-  buildDocEntries,
   getEntriesForLocale,
   resolveLocalizedSlug,
   rewriteDocHtml,
   type DocEntry,
-  type GuideLocale,
 } from "../lib/docs";
+import { GUIDE_AVAILABLE_SLUGS, GUIDE_ENTRIES } from "../lib/guideCatalog";
+import { getSiteMessages, type SiteLocale } from "../lib/i18n";
 
 interface DocPageProps {
   docSlug?: string;
+  locale: SiteLocale;
   onSelectDoc: (slug: string) => void;
 }
 
-const rawGuideFiles = import.meta.glob("../../../docs/guide/**/*.md", {
-  query: "?raw",
-  import: "default",
-  eager: true,
-}) as Record<string, string>;
-
-export function DocPage({ docSlug, onSelectDoc }: DocPageProps) {
-  const entries = useMemo(() => buildDocEntries(rawGuideFiles), []);
-  const availableSlugs = useMemo(
-    () => new Set(entries.map((entry) => entry.slug)),
-    [entries],
-  );
+export function DocPage({ docSlug, locale, onSelectDoc }: DocPageProps) {
+  const messages = getSiteMessages(locale);
 
   const activeDoc: DocEntry | undefined = useMemo(() => {
-    if (docSlug && availableSlugs.has(docSlug)) {
-      return entries.find((entry) => entry.slug === docSlug);
+    if (docSlug && GUIDE_AVAILABLE_SLUGS.has(docSlug)) {
+      return GUIDE_ENTRIES.find((entry) => entry.slug === docSlug);
     }
-    return entries.find((entry) => entry.slug === "README.md") ?? entries[0];
-  }, [availableSlugs, docSlug, entries]);
+    const defaultSlug = resolveLocalizedSlug("README.md", locale, GUIDE_AVAILABLE_SLUGS);
+    return (
+      GUIDE_ENTRIES.find((entry) => entry.slug === defaultSlug) ?? GUIDE_ENTRIES[0]
+    );
+  }, [docSlug, locale]);
 
-  const activeLocale: GuideLocale = activeDoc?.locale ?? "en";
+  const activeLocale: SiteLocale = activeDoc?.locale ?? locale;
 
   const localeEntries = useMemo(
-    () => getEntriesForLocale(entries, activeLocale),
-    [activeLocale, entries],
+    () => getEntriesForLocale(GUIDE_ENTRIES, activeLocale),
+    [activeLocale],
   );
 
   const renderedHtml = useMemo(() => {
@@ -51,8 +44,13 @@ export function DocPage({ docSlug, onSelectDoc }: DocPageProps) {
     const sanitized = DOMPurify.sanitize(rawHtml, {
       ADD_ATTR: ["target", "rel", "align"],
     });
-    return rewriteDocHtml(sanitized, activeDoc.slug, availableSlugs, desktopIconUrl);
-  }, [activeDoc, availableSlugs]);
+    return rewriteDocHtml(
+      sanitized,
+      activeDoc.slug,
+      GUIDE_AVAILABLE_SLUGS,
+      desktopIconUrl,
+    );
+  }, [activeDoc]);
 
   const articleRef = useRef<HTMLDivElement>(null);
 
@@ -66,19 +64,21 @@ export function DocPage({ docSlug, onSelectDoc }: DocPageProps) {
 
     const pres = container.querySelectorAll("pre");
     pres.forEach((pre) => {
-      if (pre.querySelector(".doc-copy-btn")) return;
+      const existing = pre.querySelector(".doc-copy-btn");
+      if (existing) existing.remove();
+
       const btn = document.createElement("button");
       btn.type = "button";
       btn.className =
         "doc-copy-btn absolute top-2.5 right-2.5 rounded border border-neutral-700 bg-neutral-950/90 px-2 py-0.5 font-mono text-[10px] text-neutral-300 transition-colors hover:border-neutral-500 hover:text-white";
-      btn.textContent = "Copy";
+      btn.textContent = messages.copy;
       btn.addEventListener("click", async () => {
         const text = pre.querySelector("code")?.textContent ?? pre.textContent ?? "";
         try {
           await navigator.clipboard.writeText(text.trim());
-          btn.textContent = "Copied";
+          btn.textContent = messages.copied;
           window.setTimeout(() => {
-            btn.textContent = "Copy";
+            btn.textContent = messages.copy;
           }, 1500);
         } catch {
           // Ignore clipboard denial
@@ -86,7 +86,7 @@ export function DocPage({ docSlug, onSelectDoc }: DocPageProps) {
       });
       pre.appendChild(btn);
     });
-  }, [renderedHtml]);
+  }, [messages.copied, messages.copy, renderedHtml]);
 
   const groupedEntries = useMemo(() => {
     const groups = new Map<string, DocEntry[]>();
@@ -98,91 +98,45 @@ export function DocPage({ docSlug, onSelectDoc }: DocPageProps) {
     return Array.from(groups.entries());
   }, [localeEntries]);
 
-  const handleLocaleChange = (nextLocale: GuideLocale) => {
-    const targetSlug = resolveLocalizedSlug(
-      activeDoc?.logicalSlug ?? "README.md",
-      nextLocale,
-      availableSlugs,
-    );
-    onSelectDoc(targetSlug);
+  const formatSectionTitle = (section: string) => {
+    if (section === "Desktop") return messages.docSectionDesktop;
+    if (section === "Guide") return messages.docSectionGuide;
+    return section;
   };
 
   return (
     <div className="mx-auto flex w-full max-w-6xl flex-col gap-8 px-4 py-10 sm:px-6 lg:flex-row lg:gap-10">
-      {/* Mobile document & language selector */}
-      <div className="flex flex-col gap-3 sm:flex-row lg:hidden">
-        <div className="sm:w-44">
-          <label
-            htmlFor="doc-mobile-lang"
-            className="mb-1.5 block font-mono text-[11px] uppercase tracking-wider text-ink-subtle"
-          >
-            Language
-          </label>
-          <select
-            id="doc-mobile-lang"
-            value={activeLocale}
-            onChange={(e) => handleLocaleChange(e.target.value as GuideLocale)}
-            className="w-full rounded-lg border border-border-control bg-surface-canvas px-3 py-2 text-xs text-ink-primary focus:border-border-focus focus:outline-none"
-          >
-            {GUIDE_LOCALES.map((loc) => (
-              <option key={loc.code} value={loc.code}>
-                {loc.nativeLabel}
-              </option>
-            ))}
-          </select>
-        </div>
-
-        <div className="flex-1">
-          <label
-            htmlFor="doc-mobile-select"
-            className="mb-1.5 block font-mono text-[11px] uppercase tracking-wider text-ink-subtle"
-          >
-            Documentation
-          </label>
-          <select
-            id="doc-mobile-select"
-            value={activeDoc?.slug ?? ""}
-            onChange={(e) => onSelectDoc(e.target.value)}
-            className="w-full rounded-lg border border-border-control bg-surface-canvas px-3 py-2 text-xs text-ink-primary focus:border-border-focus focus:outline-none"
-          >
-            {localeEntries.map((entry) => (
-              <option key={entry.slug} value={entry.slug}>
-                {entry.section === "Guide" ? entry.title : `${entry.section} / ${entry.title}`}
-              </option>
-            ))}
-          </select>
-        </div>
+      {/* Mobile document selector */}
+      <div className="lg:hidden">
+        <label
+          htmlFor="doc-mobile-select"
+          className="mb-1.5 block font-mono text-[11px] uppercase tracking-wider text-ink-subtle"
+        >
+          {messages.docTitle}
+        </label>
+        <select
+          id="doc-mobile-select"
+          value={activeDoc?.slug ?? ""}
+          onChange={(e) => onSelectDoc(e.target.value)}
+          className="w-full rounded-lg border border-border-control bg-surface-canvas px-3 py-2 text-xs text-ink-primary focus:border-border-focus focus:outline-none"
+        >
+          {localeEntries.map((entry) => (
+            <option key={entry.slug} value={entry.slug}>
+              {entry.section === "Guide"
+                ? entry.title
+                : `${formatSectionTitle(entry.section)} / ${entry.title}`}
+            </option>
+          ))}
+        </select>
       </div>
 
       {/* Desktop sidebar */}
       <aside className="hidden w-64 shrink-0 lg:block">
-        <div className="sticky top-20 space-y-5 rounded-xl border border-border-subtle bg-surface-chrome p-4">
-          <div>
-            <label
-              htmlFor="doc-desktop-lang"
-              className="mb-1.5 flex items-center gap-1.5 px-1 font-mono text-[10px] font-semibold uppercase tracking-wider text-ink-subtle"
-            >
-              <Globe className="h-3 w-3" />
-              <span>Language</span>
-            </label>
-            <select
-              id="doc-desktop-lang"
-              value={activeLocale}
-              onChange={(e) => handleLocaleChange(e.target.value as GuideLocale)}
-              className="w-full rounded-md border border-border-control bg-surface-canvas px-2.5 py-1.5 text-xs text-ink-primary focus:border-border-focus focus:outline-none"
-            >
-              {GUIDE_LOCALES.map((loc) => (
-                <option key={loc.code} value={loc.code}>
-                  {loc.nativeLabel}
-                </option>
-              ))}
-            </select>
-          </div>
-
+        <div className="sticky top-20 space-y-6 rounded-xl border border-border-subtle bg-surface-chrome p-4">
           {groupedEntries.map(([section, items]) => (
             <div key={section}>
               <div className="mb-2 px-2 font-mono text-[10px] font-semibold uppercase tracking-wider text-ink-subtle">
-                {section}
+                {formatSectionTitle(section)}
               </div>
               <ul className="space-y-1">
                 {items.map((entry) => {
@@ -227,7 +181,7 @@ export function DocPage({ docSlug, onSelectDoc }: DocPageProps) {
             />
           </>
         ) : (
-          <p className="text-sm text-ink-muted">No documentation files found.</p>
+          <p className="text-sm text-ink-muted">{messages.docNoFiles}</p>
         )}
       </article>
     </div>

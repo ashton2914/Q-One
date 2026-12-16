@@ -16,66 +16,55 @@ import {
   RELEASES_LIST_API_URL,
   RELEASES_PAGE_URL,
   detectPlatform,
-  getPlatformButtonLabel,
   selectReleaseChannels,
   type GitHubRelease,
 } from "../lib/releases";
+import {
+  getLocalizedPlatformButtonLabel,
+  getSiteMessages,
+  type SiteLocale,
+  type SiteMessages,
+} from "../lib/i18n";
 
 export type ProductTab = BrandVariant;
 
 interface ProductStageProps {
   tab: ProductTab;
+  locale: SiteLocale;
+  deploymentDocSlug: string;
   onOpenDeploymentDoc: () => void;
 }
 
-const PRODUCT_COPY: Record<ProductTab, { title: string; description: string }> = {
-  desktop: {
-    title: "Q-One Desktop",
-    description:
-      "The all-in-one quality management desktop app—unifying end-to-end quality workflows in a single workspace.",
-  },
-  server: {
-    title: "Q-One Server",
-    description:
-      "Cloud project hosting, multi-user collaboration, and permission management for Q-One teams.",
-  },
-  sfc: {
-    title: "Q-One SFC",
-    description:
-      "Shop-Floor Control system developed by Q-One for enterprise manufacturing.",
-  },
+const PRODUCT_TITLES: Record<ProductTab, string> = {
+  desktop: "Q-One Desktop",
+  server: "Q-One Server",
+  sfc: "Q-One SFC",
 };
 
 type InstallTab = "unix" | "windows" | "docker";
 
-const INSTALL_SCRIPTS: Array<{
-  id: InstallTab;
-  label: string;
-  command: string;
-  hint: string;
-}> = [
-  {
-    id: "unix",
+const INSTALL_COMMANDS: Record<
+  InstallTab,
+  { label: string; command: string }
+> = {
+  unix: {
     label: "Linux / macOS",
     command:
       "curl -fsSL https://raw.githubusercontent.com/ashton2914/Q-One/dev/deploy/qone-server/install.sh | bash",
-    hint: "Supports custom --host, --port, and --from-source flags.",
   },
-  {
-    id: "windows",
+  windows: {
     label: "Windows (PowerShell)",
     command:
       "irm https://raw.githubusercontent.com/ashton2914/Q-One/dev/deploy/qone-server/install.ps1 | iex",
-    hint: "Run in an elevated PowerShell session on Windows.",
   },
-  {
-    id: "docker",
+  docker: {
     label: "Docker Compose",
     command:
       "docker compose -f deploy/qone-server/docker-compose.yml up -d --build",
-    hint: "Run from the repository root with Docker Engine installed.",
   },
-];
+};
+
+const INSTALL_TABS: InstallTab[] = ["unix", "windows", "docker"];
 
 const RELEASE_CACHE_KEY = "qone:releases:v1";
 const RELEASE_CACHE_TTL_MS = 10 * 60 * 1000;
@@ -109,7 +98,7 @@ function readCachedReleases(): {
   }
 }
 
-function DesktopAction() {
+function DesktopAction({ messages }: { messages: SiteMessages }) {
   const [platform] = useState(() =>
     typeof navigator !== "undefined" ? detectPlatform(navigator.userAgent) : "other",
   );
@@ -205,7 +194,7 @@ function DesktopAction() {
   }, [menuOpen]);
 
   const channels = selectReleaseChannels(latestStable, recentReleases, platform);
-  const buttonLabel = getPlatformButtonLabel(platform);
+  const buttonLabel = getLocalizedPlatformButtonLabel(platform, messages);
 
   return (
     <div ref={menuContainerRef} className="relative inline-block">
@@ -228,7 +217,7 @@ function DesktopAction() {
       {menuOpen && (
         <div
           role="menu"
-          aria-label="Download channels"
+          aria-label={messages.downloadChannelsAria}
           className="absolute top-full left-1/2 z-50 mt-2 w-64 -translate-x-1/2 rounded-xl border border-border-control bg-surface-chrome p-1.5 text-left shadow-2xl"
         >
           <a
@@ -245,11 +234,11 @@ function DesktopAction() {
                 className="h-2 w-2 shrink-0 rounded-full bg-accent-active"
               />
               <span className="text-xs font-semibold text-ink-primary">
-                Stable
+                {messages.channelStable}
               </span>
             </span>
             <span className="rounded bg-surface-canvas px-1.5 py-0.5 font-mono text-[10px] text-emerald-400">
-              {channels.stable.versionLabel ?? "Latest"}
+              {channels.stable.versionLabel ?? messages.channelLatest}
             </span>
           </a>
 
@@ -267,11 +256,11 @@ function DesktopAction() {
                 className="h-2 w-2 shrink-0 rounded-full bg-accent-warning"
               />
               <span className="text-xs font-semibold text-ink-primary">
-                Pre-release
+                {messages.channelPrerelease}
               </span>
             </span>
             <span className="rounded bg-surface-canvas px-1.5 py-0.5 font-mono text-[10px] text-amber-400">
-              {channels.prerelease.versionLabel ?? "Latest"}
+              {channels.prerelease.versionLabel ?? messages.channelLatest}
             </span>
           </a>
 
@@ -288,7 +277,7 @@ function DesktopAction() {
             onClick={() => setMenuOpen(false)}
             className="flex items-center justify-between rounded-lg px-3 py-2 text-xs text-ink-muted transition-colors hover:bg-surface-raised hover:text-ink-primary"
           >
-            <span>All Releases</span>
+            <span>{messages.allReleases}</span>
             <ArrowUpRight className="h-3.5 w-3.5" />
           </a>
         </div>
@@ -297,12 +286,25 @@ function DesktopAction() {
   );
 }
 
-function ServerAction({ onOpenDeploymentDoc }: { onOpenDeploymentDoc: () => void }) {
+function ServerAction({
+  messages,
+  deploymentDocSlug,
+  onOpenDeploymentDoc,
+}: {
+  messages: SiteMessages;
+  deploymentDocSlug: string;
+  onOpenDeploymentDoc: () => void;
+}) {
   const [activeScript, setActiveScript] = useState<InstallTab>("unix");
   const [copied, setCopied] = useState(false);
 
-  const current =
-    INSTALL_SCRIPTS.find((item) => item.id === activeScript) ?? INSTALL_SCRIPTS[0];
+  const current = INSTALL_COMMANDS[activeScript];
+  const hint =
+    activeScript === "unix"
+      ? messages.installUnixHint
+      : activeScript === "windows"
+        ? messages.installWindowsHint
+        : messages.installDockerHint;
 
   const handleCopy = async () => {
     try {
@@ -319,14 +321,14 @@ function ServerAction({ onOpenDeploymentDoc }: { onOpenDeploymentDoc: () => void
       <div className="flex flex-wrap items-center justify-between gap-2 border-b border-border-subtle bg-surface-canvas px-3 py-2">
         <div className="flex items-center gap-1">
           <Terminal className="mr-1.5 h-3.5 w-3.5 text-ink-subtle" />
-          {INSTALL_SCRIPTS.map((item) => {
-            const selected = item.id === activeScript;
+          {INSTALL_TABS.map((id) => {
+            const selected = id === activeScript;
             return (
               <button
-                key={item.id}
+                key={id}
                 type="button"
                 onClick={() => {
-                  setActiveScript(item.id);
+                  setActiveScript(id);
                   setCopied(false);
                 }}
                 className={`rounded px-2.5 py-1 font-mono text-[11px] transition-colors ${
@@ -335,7 +337,7 @@ function ServerAction({ onOpenDeploymentDoc }: { onOpenDeploymentDoc: () => void
                     : "text-ink-muted hover:bg-surface-raised/50 hover:text-ink-secondary"
                 }`}
               >
-                {item.label}
+                {INSTALL_COMMANDS[id].label}
               </button>
             );
           })}
@@ -349,12 +351,12 @@ function ServerAction({ onOpenDeploymentDoc }: { onOpenDeploymentDoc: () => void
           {copied ? (
             <>
               <Check className="h-3 w-3 text-accent-active" />
-              <span className="text-accent-active">Copied</span>
+              <span className="text-accent-active">{messages.copied}</span>
             </>
           ) : (
             <>
               <Copy className="h-3 w-3 text-ink-muted" />
-              <span>Copy</span>
+              <span>{messages.copy}</span>
             </>
           )}
         </button>
@@ -368,9 +370,9 @@ function ServerAction({ onOpenDeploymentDoc }: { onOpenDeploymentDoc: () => void
       </div>
 
       <div className="flex flex-wrap items-center justify-between gap-2 border-t border-border-subtle bg-surface-canvas/50 px-4 py-2.5 text-[11px] text-ink-subtle">
-        <span>{current.hint}</span>
+        <span>{hint}</span>
         <a
-          href={buildHashRoute("doc", "qone-server-deployment.md")}
+          href={buildHashRoute("doc", deploymentDocSlug)}
           onClick={(e) => {
             e.preventDefault();
             onOpenDeploymentDoc();
@@ -378,54 +380,70 @@ function ServerAction({ onOpenDeploymentDoc }: { onOpenDeploymentDoc: () => void
           className="inline-flex items-center gap-1 font-mono text-ink-secondary transition-colors hover:text-ink-primary"
         >
           <BookOpen className="h-3 w-3" />
-          <span>Deployment Guide</span>
+          <span>{messages.deploymentGuide}</span>
         </a>
       </div>
     </div>
   );
 }
 
-function SfcAction() {
+function SfcAction({ messages }: { messages: SiteMessages }) {
   return (
     <div className="inline-flex items-center gap-3 rounded-xl border border-border-control bg-surface-canvas px-6 py-4">
       <Clock className="h-4 w-4 text-purple-400" />
       <span className="font-mono text-sm font-medium tracking-wide text-ink-primary">
-        Coming soon...
+        {messages.comingSoon}
       </span>
     </div>
   );
 }
 
-export function ProductStage({ tab, onOpenDeploymentDoc }: ProductStageProps) {
-  const copy = PRODUCT_COPY[tab];
+export function ProductStage({
+  tab,
+  locale,
+  deploymentDocSlug,
+  onOpenDeploymentDoc,
+}: ProductStageProps) {
+  const messages = getSiteMessages(locale);
+  const title = PRODUCT_TITLES[tab];
+  const description =
+    tab === "desktop"
+      ? messages.desktopDescription
+      : tab === "server"
+        ? messages.serverDescription
+        : messages.sfcDescription;
 
   return (
     <section className="mx-auto flex max-w-4xl flex-col items-center px-6 pt-24 pb-32 text-center sm:pt-32">
       <BrandIcon variant={tab} className="h-24 w-24 shrink-0" />
 
       <h1
-        key={`title-${tab}`}
+        key={`title-${tab}-${locale}`}
         className="qone-fade-enter mt-7 text-3xl font-semibold tracking-tight text-ink-primary sm:text-5xl"
       >
-        {copy.title}
+        {title}
       </h1>
 
       <p
-        key={`desc-${tab}`}
+        key={`desc-${tab}-${locale}`}
         className="qone-fade-enter mt-4 flex min-h-[3.25rem] max-w-xl items-start justify-center text-sm leading-relaxed text-ink-muted sm:text-base"
       >
-        {copy.description}
+        {description}
       </p>
 
       <div
-        key={`action-${tab}`}
+        key={`action-${tab}-${locale}`}
         className="qone-fade-enter mt-9 flex w-full flex-col items-center"
       >
-        {tab === "desktop" && <DesktopAction />}
+        {tab === "desktop" && <DesktopAction messages={messages} />}
         {tab === "server" && (
-          <ServerAction onOpenDeploymentDoc={onOpenDeploymentDoc} />
+          <ServerAction
+            messages={messages}
+            deploymentDocSlug={deploymentDocSlug}
+            onOpenDeploymentDoc={onOpenDeploymentDoc}
+          />
         )}
-        {tab === "sfc" && <SfcAction />}
+        {tab === "sfc" && <SfcAction messages={messages} />}
       </div>
     </section>
   );
