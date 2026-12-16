@@ -1,9 +1,7 @@
 import { useCallback, useEffect, useState } from "react";
 import { BlueprintBackdrop } from "./components/BlueprintBackdrop";
 import { TopNav } from "./components/TopNav";
-import { DesktopPage } from "./components/DesktopPage";
-import { ServerPage } from "./components/ServerPage";
-import { SfcPage } from "./components/SfcPage";
+import { ProductStage } from "./components/ProductStage";
 import { DocPage } from "./components/DocPage";
 import {
   buildHashRoute,
@@ -37,27 +35,20 @@ export function App() {
   return (
     <div className="relative flex min-h-screen flex-col bg-surface-chrome text-ink-primary">
       <BlueprintBackdrop />
-      <TopNav
-        activeTab={route.tab}
-        onNavigate={(tab) => navigate(tab)}
-      />
+      <TopNav activeTab={route.tab} onNavigate={(tab) => navigate(tab)} />
 
       <main className="relative z-10 flex-1">
-        {route.tab === "desktop" && (
-          <DesktopPage onOpenDocs={() => navigate("doc", "README.md")} />
-        )}
-        {route.tab === "server" && (
-          <ServerPage
-            onOpenDeploymentDoc={() =>
-              navigate("doc", "qone-server-deployment.md")
-            }
-          />
-        )}
-        {route.tab === "sfc" && <SfcPage />}
-        {route.tab === "doc" && (
+        {route.tab === "doc" ? (
           <DocPage
             docSlug={route.docSlug}
             onSelectDoc={(slug) => navigate("doc", slug)}
+          />
+        ) : (
+          <ProductStage
+            tab={route.tab}
+            onOpenDeploymentDoc={() =>
+              navigate("doc", "qone-server-deployment.md")
+            }
           />
         )}
       </main>

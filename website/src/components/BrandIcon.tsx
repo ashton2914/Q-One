@@ -59,7 +59,15 @@ export function BrandIcon({ variant, ...props }: BrandIconProps) {
       aria-label={palette.label}
       {...props}
     >
-      <rect x="100" y="100" width="824" height="824" rx="185.4" fill={palette.bg} />
+      <rect
+        x="100"
+        y="100"
+        width="824"
+        height="824"
+        rx="185.4"
+        fill={palette.bg}
+        className="transition-[fill,stroke] duration-500 ease-out"
+      />
       <rect
         x="106"
         y="106"
@@ -68,6 +76,7 @@ export function BrandIcon({ variant, ...props }: BrandIconProps) {
         rx="179.4"
         stroke={palette.border}
         strokeWidth="12"
+        className="transition-[fill,stroke] duration-500 ease-out"
       />
       <g transform="translate(216 216) scale(9.25)">
         <path

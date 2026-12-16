@@ -1,0 +1,368 @@
+import { useEffect, useRef, useState } from "react";
+import {
+  ArrowUpRight,
+  BookOpen,
+  Check,
+  ChevronDown,
+  Clock,
+  Copy,
+  Download,
+  Terminal,
+} from "lucide-react";
+import { BrandIcon, type BrandVariant } from "./BrandIcon";
+import { buildHashRoute } from "../lib/router";
+import {
+  LATEST_RELEASE_API_URL,
+  RELEASES_LIST_API_URL,
+  RELEASES_PAGE_URL,
+  detectPlatform,
+  getPlatformButtonLabel,
+  selectReleaseChannels,
+  type GitHubRelease,
+} from "../lib/releases";
+
+export type ProductTab = BrandVariant;
+
+interface ProductStageProps {
+  tab: ProductTab;
+  onOpenDeploymentDoc: () => void;
+}
+
+const PRODUCT_COPY: Record<ProductTab, { title: string; description: string }> = {
+  desktop: {
+    title: "Q-One Desktop",
+    description:
+      "The unified quality management workstation—fast, offline-first, and built for precision.",
+  },
+  server: {
+    title: "Q-One Server",
+    description:
+      "Self-hosted infrastructure for secure team collaboration and centralized project hosting.",
+  },
+  sfc: {
+    title: "Q-One SFC",
+    description:
+      "Enterprise shop-floor control connecting quality specifications directly to production.",
+  },
+};
+
+type InstallTab = "unix" | "windows" | "docker";
+
+const INSTALL_SCRIPTS: Array<{
+  id: InstallTab;
+  label: string;
+  command: string;
+  hint: string;
+}> = [
+  {
+    id: "unix",
+    label: "Linux / macOS",
+    command:
+      "curl -fsSL https://raw.githubusercontent.com/ashton2914/Q-One/dev/deploy/qone-server/install.sh | bash",
+    hint: "Supports custom --host, --port, and --from-source flags.",
+  },
+  {
+    id: "windows",
+    label: "Windows (PowerShell)",
+    command:
+      "irm https://raw.githubusercontent.com/ashton2914/Q-One/dev/deploy/qone-server/install.ps1 | iex",
+    hint: "Run in an elevated PowerShell session on Windows.",
+  },
+  {
+    id: "docker",
+    label: "Docker Compose",
+    command:
+      "docker compose -f deploy/qone-server/docker-compose.yml up -d --build",
+    hint: "Run from the repository root with Docker Engine installed.",
+  },
+];
+
+function DesktopAction() {
+  const [platform] = useState(() =>
+    typeof navigator !== "undefined" ? detectPlatform(navigator.userAgent) : "other",
+  );
+  const [latestStable, setLatestStable] = useState<GitHubRelease | null>(null);
+  const [recentReleases, setRecentReleases] = useState<GitHubRelease[]>([]);
+  const [menuOpen, setMenuOpen] = useState(false);
+  const menuContainerRef = useRef<HTMLDivElement>(null);
+
+  useEffect(() => {
+    const controller = new AbortController();
+    const headers = { Accept: "application/vnd.github+json" };
+
+    Promise.allSettled([
+      fetch(LATEST_RELEASE_API_URL, { signal: controller.signal, headers }).then(
+        (res) => (res.ok ? (res.json() as Promise<GitHubRelease>) : null),
+      ),
+      fetch(RELEASES_LIST_API_URL, { signal: controller.signal, headers }).then(
+        (res) => (res.ok ? (res.json() as Promise<GitHubRelease[]>) : []),
+      ),
+    ])
+      .then(([stableRes, listRes]) => {
+        if (stableRes.status === "fulfilled" && stableRes.value) {
+          setLatestStable(stableRes.value);
+        }
+        if (listRes.status === "fulfilled" && Array.isArray(listRes.value)) {
+          setRecentReleases(listRes.value);
+        }
+      })
+      .catch(() => {
+        // Fallback to Releases page URLs when offline or rate-limited
+      });
+
+    return () => controller.abort();
+  }, []);
+
+  useEffect(() => {
+    if (!menuOpen) return;
+
+    const handlePointerDown = (event: PointerEvent) => {
+      if (
+        menuContainerRef.current &&
+        !menuContainerRef.current.contains(event.target as Node)
+      ) {
+        setMenuOpen(false);
+      }
+    };
+
+    const handleKeyDown = (event: KeyboardEvent) => {
+      if (event.isComposing) return;
+      if (event.key === "Escape") {
+        setMenuOpen(false);
+      }
+    };
+
+    document.addEventListener("pointerdown", handlePointerDown);
+    document.addEventListener("keydown", handleKeyDown);
+    return () => {
+      document.removeEventListener("pointerdown", handlePointerDown);
+      document.removeEventListener("keydown", handleKeyDown);
+    };
+  }, [menuOpen]);
+
+  const channels = selectReleaseChannels(latestStable, recentReleases, platform);
+  const buttonLabel = getPlatformButtonLabel(platform);
+
+  return (
+    <div ref={menuContainerRef} className="relative inline-block">
+      <button
+        type="button"
+        aria-haspopup="menu"
+        aria-expanded={menuOpen}
+        onClick={() => setMenuOpen((prev) => !prev)}
+        className="inline-flex h-10 items-center gap-2 rounded-lg bg-neutral-100 px-5 text-xs font-semibold text-neutral-950 transition-colors hover:bg-white"
+      >
+        <Download className="h-4 w-4" />
+        <span>{buttonLabel}</span>
+        <ChevronDown
+          className={`h-3.5 w-3.5 transition-transform duration-150 ${
+            menuOpen ? "rotate-180" : ""
+          }`}
+        />
+      </button>
+
+      {menuOpen && (
+        <div
+          role="menu"
+          aria-label="Download channels"
+          className="absolute top-full left-1/2 z-50 mt-2 w-64 -translate-x-1/2 rounded-xl border border-border-control bg-surface-chrome p-1.5 text-left shadow-2xl"
+        >
+          <a
+            role="menuitem"
+            href={channels.stable.url}
+            target="_blank"
+            rel="noopener noreferrer"
+            onClick={() => setMenuOpen(false)}
+            className="flex items-center justify-between gap-3 rounded-lg px-3 py-2 transition-colors hover:bg-surface-raised"
+          >
+            <span className="flex items-center gap-2.5">
+              <span
+                aria-hidden="true"
+                className="h-2 w-2 shrink-0 rounded-full bg-accent-active"
+              />
+              <span className="text-xs font-semibold text-ink-primary">
+                Stable
+              </span>
+            </span>
+            <span className="rounded bg-surface-canvas px-1.5 py-0.5 font-mono text-[10px] text-emerald-400">
+              {channels.stable.versionLabel ?? "Latest"}
+            </span>
+          </a>
+
+          <a
+            role="menuitem"
+            href={channels.prerelease.url}
+            target="_blank"
+            rel="noopener noreferrer"
+            onClick={() => setMenuOpen(false)}
+            className="mt-0.5 flex items-center justify-between gap-3 rounded-lg px-3 py-2 transition-colors hover:bg-surface-raised"
+          >
+            <span className="flex items-center gap-2.5">
+              <span
+                aria-hidden="true"
+                className="h-2 w-2 shrink-0 rounded-full bg-accent-warning"
+              />
+              <span className="text-xs font-semibold text-ink-primary">
+                Pre-release
+              </span>
+            </span>
+            <span className="rounded bg-surface-canvas px-1.5 py-0.5 font-mono text-[10px] text-amber-400">
+              {channels.prerelease.versionLabel ?? "Latest"}
+            </span>
+          </a>
+
+          <div
+            role="separator"
+            className="my-1 border-t border-border-subtle"
+          />
+
+          <a
+            role="menuitem"
+            href={RELEASES_PAGE_URL}
+            target="_blank"
+            rel="noopener noreferrer"
+            onClick={() => setMenuOpen(false)}
+            className="flex items-center justify-between rounded-lg px-3 py-2 text-xs text-ink-muted transition-colors hover:bg-surface-raised hover:text-ink-primary"
+          >
+            <span>All Releases</span>
+            <ArrowUpRight className="h-3.5 w-3.5" />
+          </a>
+        </div>
+      )}
+    </div>
+  );
+}
+
+function ServerAction({ onOpenDeploymentDoc }: { onOpenDeploymentDoc: () => void }) {
+  const [activeScript, setActiveScript] = useState<InstallTab>("unix");
+  const [copied, setCopied] = useState(false);
+
+  const current =
+    INSTALL_SCRIPTS.find((item) => item.id === activeScript) ?? INSTALL_SCRIPTS[0];
+
+  const handleCopy = async () => {
+    try {
+      await navigator.clipboard.writeText(current.command);
+      setCopied(true);
+      window.setTimeout(() => setCopied(false), 1800);
+    } catch {
+      // Clipboard API may be unavailable in restricted contexts
+    }
+  };
+
+  return (
+    <div className="w-full max-w-2xl overflow-hidden rounded-xl border border-border-control bg-surface-chrome text-left">
+      <div className="flex flex-wrap items-center justify-between gap-2 border-b border-border-subtle bg-surface-canvas px-3 py-2">
+        <div className="flex items-center gap-1">
+          <Terminal className="mr-1.5 h-3.5 w-3.5 text-ink-subtle" />
+          {INSTALL_SCRIPTS.map((item) => {
+            const selected = item.id === activeScript;
+            return (
+              <button
+                key={item.id}
+                type="button"
+                onClick={() => {
+                  setActiveScript(item.id);
+                  setCopied(false);
+                }}
+                className={`rounded px-2.5 py-1 font-mono text-[11px] transition-colors ${
+                  selected
+                    ? "bg-surface-raised text-ink-primary"
+                    : "text-ink-muted hover:bg-surface-raised/50 hover:text-ink-secondary"
+                }`}
+              >
+                {item.label}
+              </button>
+            );
+          })}
+        </div>
+
+        <button
+          type="button"
+          onClick={handleCopy}
+          className="inline-flex items-center gap-1.5 rounded border border-border-subtle bg-surface-chrome px-2.5 py-1 font-mono text-[11px] text-ink-secondary transition-colors hover:border-border-control hover:text-ink-primary"
+        >
+          {copied ? (
+            <>
+              <Check className="h-3 w-3 text-accent-active" />
+              <span className="text-accent-active">Copied</span>
+            </>
+          ) : (
+            <>
+              <Copy className="h-3 w-3 text-ink-muted" />
+              <span>Copy</span>
+            </>
+          )}
+        </button>
+      </div>
+
+      <div className="overflow-x-auto px-4 py-4">
+        <code className="block whitespace-nowrap font-mono text-xs text-ink-primary">
+          <span className="mr-2 select-none text-ink-subtle">$</span>
+          {current.command}
+        </code>
+      </div>
+
+      <div className="flex flex-wrap items-center justify-between gap-2 border-t border-border-subtle bg-surface-canvas/50 px-4 py-2.5 text-[11px] text-ink-subtle">
+        <span>{current.hint}</span>
+        <a
+          href={buildHashRoute("doc", "qone-server-deployment.md")}
+          onClick={(e) => {
+            e.preventDefault();
+            onOpenDeploymentDoc();
+          }}
+          className="inline-flex items-center gap-1 font-mono text-ink-secondary transition-colors hover:text-ink-primary"
+        >
+          <BookOpen className="h-3 w-3" />
+          <span>Deployment Guide</span>
+        </a>
+      </div>
+    </div>
+  );
+}
+
+function SfcAction() {
+  return (
+    <div className="inline-flex items-center gap-3 rounded-xl border border-border-control bg-surface-canvas px-6 py-4">
+      <Clock className="h-4 w-4 text-purple-400" />
+      <span className="font-mono text-sm font-medium tracking-wide text-ink-primary">
+        Coming soon...
+      </span>
+    </div>
+  );
+}
+
+export function ProductStage({ tab, onOpenDeploymentDoc }: ProductStageProps) {
+  const copy = PRODUCT_COPY[tab];
+
+  return (
+    <section className="mx-auto flex max-w-4xl flex-col items-center px-6 pt-24 pb-32 text-center sm:pt-32">
+      <BrandIcon variant={tab} className="h-24 w-24 shrink-0" />
+
+      <h1
+        key={`title-${tab}`}
+        className="qone-fade-enter mt-7 text-3xl font-semibold tracking-tight text-ink-primary sm:text-5xl"
+      >
+        {copy.title}
+      </h1>
+
+      <p
+        key={`desc-${tab}`}
+        className="qone-fade-enter mt-4 flex min-h-[3.25rem] max-w-xl items-start justify-center text-sm leading-relaxed text-ink-muted sm:text-base"
+      >
+        {copy.description}
+      </p>
+
+      <div
+        key={`action-${tab}`}
+        className="qone-fade-enter mt-9 flex w-full flex-col items-center"
+      >
+        {tab === "desktop" && <DesktopAction />}
+        {tab === "server" && (
+          <ServerAction onOpenDeploymentDoc={onOpenDeploymentDoc} />
+        )}
+        {tab === "sfc" && <SfcAction />}
+      </div>
+    </section>
+  );
+}
