@@ -20,7 +20,10 @@ Welcome to the **Q-One** public documentation hub. This area hosts user-facing g
 
 The cross-platform desktop application serving as the primary workstation for engineering drawings, ballooning & annotation sets, metrology design (MTD), and measurement analysis.
 
-- *User guides and workflow tutorials will be published here.*
+- **[Project & Part Tree](./desktop/project.md)** — `.qone` archive structure, encryption, single-writer locks, and assembly BOM part-tree creation.
+- **[Drawing & Annotations](./desktop/drawing.md)** — Drawing version lifecycle, annotset authoring, batch spreadsheet editing, discussions, locking, copying, and comparison.
+- **[Metrology Design (MTD)](./desktop/metrology.md)** — Lab & Shop-Floor Gage measurement plans, CAD figures, GRR/ARR verification data entry, and MSA analysis dashboards.
+- **[Measurement & Analysis](./desktop/measurement.md)** — FAI/CPK/General datasets, non-destructive Measurement Scope, statistical analysis charts, and CPK Summary reports.
 
 ### Q-One Server
 
