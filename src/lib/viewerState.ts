@@ -81,6 +81,17 @@ export function resolveViewerKeyAction(
   return null;
 }
 
+/**
+ * Returns whether the read-only Compare tool (toolbar button & `L` shortcut)
+ * is available in the current viewer mode, regardless of drawing/annotset lock state.
+ */
+export function canUseCompareTool(params: {
+  annotsetMode: string;
+  hasStartCompare: boolean;
+}): boolean {
+  return params.annotsetMode === "annotation" && params.hasStartCompare;
+}
+
 export type PreviewKeyAction =
   | { type: "focus" }
   | { type: "zoom"; direction: "in" | "out" }

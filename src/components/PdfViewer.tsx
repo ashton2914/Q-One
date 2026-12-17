@@ -43,6 +43,7 @@ import {
   ZoomOut,
 } from "lucide-react";
 import {
+  canUseCompareTool,
   computeAnchoredScroll,
   computeCenterRegionScroll,
   computeFitZoom,
@@ -982,6 +983,10 @@ export const PdfViewer = memo(function PdfViewer({
   onRemoveGridLine,
 }: PdfViewerProps) {
   const { t } = useI18n();
+  const canUseCompare = canUseCompareTool({
+    annotsetMode,
+    hasStartCompare: Boolean(onStartCompare),
+  });
   const tRef = useRef(t);
   tRef.current = t;
   const containerRef = useRef<HTMLDivElement | null>(null);
@@ -1517,7 +1522,7 @@ export const PdfViewer = memo(function PdfViewer({
         return;
       }
       if (action.type === "compare") {
-        if (annotsetMode !== "annotation" || readOnly || !onStartCompare) return;
+        if (!canUseCompare) return;
         e.preventDefault();
         setCompareMenuPos((prev) => {
           if (prev) return null;
@@ -2648,7 +2653,7 @@ export const PdfViewer = memo(function PdfViewer({
               <span className="font-mono text-[10px] opacity-65">K</span>
             </button>
           )}
-          {annotsetMode === "annotation" && !readOnly && onStartCompare && (
+          {canUseCompare && (
             <button
               ref={compareButtonRef}
               type="button"
@@ -2677,7 +2682,7 @@ export const PdfViewer = memo(function PdfViewer({
           )}
         </div>
 
-        {!readOnly && compareMenuPos && onStartCompare && (
+        {canUseCompare && compareMenuPos && onStartCompare && (
           <FloatingMenu
             x={compareMenuPos.x}
             y={compareMenuPos.y}
