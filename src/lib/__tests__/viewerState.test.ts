@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import {
   buildDimensionHighlightScrollRequest,
+  canUseCompareTool,
   computeAnchoredScroll,
   computeCenterRegionScroll,
   computeContainedScrollTop,
@@ -688,6 +689,24 @@ describe("viewerState review fixes", () => {
         ...base,
         activeDrawingId: null,
       }),
+    ).toBe(false);
+  });
+
+  it("allows the Compare tool in annotation mode whenever a compare handler is provided (even on locked/read-only drawings)", () => {
+    expect(
+      canUseCompareTool({ annotsetMode: "annotation", hasStartCompare: true }),
+    ).toBe(true);
+    expect(
+      canUseCompareTool({ annotsetMode: "pages", hasStartCompare: true }),
+    ).toBe(false);
+    expect(
+      canUseCompareTool({ annotsetMode: "grid", hasStartCompare: true }),
+    ).toBe(false);
+    expect(
+      canUseCompareTool({ annotsetMode: "discussion", hasStartCompare: true }),
+    ).toBe(false);
+    expect(
+      canUseCompareTool({ annotsetMode: "annotation", hasStartCompare: false }),
     ).toBe(false);
   });
 });
