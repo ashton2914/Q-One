@@ -32,6 +32,12 @@ import { MeasurementWorkspace } from "./components/MeasurementWorkspace";
 import { MetrologyWorkspace } from "./components/MetrologyWorkspace";
 import { MenuBar } from "./components/MenuBar";
 import { PagesSidebar } from "./components/PagesSidebar";
+import { SidebarResizeHandle } from "./components/ui";
+import {
+  DRAWING_LEFT_SIDEBAR_CONFIG,
+  loadSidebarWidth,
+  saveSidebarWidth,
+} from "./lib/sidebarWidth";
 import {
   PdfViewer,
   type CompareAnnotsetOption,
@@ -484,6 +490,12 @@ export default function App() {
   const [drawingSidebarView, setDrawingSidebarView] = useState<
     "drawings" | "dimensions"
   >("drawings");
+  const [drawingSidebarWidth, setDrawingSidebarWidth] = useState<number>(() =>
+    loadSidebarWidth(DRAWING_LEFT_SIDEBAR_CONFIG),
+  );
+  useEffect(() => {
+    saveSidebarWidth(DRAWING_LEFT_SIDEBAR_CONFIG, drawingSidebarWidth);
+  }, [drawingSidebarWidth]);
   const [drawingAnnotsetMode, setDrawingAnnotsetMode] =
     useState<DrawingAnnotsetMode>("annotation");
   const [gridAddAxis, setGridAddAxis] = useState<"x" | "y" | null>(null);
@@ -9382,7 +9394,11 @@ export default function App() {
                   isComparing ? "hidden" : "flex min-h-0 min-w-0 flex-1"
                 }
               >
-              <aside className="relative flex w-[356px] shrink-0 flex-col overflow-hidden border-r border-neutral-800 bg-neutral-950">
+              <aside
+                style={{ width: drawingSidebarWidth }}
+                className="relative flex shrink-0 flex-col border-r border-neutral-800 bg-neutral-950"
+              >
+                <div className="flex h-full min-h-0 w-full flex-col overflow-hidden">
                 {(() => {
                   const isShowingDimensions =
                     drawingSidebarView === "dimensions" &&
@@ -9608,6 +9624,16 @@ export default function App() {
                     </div>
                   );
                 })()}
+                </div>
+                <SidebarResizeHandle
+                  edge="right"
+                  width={drawingSidebarWidth}
+                  minWidth={DRAWING_LEFT_SIDEBAR_CONFIG.minWidth}
+                  maxWidth={DRAWING_LEFT_SIDEBAR_CONFIG.maxWidth}
+                  defaultWidth={DRAWING_LEFT_SIDEBAR_CONFIG.defaultWidth}
+                  onWidthChange={setDrawingSidebarWidth}
+                  ariaLabel={t("common.resizeLeftSidebarAria")}
+                />
               </aside>
 
             {activeDrawing && pdfBytes ? (

@@ -66,7 +66,13 @@ import {
   Input,
   Modal,
   PanelHeader,
+  SidebarResizeHandle,
 } from "./ui";
+import {
+  MEASUREMENT_LEFT_SIDEBAR_CONFIG,
+  loadSidebarWidth,
+  saveSidebarWidth,
+} from "../lib/sidebarWidth";
 
 export interface MeasurementWorkspaceProps {
   isActive?: boolean;
@@ -212,6 +218,9 @@ export const MeasurementWorkspace = memo(function MeasurementWorkspace({
   const [detailSidebarWidth, setDetailSidebarWidth] = useState<number>(
     loadDetailSidebarWidth,
   );
+  const [leftSidebarWidth, setLeftSidebarWidth] = useState<number>(() =>
+    loadSidebarWidth(MEASUREMENT_LEFT_SIDEBAR_CONFIG),
+  );
   const [selectedColumnKeys, setSelectedColumnKeys] = useState<string[]>([]);
 
   useEffect(() => {
@@ -235,6 +244,10 @@ export const MeasurementWorkspace = memo(function MeasurementWorkspace({
       // Ignore storage failures
     }
   }, [detailSidebarWidth]);
+
+  useEffect(() => {
+    saveSidebarWidth(MEASUREMENT_LEFT_SIDEBAR_CONFIG, leftSidebarWidth);
+  }, [leftSidebarWidth]);
 
   useEffect(() => {
     setUndoStack([]);
@@ -922,7 +935,10 @@ export const MeasurementWorkspace = memo(function MeasurementWorkspace({
   return (
     <div className="flex min-h-0 min-w-0 flex-1 bg-surface-canvas">
       {/* Left Dataset Sidebar */}
-      <aside className="flex w-[280px] shrink-0 flex-col border-r border-border-subtle bg-surface-chrome">
+      <aside
+        style={{ width: leftSidebarWidth }}
+        className="relative flex shrink-0 flex-col border-r border-border-subtle bg-surface-chrome"
+      >
         <PanelHeader
           title={t("measurement.panelTitle")}
           count={partDatasets.length}
@@ -1102,6 +1118,15 @@ export const MeasurementWorkspace = memo(function MeasurementWorkspace({
             </ul>
           )}
         </div>
+        <SidebarResizeHandle
+          edge="right"
+          width={leftSidebarWidth}
+          minWidth={MEASUREMENT_LEFT_SIDEBAR_CONFIG.minWidth}
+          maxWidth={MEASUREMENT_LEFT_SIDEBAR_CONFIG.maxWidth}
+          defaultWidth={MEASUREMENT_LEFT_SIDEBAR_CONFIG.defaultWidth}
+          onWidthChange={setLeftSidebarWidth}
+          ariaLabel={t("common.resizeLeftSidebarAria")}
+        />
       </aside>
 
       {/* Right Main Area */}

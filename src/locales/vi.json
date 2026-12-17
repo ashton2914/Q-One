@@ -24,6 +24,7 @@
   "common.ok": "OK",
   "common.yes": "Có",
   "common.no": "Không",
+  "common.resizeLeftSidebarAria": "Thay đổi chiều rộng thanh bên trái",
   "language.auto": "Tự động",
   "language.autoWithDetected": "Tự động ({language})",
   "language.systemDetected": "Hệ thống phát hiện: {language}",
