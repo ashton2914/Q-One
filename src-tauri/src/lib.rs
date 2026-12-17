@@ -58,18 +58,22 @@ pub fn run() {
     #[cfg(not(any(target_os = "android", target_os = "ios")))]
     {
         builder = builder.plugin(tauri_plugin_single_instance::init(|app, argv, _cwd| {
-            let paths = windows::resolve_qone_paths_from_args(argv);
-            if !paths.is_empty() {
-                for path in paths {
-                    let _ = windows::open_file_in_appropriate_window(app, &path);
+            let app_handle = app.clone();
+            tauri::async_runtime::spawn_blocking(move || {
+                let paths = windows::resolve_qone_paths_from_args(argv);
+                if !paths.is_empty() {
+                    for path in paths {
+                        let _ = windows::open_file_in_appropriate_window(&app_handle, &path);
+                    }
+                } else if app_handle.get_webview_window("main").is_some() {
+                    windows::focus_window(&app_handle, "main");
+                } else if let Some(first_label) = app_handle.webview_windows().keys().next().cloned()
+                {
+                    windows::focus_window(&app_handle, &first_label);
+                } else {
+                    let _ = windows::spawn_project_window(&app_handle, None);
                 }
-            } else if app.get_webview_window("main").is_some() {
-                windows::focus_window(app, "main");
-            } else if let Some(first_label) = app.webview_windows().keys().next().cloned() {
-                windows::focus_window(app, &first_label);
-            } else {
-                let _ = windows::spawn_project_window(app, None);
-            }
+            });
         }));
     }
 
@@ -89,8 +93,13 @@ pub fn run() {
                 }
                 let _ = window.set_zoom(settings::normalize_ui_zoom(initial_settings.ui_zoom));
             }
-            for extra_path in extra_startup_paths {
-                let _ = windows::spawn_project_window(app.handle(), Some(extra_path));
+            if !extra_startup_paths.is_empty() {
+                let startup_handle = app.handle().clone();
+                tauri::async_runtime::spawn_blocking(move || {
+                    for extra_path in extra_startup_paths {
+                        let _ = windows::spawn_project_window(&startup_handle, Some(extra_path));
+                    }
+                });
             }
             let app_handle = app.handle().clone();
             let initial_mcp = initial_settings.mcp;
