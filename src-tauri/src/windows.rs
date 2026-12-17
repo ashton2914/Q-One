@@ -442,18 +442,24 @@ pub fn open_file_in_appropriate_window(
 }
 
 #[tauri::command]
-pub fn create_new_window(app: AppHandle) -> Result<String, String> {
-    spawn_project_window(&app, None)
+pub async fn create_new_window(app: AppHandle) -> Result<String, String> {
+    tauri::async_runtime::spawn_blocking(move || spawn_project_window(&app, None))
+        .await
+        .map_err(|e| format!("Failed to join window creation task: {e}"))?
 }
 
 #[tauri::command]
-pub fn open_project_in_new_window(app: AppHandle, path: String) -> Result<String, String> {
-    let target = Path::new(&path);
-    if let Some(label) = find_existing_project_owner(&app, target) {
-        focus_window(&app, &label);
-        return Ok(label);
-    }
-    spawn_project_window(&app, Some(path))
+pub async fn open_project_in_new_window(app: AppHandle, path: String) -> Result<String, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let target = Path::new(&path);
+        if let Some(label) = find_existing_project_owner(&app, target) {
+            focus_window(&app, &label);
+            return Ok(label);
+        }
+        spawn_project_window(&app, Some(path))
+    })
+    .await
+    .map_err(|e| format!("Failed to join window creation task: {e}"))?
 }
 
 #[tauri::command]
@@ -492,7 +498,7 @@ pub fn set_window_title(
 }
 
 #[tauri::command]
-pub fn open_module_window(
+pub async fn open_module_window(
     app: AppHandle,
     window: WebviewWindow,
     module: String,
@@ -501,61 +507,65 @@ pub fn open_module_window(
     tab_id: Option<String>,
     bounds: Option<WindowBounds>,
 ) -> Result<String, String> {
-    if !is_detachable_module(&module) {
-        return Err(format!("Module '{module}' cannot be detached."));
-    }
-    let normalized_tab_id = tab_id
-        .map(|s| s.trim().to_string())
-        .filter(|s| !s.is_empty());
-    let registry = app.state::<WindowRegistry>();
-    let host_label = registry.owner_label_for(window.label());
-    let child_label = match normalized_tab_id.as_deref() {
-        Some(tid) => detached_tab_window_label(&host_label, &module, tid),
-        None => detached_window_label(&host_label, &module),
-    };
+    tauri::async_runtime::spawn_blocking(move || {
+        if !is_detachable_module(&module) {
+            return Err(format!("Module '{module}' cannot be detached."));
+        }
+        let normalized_tab_id = tab_id
+            .map(|s| s.trim().to_string())
+            .filter(|s| !s.is_empty());
+        let registry = app.state::<WindowRegistry>();
+        let host_label = registry.owner_label_for(window.label());
+        let child_label = match normalized_tab_id.as_deref() {
+            Some(tid) => detached_tab_window_label(&host_label, &module, tid),
+            None => detached_window_label(&host_label, &module),
+        };
 
-    if app.get_webview_window(&child_label).is_some() {
+        if app.get_webview_window(&child_label).is_some() {
+            focus_window(&app, &child_label);
+            return Ok(child_label);
+        }
+
+        registry.register_detached(&child_label, &host_label, &module, normalized_tab_id.clone());
+        let title = detached_module_title(
+            &base_window_title(),
+            project_name.as_deref(),
+            module_label.as_deref().unwrap_or(&module),
+        );
+        let url = match normalized_tab_id.as_deref() {
+            Some(tid) => format!(
+                "index.html?detachedModule={module}&hostWindow={host_label}&tabId={tid}"
+            ),
+            None => format!("index.html?detachedModule={module}&hostWindow={host_label}"),
+        };
+        let mut builder = WebviewWindowBuilder::new(&app, &child_label, WebviewUrl::App(url.into()))
+            .title(&title)
+            .min_inner_size(760.0, 520.0)
+            .resizable(true);
+        if let Some(b) = bounds.and_then(|raw| sanitize_window_bounds(raw, 760.0, 520.0)) {
+            builder = builder.inner_size(b.width, b.height).position(b.x, b.y);
+        } else {
+            builder = builder.inner_size(1180.0, 780.0);
+        }
+        let child = builder
+            .build()
+            .map_err(|e| {
+                registry.remove_window(&child_label);
+                format!("Failed to open detached module window: {e}")
+            })?;
+
+        let zoom =
+            settings::normalize_ui_zoom(settings::load_app_settings().unwrap_or_default().ui_zoom);
+        let _ = child.set_zoom(zoom);
         focus_window(&app, &child_label);
-        return Ok(child_label);
-    }
-
-    registry.register_detached(&child_label, &host_label, &module, normalized_tab_id.clone());
-    let title = detached_module_title(
-        &base_window_title(),
-        project_name.as_deref(),
-        module_label.as_deref().unwrap_or(&module),
-    );
-    let url = match normalized_tab_id.as_deref() {
-        Some(tid) => format!(
-            "index.html?detachedModule={module}&hostWindow={host_label}&tabId={tid}"
-        ),
-        None => format!("index.html?detachedModule={module}&hostWindow={host_label}"),
-    };
-    let mut builder = WebviewWindowBuilder::new(&app, &child_label, WebviewUrl::App(url.into()))
-        .title(&title)
-        .min_inner_size(760.0, 520.0)
-        .resizable(true);
-    if let Some(b) = bounds.and_then(|raw| sanitize_window_bounds(raw, 760.0, 520.0)) {
-        builder = builder.inner_size(b.width, b.height).position(b.x, b.y);
-    } else {
-        builder = builder.inner_size(1180.0, 780.0);
-    }
-    let child = builder
-        .build()
-        .map_err(|e| {
-            registry.remove_window(&child_label);
-            format!("Failed to open detached module window: {e}")
-        })?;
-
-    let zoom =
-        settings::normalize_ui_zoom(settings::load_app_settings().unwrap_or_default().ui_zoom);
-    let _ = child.set_zoom(zoom);
-    focus_window(&app, &child_label);
-    Ok(child_label)
+        Ok(child_label)
+    })
+    .await
+    .map_err(|e| format!("Failed to join detached window creation task: {e}"))?
 }
 
 #[tauri::command]
-pub fn open_part_window(
+pub async fn open_part_window(
     app: AppHandle,
     window: WebviewWindow,
     part_id: String,
@@ -563,54 +573,58 @@ pub fn open_part_window(
     part_name: Option<String>,
     bounds: Option<WindowBounds>,
 ) -> Result<String, String> {
-    let normalized_part_id = part_id.trim().to_string();
-    if normalized_part_id.is_empty() {
-        return Err("Part ID cannot be empty.".to_string());
-    }
-    let registry = app.state::<WindowRegistry>();
-    let host_label = registry.owner_label_for(window.label());
-    let child_label = part_window_label(&host_label, &normalized_part_id);
+    tauri::async_runtime::spawn_blocking(move || {
+        let normalized_part_id = part_id.trim().to_string();
+        if normalized_part_id.is_empty() {
+            return Err("Part ID cannot be empty.".to_string());
+        }
+        let registry = app.state::<WindowRegistry>();
+        let host_label = registry.owner_label_for(window.label());
+        let child_label = part_window_label(&host_label, &normalized_part_id);
 
-    if app.get_webview_window(&child_label).is_some() {
+        if app.get_webview_window(&child_label).is_some() {
+            focus_window(&app, &child_label);
+            return Ok(child_label);
+        }
+
+        registry.register_detached(
+            &child_label,
+            &host_label,
+            "part",
+            Some(normalized_part_id.clone()),
+        );
+        let title = part_window_title(
+            &base_window_title(),
+            project_name.as_deref(),
+            part_name.as_deref().unwrap_or("Part"),
+        );
+        let url = format!(
+            "index.html?partWindow=1&hostWindow={host_label}&partId={normalized_part_id}"
+        );
+        let mut builder = WebviewWindowBuilder::new(&app, &child_label, WebviewUrl::App(url.into()))
+            .title(&title)
+            .min_inner_size(900.0, 600.0)
+            .resizable(true);
+        if let Some(b) = bounds.and_then(|raw| sanitize_window_bounds(raw, 900.0, 600.0)) {
+            builder = builder.inner_size(b.width, b.height).position(b.x, b.y);
+        } else {
+            builder = builder.inner_size(1280.0, 820.0);
+        }
+        let child = builder
+            .build()
+            .map_err(|e| {
+                registry.remove_window(&child_label);
+                format!("Failed to open part window: {e}")
+            })?;
+
+        let zoom =
+            settings::normalize_ui_zoom(settings::load_app_settings().unwrap_or_default().ui_zoom);
+        let _ = child.set_zoom(zoom);
         focus_window(&app, &child_label);
-        return Ok(child_label);
-    }
-
-    registry.register_detached(
-        &child_label,
-        &host_label,
-        "part",
-        Some(normalized_part_id.clone()),
-    );
-    let title = part_window_title(
-        &base_window_title(),
-        project_name.as_deref(),
-        part_name.as_deref().unwrap_or("Part"),
-    );
-    let url = format!(
-        "index.html?partWindow=1&hostWindow={host_label}&partId={normalized_part_id}"
-    );
-    let mut builder = WebviewWindowBuilder::new(&app, &child_label, WebviewUrl::App(url.into()))
-        .title(&title)
-        .min_inner_size(900.0, 600.0)
-        .resizable(true);
-    if let Some(b) = bounds.and_then(|raw| sanitize_window_bounds(raw, 900.0, 600.0)) {
-        builder = builder.inner_size(b.width, b.height).position(b.x, b.y);
-    } else {
-        builder = builder.inner_size(1280.0, 820.0);
-    }
-    let child = builder
-        .build()
-        .map_err(|e| {
-            registry.remove_window(&child_label);
-            format!("Failed to open part window: {e}")
-        })?;
-
-    let zoom =
-        settings::normalize_ui_zoom(settings::load_app_settings().unwrap_or_default().ui_zoom);
-    let _ = child.set_zoom(zoom);
-    focus_window(&app, &child_label);
-    Ok(child_label)
+        Ok(child_label)
+    })
+    .await
+    .map_err(|e| format!("Failed to join part window creation task: {e}"))?
 }
 
 #[tauri::command]
@@ -904,5 +918,27 @@ mod tests {
 
         clipboard.set(None);
         assert!(clipboard.get().is_none());
+    }
+
+    #[test]
+    fn window_creation_commands_are_async_to_avoid_windows_deadlock() {
+        let source = include_str!("windows.rs");
+        for command_name in [
+            "create_new_window",
+            "open_project_in_new_window",
+            "open_module_window",
+            "open_part_window",
+        ] {
+            let expected_async = format!("pub async fn {command_name}(");
+            let forbidden_sync = format!("pub fn {command_name}(");
+            assert!(
+                source.contains(&expected_async),
+                "Expected Tauri command `{command_name}` to be declared `pub async fn` so WebviewWindowBuilder::build() cannot deadlock WebView2 on Windows"
+            );
+            assert!(
+                !source.contains(&forbidden_sync),
+                "Synchronous Tauri command `{command_name}` deadlocks WebView2 window creation on Windows"
+            );
+        }
     }
 }
