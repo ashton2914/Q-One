@@ -883,6 +883,7 @@
   "discussionMode.jumpToMention": "クリックしてPDF上でハイライト表示",
   "discussionMode.newPlaceholder": "図面の課題やメモを入力... @ でページ・グリッド・注記を参照",
   "discussionMode.post": "投稿",
+  "discussionMode.lockedNotice": "Annotsetがロックされているため、ディスカッションは読み取り専用です。",
   "discussionMode.filterAll": "すべて",
   "discussionMode.filterOpen": "未解決",
   "discussionMode.filterResolved": "解決済み",

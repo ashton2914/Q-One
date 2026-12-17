@@ -883,6 +883,7 @@
   "discussionMode.jumpToMention": "Click to locate and highlight on PDF",
   "discussionMode.newPlaceholder": "Add a drawing issue or note... Type @ to mention a page, grid, or annotation",
   "discussionMode.post": "Post",
+  "discussionMode.lockedNotice": "Annotset is locked — discussions are read-only.",
   "discussionMode.filterAll": "All",
   "discussionMode.filterOpen": "Open",
   "discussionMode.filterResolved": "Resolved",

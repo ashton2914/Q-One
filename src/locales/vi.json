@@ -883,6 +883,7 @@
   "discussionMode.jumpToMention": "Nhấp để định vị và tô sáng trên PDF",
   "discussionMode.newPlaceholder": "Thêm vấn đề bản vẽ... Gõ @ để nhắc đến trang, lưới hoặc chú thích",
   "discussionMode.post": "Đăng",
+  "discussionMode.lockedNotice": "Bản duyệt đã khóa — thảo luận chỉ được xem.",
   "discussionMode.filterAll": "Tất cả",
   "discussionMode.filterOpen": "Đang mở",
   "discussionMode.filterResolved": "Đã xử lý",

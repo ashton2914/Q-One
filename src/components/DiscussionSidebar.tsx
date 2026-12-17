@@ -7,6 +7,7 @@ import {
   Crosshair,
   FileText,
   Grid3X3,
+  Lock,
   MessageSquare,
   RotateCcw,
   Send,
@@ -339,6 +340,7 @@ function MentionComposer({
 }
 
 export interface DiscussionSidebarProps {
+  readOnly?: boolean;
   pageCount: number;
   pageGrids: PageGridConfig[];
   dimensions: Dimension[];
@@ -359,6 +361,7 @@ export interface DiscussionSidebarProps {
 }
 
 export function DiscussionSidebar({
+  readOnly = false,
   pageCount,
   pageGrids,
   dimensions,
@@ -376,6 +379,12 @@ export function DiscussionSidebar({
   const { t } = useI18n();
   const [filter, setFilter] = useState<"all" | "open" | "resolved">("all");
   const [replyingThreadId, setReplyingThreadId] = useState<string | null>(null);
+
+  useEffect(() => {
+    if (readOnly) {
+      setReplyingThreadId(null);
+    }
+  }, [readOnly]);
 
   const candidates = useMemo(
     () =>
@@ -474,15 +483,24 @@ export function DiscussionSidebar({
         </div>
       </div>
 
+      {readOnly && (
+        <div className="flex items-center gap-2 border-b border-amber-500/30 bg-amber-500/10 px-3 py-2 text-[11px] text-amber-200">
+          <Lock className="h-3.5 w-3.5 shrink-0 text-amber-400" />
+          <span>{t("discussionMode.lockedNotice")}</span>
+        </div>
+      )}
+
       {/* New Discussion Composer */}
-      <div className="border-b border-border-subtle bg-surface-canvas/35 p-3">
-        <MentionComposer
-          placeholder={t("discussionMode.newPlaceholder")}
-          submitLabel={t("discussionMode.post")}
-          candidates={candidates}
-          onSubmit={onAddDiscussion}
-        />
-      </div>
+      {!readOnly && (
+        <div className="border-b border-border-subtle bg-surface-canvas/35 p-3">
+          <MentionComposer
+            placeholder={t("discussionMode.newPlaceholder")}
+            submitLabel={t("discussionMode.post")}
+            candidates={candidates}
+            onSubmit={onAddDiscussion}
+          />
+        </div>
+      )}
 
       {/* Filter Bar */}
       <div className="flex items-center gap-1 border-b border-border-subtle px-3 py-1.5">
@@ -560,47 +578,49 @@ export function DiscussionSidebar({
                       </span>
                     </div>
 
-                    <div className="flex items-center gap-1">
-                      <button
-                        type="button"
-                        onClick={() => onToggleResolved(thread.id)}
-                        className={`inline-flex items-center gap-1 rounded border px-1.5 py-0.5 text-[10px] font-medium transition-colors ${
-                          isResolved
-                            ? "border-border-control bg-surface-chrome text-ink-secondary hover:text-ink-primary"
-                            : "border-emerald-500/40 bg-emerald-500/10 text-emerald-300 hover:bg-emerald-500/20"
-                        }`}
-                      >
-                        {isResolved ? (
-                          <>
-                            <RotateCcw className="h-2.5 w-2.5" />
-                            {t("discussionMode.reopen")}
-                          </>
-                        ) : (
-                          <>
-                            <CheckCircle2 className="h-2.5 w-2.5" />
-                            {t("discussionMode.resolve")}
-                          </>
-                        )}
-                      </button>
-                      <button
-                        type="button"
-                        aria-label={t("discussionMode.deleteThread")}
-                        onClick={() => {
-                          void confirmAction(
-                            t("discussionMode.confirmDeleteThread"),
-                            {
-                              title: t("discussionMode.deleteThread"),
-                              kind: "warning",
-                            },
-                          ).then((ok) => {
-                            if (ok) onDeleteDiscussion(thread.id);
-                          });
-                        }}
-                        className="rounded p-1 text-ink-subtle opacity-0 transition-opacity hover:bg-rose-950/60 hover:text-rose-300 group-hover:opacity-100 focus:opacity-100"
-                      >
-                        <Trash2 className="h-3 w-3" />
-                      </button>
-                    </div>
+                    {!readOnly && (
+                      <div className="flex items-center gap-1">
+                        <button
+                          type="button"
+                          onClick={() => onToggleResolved(thread.id)}
+                          className={`inline-flex items-center gap-1 rounded border px-1.5 py-0.5 text-[10px] font-medium transition-colors ${
+                            isResolved
+                              ? "border-border-control bg-surface-chrome text-ink-secondary hover:text-ink-primary"
+                              : "border-emerald-500/40 bg-emerald-500/10 text-emerald-300 hover:bg-emerald-500/20"
+                          }`}
+                        >
+                          {isResolved ? (
+                            <>
+                              <RotateCcw className="h-2.5 w-2.5" />
+                              {t("discussionMode.reopen")}
+                            </>
+                          ) : (
+                            <>
+                              <CheckCircle2 className="h-2.5 w-2.5" />
+                              {t("discussionMode.resolve")}
+                            </>
+                          )}
+                        </button>
+                        <button
+                          type="button"
+                          aria-label={t("discussionMode.deleteThread")}
+                          onClick={() => {
+                            void confirmAction(
+                              t("discussionMode.confirmDeleteThread"),
+                              {
+                                title: t("discussionMode.deleteThread"),
+                                kind: "warning",
+                              },
+                            ).then((ok) => {
+                              if (ok) onDeleteDiscussion(thread.id);
+                            });
+                          }}
+                          className="rounded p-1 text-ink-subtle opacity-0 transition-opacity hover:bg-rose-950/60 hover:text-rose-300 group-hover:opacity-100 focus:opacity-100"
+                        >
+                          <Trash2 className="h-3 w-3" />
+                        </button>
+                      </div>
+                    )}
                   </div>
 
                   {/* Thread Body */}
@@ -618,14 +638,16 @@ export function DiscussionSidebar({
                             <span className="font-mono text-[10px] text-ink-subtle">
                               {formatAnnotsetTimestamp(cmt.createdAt)}
                             </span>
-                            <button
-                              type="button"
-                              aria-label={t("discussionMode.deleteComment")}
-                              onClick={() => onDeleteComment(thread.id, cmt.id)}
-                              className="rounded p-0.5 text-ink-subtle opacity-0 transition-opacity hover:text-rose-300 group-hover/cmt:opacity-100 focus:opacity-100"
-                            >
-                              <Trash2 className="h-2.5 w-2.5" />
-                            </button>
+                            {!readOnly && (
+                              <button
+                                type="button"
+                                aria-label={t("discussionMode.deleteComment")}
+                                onClick={() => onDeleteComment(thread.id, cmt.id)}
+                                className="rounded p-0.5 text-ink-subtle opacity-0 transition-opacity hover:text-rose-300 group-hover/cmt:opacity-100 focus:opacity-100"
+                              >
+                                <Trash2 className="h-2.5 w-2.5" />
+                              </button>
+                            )}
                           </div>
                           {renderContent(cmt.content, cmt.mentions)}
                         </div>
@@ -634,46 +656,48 @@ export function DiscussionSidebar({
                   )}
 
                   {/* Reply Toggle / Composer */}
-                  <div className="mt-2 border-t border-border-subtle/60 pt-1.5">
-                    {isReplying ? (
-                      <div className="flex flex-col gap-1.5">
-                        <MentionComposer
-                          compact
-                          autoFocus
-                          placeholder={t("discussionMode.replyPlaceholder")}
-                          submitLabel={t("discussionMode.reply")}
-                          candidates={candidates}
-                          onCancel={() => setReplyingThreadId(null)}
-                          onSubmit={(content, mentions) => {
-                            onAddComment(thread.id, content, mentions);
-                            setReplyingThreadId(null);
-                          }}
-                        />
+                  {!readOnly && (
+                    <div className="mt-2 border-t border-border-subtle/60 pt-1.5">
+                      {isReplying ? (
+                        <div className="flex flex-col gap-1.5">
+                          <MentionComposer
+                            compact
+                            autoFocus
+                            placeholder={t("discussionMode.replyPlaceholder")}
+                            submitLabel={t("discussionMode.reply")}
+                            candidates={candidates}
+                            onCancel={() => setReplyingThreadId(null)}
+                            onSubmit={(content, mentions) => {
+                              onAddComment(thread.id, content, mentions);
+                              setReplyingThreadId(null);
+                            }}
+                          />
+                          <button
+                            type="button"
+                            onClick={() => setReplyingThreadId(null)}
+                            className="self-start text-[10px] text-ink-subtle hover:text-ink-secondary"
+                          >
+                            {t("common.cancel")}
+                          </button>
+                        </div>
+                      ) : (
                         <button
                           type="button"
-                          onClick={() => setReplyingThreadId(null)}
-                          className="self-start text-[10px] text-ink-subtle hover:text-ink-secondary"
+                          onClick={() => setReplyingThreadId(thread.id)}
+                          className="inline-flex items-center gap-1 text-[11px] text-ink-muted hover:text-ink-primary"
                         >
-                          {t("common.cancel")}
+                          <MessageSquare className="h-3 w-3" />
+                          <span>
+                            {thread.comments.length > 0
+                              ? t("discussionMode.replyCount", {
+                                  count: thread.comments.length,
+                                })
+                              : t("discussionMode.addComment")}
+                          </span>
                         </button>
-                      </div>
-                    ) : (
-                      <button
-                        type="button"
-                        onClick={() => setReplyingThreadId(thread.id)}
-                        className="inline-flex items-center gap-1 text-[11px] text-ink-muted hover:text-ink-primary"
-                      >
-                        <MessageSquare className="h-3 w-3" />
-                        <span>
-                          {thread.comments.length > 0
-                            ? t("discussionMode.replyCount", {
-                                count: thread.comments.length,
-                              })
-                            : t("discussionMode.addComment")}
-                        </span>
-                      </button>
-                    )}
-                  </div>
+                      )}
+                    </div>
+                  )}
                 </div>
               );
             })}
