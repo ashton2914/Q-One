@@ -24,6 +24,7 @@
   "common.ok": "OK",
   "common.yes": "Yes",
   "common.no": "No",
+  "common.resizeLeftSidebarAria": "Resize left sidebar",
   "language.auto": "Auto",
   "language.autoWithDetected": "Auto ({language})",
   "language.systemDetected": "System detected: {language}",

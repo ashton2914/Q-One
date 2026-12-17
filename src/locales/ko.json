@@ -24,6 +24,7 @@
   "common.ok": "확인",
   "common.yes": "예",
   "common.no": "아니요",
+  "common.resizeLeftSidebarAria": "왼쪽 사이드바 너비 조절",
   "language.auto": "자동",
   "language.autoWithDetected": "자동 ({language})",
   "language.systemDetected": "시스템 감지됨: {language}",

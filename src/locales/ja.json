@@ -24,6 +24,7 @@
   "common.ok": "OK",
   "common.yes": "はい",
   "common.no": "いいえ",
+  "common.resizeLeftSidebarAria": "左サイドバーの幅を変更",
   "language.auto": "自動",
   "language.autoWithDetected": "自動 ({language})",
   "language.systemDetected": "検出されたシステム言語: {language}",

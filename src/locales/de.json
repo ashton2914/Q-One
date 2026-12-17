@@ -24,6 +24,7 @@
   "common.ok": "OK",
   "common.yes": "Ja",
   "common.no": "Nein",
+  "common.resizeLeftSidebarAria": "Breite der linken Seitenleiste ändern",
   "language.auto": "Auto",
   "language.autoWithDetected": "Auto ({language})",
   "language.systemDetected": "Vom System erkannt: {language}",

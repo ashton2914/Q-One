@@ -24,6 +24,7 @@
   "common.ok": "Aceptar",
   "common.yes": "Sí",
   "common.no": "No",
+  "common.resizeLeftSidebarAria": "Redimensionar barra lateral izquierda",
   "language.auto": "Automático",
   "language.autoWithDetected": "Automático ({language})",
   "language.systemDetected": "Detectado por el sistema: {language}",

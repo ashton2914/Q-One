@@ -24,6 +24,7 @@
   "common.ok": "確定",
   "common.yes": "是",
   "common.no": "否",
+  "common.resizeLeftSidebarAria": "調整左側邊欄寬度",
   "language.auto": "自動",
   "language.autoWithDetected": "自動 ({language})",
   "language.systemDetected": "系統偵測語言：{language}",

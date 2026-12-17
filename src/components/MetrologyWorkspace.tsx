@@ -100,7 +100,13 @@ import {
   IconButton,
   Input,
   Modal,
+  SidebarResizeHandle,
 } from "./ui";
+import {
+  METROLOGY_LEFT_SIDEBAR_CONFIG,
+  loadSidebarWidth,
+  saveSidebarWidth,
+} from "../lib/sidebarWidth";
 
 export interface MetrologyWorkspaceProps {
   activePart: Part | null;
@@ -239,6 +245,12 @@ export const MetrologyWorkspace = memo(function MetrologyWorkspace({
   );
 
   const [dimSearch, setDimSearch] = useState("");
+  const [leftSidebarWidth, setLeftSidebarWidth] = useState<number>(() =>
+    loadSidebarWidth(METROLOGY_LEFT_SIDEBAR_CONFIG),
+  );
+  useEffect(() => {
+    saveSidebarWidth(METROLOGY_LEFT_SIDEBAR_CONFIG, leftSidebarWidth);
+  }, [leftSidebarWidth]);
   const filteredDimensions = useMemo(() => {
     const q = dimSearch.trim().toLowerCase();
     if (!q) return includedDimensions;
@@ -1077,7 +1089,11 @@ export const MetrologyWorkspace = memo(function MetrologyWorkspace({
       ) : (
         <div className="flex min-h-0 flex-1">
           {/* Two-Level Sliding Sidebar (Drawing-style) */}
-          <aside className="relative flex w-[340px] shrink-0 flex-col overflow-clip border-r border-border-subtle bg-surface-chrome">
+          <aside
+            style={{ width: leftSidebarWidth }}
+            className="relative flex shrink-0 flex-col border-r border-border-subtle bg-surface-chrome"
+          >
+            <div className="flex h-full min-h-0 w-full flex-col overflow-clip">
             {(() => {
               const isLevel2 =
                 sidebarLevel === "detail" && Boolean(activeDesign);
@@ -1534,6 +1550,16 @@ export const MetrologyWorkspace = memo(function MetrologyWorkspace({
                 </div>
               );
             })()}
+            </div>
+            <SidebarResizeHandle
+              edge="right"
+              width={leftSidebarWidth}
+              minWidth={METROLOGY_LEFT_SIDEBAR_CONFIG.minWidth}
+              maxWidth={METROLOGY_LEFT_SIDEBAR_CONFIG.maxWidth}
+              defaultWidth={METROLOGY_LEFT_SIDEBAR_CONFIG.defaultWidth}
+              onWidthChange={setLeftSidebarWidth}
+              ariaLabel={t("common.resizeLeftSidebarAria")}
+            />
           </aside>
 
           {/* Right Main Workspace */}

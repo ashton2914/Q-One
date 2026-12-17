@@ -17,5 +17,9 @@ export {
 export { Input, type InputProps, type InputSurface } from "./Input";
 export { Modal, type ModalProps, type ModalSize } from "./Modal";
 export { PanelHeader, type PanelHeaderProps } from "./PanelHeader";
+export {
+  SidebarResizeHandle,
+  type SidebarResizeHandleProps,
+} from "./SidebarResizeHandle";
 export { Switch, type SwitchProps, type SwitchTone } from "./Switch";
 export { ToolbarGroup, type ToolbarGroupProps } from "./ToolbarGroup";

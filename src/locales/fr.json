@@ -24,6 +24,7 @@
   "common.ok": "OK",
   "common.yes": "Oui",
   "common.no": "Non",
+  "common.resizeLeftSidebarAria": "Redimensionner la barre latérale gauche",
   "language.auto": "Auto",
   "language.autoWithDetected": "Auto ({language})",
   "language.systemDetected": "Détecté par le système : {language}",
