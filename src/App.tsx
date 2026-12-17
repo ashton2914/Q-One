@@ -3655,7 +3655,14 @@ export default function App() {
     (
       updater: (prev: typeof activeDiscussions) => typeof activeDiscussions,
     ) => {
-      if (!activeDrawingId || !resolvedActiveRevisionId) return;
+      if (
+        !activeDrawingId ||
+        !resolvedActiveRevisionId ||
+        isActiveRevisionLocked ||
+        !canEditAnnotsets
+      ) {
+        return;
+      }
       setProject((prev) => {
         if (!prev) return prev;
         return {
@@ -3670,7 +3677,13 @@ export default function App() {
       });
       markDirty();
     },
-    [activeDrawingId, resolvedActiveRevisionId, markDirty],
+    [
+      activeDrawingId,
+      resolvedActiveRevisionId,
+      isActiveRevisionLocked,
+      canEditAnnotsets,
+      markDirty,
+    ],
   );
 
   const handleAddDiscussion = useCallback(
@@ -9473,6 +9486,9 @@ export default function App() {
                           if (drawingAnnotsetMode === "discussion") {
                             return (
                               <DiscussionSidebar
+                                readOnly={
+                                  isActiveRevisionLocked || !canEditAnnotsets
+                                }
                                 pageCount={pageCount}
                                 pageGrids={activePageGrids}
                                 dimensions={activeDrawingDimensions}

@@ -883,6 +883,7 @@
   "discussionMode.jumpToMention": "Cliquer pour localiser et surligner sur le PDF",
   "discussionMode.newPlaceholder": "Ajouter un problème ou une note... Tapez @ pour mentionner",
   "discussionMode.post": "Publier",
+  "discussionMode.lockedNotice": "La révision est verrouillée — les discussions sont en lecture seule.",
   "discussionMode.filterAll": "Tous",
   "discussionMode.filterOpen": "Ouverts",
   "discussionMode.filterResolved": "Résolus",

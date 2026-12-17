@@ -18,6 +18,7 @@ import {
   resolveLatestAnnotsetId,
   resolveUniqueAnnotsetName,
   touchAnnotset,
+  updateAnnotsetDiscussions,
   updateAnnotsetReviewResults,
 } from "../annotsets";
 import { normalizeLoadedProject } from "../partTree";
@@ -757,5 +758,60 @@ describe("annotsets", () => {
     expect(materialized.clonedPointGroups[0].pointIds).toEqual([
       materialized.clonedDimensions[0].id,
     ]);
+  });
+
+  it("does not mutate discussions or updatedAt on locked annotsets", () => {
+    const existingThread = {
+      id: "disc-1",
+      status: "open" as const,
+      content: "Check tolerance",
+      mentions: [],
+      comments: [],
+      createdAt: "2026-12-01T00:00:00Z",
+    };
+    const drawings: DrawingEntry[] = [
+      {
+        id: "drw-1",
+        filename: "part.pdf",
+        archivePath: "drawings/drw-1.pdf",
+        pageCount: 1,
+        annotsets: [
+          {
+            id: "rev-locked",
+            name: "Locked",
+            locked: true,
+            createdAt: "2026-12-01T00:00:00Z",
+            updatedAt: "2026-12-01T00:00:00Z",
+            discussions: [existingThread],
+          },
+          {
+            id: "rev-open",
+            name: "Open",
+            createdAt: "2026-12-01T00:00:00Z",
+            updatedAt: "2026-12-01T00:00:00Z",
+          },
+        ],
+      },
+    ];
+
+    const lockedResult = updateAnnotsetDiscussions(
+      drawings,
+      "drw-1",
+      "rev-locked",
+      (prev) => [...prev, { ...existingThread, id: "disc-2", content: "New" }],
+      "2026-12-17T00:00:00Z",
+    );
+    expect(lockedResult[0].annotsets?.[0].discussions).toEqual([existingThread]);
+    expect(lockedResult[0].annotsets?.[0].updatedAt).toBe("2026-12-01T00:00:00Z");
+
+    const openResult = updateAnnotsetDiscussions(
+      drawings,
+      "drw-1",
+      "rev-open",
+      (prev) => [...prev, existingThread],
+      "2026-12-17T00:00:00Z",
+    );
+    expect(openResult[0].annotsets?.[1].discussions).toEqual([existingThread]);
+    expect(openResult[0].annotsets?.[1].updatedAt).toBe("2026-12-17T00:00:00Z");
   });
 });

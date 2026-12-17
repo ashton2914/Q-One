@@ -883,6 +883,7 @@
   "discussionMode.jumpToMention": "点击在 PDF 中定位并高亮",
   "discussionMode.newPlaceholder": "记录图面问题或讨论... 输入 @ 可提及页码、网格或标注",
   "discussionMode.post": "发布",
+  "discussionMode.lockedNotice": "标注集已锁定 — 讨论为只读。",
   "discussionMode.filterAll": "全部",
   "discussionMode.filterOpen": "待解决",
   "discussionMode.filterResolved": "已解决",

@@ -883,6 +883,7 @@
   "discussionMode.jumpToMention": "Clic para ubicar y resaltar en el PDF",
   "discussionMode.newPlaceholder": "Añadir un problema o nota... Escribe @ para mencionar",
   "discussionMode.post": "Publicar",
+  "discussionMode.lockedNotice": "Revisión bloqueada — las discusiones son de solo lectura.",
   "discussionMode.filterAll": "Todos",
   "discussionMode.filterOpen": "Abiertos",
   "discussionMode.filterResolved": "Resueltos",

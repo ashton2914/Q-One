@@ -883,6 +883,7 @@
   "discussionMode.jumpToMention": "點擊在 PDF 中定位並高亮",
   "discussionMode.newPlaceholder": "記錄圖面問題或討論... 輸入 @ 可提及頁碼、網格或標註",
   "discussionMode.post": "發佈",
+  "discussionMode.lockedNotice": "標註集已鎖定 — 討論為唯讀。",
   "discussionMode.filterAll": "全部",
   "discussionMode.filterOpen": "待解決",
   "discussionMode.filterResolved": "已解決",

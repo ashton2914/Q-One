@@ -95,7 +95,7 @@ export function updateAnnotsetReviewResults(
       ? {
           ...d,
           annotsets: (d.annotsets ?? []).map((r) => {
-            if (r.id !== annotsetId) return r;
+            if (r.id !== annotsetId || r.locked) return r;
             const next = updater(r.reviewResults ?? {});
             return {
               ...r,
@@ -120,7 +120,7 @@ export function updateAnnotsetPageGrids(
       ? {
           ...d,
           annotsets: (d.annotsets ?? []).map((r) => {
-            if (r.id !== annotsetId) return r;
+            if (r.id !== annotsetId || r.locked) return r;
             const next = updater(r.pageGrids ?? []);
             return {
               ...r,
@@ -146,7 +146,7 @@ export function updateAnnotsetDiscussions(
       ? {
           ...d,
           annotsets: (d.annotsets ?? []).map((r) => {
-            if (r.id !== annotsetId) return r;
+            if (r.id !== annotsetId || r.locked) return r;
             const next = updater(r.discussions ?? []);
             return {
               ...r,

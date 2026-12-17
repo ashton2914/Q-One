@@ -883,6 +883,7 @@
   "discussionMode.jumpToMention": "Klicken zum Hervorheben im PDF",
   "discussionMode.newPlaceholder": "Zeichnungsproblem oder Notiz hinzufügen... @ zum Erwähnen eingeben",
   "discussionMode.post": "Senden",
+  "discussionMode.lockedNotice": "Annotset gesperrt — Diskussionen sind schreibgeschützt.",
   "discussionMode.filterAll": "Alle",
   "discussionMode.filterOpen": "Offen",
   "discussionMode.filterResolved": "Gelöst",

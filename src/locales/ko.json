@@ -883,6 +883,7 @@
   "discussionMode.jumpToMention": "클릭하여 PDF에서 위치 및 강조 표시",
   "discussionMode.newPlaceholder": "도면 이슈나 메모를 입력하세요... @로 페이지, 그리드, 주석 멘션",
   "discussionMode.post": "등록",
+  "discussionMode.lockedNotice": "Annotset가 잠겨 있어 토론이 읽기 전용입니다.",
   "discussionMode.filterAll": "전체",
   "discussionMode.filterOpen": "미해결",
   "discussionMode.filterResolved": "해결됨",
