@@ -21,6 +21,7 @@ import {
 import {
   buildGridTsv,
   computePasteEdits,
+  findPasteOverwrites,
   formatCellDisplayValue,
   normalizeGridRange,
   parseClipboardTsv,
@@ -29,6 +30,7 @@ import {
   type GridPosition,
   type GridRange,
 } from "../lib/annotationTable";
+import { confirmAction } from "../lib/confirm";
 import { useI18n } from "../contexts/I18nContext";
 import { FloatingMenu } from "./ui";
 
@@ -417,7 +419,7 @@ export function SpreadsheetGrid({
   }, [handleCopy, handleClearSelection]);
 
   const applyPasteText = useCallback(
-    (text: string) => {
+    async (text: string) => {
       if (!text) return;
       const matrix = parseClipboardTsv(text);
       if (matrix.length === 0) return;
@@ -446,22 +448,37 @@ export function SpreadsheetGrid({
         rowCount,
         colCount,
       );
-      if (edits.length > 0) {
-        onApplyEdits(edits);
-        // Highlight pasted area
-        const minR = Math.min(...edits.map((e) => e.row));
-        const maxR = Math.max(...edits.map((e) => e.row));
-        const minC = Math.min(...edits.map((e) => e.col));
-        const maxC = Math.max(...edits.map((e) => e.col));
-        setActiveCell({ row: minR, col: minC });
-        setSelection(
-          minR === maxR && minC === maxC
-            ? null
-            : { startRow: minR, startCol: minC, endRow: maxR, endCol: maxC },
-        );
-        setSelectedRows(new Set());
-        setSelectedCols(new Set());
+      if (edits.length === 0) return;
+
+      const overwrites = findPasteOverwrites(edits, rows, columns);
+      if (overwrites.length > 0) {
+        const message =
+          overwrites.length === 1
+            ? t("grid.pasteOverwriteConfirmSingle")
+            : t("grid.pasteOverwriteConfirmPlural", {
+                count: overwrites.length,
+              });
+        const ok = await confirmAction(message, {
+          title: t("grid.pasteOverwriteTitle"),
+          kind: "warning",
+        });
+        if (!ok) return;
       }
+
+      onApplyEdits(edits);
+      // Highlight pasted area
+      const minR = Math.min(...edits.map((e) => e.row));
+      const maxR = Math.max(...edits.map((e) => e.row));
+      const minC = Math.min(...edits.map((e) => e.col));
+      const maxC = Math.max(...edits.map((e) => e.col));
+      setActiveCell({ row: minR, col: minC });
+      setSelection(
+        minR === maxR && minC === maxC
+          ? null
+          : { startRow: minR, startCol: minC, endRow: maxR, endCol: maxC },
+      );
+      setSelectedRows(new Set());
+      setSelectedCols(new Set());
     },
     [
       activeCell,
@@ -470,6 +487,9 @@ export function SpreadsheetGrid({
       selection,
       rowCount,
       colCount,
+      rows,
+      columns,
+      t,
       onApplyEdits,
     ],
   );
@@ -490,7 +510,7 @@ export function SpreadsheetGrid({
       const text = e.clipboardData.getData("text/plain");
       if (!text) return;
       e.preventDefault();
-      applyPasteText(text);
+      void applyPasteText(text);
     },
     [editCell, applyPasteText],
   );
@@ -498,7 +518,7 @@ export function SpreadsheetGrid({
   const handlePasteFromClipboardApi = useCallback(async () => {
     try {
       const text = await navigator.clipboard.readText();
-      if (text) applyPasteText(text);
+      if (text) await applyPasteText(text);
     } catch {
       onNotify?.("error", t("grid.clipboardReadFailed"));
     }

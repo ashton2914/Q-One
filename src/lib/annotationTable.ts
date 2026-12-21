@@ -1174,6 +1174,39 @@ export function computePasteEdits(
   return edits;
 }
 
+export interface PasteOverwriteCell {
+  row: number;
+  col: number;
+  currentValue: string;
+  nextValue: string;
+}
+
+/**
+ * Returns writable target cells whose existing non-empty trimmed content
+ * differs from the pasted value.
+ */
+export function findPasteOverwrites(
+  edits: readonly CellEdit[],
+  rows: readonly (readonly string[])[],
+  columns: readonly AnnotationColumnDef[],
+): PasteOverwriteCell[] {
+  const overwrites: PasteOverwriteCell[] = [];
+  for (const edit of edits) {
+    const col = columns[edit.col];
+    if (!col || (!col.editable && !col.pasteable)) continue;
+    const currentValue = rows[edit.row]?.[edit.col] ?? "";
+    if (currentValue.trim() === "") continue;
+    if (currentValue.trim() === edit.value.trim()) continue;
+    overwrites.push({
+      row: edit.row,
+      col: edit.col,
+      currentValue,
+      nextValue: edit.value,
+    });
+  }
+  return overwrites;
+}
+
 export type DuplicateIdStrategy = "reject" | "auto-rename";
 
 export interface DuplicateIdConflict {

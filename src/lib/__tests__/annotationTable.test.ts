@@ -3,6 +3,7 @@ import {
   applyTableCellEdits,
   buildGridTsv,
   computePasteEdits,
+  findPasteOverwrites,
   formatMarkerPosition,
   getColumnsForKind,
   parseClipboardTsv,
@@ -523,5 +524,53 @@ describe("annotationTable", () => {
     expect(renamed.changedCount).toBe(1);
     expect(renamed.autoRenamedIds).toEqual([{ from: "N1", to: "N3" }]);
     expect(renamed.updatedDimensions.find((d) => d.id === "n2")?.name).toBe("N3");
+  });
+
+  it("detects paste overwrites only when writable non-empty cells change value", () => {
+    const cols = getColumnsForKind("linear");
+    const nameCol = cols.findIndex((c) => c.key === "name");
+    const nominalCol = cols.findIndex((c) => c.key === "nominal");
+    const notesCol = cols.findIndex((c) => c.key === "notes");
+    const typeCol = cols.findIndex((c) => c.key === "dimensionType");
+    const readonlyCol = cols.findIndex((c) => !c.editable && !c.pasteable);
+
+    const rows: string[][] = [
+      cols.map((c) => {
+        if (c.key === "name") return "101";
+        if (c.key === "nominal") return "10.00";
+        if (c.key === "notes") return "";
+        if (c.key === "dimensionType") return "Linear";
+        return "locked";
+      }),
+    ];
+
+    const overwrites = findPasteOverwrites(
+      [
+        { row: 0, col: nameCol, value: " 101 " },
+        { row: 0, col: nominalCol, value: "12.50" },
+        { row: 0, col: notesCol, value: "Chamfer" },
+        { row: 0, col: typeCol, value: "" },
+        ...(readonlyCol >= 0
+          ? [{ row: 0, col: readonlyCol, value: "changed" }]
+          : []),
+      ],
+      rows,
+      cols,
+    );
+
+    expect(overwrites).toEqual([
+      {
+        row: 0,
+        col: nominalCol,
+        currentValue: "10.00",
+        nextValue: "12.50",
+      },
+      {
+        row: 0,
+        col: typeCol,
+        currentValue: "Linear",
+        nextValue: "",
+      },
+    ]);
   });
 });
