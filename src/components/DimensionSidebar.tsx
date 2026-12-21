@@ -354,9 +354,11 @@ function InlineEditCard({
   const linkedPointIds = dimension.linkedPointIds ?? [];
   const linkedNoteIds = dimension.linkedNoteIds ?? [];
   const [showOtherPagePoints, setShowOtherPagePoints] = useState(false);
+  const [showOtherPageNotes, setShowOtherPageNotes] = useState(false);
 
   useEffect(() => {
     setShowOtherPagePoints(false);
+    setShowOtherPageNotes(false);
   }, [dimension.id]);
 
   const allNamedPoints = allDimensions
@@ -377,15 +379,24 @@ function InlineEditCard({
   const availablePoints = showOtherPagePoints
     ? allNamedPoints
     : samePageOrLinkedPoints;
-  const availableNotes = allDimensions
+  const allNamedNotes = allDimensions
     .filter(
-      (d) =>
-        getAnnotationKind(d) === "note" &&
-        d.name.trim().length > 0 &&
-        ((dimPage !== null && d.marker?.page === dimPage) ||
-          linkedNoteIds.includes(d.id)),
+      (d) => getAnnotationKind(d) === "note" && d.name.trim().length > 0,
     )
     .sort((a, b) => compareAnnotationId(a.name, b.name));
+  const samePageOrLinkedNotes = allNamedNotes.filter(
+    (d) =>
+      (dimPage !== null && d.marker?.page === dimPage) ||
+      linkedNoteIds.includes(d.id),
+  );
+  const otherPageNotes = allNamedNotes.filter(
+    (d) =>
+      !(dimPage !== null && d.marker?.page === dimPage) &&
+      !linkedNoteIds.includes(d.id),
+  );
+  const availableNotes = showOtherPageNotes
+    ? allNamedNotes
+    : samePageOrLinkedNotes;
   const gdt = normalizeGdtSpec(dimension.gdt);
   const gdtRules = getGdtRules(gdt.symbol);
   const point = normalizePointSpec(dimension.point);
@@ -2035,10 +2046,24 @@ function InlineEditCard({
                 )}
               </div>
               {availableNotes.length === 0 ? (
-                <div className="text-[10px] italic text-neutral-500">
-                  {dimPage === null
-                    ? t("dimensions.markDimensionToLinkNotes")
-                    : t("dimensions.noNotesOnPage", { page: dimPage })}
+                <div className="flex flex-wrap items-center gap-2 text-[10px] italic text-neutral-500">
+                  <span>
+                    {dimPage === null
+                      ? t("dimensions.markDimensionToLinkNotes")
+                      : t("dimensions.noNotesOnPage", { page: dimPage })}
+                  </span>
+                  {otherPageNotes.length > 0 && (
+                    <button
+                      type="button"
+                      tabIndex={-1}
+                      onClick={() => setShowOtherPageNotes(true)}
+                      className="not-italic rounded border border-neutral-700 bg-neutral-900 px-1.5 py-0.5 font-mono text-[10px] font-medium text-sky-300 transition-colors hover:border-sky-500/50 hover:bg-sky-950/40 hover:text-sky-100"
+                    >
+                      {t("dimensions.linkedPointsMore", {
+                        count: otherPageNotes.length,
+                      })}
+                    </button>
+                  )}
                 </div>
               ) : (
                 <div className="flex flex-wrap gap-1">
@@ -2048,6 +2073,7 @@ function InlineEditCard({
                       nt,
                       allDimensions,
                     );
+                    const ntPage = getAnnotationPage(nt);
                     const ntTip = nt.notes.trim()
                       ? `${ntLabel}: ${nt.notes.trim()}`
                       : ntLabel;
@@ -2058,16 +2084,35 @@ function InlineEditCard({
                         tabIndex={-1}
                         title={ntTip}
                         onClick={() => toggleLinkedNote(nt.id)}
-                        className={`rounded px-1.5 py-0.5 font-mono text-[10px] font-medium transition-colors ${
+                        className={`inline-flex max-w-full min-w-0 items-center gap-1 rounded px-1.5 py-0.5 font-mono text-[10px] font-medium transition-colors ${
                           selected
                             ? "bg-sky-500/20 text-sky-200 ring-1 ring-sky-400/70"
                             : "bg-neutral-950 text-neutral-400 ring-1 ring-neutral-800 hover:text-neutral-200 hover:ring-neutral-600"
                         }`}
                       >
-                        {ntLabel}
+                        <span className="min-w-0 truncate">{ntLabel}</span>
+                        {ntPage !== null && ntPage !== dimPage && (
+                          <span className="shrink-0 rounded bg-neutral-800 px-1 text-[8px] text-neutral-300">
+                            P{ntPage}
+                          </span>
+                        )}
                       </button>
                     );
                   })}
+                  {otherPageNotes.length > 0 && (
+                    <button
+                      type="button"
+                      tabIndex={-1}
+                      onClick={() => setShowOtherPageNotes((prev) => !prev)}
+                      className="inline-flex select-none items-center rounded border border-neutral-700 bg-neutral-900 px-1.5 py-0.5 font-mono text-[10px] font-medium text-sky-300 transition-colors hover:border-sky-500/50 hover:bg-sky-950/40 hover:text-sky-100"
+                    >
+                      {showOtherPageNotes
+                        ? t("dimensions.linkedPointsLess")
+                        : t("dimensions.linkedPointsMore", {
+                            count: otherPageNotes.length,
+                          })}
+                    </button>
+                  )}
                 </div>
               )}
             </div>

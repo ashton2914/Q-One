@@ -402,9 +402,10 @@ describe("annotationTable", () => {
       [],
       5,
     );
-    expect(noteDiffPage.changedCount).toBe(1);
-    expect(noteDiffPage.skippedDuplicateIds).toEqual([]);
-    expect(noteDiffPage.updatedDimensions.find((d) => d.id === "n3")?.name).toBe("N1");
+    expect(noteDiffPage.changedCount).toBe(0);
+    expect(noteDiffPage.skippedDuplicateIds).toEqual(["N1"]);
+    expect(noteDiffPage.duplicateIdConflicts).toHaveLength(1);
+    expect(noteDiffPage.updatedDimensions.find((d) => d.id === "n3")?.name).toBe("N3");
   });
 
   it("reports duplicate ID conflicts with sequential suggestions and supports auto-rename strategy", () => {
@@ -487,5 +488,40 @@ describe("annotationTable", () => {
     expect(renamed.changedCount).toBe(1);
     expect(renamed.autoRenamedIds).toEqual([{ from: "P1", to: "P4" }]);
     expect(renamed.updatedDimensions.find((d) => d.id === "p3")?.name).toBe("P4");
+  });
+
+  it("enforces global note uniqueness across pages and auto-renames past cross-page collisions", () => {
+    const n1 = makeDim({ id: "n1", kind: "note", name: "N1", page: 1 });
+    const n2 = makeDim({ id: "n2", kind: "note", name: "N3", page: 1 });
+    const n3 = makeDim({ id: "n3", kind: "note", name: "N2", page: 2 });
+    const all = [n1, n2, n3];
+    const cols = getColumnsForKind("note");
+    const nameCol = cols.findIndex((c) => c.key === "name");
+
+    const rejected = applyTableCellEdits(
+      all,
+      all,
+      cols,
+      [{ row: 1, col: nameCol, value: "N2" }],
+      [],
+      5,
+      { duplicateIdStrategy: "reject" },
+    );
+    expect(rejected.changedCount).toBe(0);
+    expect(rejected.duplicateIdConflicts).toHaveLength(1);
+    expect(rejected.duplicateIdConflicts[0].attemptedName).toBe("N2");
+
+    const renamed = applyTableCellEdits(
+      all,
+      all,
+      cols,
+      [{ row: 1, col: nameCol, value: "N1" }],
+      [],
+      5,
+      { duplicateIdStrategy: "auto-rename" },
+    );
+    expect(renamed.changedCount).toBe(1);
+    expect(renamed.autoRenamedIds).toEqual([{ from: "N1", to: "N3" }]);
+    expect(renamed.updatedDimensions.find((d) => d.id === "n2")?.name).toBe("N3");
   });
 });
