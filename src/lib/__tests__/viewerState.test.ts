@@ -17,11 +17,13 @@ import {
   resolvePreviewKeyAction,
   resolveViewerKeyAction,
   resolveViewerToolShortcut,
+  scaleCropToRenderZoom,
   shouldApplyFit,
   shouldApplyScrollToPageRequest,
   shouldBlockWindowClose,
   shouldClearDirtyAfterSave,
   shouldHandleDrawingDimensionShortcut,
+  shouldRenderDetailTile,
 } from "../viewerState";
 
 describe("viewerState review fixes", () => {
@@ -708,5 +710,74 @@ describe("viewerState review fixes", () => {
     expect(
       canUseCompareTool({ annotsetMode: "annotation", hasStartCompare: false }),
     ).toBe(false);
+  });
+
+  it("defers detail-tile rendering while displayZoom and renderZoom diverge mid-zoom", () => {
+    expect(shouldRenderDetailTile(1.5, 1.5)).toBe(true);
+    expect(shouldRenderDetailTile(1.5005, 1.5)).toBe(true);
+    expect(shouldRenderDetailTile(1.8, 1.5)).toBe(false);
+    expect(shouldRenderDetailTile(0, 1.5)).toBe(false);
+    expect(shouldRenderDetailTile(1.5, 0)).toBe(false);
+    expect(shouldRenderDetailTile(Number.NaN, 1.5)).toBe(false);
+  });
+
+  it("maps visible page crop from displayZoom pageRect space into renderZoom space and clamps bounds", () => {
+    // Identity when pageRect matches base * renderZoom
+    expect(
+      scaleCropToRenderZoom(
+        { x: 100, y: 200, width: 400, height: 300 },
+        1000,
+        800,
+        500,
+        400,
+        2,
+      ),
+    ).toEqual({ x: 100, y: 200, width: 400, height: 300 });
+
+    // Scales down when pageRect was rendered at 2x displayZoom but renderZoom is 1x
+    expect(
+      scaleCropToRenderZoom(
+        { x: 200, y: 100, width: 400, height: 300 },
+        1000,
+        800,
+        500,
+        400,
+        1,
+      ),
+    ).toEqual({ x: 100, y: 50, width: 200, height: 150 });
+
+    // Clamps to renderZoom page bounds
+    expect(
+      scaleCropToRenderZoom(
+        { x: 900, y: 700, width: 200, height: 200 },
+        1000,
+        800,
+        500,
+        400,
+        2,
+      ),
+    ).toEqual({ x: 900, y: 700, width: 100, height: 100 });
+
+    // Invalid inputs return null
+    expect(
+      scaleCropToRenderZoom(
+        { x: 0, y: 0, width: 100, height: 100 },
+        0,
+        800,
+        500,
+        400,
+        1,
+      ),
+    ).toBeNull();
+    expect(
+      scaleCropToRenderZoom(
+        { x: 0, y: 0, width: 0, height: 100 },
+        1000,
+        800,
+        500,
+        400,
+        1,
+      ),
+    ).toBeNull();
   });
 });

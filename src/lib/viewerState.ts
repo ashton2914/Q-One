@@ -711,3 +711,76 @@ export function shouldHandleDrawingDimensionShortcut(
     ctx.editingDimensionId === null
   );
 }
+
+/**
+ * Returns true only when `displayZoom` and `renderZoom` have settled to the same
+ * scale (within `tolerance`), preventing Layer 2 detail tiles from rendering in
+ * mismatched coordinate spaces during smooth zoom animations.
+ */
+export function shouldRenderDetailTile(
+  displayZoom: number,
+  renderZoom: number,
+  tolerance = 0.001,
+): boolean {
+  if (
+    !Number.isFinite(displayZoom) ||
+    !Number.isFinite(renderZoom) ||
+    displayZoom <= 0 ||
+    renderZoom <= 0
+  ) {
+    return false;
+  }
+  return Math.abs(displayZoom - renderZoom) <= tolerance;
+}
+
+/**
+ * Maps a `PageCrop` measured in `pageRect` (`displayZoom`) pixel space into
+ * `renderZoom` pixel space and clamps it to the page's `renderZoom` bounds.
+ * Returns `null` if inputs are invalid or the resulting crop is empty.
+ */
+export function scaleCropToRenderZoom(
+  crop: PageCrop,
+  pageRectWidth: number,
+  pageRectHeight: number,
+  baseWidth: number,
+  baseHeight: number,
+  renderZoom: number,
+): PageCrop | null {
+  if (
+    !Number.isFinite(pageRectWidth) ||
+    !Number.isFinite(pageRectHeight) ||
+    !Number.isFinite(baseWidth) ||
+    !Number.isFinite(baseHeight) ||
+    !Number.isFinite(renderZoom) ||
+    pageRectWidth <= 0 ||
+    pageRectHeight <= 0 ||
+    baseWidth <= 0 ||
+    baseHeight <= 0 ||
+    renderZoom <= 0
+  ) {
+    return null;
+  }
+
+  const targetPageW = Math.max(1, Math.ceil(baseWidth * renderZoom));
+  const targetPageH = Math.max(1, Math.ceil(baseHeight * renderZoom));
+  const scaleX = (baseWidth * renderZoom) / pageRectWidth;
+  const scaleY = (baseHeight * renderZoom) / pageRectHeight;
+
+  const x = Math.max(0, Math.min(targetPageW - 1, Math.floor(crop.x * scaleX)));
+  const y = Math.max(0, Math.min(targetPageH - 1, Math.floor(crop.y * scaleY)));
+  const right = Math.min(
+    targetPageW,
+    Math.ceil((crop.x + crop.width) * scaleX),
+  );
+  const bottom = Math.min(
+    targetPageH,
+    Math.ceil((crop.y + crop.height) * scaleY),
+  );
+  const width = right - x;
+  const height = bottom - y;
+
+  if (width <= 0 || height <= 0) {
+    return null;
+  }
+  return { x, y, width, height };
+}

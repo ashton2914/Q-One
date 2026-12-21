@@ -55,8 +55,10 @@ import {
   detectWheelZoomInputMode,
   findMostVisiblePage,
   resolveViewerKeyAction,
+  scaleCropToRenderZoom,
   shouldApplyFit,
   shouldApplyScrollToPageRequest,
+  shouldRenderDetailTile,
   type PageCrop,
   type PageDimensions,
   type ViewerPanKey,
@@ -107,6 +109,7 @@ export interface PointEntrySession {
 GlobalWorkerOptions.workerSrc = pdfWorkerUrl;
 
 const CONTAINER_PADDING_PX = 24;
+const EMPTY_SELECTED_IDS: readonly string[] = [];
 const EMPTY_CAPTURE_REGIONS: Array<{
   x: number;
   y: number;
@@ -374,11 +377,20 @@ const PdfPageItem = memo(function PdfPageItem({
   const baseScaleRef = useRef<number>(0);
   const baseLineWeightKeyRef = useRef<string>("");
   const detailTileRef = useRef<DetailTileRect | null>(null);
-  const baseOffscreenRef = useRef<HTMLCanvasElement | null>(null);
-  const detailOffscreenRef = useRef<HTMLCanvasElement | null>(null);
   const displayZoomRef = useRef<number>(displayZoom);
   displayZoomRef.current = displayZoom;
   const [isVisible, setIsVisible] = useState<boolean>(pageNumber <= 2);
+
+  // Initialize detail canvas imperative geometry once on mount
+  useLayoutEffect(() => {
+    const target = detailCanvasRef.current;
+    if (!target) return;
+    target.style.left = "0px";
+    target.style.top = "0px";
+    target.style.width = "0px";
+    target.style.height = "0px";
+    target.style.opacity = "0";
+  }, []);
 
   // Keep detail canvas geometry in sync with displayZoom synchronously during zoom animations
   useLayoutEffect(() => {
@@ -418,22 +430,6 @@ const PdfPageItem = memo(function PdfPageItem({
     return () => observer.disconnect();
   }, [scrollContainer]);
 
-  // Release reusable offscreen canvases cleanly on unmount to prevent WKWebView GPU surface leaks
-  useEffect(() => {
-    return () => {
-      if (baseOffscreenRef.current) {
-        baseOffscreenRef.current.width = 0;
-        baseOffscreenRef.current.height = 0;
-        baseOffscreenRef.current = null;
-      }
-      if (detailOffscreenRef.current) {
-        detailOffscreenRef.current.width = 0;
-        detailOffscreenRef.current.height = 0;
-        detailOffscreenRef.current = null;
-      }
-    };
-  }, []);
-
   // Layer 1: Lightweight base overview canvas (always stays visible while panning/zooming)
   useEffect(() => {
     const baseCanvas = baseCanvasRef.current;
@@ -447,14 +443,6 @@ const PdfPageItem = memo(function PdfPageItem({
         detailCanvasRef.current.style.opacity = "0";
         detailCanvasRef.current.width = 0;
         detailCanvasRef.current.height = 0;
-      }
-      if (baseOffscreenRef.current) {
-        baseOffscreenRef.current.width = 0;
-        baseOffscreenRef.current.height = 0;
-      }
-      if (detailOffscreenRef.current) {
-        detailOffscreenRef.current.width = 0;
-        detailOffscreenRef.current.height = 0;
       }
       detailTileRef.current = null;
       return;
@@ -498,15 +486,16 @@ const PdfPageItem = memo(function PdfPageItem({
       .then((page) => {
         if (cancelled || !baseCanvasRef.current) return;
         const renderViewport = page.getViewport({ scale: targetBaseScale });
-        if (!baseOffscreenRef.current) {
-          baseOffscreenRef.current = document.createElement("canvas");
-        }
-        const offscreen = baseOffscreenRef.current;
+        const offscreen = document.createElement("canvas");
         offscreen.width = Math.max(1, Math.floor(renderViewport.width));
         offscreen.height = Math.max(1, Math.floor(renderViewport.height));
 
         const offCtx = offscreen.getContext("2d");
-        if (!offCtx) return;
+        if (!offCtx) {
+          offscreen.width = 0;
+          offscreen.height = 0;
+          return;
+        }
 
         configureLineWeightContext(offCtx, displaySettings, dpr);
         const task = page.render({
@@ -515,20 +504,30 @@ const PdfPageItem = memo(function PdfPageItem({
           viewport: renderViewport,
         });
         renderTask = task;
-        return task.promise.then(() => {
-          if (cancelled || !baseCanvasRef.current) return;
-          const target = baseCanvasRef.current;
-          target.width = offscreen.width;
-          target.height = offscreen.height;
-          const targetCtx = target.getContext("2d");
-          if (targetCtx) {
-            targetCtx.drawImage(offscreen, 0, 0);
-            baseScaleRef.current = targetBaseScale;
-            baseLineWeightKeyRef.current = lineWeightKey;
-          }
-          offscreen.width = 0;
-          offscreen.height = 0;
-        });
+        return task.promise
+          .then(() => {
+            if (cancelled || !baseCanvasRef.current) return;
+            const target = baseCanvasRef.current;
+            if (
+              target.width !== offscreen.width ||
+              target.height !== offscreen.height
+            ) {
+              target.width = offscreen.width;
+              target.height = offscreen.height;
+            } else {
+              target.getContext("2d")?.clearRect(0, 0, target.width, target.height);
+            }
+            const targetCtx = target.getContext("2d");
+            if (targetCtx) {
+              targetCtx.drawImage(offscreen, 0, 0);
+              baseScaleRef.current = targetBaseScale;
+              baseLineWeightKeyRef.current = lineWeightKey;
+            }
+          })
+          .finally(() => {
+            offscreen.width = 0;
+            offscreen.height = 0;
+          });
       })
       .catch((err: unknown) => {
         if (
@@ -564,6 +563,7 @@ const PdfPageItem = memo(function PdfPageItem({
     const detailCanvas = detailCanvasRef.current;
     const wrapperEl = wrapperRef.current;
     if (!detailCanvas || !wrapperEl || !scrollContainer || !isVisible) return;
+    if (!shouldRenderDetailTile(displayZoomRef.current, renderZoom)) return;
 
     const dpr = Math.min(window.devicePixelRatio || 1, 2);
     const desiredScale = renderZoom * dpr;
@@ -596,7 +596,17 @@ const PdfPageItem = memo(function PdfPageItem({
 
     // Skip re-rendering if existing detail tile at the same zoom already covers the visible viewport
     const existing = detailTileRef.current;
-    const tightCrop = computeVisiblePageCrop(pageRect, containerRect, 0);
+    const rawTightCrop = computeVisiblePageCrop(pageRect, containerRect, 0);
+    const tightCrop = rawTightCrop
+      ? scaleCropToRenderZoom(
+          rawTightCrop,
+          pageRect.width,
+          pageRect.height,
+          baseSize.width,
+          baseSize.height,
+          renderZoom,
+        )
+      : null;
     if (!tightCrop) {
       detailCanvas.style.opacity = "0";
       detailCanvas.width = 0;
@@ -617,7 +627,17 @@ const PdfPageItem = memo(function PdfPageItem({
       return;
     }
 
-    const crop = computeVisiblePageCrop(pageRect, containerRect, 80);
+    const rawCrop = computeVisiblePageCrop(pageRect, containerRect, 80);
+    const crop = rawCrop
+      ? scaleCropToRenderZoom(
+          rawCrop,
+          pageRect.width,
+          pageRect.height,
+          baseSize.width,
+          baseSize.height,
+          renderZoom,
+        )
+      : null;
     if (!crop) {
       detailCanvas.style.opacity = "0";
       detailCanvas.width = 0;
@@ -642,15 +662,16 @@ const PdfPageItem = memo(function PdfPageItem({
       .then((page) => {
         if (cancelled || !detailCanvasRef.current) return;
         const viewport = page.getViewport({ scale: renderZoom });
-        if (!detailOffscreenRef.current) {
-          detailOffscreenRef.current = document.createElement("canvas");
-        }
-        const offscreen = detailOffscreenRef.current;
+        const offscreen = document.createElement("canvas");
         offscreen.width = Math.max(1, Math.floor(crop.width * tileDpr));
         offscreen.height = Math.max(1, Math.floor(crop.height * tileDpr));
 
         const offCtx = offscreen.getContext("2d");
-        if (!offCtx) return;
+        if (!offCtx) {
+          offscreen.width = 0;
+          offscreen.height = 0;
+          return;
+        }
 
         // Translate native PDF vector drawing directly to the visible viewport crop
         configureLineWeightContext(offCtx, displaySettings, tileDpr);
@@ -668,26 +689,36 @@ const PdfPageItem = memo(function PdfPageItem({
           ],
         });
         renderTask = task;
-        return task.promise.then(() => {
-          if (cancelled || !detailCanvasRef.current) return;
-          const target = detailCanvasRef.current;
-          const targetCtx = target.getContext("2d");
-          if (!targetCtx) return;
+        return task.promise
+          .then(() => {
+            if (cancelled || !detailCanvasRef.current) return;
+            const target = detailCanvasRef.current;
+            if (
+              target.width !== offscreen.width ||
+              target.height !== offscreen.height
+            ) {
+              target.width = offscreen.width;
+              target.height = offscreen.height;
+            } else {
+              target.getContext("2d")?.clearRect(0, 0, target.width, target.height);
+            }
+            const targetCtx = target.getContext("2d");
+            if (!targetCtx) return;
 
-          // Atomically update both canvas bitmap AND CSS position in the exact same frame
-          const ratio = displayZoomRef.current / renderZoom;
-          target.width = offscreen.width;
-          target.height = offscreen.height;
-          target.style.left = `${crop.x * ratio}px`;
-          target.style.top = `${crop.y * ratio}px`;
-          target.style.width = `${crop.width * ratio}px`;
-          target.style.height = `${crop.height * ratio}px`;
-          target.style.opacity = "1";
-          targetCtx.drawImage(offscreen, 0, 0);
-          detailTileRef.current = { ...crop, zoom: renderZoom, lineWeightKey };
-          offscreen.width = 0;
-          offscreen.height = 0;
-        });
+            // Draw pixels before revealing the detail canvas, and sync CSS geometry in the same frame
+            targetCtx.drawImage(offscreen, 0, 0);
+            const ratio = displayZoomRef.current / renderZoom;
+            target.style.left = `${crop.x * ratio}px`;
+            target.style.top = `${crop.y * ratio}px`;
+            target.style.width = `${crop.width * ratio}px`;
+            target.style.height = `${crop.height * ratio}px`;
+            target.style.opacity = "1";
+            detailTileRef.current = { ...crop, zoom: renderZoom, lineWeightKey };
+          })
+          .finally(() => {
+            offscreen.width = 0;
+            offscreen.height = 0;
+          });
       })
       .catch((err: unknown) => {
         if (
@@ -795,8 +826,8 @@ const PdfPageItem = memo(function PdfPageItem({
   return (
     <div
       ref={setRefs}
-      style={{ width, height }}
-      className={`relative shrink-0 overflow-hidden transition-shadow ${
+      style={{ width, height, contain: "layout paint style" }}
+      className={`relative shrink-0 overflow-hidden ${
         isPageHighlighted
           ? "ring-2 ring-blue-400 shadow-[0_0_24px_rgba(59,130,246,0.4)]"
           : "ring-1 ring-neutral-700/80"
@@ -811,14 +842,7 @@ const PdfPageItem = memo(function PdfPageItem({
       />
       <canvas
         ref={detailCanvasRef}
-        style={{
-          left: 0,
-          top: 0,
-          width: 0,
-          height: 0,
-          opacity: 0,
-          ...(canvasFilter !== "none" ? { filter: canvasFilter } : {}),
-        }}
+        style={canvasFilter !== "none" ? { filter: canvasFilter } : undefined}
         className="pointer-events-none absolute block"
       />
       <div
@@ -1743,9 +1767,17 @@ export const PdfViewer = memo(function PdfViewer({
 
   // Debounce crisp HiDPI canvas re-render until smooth zoom settles
   useEffect(() => {
-    const timer = window.setTimeout(() => {
-      setRenderZoom(displayZoom);
-    }, 180);
+    let timer = 0;
+    const schedule = () => {
+      timer = window.setTimeout(() => {
+        if (zoomRafRef.current !== null) {
+          schedule();
+          return;
+        }
+        setRenderZoom(displayZoomRef.current);
+      }, 180);
+    };
+    schedule();
     return () => window.clearTimeout(timer);
   }, [displayZoom]);
 
@@ -3611,7 +3643,7 @@ export const PdfViewer = memo(function PdfViewer({
                 batchMoveSelectedIds={
                   batchMoveSession?.selectedIds ??
                   reviewSession?.selectedIds ??
-                  []
+                  EMPTY_SELECTED_IDS
                 }
                 displaySettings={displaySettings}
                 onToggleBatchMoveIds={handleToggleBatchMoveIds}
