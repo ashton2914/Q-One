@@ -52,7 +52,7 @@ export function clampNormalizedCoord(value: number): number {
 
 export function nextMetrologyDesignName(
   existingDesigns: readonly MetrologyDesign[],
-  basePrefix = "MTD",
+  basePrefix = "Metrology",
 ): string {
   const existing = new Set(
     existingDesigns.map((d) => d.name.trim().toLowerCase()),

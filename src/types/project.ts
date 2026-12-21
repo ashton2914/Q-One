@@ -588,6 +588,7 @@ export interface ProjectWorkspaceState {
   activeMetrologyDesignId?: string | null;
   activeMetrologySubModule?: MetrologySubModule;
   activeMetrologyDimensionId?: string | null;
+  metrologySidebarView?: "designs" | "detail";
   multiWindow?: PersistedMultiWindowState | null;
 }
 

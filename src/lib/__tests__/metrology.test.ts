@@ -102,8 +102,8 @@ describe("metrology domain helpers", () => {
       idFactory: (p) => `${p}-1`,
       timestamp: "2026-12-07T00:00:00Z",
     });
-    expect(first.name).toBe("MTD-01");
-    expect(nextMetrologyDesignName([first])).toBe("MTD-02");
+    expect(first.name).toBe("Metrology-01");
+    expect(nextMetrologyDesignName([first])).toBe("Metrology-02");
 
     const dup = duplicateMetrologyDesign({
       source: first,
@@ -112,7 +112,7 @@ describe("metrology domain helpers", () => {
       timestamp: "2026-12-07T01:00:00Z",
     });
     expect(dup.id).toBe("mtd-2");
-    expect(dup.name).toBe("MTD-01 Copy");
+    expect(dup.name).toBe("Metrology-01 Copy");
     expect(dup.annotsetId).toBe("as-1");
   });
 
