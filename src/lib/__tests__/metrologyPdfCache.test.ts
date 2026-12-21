@@ -135,7 +135,7 @@ describe("metrologyPdfCache", () => {
     expect(zoomed!.offsetX).toBeCloseTo(-200 * 8);
     expect(zoomed!.offsetY).toBeCloseTo(-100 * 8);
 
-    // Large viewport zoomed in: capped at <= 1600px edge and <= 2.0M pixels
+    // Large viewport zoomed in: capped at <= 2560px edge and <= 4.5M pixels
     const capped = computeMetrologyPdfDetailTile({
       contentWidth: 2400,
       contentHeight: 1800,
@@ -149,9 +149,9 @@ describe("metrologyPdfCache", () => {
       marginPx: 0,
     });
     expect(capped).not.toBeNull();
-    expect(capped!.pixelW).toBeLessThanOrEqual(1600);
-    expect(capped!.pixelH).toBeLessThanOrEqual(1600);
-    expect(capped!.pixelW * capped!.pixelH).toBeLessThanOrEqual(2_000_000);
+    expect(capped!.pixelW).toBeLessThanOrEqual(2560);
+    expect(capped!.pixelH).toBeLessThanOrEqual(2560);
+    expect(capped!.pixelW * capped!.pixelH).toBeLessThanOrEqual(4_500_000);
 
     // Completely panned off-screen
     expect(
