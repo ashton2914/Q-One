@@ -3360,8 +3360,34 @@ export const DimensionSidebar = memo(function DimensionSidebar({
 
               <div className="space-y-3">
                 <div>
-                  <div className="mb-1.5 text-[10px] font-semibold uppercase tracking-wider text-neutral-400">
-                    {t("dimensions.filterKindHeading")}
+                  <div className="mb-1.5 flex items-center justify-between gap-2">
+                    <span className="text-[10px] font-semibold uppercase tracking-wider text-neutral-400">
+                      {t("dimensions.filterKindHeading")}
+                    </span>
+                    <button
+                      type="button"
+                      onClick={() =>
+                        onDimensionFilterChange({
+                          ...dimensionFilter,
+                          kinds:
+                            dimensionFilter.kinds.length === 6
+                              ? []
+                              : [
+                                  "linear",
+                                  "gdt",
+                                  "requirement",
+                                  "note",
+                                  "point",
+                                  "datum",
+                                ],
+                        })
+                      }
+                      className="text-[10px] font-medium text-blue-400 hover:text-blue-300"
+                    >
+                      {dimensionFilter.kinds.length === 6
+                        ? t("dimensions.filterDeselectAll")
+                        : t("dimensions.filterSelectAll")}
+                    </button>
                   </div>
                   <div className="flex flex-wrap gap-1.5">
                     {(
@@ -3433,10 +3459,35 @@ export const DimensionSidebar = memo(function DimensionSidebar({
                   </div>
                 </div>
 
-                {availableDimensionTypes.length > 0 && (
+                {availableDimensionTypes.length > 0 && (() => {
+                  const allDimensionTypesSelected = availableDimensionTypes.every(
+                    (dt) =>
+                      dimensionFilter.dimensionTypes.some(
+                        (s) => s.trim().toUpperCase() === dt.toUpperCase(),
+                      ),
+                  );
+                  return (
                   <div>
-                    <div className="mb-1.5 text-[10px] font-semibold uppercase tracking-wider text-neutral-400">
-                      {t("dimensions.filterDimensionTypeHeading")}
+                    <div className="mb-1.5 flex items-center justify-between gap-2">
+                      <span className="text-[10px] font-semibold uppercase tracking-wider text-neutral-400">
+                        {t("dimensions.filterDimensionTypeHeading")}
+                      </span>
+                      <button
+                        type="button"
+                        onClick={() =>
+                          onDimensionFilterChange({
+                            ...dimensionFilter,
+                            dimensionTypes: allDimensionTypesSelected
+                              ? []
+                              : [...availableDimensionTypes],
+                          })
+                        }
+                        className="text-[10px] font-medium text-blue-400 hover:text-blue-300"
+                      >
+                        {allDimensionTypesSelected
+                          ? t("dimensions.filterDeselectAll")
+                          : t("dimensions.filterSelectAll")}
+                      </button>
                     </div>
                     <div className="flex max-h-28 flex-wrap gap-1.5 overflow-y-auto">
                       {availableDimensionTypes.map((dimType) => {
@@ -3473,7 +3524,8 @@ export const DimensionSidebar = memo(function DimensionSidebar({
                       })}
                     </div>
                   </div>
-                )}
+                  );
+                })()}
 
                 <div>
                   <div className="mb-1.5 text-[10px] font-semibold uppercase tracking-wider text-neutral-400">

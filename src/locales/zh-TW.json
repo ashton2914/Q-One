@@ -1368,5 +1368,7 @@
   "dimensions.filterReviewClean": "無問題",
   "dimensions.filterShowingCount": "顯示 {shown} / {total}",
   "dimensions.filterEmptyTitle": "沒有符合目前篩選條件的標註。",
-  "dimensions.filterDimensionTypeHeading": "尺寸類型"
+  "dimensions.filterDimensionTypeHeading": "尺寸類型",
+  "dimensions.filterSelectAll": "全選",
+  "dimensions.filterDeselectAll": "全不選"
 }
