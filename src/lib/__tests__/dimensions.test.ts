@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import {
   DEFAULT_DIMENSION_FILTER,
   assignPointsToLinkedSet,
+  collectAvailableDimensionTypes,
   computePointDragGhostPosition,
   countActiveDimensionFilters,
   countEffectiveLinkedPoints,
@@ -926,6 +927,7 @@ describe("searchDimensions", () => {
         list,
         {
           kinds: [],
+          dimensionTypes: [],
           placement: "placed",
           review: "flagged",
         },
@@ -938,6 +940,7 @@ describe("searchDimensions", () => {
         list,
         {
           kinds: [],
+          dimensionTypes: [],
           placement: "unplaced",
           review: "all",
         },
@@ -950,6 +953,7 @@ describe("searchDimensions", () => {
         list,
         {
           kinds: [],
+          dimensionTypes: [],
           placement: "all",
           review: "clean",
         },
@@ -960,9 +964,38 @@ describe("searchDimensions", () => {
     expect(
       filterDimensions(
         list,
-        { kinds: ["linear"], placement: "placed", review: "clean" },
+        {
+          kinds: ["linear"],
+          dimensionTypes: [],
+          placement: "placed",
+          review: "clean",
+        },
         { alwaysIncludeIds: new Set(["gdt-1"]), reviewResults },
       ).map((d) => d.id),
     ).toEqual(["lin-1", "gdt-1"]);
+  });
+
+  it("collects unique dimensionTypes and filters case-insensitively by dimensionType", () => {
+    const dims = [
+      makeDim({ id: "a", dimensionType: " FAI " }),
+      makeDim({ id: "b", dimensionType: "cpk" }),
+      makeDim({ id: "c", dimensionType: "fai" }),
+      makeDim({ id: "d", dimensionType: "" }),
+    ];
+
+    expect(collectAvailableDimensionTypes(dims)).toEqual(["cpk", "FAI"]);
+
+    const byType = {
+      ...DEFAULT_DIMENSION_FILTER,
+      dimensionTypes: ["fai"],
+    };
+    expect(isDimensionFilterActive(byType)).toBe(true);
+    expect(countActiveDimensionFilters(byType)).toBe(1);
+    expect(filterDimensions(dims, byType).map((d) => d.id)).toEqual(["a", "c"]);
+    expect(
+      filterDimensions(dims, byType, {
+        alwaysIncludeIds: new Set(["d"]),
+      }).map((d) => d.id),
+    ).toEqual(["a", "c", "d"]);
   });
 });

@@ -1367,5 +1367,6 @@
   "dimensions.filterReviewFlagged": "有问题",
   "dimensions.filterReviewClean": "无问题",
   "dimensions.filterShowingCount": "显示 {shown} / {total}",
-  "dimensions.filterEmptyTitle": "没有符合当前筛选条件的标注。"
+  "dimensions.filterEmptyTitle": "没有符合当前筛选条件的标注。",
+  "dimensions.filterDimensionTypeHeading": "尺寸类型"
 }

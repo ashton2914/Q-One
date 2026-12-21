@@ -1367,5 +1367,6 @@
   "dimensions.filterReviewFlagged": "Con alertas",
   "dimensions.filterReviewClean": "Sin alertas",
   "dimensions.filterShowingCount": "Mostrando {shown} / {total}",
-  "dimensions.filterEmptyTitle": "Ninguna anotación coincide con los filtros actuales."
+  "dimensions.filterEmptyTitle": "Ninguna anotación coincide con los filtros actuales.",
+  "dimensions.filterDimensionTypeHeading": "Tipo de cota"
 }

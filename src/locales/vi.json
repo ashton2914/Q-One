@@ -1367,5 +1367,6 @@
   "dimensions.filterReviewFlagged": "Có vấn đề",
   "dimensions.filterReviewClean": "Đạt",
   "dimensions.filterShowingCount": "Hiển thị {shown} / {total}",
-  "dimensions.filterEmptyTitle": "Không có chú thích nào khớp với bộ lọc hiện tại."
+  "dimensions.filterEmptyTitle": "Không có chú thích nào khớp với bộ lọc hiện tại.",
+  "dimensions.filterDimensionTypeHeading": "Loại kích thước"
 }

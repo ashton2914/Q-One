@@ -1367,5 +1367,6 @@
   "dimensions.filterReviewFlagged": "Signalé",
   "dimensions.filterReviewClean": "Conforme",
   "dimensions.filterShowingCount": "Affichage {shown} / {total}",
-  "dimensions.filterEmptyTitle": "Aucune annotation ne correspond aux filtres actuels."
+  "dimensions.filterEmptyTitle": "Aucune annotation ne correspond aux filtres actuels.",
+  "dimensions.filterDimensionTypeHeading": "Type de cote"
 }

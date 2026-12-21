@@ -1367,5 +1367,6 @@
   "dimensions.filterReviewFlagged": "Markiert",
   "dimensions.filterReviewClean": "Ohne Befund",
   "dimensions.filterShowingCount": "{shown} / {total} angezeigt",
-  "dimensions.filterEmptyTitle": "Keine Anmerkungen entsprechen den aktuellen Filtern."
+  "dimensions.filterEmptyTitle": "Keine Anmerkungen entsprechen den aktuellen Filtern.",
+  "dimensions.filterDimensionTypeHeading": "Maßtyp"
 }

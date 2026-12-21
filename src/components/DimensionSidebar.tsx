@@ -55,6 +55,7 @@ import {
 import {
   DEFAULT_DIMENSION_FILTER,
   assignPointsToLinkedSet,
+  collectAvailableDimensionTypes,
   compareAnnotationId,
   computePointDragGhostPosition,
   countActiveDimensionFilters,
@@ -2487,6 +2488,10 @@ export const DimensionSidebar = memo(function DimensionSidebar({
 
   const isFilterActive = isDimensionFilterActive(dimensionFilter);
   const activeFilterCount = countActiveDimensionFilters(dimensionFilter);
+  const availableDimensionTypes = useMemo(
+    () => collectAvailableDimensionTypes(dimensions),
+    [dimensions],
+  );
 
   const displayedDimensions = useMemo(() => {
     if (!isFilterActive) return dimensions;
@@ -3427,6 +3432,48 @@ export const DimensionSidebar = memo(function DimensionSidebar({
                     })}
                   </div>
                 </div>
+
+                {availableDimensionTypes.length > 0 && (
+                  <div>
+                    <div className="mb-1.5 text-[10px] font-semibold uppercase tracking-wider text-neutral-400">
+                      {t("dimensions.filterDimensionTypeHeading")}
+                    </div>
+                    <div className="flex max-h-28 flex-wrap gap-1.5 overflow-y-auto">
+                      {availableDimensionTypes.map((dimType) => {
+                        const active = dimensionFilter.dimensionTypes.some(
+                          (tVal) =>
+                            tVal.trim().toUpperCase() === dimType.toUpperCase(),
+                        );
+                        return (
+                          <button
+                            key={dimType}
+                            type="button"
+                            onClick={() => {
+                              const nextTypes = active
+                                ? dimensionFilter.dimensionTypes.filter(
+                                    (tVal) =>
+                                      tVal.trim().toUpperCase() !==
+                                      dimType.toUpperCase(),
+                                  )
+                                : [...dimensionFilter.dimensionTypes, dimType];
+                              onDimensionFilterChange({
+                                ...dimensionFilter,
+                                dimensionTypes: nextTypes,
+                              });
+                            }}
+                            className={`rounded border px-2 py-0.5 font-mono text-[10px] font-medium transition-colors ${
+                              active
+                                ? "border-blue-500/60 bg-blue-500/20 text-blue-200"
+                                : "border-neutral-800 bg-neutral-900 text-neutral-400 hover:border-neutral-700 hover:text-neutral-200"
+                            }`}
+                          >
+                            {dimType}
+                          </button>
+                        );
+                      })}
+                    </div>
+                  </div>
+                )}
 
                 <div>
                   <div className="mb-1.5 text-[10px] font-semibold uppercase tracking-wider text-neutral-400">

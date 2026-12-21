@@ -1367,5 +1367,6 @@
   "dimensions.filterReviewFlagged": "이슈 있음",
   "dimensions.filterReviewClean": "정상",
   "dimensions.filterShowingCount": "{shown} / {total} 표시 중",
-  "dimensions.filterEmptyTitle": "현재 필터와 일치하는 주석이 없습니다."
+  "dimensions.filterEmptyTitle": "현재 필터와 일치하는 주석이 없습니다.",
+  "dimensions.filterDimensionTypeHeading": "치수 유형"
 }

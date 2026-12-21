@@ -1367,5 +1367,6 @@
   "dimensions.filterReviewFlagged": "Flagged",
   "dimensions.filterReviewClean": "Clean",
   "dimensions.filterShowingCount": "Showing {shown} / {total}",
-  "dimensions.filterEmptyTitle": "No annotations match the current filters."
+  "dimensions.filterEmptyTitle": "No annotations match the current filters.",
+  "dimensions.filterDimensionTypeHeading": "Dimension Type"
 }

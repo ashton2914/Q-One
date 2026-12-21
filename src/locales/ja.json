@@ -1367,5 +1367,6 @@
   "dimensions.filterReviewFlagged": "指摘あり",
   "dimensions.filterReviewClean": "問題なし",
   "dimensions.filterShowingCount": "{shown} / {total} 件を表示",
-  "dimensions.filterEmptyTitle": "現在のフィルターに一致する注釈がありません。"
+  "dimensions.filterEmptyTitle": "現在のフィルターに一致する注釈がありません。",
+  "dimensions.filterDimensionTypeHeading": "寸法タイプ"
 }
