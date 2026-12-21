@@ -784,3 +784,97 @@ export function scaleCropToRenderZoom(
   }
   return { x, y, width, height };
 }
+
+export interface NormalizedViewportWindow {
+  minX: number;
+  minY: number;
+  maxX: number;
+  maxY: number;
+}
+
+/**
+ * Computes the visible portion of a page in normalized `[0, 1]` coordinates,
+ * expanded by `overscanRatio` of the visible span on each side so DOM-culled
+ * overlays retain an offscreen buffer during panning. Returns `null` when the
+ * page does not intersect the container.
+ */
+export function computeBufferedViewportNorm(
+  pageRect: PageRect,
+  containerRect: PageRect,
+  overscanRatio = 0.45,
+): NormalizedViewportWindow | null {
+  if (
+    pageRect.width <= 0 ||
+    pageRect.height <= 0 ||
+    containerRect.width <= 0 ||
+    containerRect.height <= 0
+  ) {
+    return null;
+  }
+
+  const visLeft = Math.max(pageRect.left, containerRect.left);
+  const visTop = Math.max(pageRect.top, containerRect.top);
+  const visRight = Math.min(
+    pageRect.left + pageRect.width,
+    containerRect.left + containerRect.width,
+  );
+  const visBottom = Math.min(
+    pageRect.top + pageRect.height,
+    containerRect.top + containerRect.height,
+  );
+
+  if (visRight <= visLeft || visBottom <= visTop) {
+    return null;
+  }
+
+  const rawMinX = (visLeft - pageRect.left) / pageRect.width;
+  const rawMaxX = (visRight - pageRect.left) / pageRect.width;
+  const rawMinY = (visTop - pageRect.top) / pageRect.height;
+  const rawMaxY = (visBottom - pageRect.top) / pageRect.height;
+
+  const spanX = rawMaxX - rawMinX;
+  const spanY = rawMaxY - rawMinY;
+  const padX = Math.max(0, overscanRatio) * spanX;
+  const padY = Math.max(0, overscanRatio) * spanY;
+
+  return {
+    minX: Math.max(0, rawMinX - padX),
+    minY: Math.max(0, rawMinY - padY),
+    maxX: Math.min(1, rawMaxX + padX),
+    maxY: Math.min(1, rawMaxY + padY),
+  };
+}
+
+/**
+ * Hysteresis check for buffered viewport culling: returns `true` only when the
+ * unbuffered visible region approaches within `marginThreshold` of a buffered
+ * window edge (or when `currentWindow` is null), avoiding React state churn on
+ * small pans.
+ */
+export function shouldUpdateCullWindow(
+  currentWindow: NormalizedViewportWindow | null,
+  visibleNorm: NormalizedViewportWindow | null,
+  marginThreshold = 0.12,
+): boolean {
+  if (!visibleNorm) return currentWindow !== null;
+  if (!currentWindow) return true;
+
+  const visSpanX = Math.max(0.001, visibleNorm.maxX - visibleNorm.minX);
+  const visSpanY = Math.max(0.001, visibleNorm.maxY - visibleNorm.minY);
+  const marginX = visSpanX * marginThreshold;
+  const marginY = visSpanY * marginThreshold;
+
+  if (currentWindow.minX > 0 && visibleNorm.minX < currentWindow.minX + marginX) {
+    return true;
+  }
+  if (currentWindow.maxX < 1 && visibleNorm.maxX > currentWindow.maxX - marginX) {
+    return true;
+  }
+  if (currentWindow.minY > 0 && visibleNorm.minY < currentWindow.minY + marginY) {
+    return true;
+  }
+  if (currentWindow.maxY < 1 && visibleNorm.maxY > currentWindow.maxY - marginY) {
+    return true;
+  }
+  return false;
+}

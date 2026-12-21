@@ -1351,5 +1351,8 @@
   "app.annotsetRefMetrology": "測定設計",
   "app.annotsetRefMeasurement": "測定データ",
   "app.confirmDeleteLockedAnnotset": "ロック済み Annotset \"{name}\" を削除しますか？",
-  "app.confirmDeleteLockedAnnotsetWithCount": "ロック済み Annotset \"{name}\" とその {count} 件の注記を削除しますか？"
+  "app.confirmDeleteLockedAnnotsetWithCount": "ロック済み Annotset \"{name}\" とその {count} 件の注記を削除しますか？",
+  "preferences.display.gpuTitle": "高パフォーマンス GPU アクセラレーションを優先",
+  "preferences.display.gpuDesc": "Windows でディスクリート GPU によるハードウェアラスタライズを要求し、PDF のパンとズームを滑らかにします（再起動が必要）。",
+  "preferences.display.gpuRestartBadge": "再起動が必要"
 }

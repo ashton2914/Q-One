@@ -5,10 +5,12 @@ import {
   clientPointToNormalized,
   collapseOverlappingMarkers,
   computeNonOverlappingLabelOffsets,
+  filterMarkersInViewport,
   findMarkersAtPixelPoint,
   findMarkersInRect,
   normalizedToPixel,
   normalizeRectFromPoints,
+  type NormalizedViewportBounds,
 } from "../lib/coordinates";
 import { getAnnotationKind } from "../lib/annotations";
 import { formatTolerance } from "../lib/dimensions";
@@ -58,6 +60,8 @@ export interface BalloonOverlayProps {
     updates: Array<{ id: string; marker: MarkerPosition }>,
   ) => void;
   passthroughMarkers?: boolean;
+  viewportCullWindow?: NormalizedViewportBounds | null;
+  isPanning?: boolean;
   onPlaceMarker: (dimensionId: string, marker: MarkerPosition) => void;
   onAddCaptureRegion?: (rect: {
     page: number;
@@ -144,6 +148,8 @@ export const BalloonOverlay = memo(function BalloonOverlay({
   onToggleBatchMoveIds,
   onBatchMoveMarkers,
   passthroughMarkers = false,
+  viewportCullWindow = null,
+  isPanning = false,
   onPlaceMarker,
   onAddCaptureRegion,
   onPointEntryClick,
@@ -933,10 +939,52 @@ export const BalloonOverlay = memo(function BalloonOverlay({
     dimensions,
   ]);
 
+  const culledMarkers = useMemo(() => {
+    if (!viewportCullWindow) return renderedMarkers;
+    return filterMarkersInViewport(
+      renderedMarkers,
+      viewportCullWindow,
+      (entry) => {
+        const m = entry.primary.marker;
+        if (!m) return null;
+        const isPt = getAnnotationKind(entry.primary) === "point";
+        return {
+          x: m.x,
+          y: m.y,
+          width: isPt ? 0 : m.width || DEFAULT_CLICK_BOX_W,
+          height: isPt ? 0 : m.height || DEFAULT_CLICK_BOX_H,
+        };
+      },
+      (entry) => {
+        const id = entry.primary.id;
+        return (
+          selectedIdSet.has(id) ||
+          linkedPointIdSet.has(id) ||
+          linkedNoteIdSet.has(id) ||
+          id === editingDimensionId ||
+          boxDrag?.dimensionId === id ||
+          (isBatchMoving && entry.members.some((m) => batchMoveSelectedSet.has(m.id)))
+        );
+      },
+    );
+  }, [
+    renderedMarkers,
+    viewportCullWindow,
+    selectedDimensionId,
+    selectedDimensionIds,
+    editingDimensionId,
+    boxDrag?.dimensionId,
+    isBatchMoving,
+    batchMoveSelectedSet,
+    dimensions,
+  ]);
+
+  const isDensePage = renderedMarkers.length > 80;
+
   const labelOffsets = useMemo(
     () =>
       computeNonOverlappingLabelOffsets(
-        renderedMarkers.map((entry) => {
+        culledMarkers.map((entry) => {
           const dim = entry.primary;
           const baseMarker = dim.marker!;
           const previewMarker = groupTransformDrag?.moved
@@ -968,7 +1016,7 @@ export const BalloonOverlay = memo(function BalloonOverlay({
         width,
         height,
       ),
-    [renderedMarkers, boxDrag, groupTransformDrag, width, height, t],
+    [culledMarkers, boxDrag, groupTransformDrag, width, height, t],
   );
 
   return (
@@ -1003,7 +1051,7 @@ export const BalloonOverlay = memo(function BalloonOverlay({
             : "pointer-events-none"
       }`}
     >
-      {renderedMarkers.map((entry) => {
+      {culledMarkers.map((entry) => {
         const dim = entry.primary;
         const baseMarker = dim.marker!;
         const previewMarker = groupTransformDrag?.moved
@@ -1075,12 +1123,14 @@ export const BalloonOverlay = memo(function BalloonOverlay({
                 left: `${x * 100}%`,
                 top: `${y * 100}%`,
               }}
-              className={`absolute -translate-x-1/2 -translate-y-1/2 transition-opacity ${
+              className={`absolute -translate-x-1/2 -translate-y-1/2 ${
+                isDensePage ? "" : "transition-opacity "
+              }${
                 isSelected || isLinkedToSelected ? "z-30" : "z-20"
               } ${
                 isDimmed ? "opacity-35 hover:opacity-85" : "opacity-100"
               } ${
-                isDrawActive
+                isDrawActive || isPanning
                   ? "pointer-events-none"
                   : passthroughMarkers
                     ? "pointer-events-none"
@@ -1093,7 +1143,9 @@ export const BalloonOverlay = memo(function BalloonOverlay({
             >
               {/* Crisp precision point dot with subtle outer halo */}
               <div
-                className={`flex h-4 w-4 items-center justify-center rounded-full border-[1.5px] transition-colors ${
+                className={`flex h-4 w-4 items-center justify-center rounded-full border-[1.5px] ${
+                  isDensePage ? "" : "transition-colors "
+                }${
                   isBatchMoving && isInBatchSelection
                     ? "border-blue-400 bg-blue-500/25 shadow-[0_0_0_2.5px_rgba(59,130,246,0.35)]"
                     : isDimmed
@@ -1123,7 +1175,9 @@ export const BalloonOverlay = memo(function BalloonOverlay({
                       }
                     : undefined
                 }
-                className={`pointer-events-none absolute whitespace-nowrap rounded-[2px] px-1 py-[1px] font-mono text-[10px] font-semibold leading-tight shadow-sm ${
+                className={`pointer-events-none absolute whitespace-nowrap rounded-[2px] px-1 py-[1px] font-mono text-[10px] font-semibold leading-tight ${
+                  isDensePage && !isSelected && !isLinkedToSelected ? "" : "shadow-sm "
+                }${
                   isBatchMoving && isInBatchSelection
                     ? "bg-blue-600 text-white"
                     : isDimmed
@@ -1165,7 +1219,11 @@ export const BalloonOverlay = memo(function BalloonOverlay({
               minWidth: "12px",
               minHeight: "10px",
             }}
-            className={`absolute rounded-[2px] border-[1.5px] transition-[opacity,background-color,border-color,box-shadow] ${
+            className={`absolute rounded-[2px] border-[1.5px] ${
+              isDensePage && !isSelected && !isLinkedNoteToSelected
+                ? ""
+                : "transition-[opacity,background-color,border-color,box-shadow] "
+            }${
               isBatchMoving && isInBatchSelection
                 ? "z-30 border-blue-400 bg-blue-500/15 shadow-[0_0_0_2px_rgba(59,130,246,0.28)]"
                 : isDimmed
@@ -1176,7 +1234,7 @@ export const BalloonOverlay = memo(function BalloonOverlay({
             } ${
               isDimmed ? "opacity-35 hover:opacity-85" : "opacity-100"
             } ${
-              isBatchMoving || placingDimensionId || passthroughMarkers
+              isBatchMoving || placingDimensionId || passthroughMarkers || isPanning
                 ? "pointer-events-none"
                 : !isEditing
                   ? "pointer-events-auto cursor-pointer"
@@ -1194,7 +1252,9 @@ export const BalloonOverlay = memo(function BalloonOverlay({
                     }
                   : { left: "-1px", bottom: "100%" }
               }
-              className={`pointer-events-none absolute whitespace-nowrap rounded-[2px] px-1 py-[1px] font-mono text-[10px] font-semibold leading-tight shadow-sm ${
+              className={`pointer-events-none absolute whitespace-nowrap rounded-[2px] px-1 py-[1px] font-mono text-[10px] font-semibold leading-tight ${
+                isDensePage && !isSelected && !isLinkedNoteToSelected ? "" : "shadow-sm "
+              }${
                 isBatchMoving && isInBatchSelection
                   ? "bg-blue-600 text-white"
                   : isDimmed

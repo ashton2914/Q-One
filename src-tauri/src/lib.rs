@@ -42,8 +42,43 @@ fn set_ui_zoom(app: tauri::AppHandle, scale_factor: f64) -> Result<f64, String> 
     Ok(normalized)
 }
 
+pub fn merge_webview2_gpu_args(existing: Option<&str>, enabled: bool) -> Option<String> {
+    if !enabled {
+        return None;
+    }
+    const GPU_FLAGS: [&str; 3] = [
+        "--force_high_performance_gpu",
+        "--enable-gpu-rasterization",
+        "--enable-zero-copy",
+    ];
+    let mut parts: Vec<&str> = existing
+        .unwrap_or("")
+        .split_whitespace()
+        .filter(|s| !s.is_empty())
+        .collect();
+    for flag in GPU_FLAGS {
+        if !parts.contains(&flag) {
+            parts.push(flag);
+        }
+    }
+    Some(parts.join(" "))
+}
+
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
+    #[cfg(target_os = "windows")]
+    {
+        let initial_gpu_pref = settings::load_app_settings()
+            .map(|s| s.prefer_high_performance_gpu)
+            .unwrap_or(false);
+        let existing_args = std::env::var("WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS").ok();
+        if let Some(merged) =
+            merge_webview2_gpu_args(existing_args.as_deref(), initial_gpu_pref)
+        {
+            std::env::set_var("WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS", merged);
+        }
+    }
+
     let project_state = project::AppState::default();
     let mcp_state = mcp::McpState::new(project_state.windows_map());
     let window_registry = windows::WindowRegistry::new();
@@ -216,7 +251,7 @@ pub fn run() {
 
 #[cfg(test)]
 mod tests {
-    use super::{resolve_startup_project_path, resolve_window_title};
+    use super::{merge_webview2_gpu_args, resolve_startup_project_path, resolve_window_title};
 
     #[test]
     fn resolve_window_title_trims_non_empty_values() {
@@ -262,6 +297,29 @@ mod tests {
         assert_eq!(
             resolve_startup_project_path(["q-one.exe", "--devtools", "notes.pdf"]),
             None
+        );
+    }
+
+    #[test]
+    fn merge_webview2_gpu_args_handles_disabled_and_deduplicates() {
+        assert_eq!(merge_webview2_gpu_args(None, false), None);
+        assert_eq!(
+            merge_webview2_gpu_args(Some("--enable-logging"), false),
+            None
+        );
+        assert_eq!(
+            merge_webview2_gpu_args(None, true).as_deref(),
+            Some("--force_high_performance_gpu --enable-gpu-rasterization --enable-zero-copy")
+        );
+        assert_eq!(
+            merge_webview2_gpu_args(
+                Some("--enable-logging --enable-zero-copy"),
+                true
+            )
+            .as_deref(),
+            Some(
+                "--enable-logging --enable-zero-copy --force_high_performance_gpu --enable-gpu-rasterization"
+            )
         );
     }
 }

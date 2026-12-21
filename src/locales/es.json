@@ -1351,5 +1351,8 @@
   "app.annotsetRefMetrology": "Metrología",
   "app.annotsetRefMeasurement": "Medición",
   "app.confirmDeleteLockedAnnotset": "¿Eliminar el Annotset bloqueado \"{name}\"?",
-  "app.confirmDeleteLockedAnnotsetWithCount": "¿Eliminar el Annotset bloqueado \"{name}\" y sus {count} anotación(es)?"
+  "app.confirmDeleteLockedAnnotsetWithCount": "¿Eliminar el Annotset bloqueado \"{name}\" y sus {count} anotación(es)?",
+  "preferences.display.gpuTitle": "Preferir aceleración GPU de alto rendimiento",
+  "preferences.display.gpuDesc": "Solicita rasterización por hardware en GPU dedicada en Windows para un desplazamiento y zoom de PDF más fluidos (requiere reinicio).",
+  "preferences.display.gpuRestartBadge": "Requiere reinicio"
 }

@@ -45,6 +45,7 @@ import {
 import {
   canUseCompareTool,
   computeAnchoredScroll,
+  computeBufferedViewportNorm,
   computeCenterRegionScroll,
   computeFitZoom,
   computeHighlightAutoZoom,
@@ -59,6 +60,8 @@ import {
   shouldApplyFit,
   shouldApplyScrollToPageRequest,
   shouldRenderDetailTile,
+  shouldUpdateCullWindow,
+  type NormalizedViewportWindow,
   type PageCrop,
   type PageDimensions,
   type ViewerPanKey,
@@ -312,6 +315,7 @@ interface PdfPageItemProps {
   gridAddAxis?: "x" | "y" | null;
   highlightedGridZone?: string | null;
   isPageHighlighted?: boolean;
+  isPanning?: boolean;
   onAddGridLine?: (page: number, axis: "x" | "y", value: number) => void;
   onMoveGridLine?: (
     page: number,
@@ -364,6 +368,7 @@ const PdfPageItem = memo(function PdfPageItem({
   gridAddAxis = null,
   highlightedGridZone = null,
   isPageHighlighted = false,
+  isPanning = false,
   onAddGridLine,
   onMoveGridLine,
   onRemoveGridLine,
@@ -380,6 +385,10 @@ const PdfPageItem = memo(function PdfPageItem({
   const displayZoomRef = useRef<number>(displayZoom);
   displayZoomRef.current = displayZoom;
   const [isVisible, setIsVisible] = useState<boolean>(pageNumber <= 2);
+  const [cullWindow, setCullWindow] =
+    useState<NormalizedViewportWindow | null>(null);
+  const cullWindowRef = useRef<NormalizedViewportWindow | null>(null);
+  cullWindowRef.current = cullWindow;
 
   // Initialize detail canvas imperative geometry once on mount
   useLayoutEffect(() => {
@@ -627,7 +636,7 @@ const PdfPageItem = memo(function PdfPageItem({
       return;
     }
 
-    const rawCrop = computeVisiblePageCrop(pageRect, containerRect, 80);
+    const rawCrop = computeVisiblePageCrop(pageRect, containerRect, 160);
     const crop = rawCrop
       ? scaleCropToRenderZoom(
           rawCrop,
@@ -821,6 +830,54 @@ const PdfPageItem = memo(function PdfPageItem({
     !captureMode &&
     !pointEntryActive;
 
+  // Hysteresis-buffered viewport DOM culling when zoomed in on dense pages (>60 dimensions)
+  const shouldUseCullWindow = isVisible && dimensions.length > 60;
+  useEffect(() => {
+    if (!shouldUseCullWindow || !scrollContainer || !wrapperRef.current) {
+      if (cullWindowRef.current !== null) {
+        setCullWindow(null);
+      }
+      return;
+    }
+
+    let rafId: number | null = null;
+    const evaluate = () => {
+      rafId = null;
+      const el = wrapperRef.current;
+      if (!el) return;
+      const pRect = el.getBoundingClientRect();
+      const cRect = scrollContainer.getBoundingClientRect();
+      if (pRect.width <= cRect.width && pRect.height <= cRect.height) {
+        if (cullWindowRef.current !== null) {
+          setCullWindow(null);
+        }
+        return;
+      }
+      const unbuffered = computeBufferedViewportNorm(pRect, cRect, 0);
+      if (shouldUpdateCullWindow(cullWindowRef.current, unbuffered)) {
+        const next = computeBufferedViewportNorm(pRect, cRect, 0.45);
+        setCullWindow(next);
+      }
+    };
+
+    const onScrollOrResize = () => {
+      if (rafId === null) {
+        rafId = window.requestAnimationFrame(evaluate);
+      }
+    };
+
+    evaluate();
+    scrollContainer.addEventListener("scroll", onScrollOrResize, {
+      passive: true,
+    });
+    window.addEventListener("resize", onScrollOrResize);
+    return () => {
+      scrollContainer.removeEventListener("scroll", onScrollOrResize);
+      window.removeEventListener("resize", onScrollOrResize);
+      if (rafId !== null) window.cancelAnimationFrame(rafId);
+    };
+  }, [shouldUseCullWindow, scrollContainer, renderZoom, viewportEpoch]);
+
   const canvasFilter = buildPdfCanvasFilter(displaySettings);
 
   return (
@@ -884,6 +941,8 @@ const PdfPageItem = memo(function PdfPageItem({
           onToggleBatchMoveIds={onToggleBatchMoveIds}
           onBatchMoveMarkers={onBatchMoveMarkers}
           passthroughMarkers={isTextSelectable}
+          viewportCullWindow={cullWindow}
+          isPanning={isPanning}
           onPlaceMarker={onPlaceMarker}
           onAddCaptureRegion={onAddCaptureRegion}
           onPointEntryClick={onPointEntryClick}
@@ -2229,10 +2288,11 @@ export const PdfViewer = memo(function PdfViewer({
     const container = containerRef.current;
     if (!container || pageSizes.length === 0) return;
 
-    let rafId: number | null = null;
+    let pageTimer: number | null = null;
     let settleTimer: number | null = null;
+    const isMultiPage = pageSizes.length > 1;
     const updateActivePage = () => {
-      rafId = null;
+      pageTimer = null;
       const containerRect = container.getBoundingClientRect();
       const bounds: Array<{ page: number; top: number; height: number }> = [];
       pageElsRef.current.forEach((el, page) => {
@@ -2265,8 +2325,8 @@ export const PdfViewer = memo(function PdfViewer({
           top: container.scrollTop,
         };
       }
-      if (rafId === null) {
-        rafId = window.requestAnimationFrame(updateActivePage);
+      if (isMultiPage && pageTimer === null) {
+        pageTimer = window.setTimeout(updateActivePage, 100);
       }
       scheduleDetailRefresh();
     };
@@ -2276,7 +2336,7 @@ export const PdfViewer = memo(function PdfViewer({
     return () => {
       container.removeEventListener("scroll", onScroll);
       window.removeEventListener("resize", scheduleDetailRefresh);
-      if (rafId !== null) window.cancelAnimationFrame(rafId);
+      if (pageTimer !== null) window.clearTimeout(pageTimer);
       if (settleTimer !== null) window.clearTimeout(settleTimer);
     };
   }, [pageSizes.length, onPageChange]);
@@ -3670,6 +3730,7 @@ export const PdfViewer = memo(function PdfViewer({
                     : null
                 }
                 isPageHighlighted={highlightedPage?.page === idx + 1}
+                isPanning={isPanning}
                 onAddGridLine={onAddGridLine}
                 onMoveGridLine={onMoveGridLine}
                 onRemoveGridLine={onRemoveGridLine}

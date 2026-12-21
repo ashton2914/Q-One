@@ -1351,5 +1351,8 @@
   "app.annotsetRefMetrology": "量測設計",
   "app.annotsetRefMeasurement": "量測資料",
   "app.confirmDeleteLockedAnnotset": "是否刪除已鎖定的標註集「{name}」？",
-  "app.confirmDeleteLockedAnnotsetWithCount": "是否刪除已鎖定的標註集「{name}」及其包含的 {count} 個標註？"
+  "app.confirmDeleteLockedAnnotsetWithCount": "是否刪除已鎖定的標註集「{name}」及其包含的 {count} 個標註？",
+  "preferences.display.gpuTitle": "優先使用高效能 GPU 硬體加速",
+  "preferences.display.gpuDesc": "在 Windows 上請求使用獨立顯示卡進行硬體光柵化，以提升複雜圖面的拖曳與縮放流暢度（需重新啟動生效）。",
+  "preferences.display.gpuRestartBadge": "需重新啟動"
 }

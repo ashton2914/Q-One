@@ -1351,5 +1351,8 @@
   "app.annotsetRefMetrology": "계측 설계",
   "app.annotsetRefMeasurement": "측정 데이터",
   "app.confirmDeleteLockedAnnotset": "잠긴 Annotset \"{name}\"을(를) 삭제하시겠습니까?",
-  "app.confirmDeleteLockedAnnotsetWithCount": "잠긴 Annotset \"{name}\" 및 주석 {count}개를 삭제하시겠습니까?"
+  "app.confirmDeleteLockedAnnotsetWithCount": "잠긴 Annotset \"{name}\" 및 주석 {count}개를 삭제하시겠습니까?",
+  "preferences.display.gpuTitle": "고성능 GPU 하드웨어 가속 우선 사용",
+  "preferences.display.gpuDesc": "Windows에서 외장 GPU 하드웨어 래스터화를 요청하여 PDF 이동 및 확대를 더 부드럽게 합니다(재시작 필요).",
+  "preferences.display.gpuRestartBadge": "재시작 필요"
 }

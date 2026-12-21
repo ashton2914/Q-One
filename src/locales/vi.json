@@ -1351,5 +1351,8 @@
   "app.annotsetRefMetrology": "Thiết kế đo lường",
   "app.annotsetRefMeasurement": "Dữ liệu đo",
   "app.confirmDeleteLockedAnnotset": "Xóa Annotset đã khóa \"{name}\"?",
-  "app.confirmDeleteLockedAnnotsetWithCount": "Xóa Annotset đã khóa \"{name}\" và {count} chú thích của nó?"
+  "app.confirmDeleteLockedAnnotsetWithCount": "Xóa Annotset đã khóa \"{name}\" và {count} chú thích của nó?",
+  "preferences.display.gpuTitle": "Ưu tiên tăng tốc GPU hiệu năng cao",
+  "preferences.display.gpuDesc": "Yêu cầu raster hóa phần cứng bằng GPU rời trên Windows để kéo và thu phóng PDF mượt hơn (cần khởi động lại).",
+  "preferences.display.gpuRestartBadge": "Cần khởi động lại"
 }

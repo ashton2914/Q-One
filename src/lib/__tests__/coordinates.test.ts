@@ -6,6 +6,7 @@ import {
   clientPointToNormalized,
   collapseOverlappingMarkers,
   computeNonOverlappingLabelOffsets,
+  filterMarkersInViewport,
   findMarkersAtPixelPoint,
   findMarkersInRect,
   normalizedToPixel,
@@ -194,5 +195,39 @@ describe("coordinates", () => {
     );
     expect(clamped.dx).toBeCloseTo(0.1, 6);
     expect(clamped.dy).toBeCloseTo(-0.2, 6);
+  });
+
+  it("computes 1,200 non-overlapping label offsets quickly via spatial hash", () => {
+    const items = Array.from({ length: 1200 }, (_, i) => ({
+      id: `m-${i}`,
+      isPoint: i % 3 === 0,
+      px: (i % 40) * 50 + 20,
+      py: Math.floor(i / 40) * 40 + 20,
+      boxW: 36,
+      boxH: 18,
+      label: `D${i + 1}`,
+    }));
+    const t0 = performance.now();
+    const offsets = computeNonOverlappingLabelOffsets(items, 2400, 1600);
+    const elapsedMs = performance.now() - t0;
+    expect(offsets.size).toBe(1200);
+    expect(elapsedMs).toBeLessThan(200);
+  });
+
+  it("filters markers outside viewport while preserving alwaysInclude entries", () => {
+    const markers = [
+      { id: "in", x: 0.3, y: 0.3, width: 0.05, height: 0.05 },
+      { id: "edge", x: 0.18, y: 0.25, width: 0.05, height: 0.05 },
+      { id: "out", x: 0.85, y: 0.85, width: 0.05, height: 0.05 },
+      { id: "selected-out", x: 0.9, y: 0.9, width: 0.02, height: 0.02 },
+    ];
+    const filtered = filterMarkersInViewport(
+      markers,
+      { minX: 0.2, minY: 0.2, maxX: 0.6, maxY: 0.6 },
+      (m) => m,
+      (m) => m.id === "selected-out",
+    );
+    expect(filtered.map((m) => m.id)).toEqual(["in", "edge", "selected-out"]);
+    expect(filterMarkersInViewport(markers, null, (m) => m)).toEqual(markers);
   });
 });

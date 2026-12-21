@@ -585,6 +585,7 @@ export default function App() {
     uiZoom: DEFAULT_UI_ZOOM,
     mcp: { ...DEFAULT_MCP_SETTINGS },
     savedServers: [],
+    preferHighPerformanceGpu: false,
   });
   const activeLocale = useMemo(
     () => resolveLocale(appSettings.language),

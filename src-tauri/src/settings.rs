@@ -123,6 +123,8 @@ pub struct AppSettings {
     pub mcp: McpSettings,
     #[serde(default)]
     pub saved_servers: Vec<SavedServerConnection>,
+    #[serde(default)]
+    pub prefer_high_performance_gpu: bool,
 }
 
 impl Default for AppSettings {
@@ -136,6 +138,7 @@ impl Default for AppSettings {
             ui_zoom: default_ui_zoom(),
             mcp: McpSettings::default(),
             saved_servers: Vec::new(),
+            prefer_high_performance_gpu: false,
         }
     }
 }
@@ -240,6 +243,7 @@ mod tests {
             ui_zoom: 1.25,
             mcp: McpSettings::default(),
             saved_servers: Vec::new(),
+            prefer_high_performance_gpu: false,
         };
         save_settings_to_path(&path, &custom).unwrap();
         let loaded = load_settings_from_path(&path).unwrap();
@@ -347,6 +351,13 @@ mod tests {
         save_settings_to_path(&path, &custom).unwrap();
         let loaded = load_settings_from_path(&path).unwrap();
         assert_eq!(loaded.saved_servers, custom.saved_servers);
+        assert!(!loaded.prefer_high_performance_gpu);
+
+        custom.prefer_high_performance_gpu = true;
+        save_settings_to_path(&path, &custom).unwrap();
+        let loaded_gpu = load_settings_from_path(&path).unwrap();
+        assert!(loaded_gpu.prefer_high_performance_gpu);
+
         let _ = fs::remove_dir_all(path.parent().unwrap().parent().unwrap().parent().unwrap());
     }
 }

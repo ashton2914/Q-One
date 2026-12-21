@@ -50,6 +50,7 @@ export interface AppSettings {
   uiZoom: number;
   mcp: McpSettings;
   savedServers: SavedServerConnection[];
+  preferHighPerformanceGpu: boolean;
 }
 
 function normalizeSavedServers(value: unknown): SavedServerConnection[] {
@@ -650,6 +651,7 @@ export async function loadAppSettings(): Promise<AppSettings> {
       uiZoom: normalizeUiZoom(raw?.uiZoom),
       mcp: normalizeMcpSettings(raw?.mcp),
       savedServers: normalizeSavedServers(raw?.savedServers),
+      preferHighPerformanceGpu: Boolean(raw?.preferHighPerformanceGpu),
     };
   } catch {
     try {
@@ -665,6 +667,7 @@ export async function loadAppSettings(): Promise<AppSettings> {
           uiZoom: normalizeUiZoom(parsed?.uiZoom),
           mcp: normalizeMcpSettings(parsed?.mcp),
           savedServers: normalizeSavedServers(parsed?.savedServers),
+          preferHighPerformanceGpu: Boolean(parsed?.preferHighPerformanceGpu),
         };
       }
     } catch {
@@ -679,6 +682,7 @@ export async function loadAppSettings(): Promise<AppSettings> {
       uiZoom: DEFAULT_UI_ZOOM,
       mcp: { ...DEFAULT_MCP_SETTINGS },
       savedServers: [],
+      preferHighPerformanceGpu: false,
     };
   }
 }
@@ -719,6 +723,10 @@ export async function saveAppSettings(
       patch.savedServers !== undefined
         ? normalizeSavedServers(patch.savedServers)
         : existing.savedServers,
+    preferHighPerformanceGpu:
+      patch.preferHighPerformanceGpu !== undefined
+        ? Boolean(patch.preferHighPerformanceGpu)
+        : existing.preferHighPerformanceGpu,
   };
   try {
     await invoke<void>("save_app_settings", { settings: normalized });
