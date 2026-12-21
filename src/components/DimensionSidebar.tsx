@@ -20,6 +20,7 @@ import {
   Copy,
   CopyPlus,
   Crosshair,
+  Filter,
   FolderMinus,
   FolderPlus,
   GripVertical,
@@ -52,10 +53,14 @@ import {
   sanitizeGdtSpec,
 } from "../lib/annotations";
 import {
+  DEFAULT_DIMENSION_FILTER,
   assignPointsToLinkedSet,
+  collectAvailableDimensionTypes,
   compareAnnotationId,
   computePointDragGhostPosition,
+  countActiveDimensionFilters,
   countEffectiveLinkedPoints,
+  filterDimensions,
   findPointLinkedSet,
   findTypeCompletion,
   formatScopedAnnotationLabel,
@@ -63,9 +68,13 @@ import {
   getAnnotationPage,
   getAnnotationSectionKey,
   getLinkedPointCountMismatch,
+  isDimensionFilterActive,
   removePointsFromLinkedSets,
   searchDimensions,
   validateDimensionId,
+  type DimensionFilterState,
+  type DimensionPlacementFilter,
+  type DimensionReviewFilter,
 } from "../lib/dimensions";
 import { acquireDragSelectionGuard } from "../lib/dragSelectionGuard";
 import { evaluateFormulaInput } from "../lib/mathEval";
@@ -99,6 +108,8 @@ export interface DimensionSidebarProps {
   readOnly?: boolean;
   onDuplicateToEdit?: () => void;
   dimensions: Dimension[];
+  dimensionFilter?: DimensionFilterState;
+  onDimensionFilterChange?: (next: DimensionFilterState) => void;
   pointGroups?: PointGroup[];
   selectedDimensionId: string | null;
   selectedDimensionIds?: string[];
@@ -2392,6 +2403,8 @@ export const DimensionSidebar = memo(function DimensionSidebar({
   readOnly = false,
   onDuplicateToEdit,
   dimensions,
+  dimensionFilter = DEFAULT_DIMENSION_FILTER,
+  onDimensionFilterChange,
   pointGroups = [],
   selectedDimensionId,
   selectedDimensionIds,
@@ -2467,6 +2480,62 @@ export const DimensionSidebar = memo(function DimensionSidebar({
   const searchAnchorRef = useRef<HTMLDivElement | null>(null);
   const searchInputRef = useRef<HTMLInputElement | null>(null);
   const searchHighlightTimerRef = useRef<number | null>(null);
+  const [filterMenuPos, setFilterMenuPos] = useState<{
+    x: number;
+    y: number;
+  } | null>(null);
+  const filterButtonRef = useRef<HTMLButtonElement | null>(null);
+
+  const isFilterActive = isDimensionFilterActive(dimensionFilter);
+  const activeFilterCount = countActiveDimensionFilters(dimensionFilter);
+  const availableDimensionTypes = useMemo(
+    () => collectAvailableDimensionTypes(dimensions),
+    [dimensions],
+  );
+
+  const displayedDimensions = useMemo(() => {
+    if (!isFilterActive) return dimensions;
+    const alwaysInclude = new Set<string>();
+    if (editingDimensionId) alwaysInclude.add(editingDimensionId);
+    if (placingDimensionId) alwaysInclude.add(placingDimensionId);
+    return filterDimensions(dimensions, dimensionFilter, {
+      alwaysIncludeIds: alwaysInclude,
+      reviewResults,
+    });
+  }, [
+    dimensions,
+    dimensionFilter,
+    isFilterActive,
+    editingDimensionId,
+    placingDimensionId,
+    reviewResults,
+  ]);
+
+  useEffect(() => {
+    if (!filterMenuPos) return;
+    const close = (e?: Event) => {
+      if (
+        e?.target instanceof HTMLElement &&
+        (e.target.closest("[data-floating-menu='true']") ||
+          filterButtonRef.current?.contains(e.target))
+      ) {
+        return;
+      }
+      setFilterMenuPos(null);
+    };
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === "Escape") {
+        e.stopPropagation();
+        setFilterMenuPos(null);
+      }
+    };
+    window.addEventListener("pointerdown", close);
+    window.addEventListener("keydown", onKeyDown, true);
+    return () => {
+      window.removeEventListener("pointerdown", close);
+      window.removeEventListener("keydown", onKeyDown, true);
+    };
+  }, [filterMenuPos]);
 
   const [multiSelectedIds, setMultiSelectedIds] = useState<string[]>([]);
   const anchorIdRef = useRef<string | null>(null);
@@ -2537,8 +2606,10 @@ export const DimensionSidebar = memo(function DimensionSidebar({
         Array<{ dim: Dimension; globalIdx: number }>
       >();
       const unassigned: Array<{ dim: Dimension; globalIdx: number }> = [];
+      const globalIndexById = new Map(dimensions.map((d, i) => [d.id, i]));
 
-      dimensions.forEach((d, globalIdx) => {
+      displayedDimensions.forEach((d, idx) => {
+        const globalIdx = globalIndexById.get(d.id) ?? idx;
         if (getAnnotationKind(d) === "datum") {
           datums.push({ dim: d, globalIdx });
           return;
@@ -2592,7 +2663,7 @@ export const DimensionSidebar = memo(function DimensionSidebar({
         sections: nextSections,
         sectionItemsByKey: new Map(nextSections.map((s) => [s.key, s.items])),
       };
-    }, [dimensions, pageCount, t]);
+    }, [dimensions, displayedDimensions, pageCount, t]);
 
   const scrollListToElement = useCallback(
     (el: HTMLElement, block: ScrollLogicalPosition = "start") => {
@@ -2741,12 +2812,12 @@ export const DimensionSidebar = memo(function DimensionSidebar({
 
   const searchResult = useMemo(
     () =>
-      searchDimensions(dimensions, searchQuery, {
+      searchDimensions(displayedDimensions, searchQuery, {
         pointGroups,
         pageGrids,
         limit: 50,
       }),
-    [dimensions, searchQuery, pointGroups, pageGrids],
+    [displayedDimensions, searchQuery, pointGroups, pageGrids],
   );
 
   useEffect(() => {
@@ -2887,12 +2958,14 @@ export const DimensionSidebar = memo(function DimensionSidebar({
     if (e.shiftKey) {
       e.preventDefault();
       const anchorId = anchorIdRef.current ?? selectedDimensionId ?? dimId;
-      const anchorIdx = dimensions.findIndex((d) => d.id === anchorId);
-      const targetIdx = dimensions.findIndex((d) => d.id === dimId);
+      const anchorIdx = displayedDimensions.findIndex((d) => d.id === anchorId);
+      const targetIdx = displayedDimensions.findIndex((d) => d.id === dimId);
       if (anchorIdx !== -1 && targetIdx !== -1) {
         const start = Math.min(anchorIdx, targetIdx);
         const end = Math.max(anchorIdx, targetIdx);
-        const rangeIds = dimensions.slice(start, end + 1).map((d) => d.id);
+        const rangeIds = displayedDimensions
+          .slice(start, end + 1)
+          .map((d) => d.id);
         commitSelection(rangeIds, dimId);
         return;
       }
@@ -3131,84 +3204,415 @@ export const DimensionSidebar = memo(function DimensionSidebar({
 
       {hasProject && (
         <div className="border-b border-border-subtle px-2.5 py-1.5">
-          <div ref={searchAnchorRef} className="relative">
-            <Search className="pointer-events-none absolute left-2 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-ink-subtle" />
-            <Input
-              ref={searchInputRef}
-              type="text"
-              surface="on-chrome"
-              value={searchQuery}
-              onFocus={() => {
-                updateSearchAnchorRect();
-                setIsSearchOpen(true);
-              }}
-              onClick={() => {
-                updateSearchAnchorRect();
-                setIsSearchOpen(true);
-              }}
-              onChange={(e) => {
-                setSearchQuery(e.target.value);
-                updateSearchAnchorRect();
-                setIsSearchOpen(true);
-              }}
-              onKeyDown={(e) => {
-                if (e.nativeEvent.isComposing) return;
-                if (e.key === "ArrowDown") {
-                  if (searchResult.dimensions.length === 0) return;
-                  e.preventDefault();
+          <div className="flex items-center gap-1.5">
+            <div ref={searchAnchorRef} className="relative min-w-0 flex-1">
+              <Search className="pointer-events-none absolute left-2 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-ink-subtle" />
+              <Input
+                ref={searchInputRef}
+                type="text"
+                surface="on-chrome"
+                value={searchQuery}
+                onFocus={() => {
+                  updateSearchAnchorRect();
                   setIsSearchOpen(true);
-                  setSearchActiveIndex((prev) =>
-                    (prev + 1) % searchResult.dimensions.length,
-                  );
-                } else if (e.key === "ArrowUp") {
-                  if (searchResult.dimensions.length === 0) return;
-                  e.preventDefault();
-                  setIsSearchOpen(true);
-                  setSearchActiveIndex((prev) =>
-                    (prev - 1 + searchResult.dimensions.length) %
-                    searchResult.dimensions.length,
-                  );
-                } else if (e.key === "Enter") {
-                  if (isSearchOpen && searchResult.dimensions.length > 0) {
-                    e.preventDefault();
-                    const target =
-                      searchResult.dimensions[searchActiveIndex] ??
-                      searchResult.dimensions[0];
-                    if (target) {
-                      handleSelectSearchResult(target);
-                    }
-                  }
-                } else if (e.key === "Escape") {
-                  e.preventDefault();
-                  if (isSearchOpen) {
-                    setIsSearchOpen(false);
-                  } else if (searchQuery.length > 0) {
-                    setSearchQuery("");
-                  }
-                  searchInputRef.current?.blur();
-                }
-              }}
-              placeholder={t("dimensions.searchPlaceholder")}
-              aria-label={t("dimensions.searchPlaceholder")}
-              className="pl-7 pr-7"
-            />
-            {searchQuery.length > 0 && (
-              <button
-                type="button"
-                aria-label={t("dimensions.searchClear")}
-                title={t("dimensions.searchClear")}
-                onMouseDown={(e) => e.preventDefault()}
-                onClick={() => {
-                  setSearchQuery("");
-                  setSearchActiveIndex(0);
-                  searchInputRef.current?.focus();
                 }}
-                className="absolute right-1.5 top-1/2 -translate-y-1/2 rounded p-0.5 text-ink-muted hover:bg-surface-raised hover:text-ink-primary"
+                onClick={() => {
+                  updateSearchAnchorRect();
+                  setIsSearchOpen(true);
+                }}
+                onChange={(e) => {
+                  setSearchQuery(e.target.value);
+                  updateSearchAnchorRect();
+                  setIsSearchOpen(true);
+                }}
+                onKeyDown={(e) => {
+                  if (e.nativeEvent.isComposing) return;
+                  if (e.key === "ArrowDown") {
+                    if (searchResult.dimensions.length === 0) return;
+                    e.preventDefault();
+                    setIsSearchOpen(true);
+                    setSearchActiveIndex((prev) =>
+                      (prev + 1) % searchResult.dimensions.length,
+                    );
+                  } else if (e.key === "ArrowUp") {
+                    if (searchResult.dimensions.length === 0) return;
+                    e.preventDefault();
+                    setIsSearchOpen(true);
+                    setSearchActiveIndex((prev) =>
+                      (prev - 1 + searchResult.dimensions.length) %
+                      searchResult.dimensions.length,
+                    );
+                  } else if (e.key === "Enter") {
+                    if (isSearchOpen && searchResult.dimensions.length > 0) {
+                      e.preventDefault();
+                      const target =
+                        searchResult.dimensions[searchActiveIndex] ??
+                        searchResult.dimensions[0];
+                      if (target) {
+                        handleSelectSearchResult(target);
+                      }
+                    }
+                  } else if (e.key === "Escape") {
+                    e.preventDefault();
+                    if (isSearchOpen) {
+                      setIsSearchOpen(false);
+                    } else if (searchQuery.length > 0) {
+                      setSearchQuery("");
+                    }
+                    searchInputRef.current?.blur();
+                  }
+                }}
+                placeholder={t("dimensions.searchPlaceholder")}
+                aria-label={t("dimensions.searchPlaceholder")}
+                className="pl-7 pr-7"
+              />
+              {searchQuery.length > 0 && (
+                <button
+                  type="button"
+                  aria-label={t("dimensions.searchClear")}
+                  title={t("dimensions.searchClear")}
+                  onMouseDown={(e) => e.preventDefault()}
+                  onClick={() => {
+                    setSearchQuery("");
+                    setSearchActiveIndex(0);
+                    searchInputRef.current?.focus();
+                  }}
+                  className="absolute right-1.5 top-1/2 -translate-y-1/2 rounded p-0.5 text-ink-muted hover:bg-surface-raised hover:text-ink-primary"
+                >
+                  <X className="h-3 w-3" />
+                </button>
+              )}
+            </div>
+
+            {onDimensionFilterChange && (
+              <button
+                ref={filterButtonRef}
+                type="button"
+                aria-label={t("dimensions.filterTitle")}
+                aria-expanded={Boolean(filterMenuPos)}
+                title={t("dimensions.filterTitle")}
+                onClick={() => {
+                  if (filterMenuPos) {
+                    setFilterMenuPos(null);
+                    return;
+                  }
+                  const rect = filterButtonRef.current?.getBoundingClientRect();
+                  if (rect) {
+                    setFilterMenuPos({ x: rect.left, y: rect.bottom + 6 });
+                  }
+                }}
+                className={`inline-flex h-7 shrink-0 items-center gap-1 rounded border px-2 text-[11px] font-medium transition-colors ${
+                  isFilterActive || filterMenuPos
+                    ? "border-blue-500/60 bg-blue-500/15 text-blue-300"
+                    : "border-border-control bg-surface-canvas text-ink-secondary hover:border-border-focus hover:bg-surface-raised hover:text-ink-primary"
+                }`}
               >
-                <X className="h-3 w-3" />
+                <Filter className="h-3.5 w-3.5" />
+                {activeFilterCount > 0 && (
+                  <span className="rounded bg-blue-500/25 px-1 py-[0.5px] font-mono text-[10px] font-semibold text-blue-200">
+                    {activeFilterCount}
+                  </span>
+                )}
               </button>
             )}
           </div>
+
+          {isFilterActive && onDimensionFilterChange && (
+            <div className="mt-1.5 flex items-center justify-between gap-2 rounded border border-border-subtle bg-surface-canvas/70 px-2 py-1 text-[10px]">
+              <span className="font-mono text-ink-muted">
+                {t("dimensions.filterShowingCount", {
+                  shown: displayedDimensions.length,
+                  total: dimensions.length,
+                })}
+              </span>
+              <button
+                type="button"
+                onClick={() => onDimensionFilterChange(DEFAULT_DIMENSION_FILTER)}
+                className="font-medium text-blue-400 hover:text-blue-300"
+              >
+                {t("dimensions.filterClear")}
+              </button>
+            </div>
+          )}
+
+          {filterMenuPos && onDimensionFilterChange && (
+            <FloatingMenu
+              x={filterMenuPos.x}
+              y={filterMenuPos.y}
+              role="dialog"
+              aria-label={t("dimensions.filterTitle")}
+              onPointerDown={(e) => e.stopPropagation()}
+              className="w-64 rounded-md border border-neutral-700 bg-neutral-950/95 p-3 text-xs text-neutral-200 shadow-2xl backdrop-blur-md"
+            >
+              <div className="mb-2.5 flex items-center justify-between border-b border-neutral-800 pb-2">
+                <span className="text-[11px] font-semibold uppercase tracking-wider text-neutral-300">
+                  {t("dimensions.filterTitle")}
+                </span>
+                <button
+                  type="button"
+                  disabled={!isFilterActive}
+                  onClick={() => onDimensionFilterChange(DEFAULT_DIMENSION_FILTER)}
+                  className="rounded px-1.5 py-0.5 text-[10px] text-neutral-400 hover:bg-neutral-800 hover:text-neutral-100 disabled:cursor-not-allowed disabled:opacity-40"
+                >
+                  {t("dimensions.filterClear")}
+                </button>
+              </div>
+
+              <div className="space-y-3">
+                <div>
+                  <div className="mb-1.5 flex items-center justify-between gap-2">
+                    <span className="text-[10px] font-semibold uppercase tracking-wider text-neutral-400">
+                      {t("dimensions.filterKindHeading")}
+                    </span>
+                    <button
+                      type="button"
+                      onClick={() =>
+                        onDimensionFilterChange({
+                          ...dimensionFilter,
+                          kinds:
+                            dimensionFilter.kinds.length === 6
+                              ? []
+                              : [
+                                  "linear",
+                                  "gdt",
+                                  "requirement",
+                                  "note",
+                                  "point",
+                                  "datum",
+                                ],
+                        })
+                      }
+                      className="text-[10px] font-medium text-blue-400 hover:text-blue-300"
+                    >
+                      {dimensionFilter.kinds.length === 6
+                        ? t("dimensions.filterDeselectAll")
+                        : t("dimensions.filterSelectAll")}
+                    </button>
+                  </div>
+                  <div className="flex flex-wrap gap-1.5">
+                    {(
+                      [
+                        {
+                          kind: "linear" as AnnotationKind,
+                          label: "Linear",
+                          activeClass:
+                            "border-emerald-500/60 bg-emerald-500/20 text-emerald-200",
+                        },
+                        {
+                          kind: "gdt" as AnnotationKind,
+                          label: "GD&T",
+                          activeClass:
+                            "border-cyan-500/60 bg-cyan-500/20 text-cyan-200",
+                        },
+                        {
+                          kind: "requirement" as AnnotationKind,
+                          label: "Req",
+                          activeClass:
+                            "border-neutral-400/60 bg-neutral-700/60 text-neutral-100",
+                        },
+                        {
+                          kind: "note" as AnnotationKind,
+                          label: "Note",
+                          activeClass:
+                            "border-sky-500/60 bg-sky-500/20 text-sky-200",
+                        },
+                        {
+                          kind: "point" as AnnotationKind,
+                          label: "Point",
+                          activeClass:
+                            "border-purple-500/60 bg-purple-500/20 text-purple-200",
+                        },
+                        {
+                          kind: "datum" as AnnotationKind,
+                          label: "Datum",
+                          activeClass:
+                            "border-amber-500/60 bg-amber-500/20 text-amber-200",
+                        },
+                      ] as const
+                    ).map((opt) => {
+                      const active = dimensionFilter.kinds.includes(opt.kind);
+                      return (
+                        <button
+                          key={opt.kind}
+                          type="button"
+                          onClick={() => {
+                            const nextKinds = active
+                              ? dimensionFilter.kinds.filter(
+                                  (k) => k !== opt.kind,
+                                )
+                              : [...dimensionFilter.kinds, opt.kind];
+                            onDimensionFilterChange({
+                              ...dimensionFilter,
+                              kinds: nextKinds,
+                            });
+                          }}
+                          className={`rounded border px-2 py-0.5 font-mono text-[10px] font-medium transition-colors ${
+                            active
+                              ? opt.activeClass
+                              : "border-neutral-800 bg-neutral-900 text-neutral-400 hover:border-neutral-700 hover:text-neutral-200"
+                          }`}
+                        >
+                          {opt.label}
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
+
+                {availableDimensionTypes.length > 0 && (() => {
+                  const allDimensionTypesSelected = availableDimensionTypes.every(
+                    (dt) =>
+                      dimensionFilter.dimensionTypes.some(
+                        (s) => s.trim().toUpperCase() === dt.toUpperCase(),
+                      ),
+                  );
+                  return (
+                  <div>
+                    <div className="mb-1.5 flex items-center justify-between gap-2">
+                      <span className="text-[10px] font-semibold uppercase tracking-wider text-neutral-400">
+                        {t("dimensions.filterDimensionTypeHeading")}
+                      </span>
+                      <button
+                        type="button"
+                        onClick={() =>
+                          onDimensionFilterChange({
+                            ...dimensionFilter,
+                            dimensionTypes: allDimensionTypesSelected
+                              ? []
+                              : [...availableDimensionTypes],
+                          })
+                        }
+                        className="text-[10px] font-medium text-blue-400 hover:text-blue-300"
+                      >
+                        {allDimensionTypesSelected
+                          ? t("dimensions.filterDeselectAll")
+                          : t("dimensions.filterSelectAll")}
+                      </button>
+                    </div>
+                    <div className="flex max-h-28 flex-wrap gap-1.5 overflow-y-auto">
+                      {availableDimensionTypes.map((dimType) => {
+                        const active = dimensionFilter.dimensionTypes.some(
+                          (tVal) =>
+                            tVal.trim().toUpperCase() === dimType.toUpperCase(),
+                        );
+                        return (
+                          <button
+                            key={dimType}
+                            type="button"
+                            onClick={() => {
+                              const nextTypes = active
+                                ? dimensionFilter.dimensionTypes.filter(
+                                    (tVal) =>
+                                      tVal.trim().toUpperCase() !==
+                                      dimType.toUpperCase(),
+                                  )
+                                : [...dimensionFilter.dimensionTypes, dimType];
+                              onDimensionFilterChange({
+                                ...dimensionFilter,
+                                dimensionTypes: nextTypes,
+                              });
+                            }}
+                            className={`rounded border px-2 py-0.5 font-mono text-[10px] font-medium transition-colors ${
+                              active
+                                ? "border-blue-500/60 bg-blue-500/20 text-blue-200"
+                                : "border-neutral-800 bg-neutral-900 text-neutral-400 hover:border-neutral-700 hover:text-neutral-200"
+                            }`}
+                          >
+                            {dimType}
+                          </button>
+                        );
+                      })}
+                    </div>
+                  </div>
+                  );
+                })()}
+
+                <div>
+                  <div className="mb-1.5 text-[10px] font-semibold uppercase tracking-wider text-neutral-400">
+                    {t("dimensions.filterPlacementHeading")}
+                  </div>
+                  <div className="grid grid-cols-3 gap-1 rounded border border-neutral-800 bg-neutral-900 p-0.5">
+                    {(
+                      [
+                        {
+                          value: "all" as DimensionPlacementFilter,
+                          label: t("dimensions.filterPlacementAll"),
+                        },
+                        {
+                          value: "placed" as DimensionPlacementFilter,
+                          label: t("dimensions.filterPlacementPlaced"),
+                        },
+                        {
+                          value: "unplaced" as DimensionPlacementFilter,
+                          label: t("dimensions.filterPlacementUnplaced"),
+                        },
+                      ] as const
+                    ).map((opt) => (
+                      <button
+                        key={opt.value}
+                        type="button"
+                        onClick={() =>
+                          onDimensionFilterChange({
+                            ...dimensionFilter,
+                            placement: opt.value,
+                          })
+                        }
+                        className={`rounded px-1.5 py-1 text-[10px] font-medium transition-colors ${
+                          dimensionFilter.placement === opt.value
+                            ? "bg-neutral-700 text-white"
+                            : "text-neutral-400 hover:text-neutral-200"
+                        }`}
+                      >
+                        {opt.label}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+
+                <div>
+                  <div className="mb-1.5 text-[10px] font-semibold uppercase tracking-wider text-neutral-400">
+                    {t("dimensions.filterReviewHeading")}
+                  </div>
+                  <div className="grid grid-cols-3 gap-1 rounded border border-neutral-800 bg-neutral-900 p-0.5">
+                    {(
+                      [
+                        {
+                          value: "all" as DimensionReviewFilter,
+                          label: t("dimensions.filterReviewAll"),
+                        },
+                        {
+                          value: "flagged" as DimensionReviewFilter,
+                          label: t("dimensions.filterReviewFlagged"),
+                        },
+                        {
+                          value: "clean" as DimensionReviewFilter,
+                          label: t("dimensions.filterReviewClean"),
+                        },
+                      ] as const
+                    ).map((opt) => (
+                      <button
+                        key={opt.value}
+                        type="button"
+                        onClick={() =>
+                          onDimensionFilterChange({
+                            ...dimensionFilter,
+                            review: opt.value,
+                          })
+                        }
+                        className={`rounded px-1.5 py-1 text-[10px] font-medium transition-colors ${
+                          dimensionFilter.review === opt.value
+                            ? "bg-neutral-700 text-white"
+                            : "text-neutral-400 hover:text-neutral-200"
+                        }`}
+                      >
+                        {opt.label}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+              </div>
+            </FloatingMenu>
+          )}
         </div>
       )}
 
@@ -3277,6 +3681,23 @@ export const DimensionSidebar = memo(function DimensionSidebar({
           {!hasProject ? (
             <div className="px-3 py-8 text-center text-xs text-neutral-500">
               {t("dimensions.emptyNoProject")}
+            </div>
+          ) : isFilterActive &&
+            dimensions.length > 0 &&
+            displayedDimensions.length === 0 ? (
+            <div className="px-3 py-8 text-center text-xs text-neutral-400">
+              <p>{t("dimensions.filterEmptyTitle")}</p>
+              {onDimensionFilterChange && (
+                <button
+                  type="button"
+                  onClick={() =>
+                    onDimensionFilterChange(DEFAULT_DIMENSION_FILTER)
+                  }
+                  className="mt-2 rounded border border-neutral-700 bg-neutral-900 px-2.5 py-1 text-[11px] font-medium text-neutral-200 hover:bg-neutral-800"
+                >
+                  {t("dimensions.filterClear")}
+                </button>
+              )}
             </div>
           ) : (
             <div className={`space-y-3 ${dragState?.active ? "select-none" : ""}`}>
@@ -3501,7 +3922,7 @@ export const DimensionSidebar = memo(function DimensionSidebar({
                                   ) {
                                     return;
                                   }
-                                  if (readOnly) return;
+                                  if (readOnly || isFilterActive) return;
                                   if ((e.target as HTMLElement).closest("button"))
                                     return;
                                   setDragState({

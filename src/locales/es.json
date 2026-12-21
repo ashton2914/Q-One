@@ -1354,5 +1354,21 @@
   "app.confirmDeleteLockedAnnotsetWithCount": "¿Eliminar el Annotset bloqueado \"{name}\" y sus {count} anotación(es)?",
   "preferences.display.gpuTitle": "Preferir aceleración GPU de alto rendimiento",
   "preferences.display.gpuDesc": "Solicita rasterización por hardware en GPU dedicada en Windows para un desplazamiento y zoom de PDF más fluidos (requiere reinicio).",
-  "preferences.display.gpuRestartBadge": "Requiere reinicio"
+  "preferences.display.gpuRestartBadge": "Requiere reinicio",
+  "dimensions.filterTitle": "Filtrar anotaciones",
+  "dimensions.filterClear": "Limpiar",
+  "dimensions.filterKindHeading": "Tipo",
+  "dimensions.filterPlacementHeading": "Ubicación",
+  "dimensions.filterPlacementAll": "Todo",
+  "dimensions.filterPlacementPlaced": "Ubicado",
+  "dimensions.filterPlacementUnplaced": "Sin ubicar",
+  "dimensions.filterReviewHeading": "Revisión",
+  "dimensions.filterReviewAll": "Todo",
+  "dimensions.filterReviewFlagged": "Con alertas",
+  "dimensions.filterReviewClean": "Sin alertas",
+  "dimensions.filterShowingCount": "Mostrando {shown} / {total}",
+  "dimensions.filterEmptyTitle": "Ninguna anotación coincide con los filtros actuales.",
+  "dimensions.filterDimensionTypeHeading": "Tipo de cota",
+  "dimensions.filterSelectAll": "Seleccionar todo",
+  "dimensions.filterDeselectAll": "Deseleccionar todo"
 }

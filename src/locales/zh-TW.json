@@ -1354,5 +1354,21 @@
   "app.confirmDeleteLockedAnnotsetWithCount": "是否刪除已鎖定的標註集「{name}」及其包含的 {count} 個標註？",
   "preferences.display.gpuTitle": "優先使用高效能 GPU 硬體加速",
   "preferences.display.gpuDesc": "在 Windows 上請求使用獨立顯示卡進行硬體光柵化，以提升複雜圖面的拖曳與縮放流暢度（需重新啟動生效）。",
-  "preferences.display.gpuRestartBadge": "需重新啟動"
+  "preferences.display.gpuRestartBadge": "需重新啟動",
+  "dimensions.filterTitle": "篩選標註",
+  "dimensions.filterClear": "清除",
+  "dimensions.filterKindHeading": "類型",
+  "dimensions.filterPlacementHeading": "標定狀態",
+  "dimensions.filterPlacementAll": "全部",
+  "dimensions.filterPlacementPlaced": "已標定",
+  "dimensions.filterPlacementUnplaced": "未標定",
+  "dimensions.filterReviewHeading": "覆核狀態",
+  "dimensions.filterReviewAll": "全部",
+  "dimensions.filterReviewFlagged": "有問題",
+  "dimensions.filterReviewClean": "無問題",
+  "dimensions.filterShowingCount": "顯示 {shown} / {total}",
+  "dimensions.filterEmptyTitle": "沒有符合目前篩選條件的標註。",
+  "dimensions.filterDimensionTypeHeading": "尺寸類型",
+  "dimensions.filterSelectAll": "全選",
+  "dimensions.filterDeselectAll": "全不選"
 }
