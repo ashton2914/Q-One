@@ -1,6 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import {
-  ChevronDown,
   ClipboardPaste,
   FileText,
   ImagePlus,
@@ -546,7 +545,6 @@ export function MetrologyFigureQuadrant({
             >
               <ImagePlus className="h-3 w-3" />
               <Plus className="h-2.5 w-2.5" />
-              <ChevronDown className="h-2.5 w-2.5 opacity-70" />
             </Button>
           </div>
         )}
@@ -621,7 +619,6 @@ export function MetrologyFigureQuadrant({
                       >
                         <ImagePlus className="h-3.5 w-3.5" />
                         {t("metrology.addImage")}
-                        <ChevronDown className="h-3 w-3 opacity-70" />
                       </Button>
                     </>
                   ) : (
@@ -636,7 +633,6 @@ export function MetrologyFigureQuadrant({
                       >
                         <ImagePlus className="h-3.5 w-3.5" />
                         {t("metrology.addImage")}
-                        <ChevronDown className="h-3 w-3 opacity-70" />
                       </Button>
                       <Button
                         variant="secondary"
