@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import {
   Check,
   Circle,
@@ -78,6 +78,7 @@ import {
   getPdfDisplayCanvasRenderKey,
 } from "../lib/pdfDisplay";
 import {
+  computeMetrologyPdfDetailTile,
   getCachedRenderedPdfPage,
   getOrLoadCachedPdfDoc,
   setCachedRenderedPdfPage,
@@ -198,7 +199,53 @@ export function MetrologyFigureCanvas({
 }: MetrologyFigureCanvasProps) {
   const { t } = useI18n();
   const viewportRef = useRef<HTMLDivElement>(null);
+  const panLayerRef = useRef<HTMLDivElement>(null);
+  const panOffsetRef = useRef<{ dx: number; dy: number }>({ dx: 0, dy: 0 });
   const pdfCanvasRef = useRef<HTMLCanvasElement>(null);
+  const detailCanvasRef = useRef<HTMLCanvasElement>(null);
+  const baseRenderScaleRef = useRef<number>(1);
+  const pendingPanViewRef = useRef<MetrologyFigureView | null>(null);
+  const wheelCommitTimerRef = useRef<number | null>(null);
+  const rafViewIdRef = useRef<number | null>(null);
+  const panRafIdRef = useRef<number | null>(null);
+  const persistViewTimerRef = useRef<number | null>(null);
+  const pendingLiveViewRef = useRef<MetrologyFigureView | null>(null);
+  const [liveView, setLiveView] = useState<MetrologyFigureView | null>(null);
+  const [isInteracting, setIsInteracting] = useState(false);
+  const isInteractingRef = useRef(false);
+  const detailTileMetaRef = useRef<{
+    renderKey: string;
+    effectiveScale: number;
+    contentX: number;
+    contentY: number;
+    contentW: number;
+    contentH: number;
+  } | null>(null);
+  const detailRenderTimerRef = useRef<number | null>(null);
+  const detailRenderTaskRef = useRef<{
+    cancel: () => void;
+    promise: Promise<unknown>;
+  } | null>(null);
+  const cancelPendingDetailRender = useCallback(() => {
+    if (detailRenderTimerRef.current !== null) {
+      window.clearTimeout(detailRenderTimerRef.current);
+      detailRenderTimerRef.current = null;
+    }
+    if (detailRenderTaskRef.current) {
+      detailRenderTaskRef.current.cancel();
+      detailRenderTaskRef.current = null;
+    }
+  }, []);
+  const cancelPendingViewPersist = useCallback(() => {
+    if (persistViewTimerRef.current !== null) {
+      window.clearTimeout(persistViewTimerRef.current);
+      persistViewTimerRef.current = null;
+    }
+    if (panRafIdRef.current !== null) {
+      window.cancelAnimationFrame(panRafIdRef.current);
+      panRafIdRef.current = null;
+    }
+  }, []);
 
   const { displaySettings } = usePdfDisplay();
   const [viewportSize, setViewportSize] = useState({ width: 0, height: 0 });
@@ -400,7 +447,47 @@ export function MetrologyFigureCanvas({
     setHighlightedOverlay(null);
     setHighlightedDrawingPointIds([]);
     lastHighlightKeyRef.current = null;
-  }, [clearDrafts, dimension?.id, figure.id]);
+    detailTileMetaRef.current = null;
+    if (detailCanvasRef.current) {
+      detailCanvasRef.current.style.display = "none";
+      detailCanvasRef.current.width = 0;
+      detailCanvasRef.current.height = 0;
+    }
+    panOffsetRef.current = { dx: 0, dy: 0 };
+    if (panLayerRef.current) {
+      panLayerRef.current.style.transform = "translate3d(0px, 0px, 0)";
+    }
+    pendingPanViewRef.current = null;
+    pendingLiveViewRef.current = null;
+    isInteractingRef.current = false;
+    setLiveView(null);
+    setIsInteracting(false);
+    if (rafViewIdRef.current !== null) {
+      window.cancelAnimationFrame(rafViewIdRef.current);
+      rafViewIdRef.current = null;
+    }
+    if (wheelCommitTimerRef.current !== null) {
+      window.clearTimeout(wheelCommitTimerRef.current);
+      wheelCommitTimerRef.current = null;
+    }
+    cancelPendingDetailRender();
+    cancelPendingViewPersist();
+  }, [cancelPendingDetailRender, cancelPendingViewPersist, clearDrafts, dimension?.id, figure.id]);
+
+  useEffect(() => {
+    return () => {
+      if (rafViewIdRef.current !== null) {
+        window.cancelAnimationFrame(rafViewIdRef.current);
+        rafViewIdRef.current = null;
+      }
+      if (wheelCommitTimerRef.current !== null) {
+        window.clearTimeout(wheelCommitTimerRef.current);
+        wheelCommitTimerRef.current = null;
+      }
+      cancelPendingDetailRender();
+      cancelPendingViewPersist();
+    };
+  }, [cancelPendingDetailRender, cancelPendingViewPersist]);
 
   useEffect(() => {
     if (figure.locked) {
@@ -464,6 +551,7 @@ export function MetrologyFigureCanvas({
       const ctx = currentCanvas.getContext("2d");
       if (ctx) {
         ctx.drawImage(cachedPage.canvas, 0, 0);
+        baseRenderScaleRef.current = cachedPage.baseRenderScale;
         renderedPdfKeyRef.current = renderKey;
         setContentSize((prev) =>
           prev &&
@@ -526,8 +614,10 @@ export function MetrologyFigureCanvas({
               canvas: snapshot,
               width: w,
               height: h,
+              baseRenderScale: renderScale,
             });
           }
+          baseRenderScaleRef.current = renderScale;
           renderedPdfKeyRef.current = renderKey;
           setContentSize({ width: w, height: h });
           setLoading(false);
@@ -672,25 +762,363 @@ export function MetrologyFigureCanvas({
     viewportSize.width,
   ]);
 
-  const activeView = transientFocusView ?? resolvedView;
+  const activeView = liveView ?? transientFocusView ?? resolvedView;
+  const activeViewRef = useRef(activeView);
+  activeViewRef.current = activeView;
   const resolvedViewRef = useRef(activeView);
-  resolvedViewRef.current = activeView;
+  resolvedViewRef.current = pendingLiveViewRef.current ?? pendingPanViewRef.current ?? activeView;
 
   const effectiveScale = baseScale * activeView.zoomFactor;
+  const effectiveScaleRef = useRef(effectiveScale);
+  effectiveScaleRef.current = effectiveScale;
   focusLayoutRef.current = { contentSize, viewportSize, baseScale };
+
+  const syncDetailCanvasStyle = useCallback((scale: number) => {
+    const canvas = detailCanvasRef.current;
+    const meta = detailTileMetaRef.current;
+    if (!canvas || !meta || scale <= 0) {
+      if (canvas) canvas.style.display = "none";
+      return;
+    }
+    canvas.style.left = `${meta.contentX * scale}px`;
+    canvas.style.top = `${meta.contentY * scale}px`;
+    canvas.style.width = `${meta.contentW * scale}px`;
+    canvas.style.height = `${meta.contentH * scale}px`;
+    canvas.style.display = "block";
+  }, []);
+
+  useLayoutEffect(() => {
+    panOffsetRef.current = { dx: 0, dy: 0 };
+    if (panLayerRef.current) {
+      panLayerRef.current.style.transform = "translate3d(0px, 0px, 0)";
+    }
+  }, [activeView.panX, activeView.panY, activeView.zoomFactor]);
+
+  useLayoutEffect(() => {
+    syncDetailCanvasStyle(effectiveScale);
+  }, [effectiveScale, syncDetailCanvasStyle]);
+
+  // Layer 2: Razor-sharp native-vector viewport detail tile for zoomed/HiDPI Metrology PDFs
+  useEffect(() => {
+    const clearDetailTile = () => {
+      detailTileMetaRef.current = null;
+      const canvas = detailCanvasRef.current;
+      if (canvas) {
+        canvas.style.display = "none";
+        canvas.width = 0;
+        canvas.height = 0;
+      }
+    };
+
+    if (
+      figure.sourceKind !== "pdf" ||
+      !figure.drawingId ||
+      !contentSize ||
+      viewportSize.width <= 0 ||
+      viewportSize.height <= 0
+    ) {
+      clearDetailTile();
+      return;
+    }
+    if (isInteracting) {
+      return;
+    }
+
+    const drawingId = figure.drawingId;
+    const pageNumReq = figure.page ?? 1;
+    const baseRenderScale = baseRenderScaleRef.current;
+    const dpr = window.devicePixelRatio || 1;
+    const renderKey = `${drawingId}::${pageNumReq}::${getPdfDisplayCanvasRenderKey(displaySettings)}`;
+
+    const tightSpec = computeMetrologyPdfDetailTile({
+      contentWidth: contentSize.width,
+      contentHeight: contentSize.height,
+      baseRenderScale,
+      viewportWidth: viewportSize.width,
+      viewportHeight: viewportSize.height,
+      panX: activeView.panX,
+      panY: activeView.panY,
+      effectiveScale,
+      dpr,
+      marginPx: 0,
+    });
+    if (!tightSpec) {
+      clearDetailTile();
+      return;
+    }
+
+    const existing = detailTileMetaRef.current;
+    if (
+      existing &&
+      existing.renderKey === renderKey &&
+      Math.abs(existing.effectiveScale - effectiveScale) /
+        Math.max(0.01, effectiveScale) <
+        0.02 &&
+      existing.contentX <= tightSpec.contentX &&
+      existing.contentY <= tightSpec.contentY &&
+      existing.contentX + existing.contentW >=
+        tightSpec.contentX + tightSpec.contentW &&
+      existing.contentY + existing.contentH >=
+        tightSpec.contentY + tightSpec.contentH
+    ) {
+      return;
+    }
+
+    const spec = computeMetrologyPdfDetailTile({
+      contentWidth: contentSize.width,
+      contentHeight: contentSize.height,
+      baseRenderScale,
+      viewportWidth: viewportSize.width,
+      viewportHeight: viewportSize.height,
+      panX: activeView.panX,
+      panY: activeView.panY,
+      effectiveScale,
+      dpr,
+      marginPx: 64,
+    });
+    if (!spec) {
+      clearDetailTile();
+      return;
+    }
+
+    let cancelled = false;
+    let renderTask: { cancel: () => void; promise: Promise<unknown> } | null =
+      null;
+    const delayMs = existing && existing.renderKey === renderKey ? 220 : 80;
+
+    cancelPendingDetailRender();
+    const timer = window.setTimeout(() => {
+      detailRenderTimerRef.current = null;
+      void getOrLoadPdfDoc(drawingId)
+        .then(async (pdfDoc) => {
+          if (cancelled || isInteractingRef.current) return;
+          const clampedPage = Math.max(1, Math.min(pdfDoc.numPages, pageNumReq));
+          const page = await pdfDoc.getPage(clampedPage);
+          if (cancelled || isInteractingRef.current) return;
+
+          const offscreen = document.createElement("canvas");
+          offscreen.width = spec.pixelW;
+          offscreen.height = spec.pixelH;
+          const offCtx = offscreen.getContext("2d");
+          if (!offCtx) {
+            offscreen.width = 0;
+            offscreen.height = 0;
+            return;
+          }
+
+          offCtx.fillStyle = "#ffffff";
+          offCtx.fillRect(0, 0, spec.pixelW, spec.pixelH);
+          configureLineWeightContext(offCtx, displaySettings, spec.tileDpr);
+
+          const viewport = page.getViewport({ scale: spec.pdfRenderScale });
+          renderTask = page.render({
+            canvas: offscreen,
+            canvasContext: offCtx,
+            viewport,
+            transform: [1, 0, 0, 1, spec.offsetX, spec.offsetY],
+          });
+          detailRenderTaskRef.current = renderTask;
+          await renderTask.promise;
+          if (detailRenderTaskRef.current === renderTask) {
+            detailRenderTaskRef.current = null;
+          }
+
+          if (cancelled || !detailCanvasRef.current || isInteractingRef.current) {
+            offscreen.width = 0;
+            offscreen.height = 0;
+            return;
+          }
+
+          const target = detailCanvasRef.current;
+          if (
+            target.width !== offscreen.width ||
+            target.height !== offscreen.height
+          ) {
+            target.width = offscreen.width;
+            target.height = offscreen.height;
+          } else {
+            target.getContext("2d")?.clearRect(0, 0, target.width, target.height);
+          }
+          const targetCtx = target.getContext("2d");
+          if (targetCtx) {
+            targetCtx.drawImage(offscreen, 0, 0);
+          }
+          offscreen.width = 0;
+          offscreen.height = 0;
+
+          detailTileMetaRef.current = {
+            renderKey,
+            effectiveScale,
+            contentX: spec.contentX,
+            contentY: spec.contentY,
+            contentW: spec.contentW,
+            contentH: spec.contentH,
+          };
+          syncDetailCanvasStyle(effectiveScaleRef.current);
+        })
+        .catch(() => {
+          if (renderTask && detailRenderTaskRef.current === renderTask) {
+            detailRenderTaskRef.current = null;
+          }
+          // Base overview canvas remains visible on transient cancellation/errors
+        });
+    }, delayMs);
+    detailRenderTimerRef.current = timer;
+
+    return () => {
+      cancelled = true;
+      if (detailRenderTimerRef.current === timer) {
+        window.clearTimeout(timer);
+        detailRenderTimerRef.current = null;
+      } else {
+        window.clearTimeout(timer);
+      }
+      if (renderTask) {
+        renderTask.cancel();
+        if (detailRenderTaskRef.current === renderTask) {
+          detailRenderTaskRef.current = null;
+        }
+      }
+    };
+  }, [
+    figure.sourceKind,
+    figure.drawingId,
+    figure.page,
+    contentSize,
+    viewportSize,
+    activeView.panX,
+    activeView.panY,
+    activeView.zoomFactor,
+    effectiveScale,
+    isInteracting,
+    displaySettings.lineWeightMode,
+    displaySettings.customLineWidth,
+    displaySettings.highContrast,
+    getOrLoadPdfDoc,
+  ]);
 
   const updateView = useCallback(
     (nextView: MetrologyFigureView) => {
+      if (wheelCommitTimerRef.current !== null) {
+        window.clearTimeout(wheelCommitTimerRef.current);
+        wheelCommitTimerRef.current = null;
+      }
+      if (rafViewIdRef.current !== null) {
+        window.cancelAnimationFrame(rafViewIdRef.current);
+        rafViewIdRef.current = null;
+      }
+      cancelPendingViewPersist();
+      pendingPanViewRef.current = null;
+      pendingLiveViewRef.current = null;
+      panOffsetRef.current = { dx: 0, dy: 0 };
+      isInteractingRef.current = false;
+      setLiveView(null);
+      setIsInteracting(false);
       setTransientFocusView(null);
       onChangeFigure({
         ...figureRef.current,
         view: nextView,
       });
     },
-    [onChangeFigure],
+    [cancelPendingViewPersist, onChangeFigure],
   );
   const updateViewRef = useRef(updateView);
   updateViewRef.current = updateView;
+
+  const commitInteractiveView = useCallback(
+    (nextView: MetrologyFigureView) => {
+      if (wheelCommitTimerRef.current !== null) {
+        window.clearTimeout(wheelCommitTimerRef.current);
+        wheelCommitTimerRef.current = null;
+      }
+      if (rafViewIdRef.current !== null) {
+        window.cancelAnimationFrame(rafViewIdRef.current);
+        rafViewIdRef.current = null;
+      }
+      cancelPendingViewPersist();
+      pendingPanViewRef.current = null;
+      pendingLiveViewRef.current = null;
+      isInteractingRef.current = false;
+      setIsInteracting(false);
+      setTransientFocusView(null);
+      setLiveView(nextView);
+      const targetFigureId = figureRef.current.id;
+      persistViewTimerRef.current = window.setTimeout(() => {
+        persistViewTimerRef.current = null;
+        if (figureRef.current.id !== targetFigureId) return;
+        onChangeFigure({
+          ...figureRef.current,
+          view: nextView,
+        });
+        setLiveView(null);
+      }, 350);
+    },
+    [cancelPendingViewPersist, onChangeFigure],
+  );
+  const commitInteractiveViewRef = useRef(commitInteractiveView);
+  commitInteractiveViewRef.current = commitInteractiveView;
+
+  const scheduleLiveView = useCallback((nextView: MetrologyFigureView) => {
+    resolvedViewRef.current = nextView;
+    pendingLiveViewRef.current = nextView;
+    if (rafViewIdRef.current === null) {
+      rafViewIdRef.current = window.requestAnimationFrame(() => {
+        rafViewIdRef.current = null;
+        if (pendingLiveViewRef.current) {
+          setLiveView(pendingLiveViewRef.current);
+        }
+      });
+    }
+  }, []);
+
+  const applyPanLayerDirect = useCallback((nextView: MetrologyFigureView) => {
+    resolvedViewRef.current = nextView;
+    const dx = nextView.panX - activeViewRef.current.panX;
+    const dy = nextView.panY - activeViewRef.current.panY;
+    panOffsetRef.current = { dx, dy };
+    if (panRafIdRef.current === null) {
+      panRafIdRef.current = window.requestAnimationFrame(() => {
+        panRafIdRef.current = null;
+        if (panLayerRef.current) {
+          panLayerRef.current.style.transform = `translate3d(${panOffsetRef.current.dx}px, ${panOffsetRef.current.dy}px, 0)`;
+        }
+      });
+    }
+  }, []);
+
+  const scheduleWheelPanCommit = useCallback(
+    (nextView: MetrologyFigureView) => {
+      isInteractingRef.current = true;
+      pendingPanViewRef.current = nextView;
+      applyPanLayerDirect(nextView);
+      if (wheelCommitTimerRef.current !== null) {
+        window.clearTimeout(wheelCommitTimerRef.current);
+      }
+      wheelCommitTimerRef.current = window.setTimeout(() => {
+        wheelCommitTimerRef.current = null;
+        commitInteractiveViewRef.current(nextView);
+      }, 140);
+    },
+    [applyPanLayerDirect],
+  );
+
+  const scheduleWheelViewCommit = useCallback(
+    (nextView: MetrologyFigureView) => {
+      if (!isInteractingRef.current) {
+        isInteractingRef.current = true;
+        setIsInteracting(true);
+      }
+      scheduleLiveView(nextView);
+      if (wheelCommitTimerRef.current !== null) {
+        window.clearTimeout(wheelCommitTimerRef.current);
+      }
+      wheelCommitTimerRef.current = window.setTimeout(() => {
+        wheelCommitTimerRef.current = null;
+        commitInteractiveViewRef.current(nextView);
+      }, 140);
+    },
+    [scheduleLiveView],
+  );
 
   const focusTargets = useMemo(
     () =>
@@ -773,7 +1201,12 @@ export function MetrologyFigureCanvas({
   ]);
 
   const applyZoomAtPoint = useCallback(
-    (nextZoomRaw: number, anchorX: number, anchorY: number) => {
+    (
+      nextZoomRaw: number,
+      anchorX: number,
+      anchorY: number,
+      commitImmediate = true,
+    ) => {
       if (!contentSize) return;
       const prevView = resolvedViewRef.current;
       const nextZoom = Math.max(
@@ -785,13 +1218,18 @@ export function MetrologyFigureCanvas({
       const nextEff = baseScale * nextZoom;
       const contentX = (anchorX - prevView.panX) / prevEff;
       const contentY = (anchorY - prevView.panY) / prevEff;
-      updateView({
+      const nextView: MetrologyFigureView = {
         zoomFactor: nextZoom,
         panX: anchorX - contentX * nextEff,
         panY: anchorY - contentY * nextEff,
-      });
+      };
+      if (commitImmediate) {
+        updateView(nextView);
+      } else {
+        scheduleWheelViewCommit(nextView);
+      }
     },
-    [baseScale, contentSize, updateView],
+    [baseScale, contentSize, scheduleWheelViewCommit, updateView],
   );
 
   // Wheel zoom / pan (only when unlocked)
@@ -801,6 +1239,8 @@ export function MetrologyFigureCanvas({
     const onWheel = (e: WheelEvent) => {
       if (figureRef.current.locked) return;
       e.preventDefault();
+      cancelPendingDetailRender();
+      cancelPendingViewPersist();
       const isMac =
         typeof navigator !== "undefined" &&
         navigator.platform.toUpperCase().includes("MAC");
@@ -825,7 +1265,7 @@ export function MetrologyFigureCanvas({
           MAX_ZOOM_FACTOR,
           mode,
         );
-        applyZoomAtPoint(targetZoom, anchorX, anchorY);
+        applyZoomAtPoint(targetZoom, anchorX, anchorY, false);
       } else {
         const delta = computeWheelPanDelta(
           {
@@ -837,7 +1277,7 @@ export function MetrologyFigureCanvas({
           { width: el.clientWidth, height: el.clientHeight },
         );
         const prev = resolvedViewRef.current;
-        updateView({
+        scheduleWheelPanCommit({
           ...prev,
           panX: prev.panX - delta.dx,
           panY: prev.panY - delta.dy,
@@ -846,7 +1286,7 @@ export function MetrologyFigureCanvas({
     };
     el.addEventListener("wheel", onWheel, { passive: false });
     return () => el.removeEventListener("wheel", onWheel);
-  }, [applyZoomAtPoint, updateView]);
+  }, [applyZoomAtPoint, cancelPendingDetailRender, cancelPendingViewPersist, scheduleWheelPanCommit]);
 
   const clientToNormalized = useCallback(
     (clientX: number, clientY: number): { x: number; y: number } | null => {
@@ -1260,7 +1700,7 @@ export function MetrologyFigureCanvas({
     if (figure.locked || e.button !== 0) return;
     if ((e.target as HTMLElement).closest("[data-canvas-ui='true']")) return;
     setContextMenu(null);
-    viewportRef.current?.focus();
+    viewportRef.current?.focus({ preventScroll: true });
 
     if (tool === "point") {
       const norm = clientToNormalized(e.clientX, e.clientY);
@@ -1320,14 +1760,21 @@ export function MetrologyFigureCanvas({
     }
 
     // Hand (Pan) mode
+    if (wheelCommitTimerRef.current !== null) {
+      window.clearTimeout(wheelCommitTimerRef.current);
+      wheelCommitTimerRef.current = null;
+    }
+    cancelPendingDetailRender();
+    cancelPendingViewPersist();
+    const startView = resolvedViewRef.current;
     e.currentTarget.setPointerCapture(e.pointerId);
     dragStateRef.current = {
       mode: "pan",
       pointerId: e.pointerId,
       startClientX: e.clientX,
       startClientY: e.clientY,
-      startPanX: resolvedView.panX,
-      startPanY: resolvedView.panY,
+      startPanX: startView.panX,
+      startPanY: startView.panY,
       moved: false,
     };
   };
@@ -1357,11 +1804,14 @@ export function MetrologyFigureCanvas({
     drag.moved = true;
 
     if (drag.mode === "pan") {
-      updateView({
+      const nextView: MetrologyFigureView = {
         ...resolvedViewRef.current,
         panX: drag.startPanX + (e.clientX - drag.startClientX),
         panY: drag.startPanY + (e.clientY - drag.startClientY),
-      });
+      };
+      isInteractingRef.current = true;
+      pendingPanViewRef.current = nextView;
+      applyPanLayerDirect(nextView);
     } else if (drag.mode === "marquee") {
       const el = viewportRef.current;
       if (!el) return;
@@ -1469,8 +1919,28 @@ export function MetrologyFigureCanvas({
         setSelectedKeys(new Set());
       }
       setMarqueeBox(null);
-    } else if (!drag.moved && drag.mode === "pan") {
-      setSelectedKeys(new Set());
+    } else if (drag.mode === "pan") {
+      if (drag.moved && pendingPanViewRef.current) {
+        const committed = pendingPanViewRef.current;
+        pendingPanViewRef.current = null;
+        commitInteractiveView(committed);
+      } else {
+        if (panRafIdRef.current !== null) {
+          window.cancelAnimationFrame(panRafIdRef.current);
+          panRafIdRef.current = null;
+        }
+        isInteractingRef.current = false;
+        pendingPanViewRef.current = null;
+        panOffsetRef.current = { dx: 0, dy: 0 };
+        if (panLayerRef.current) {
+          panLayerRef.current.style.transform = "translate3d(0px, 0px, 0)";
+        }
+        setIsInteracting(false);
+        setLiveView(null);
+        if (!drag.moved) {
+          setSelectedKeys(new Set());
+        }
+      }
     }
     dragStateRef.current = null;
   };
@@ -2096,46 +2566,85 @@ export function MetrologyFigureCanvas({
       onPointerDown={handleViewportPointerDown}
       onPointerMove={handleViewportPointerMove}
       onPointerUp={handleViewportPointerUp}
+      onPointerCancel={handleViewportPointerUp}
       className={`group relative h-full w-full overflow-hidden bg-surface-canvas outline-none select-none ${cursorClass}`}
     >
-      {/* Transformed Content Layer */}
+      {/* Unified Pan Layer (zero-rerender 1:1 GPU translation for PDF + all overlays) */}
+      <div
+        ref={panLayerRef}
+        className="pointer-events-none absolute inset-0"
+        style={{
+          transform: "translate3d(0px, 0px, 0)",
+          willChange: "transform",
+        }}
+      >
+      {/* Transformed Content Layer (1:1 translation, matching PdfViewer compositing) */}
       <div
         className="pointer-events-none absolute top-0 left-0"
         style={{
-          width: contentSize?.width ?? 0,
-          height: contentSize?.height ?? 0,
-          transform: `translate(${activeView.panX}px, ${activeView.panY}px) scale(${effectiveScale})`,
+          width: contentSize ? contentSize.width * effectiveScale : 0,
+          height: contentSize ? contentSize.height * effectiveScale : 0,
+          transform: `translate3d(${activeView.panX}px, ${activeView.panY}px, 0)`,
           transformOrigin: "0 0",
+          contain: "layout paint style",
         }}
       >
-        {figure.sourceKind === "pdf" ? (
-          <canvas
-            ref={pdfCanvasRef}
-            style={{
-              filter: buildPdfCanvasFilter(displaySettings),
-              display: contentSize ? "block" : "none",
-            }}
-          />
-        ) : imageUrl ? (
-          <img
-            src={imageUrl}
-            alt={figure.title}
-            draggable={false}
-            onLoad={(e) => {
-              const img = e.currentTarget;
-              if (img.naturalWidth > 0 && img.naturalHeight > 0) {
-                setContentSize({
-                  width: img.naturalWidth,
-                  height: img.naturalHeight,
-                });
-              }
-            }}
-            onError={() => {
-              setError("Failed to load image.");
-            }}
-            className="block max-w-none"
-          />
-        ) : null}
+        {(() => {
+          const canvasFilter = buildPdfCanvasFilter(displaySettings);
+          const filterStyle =
+            canvasFilter !== "none" ? { filter: canvasFilter } : undefined;
+          if (figure.sourceKind === "pdf") {
+            return (
+              <div
+                className="relative h-full w-full"
+                style={{
+                  display: contentSize ? "block" : "none",
+                }}
+              >
+                <canvas
+                  ref={pdfCanvasRef}
+                  className="block h-full w-full"
+                  style={filterStyle}
+                />
+                <canvas
+                  ref={detailCanvasRef}
+                  className="pointer-events-none absolute block"
+                  style={{
+                    display: "none",
+                    ...filterStyle,
+                  }}
+                />
+              </div>
+            );
+          }
+          if (imageUrl) {
+            return (
+              <img
+                src={imageUrl}
+                alt={figure.title}
+                draggable={false}
+                onLoad={(e) => {
+                  const img = e.currentTarget;
+                  if (img.naturalWidth > 0 && img.naturalHeight > 0) {
+                    setContentSize({
+                      width: img.naturalWidth,
+                      height: img.naturalHeight,
+                    });
+                  }
+                }}
+                onError={() => {
+                  setError("Failed to load image.");
+                }}
+                className={
+                  contentSize
+                    ? "block h-full w-full max-w-none"
+                    : "block max-w-none"
+                }
+              />
+            );
+          }
+          return null;
+        })()}
       </div>
 
       {/* Dimension Marker Highlight (for PDF) */}
@@ -3414,6 +3923,7 @@ export function MetrologyFigureCanvas({
             </div>
           );
         })}
+      </div>
 
       {/* Needs Review Banner */}
       {figure.needsReview && (

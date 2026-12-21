@@ -561,7 +561,7 @@ pub fn save_project_inner(
 }
 
 #[tauri::command]
-pub fn save_project(
+pub async fn save_project(
     path: String,
     project: ProjectData,
     window: tauri::WebviewWindow,
@@ -569,7 +569,11 @@ pub fn save_project(
     registry: tauri::State<'_, crate::windows::WindowRegistry>,
 ) -> Result<(), String> {
     let win_state = state.window_state(&registry.owner_label_for(window.label()));
-    save_project_inner(Path::new(&path), project, &win_state)
+    tauri::async_runtime::spawn_blocking(move || {
+        save_project_inner(Path::new(&path), project, &win_state)
+    })
+    .await
+    .map_err(|e| format!("Failed to join save task: {e}"))?
 }
 
 fn format_qone_open_error(err: QoneOpenError) -> String {

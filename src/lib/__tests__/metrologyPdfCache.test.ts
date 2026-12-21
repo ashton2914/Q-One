@@ -5,6 +5,7 @@ import {
   LruCache,
   arePdfDisplaySettingsEqual,
   clearMetrologyPdfCaches,
+  computeMetrologyPdfDetailTile,
   getOrLoadCachedPdfDoc,
 } from "../metrologyPdfCache";
 
@@ -92,5 +93,80 @@ describe("metrologyPdfCache", () => {
     await getOrLoadCachedPdfDoc("dwg-3", () => Promise.resolve(makeMockDoc()));
     await getOrLoadCachedPdfDoc("dwg-4", () => Promise.resolve(makeMockDoc()));
     expect(doc1.destroy).toHaveBeenCalledTimes(1);
+  });
+
+  it("computes detail tile geometry, skips when overview is sharp, and enforces caps", () => {
+    // Base canvas already covers native resolution
+    expect(
+      computeMetrologyPdfDetailTile({
+        contentWidth: 1600,
+        contentHeight: 1200,
+        baseRenderScale: 1.5,
+        viewportWidth: 800,
+        viewportHeight: 600,
+        panX: 0,
+        panY: 0,
+        effectiveScale: 0.5,
+        dpr: 2,
+      }),
+    ).toBeNull();
+
+    // Zoomed in: effectiveScale=4, dpr=2 -> 8x oversampling within caps
+    const zoomed = computeMetrologyPdfDetailTile({
+      contentWidth: 1600,
+      contentHeight: 1200,
+      baseRenderScale: 1.5,
+      viewportWidth: 400,
+      viewportHeight: 300,
+      panX: -800,
+      panY: -400,
+      effectiveScale: 4,
+      dpr: 2,
+      marginPx: 0,
+    });
+    expect(zoomed).not.toBeNull();
+    expect(zoomed!.contentX).toBe(200);
+    expect(zoomed!.contentY).toBe(100);
+    expect(zoomed!.contentW).toBe(100);
+    expect(zoomed!.contentH).toBe(75);
+    expect(zoomed!.pixelW).toBe(800);
+    expect(zoomed!.pixelH).toBe(600);
+    expect(zoomed!.pdfRenderScale).toBeCloseTo(1.5 * 8);
+    expect(zoomed!.offsetX).toBeCloseTo(-200 * 8);
+    expect(zoomed!.offsetY).toBeCloseTo(-100 * 8);
+
+    // Large viewport zoomed in: capped at <= 2560px edge and <= 4.5M pixels
+    const capped = computeMetrologyPdfDetailTile({
+      contentWidth: 2400,
+      contentHeight: 1800,
+      baseRenderScale: 1.2,
+      viewportWidth: 1800,
+      viewportHeight: 1200,
+      panX: 0,
+      panY: 0,
+      effectiveScale: 2,
+      dpr: 2,
+      marginPx: 0,
+    });
+    expect(capped).not.toBeNull();
+    expect(capped!.pixelW).toBeLessThanOrEqual(2560);
+    expect(capped!.pixelH).toBeLessThanOrEqual(2560);
+    expect(capped!.pixelW * capped!.pixelH).toBeLessThanOrEqual(4_500_000);
+
+    // Completely panned off-screen
+    expect(
+      computeMetrologyPdfDetailTile({
+        contentWidth: 1000,
+        contentHeight: 800,
+        baseRenderScale: 1.0,
+        viewportWidth: 500,
+        viewportHeight: 400,
+        panX: 600,
+        panY: 0,
+        effectiveScale: 2,
+        dpr: 2,
+        marginPx: 0,
+      }),
+    ).toBeNull();
   });
 });
