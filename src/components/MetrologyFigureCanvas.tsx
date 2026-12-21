@@ -208,6 +208,7 @@ export function MetrologyFigureCanvas({
   const pendingLiveViewRef = useRef<MetrologyFigureView | null>(null);
   const [liveView, setLiveView] = useState<MetrologyFigureView | null>(null);
   const [isInteracting, setIsInteracting] = useState(false);
+  const isInteractingRef = useRef(false);
   const detailTileMetaRef = useRef<{
     renderKey: string;
     effectiveScale: number;
@@ -427,6 +428,7 @@ export function MetrologyFigureCanvas({
     setDetailTileBox(null);
     pendingPanViewRef.current = null;
     pendingLiveViewRef.current = null;
+    isInteractingRef.current = false;
     setLiveView(null);
     setIsInteracting(false);
     if (rafViewIdRef.current !== null) {
@@ -727,7 +729,7 @@ export function MetrologyFigureCanvas({
 
   const activeView = liveView ?? transientFocusView ?? resolvedView;
   const resolvedViewRef = useRef(activeView);
-  resolvedViewRef.current = activeView;
+  resolvedViewRef.current = pendingLiveViewRef.current ?? activeView;
 
   const effectiveScale = baseScale * activeView.zoomFactor;
   focusLayoutRef.current = { contentSize, viewportSize, baseScale };
@@ -851,7 +853,7 @@ export function MetrologyFigureCanvas({
           });
           await renderTask.promise;
 
-          if (cancelled || !detailCanvasRef.current) {
+          if (cancelled || !detailCanvasRef.current || isInteractingRef.current) {
             offscreen.width = 0;
             offscreen.height = 0;
             return;
@@ -928,6 +930,7 @@ export function MetrologyFigureCanvas({
       }
       pendingPanViewRef.current = null;
       pendingLiveViewRef.current = null;
+      isInteractingRef.current = false;
       setLiveView(null);
       setIsInteracting(false);
       setTransientFocusView(null);
@@ -956,7 +959,10 @@ export function MetrologyFigureCanvas({
 
   const scheduleWheelViewCommit = useCallback(
     (nextView: MetrologyFigureView) => {
-      setIsInteracting(true);
+      if (!isInteractingRef.current) {
+        isInteractingRef.current = true;
+        setIsInteracting(true);
+      }
       scheduleLiveView(nextView);
       if (wheelCommitTimerRef.current !== null) {
         window.clearTimeout(wheelCommitTimerRef.current);
@@ -1607,14 +1613,19 @@ export function MetrologyFigureCanvas({
     }
 
     // Hand (Pan) mode
+    if (wheelCommitTimerRef.current !== null) {
+      window.clearTimeout(wheelCommitTimerRef.current);
+      wheelCommitTimerRef.current = null;
+    }
+    const startView = resolvedViewRef.current;
     e.currentTarget.setPointerCapture(e.pointerId);
     dragStateRef.current = {
       mode: "pan",
       pointerId: e.pointerId,
       startClientX: e.clientX,
       startClientY: e.clientY,
-      startPanX: resolvedView.panX,
-      startPanY: resolvedView.panY,
+      startPanX: startView.panX,
+      startPanY: startView.panY,
       moved: false,
     };
   };
@@ -1650,7 +1661,10 @@ export function MetrologyFigureCanvas({
         panY: drag.startPanY + (e.clientY - drag.startClientY),
       };
       pendingPanViewRef.current = nextView;
-      setIsInteracting(true);
+      if (!isInteractingRef.current) {
+        isInteractingRef.current = true;
+        setIsInteracting(true);
+      }
       scheduleLiveView(nextView);
     } else if (drag.mode === "marquee") {
       const el = viewportRef.current;
@@ -1765,6 +1779,7 @@ export function MetrologyFigureCanvas({
         pendingPanViewRef.current = null;
         updateView(committed);
       } else {
+        isInteractingRef.current = false;
         setIsInteracting(false);
         setLiveView(null);
         if (!drag.moved) {
