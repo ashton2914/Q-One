@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import {
   AlertTriangle,
   Check,
@@ -78,6 +78,13 @@ export function PreferencesModal({
   const { t } = useI18n();
   const [activeSection, setActiveSection] =
     useState<PreferenceSectionId>("general");
+  const initialGpuPrefRef = useRef<boolean | null>(null);
+  if (open && initialGpuPrefRef.current === null) {
+    initialGpuPrefRef.current = settings.preferHighPerformanceGpu;
+  }
+  const gpuRestartRequired =
+    initialGpuPrefRef.current !== null &&
+    settings.preferHighPerformanceGpu !== initialGpuPrefRef.current;
   const detectedSystemLocale = resolveLocale("auto");
   const detectedSystemNativeName = getLocaleNativeName(detectedSystemLocale);
 
@@ -503,6 +510,33 @@ export function PreferencesModal({
                     }
                     layout="preferences"
                   />
+                </div>
+
+                <div className="rounded-lg border border-border-subtle bg-surface-canvas/50 p-3.5">
+                  <div className="flex items-start justify-between gap-4">
+                    <div className="min-w-0">
+                      <div className="flex flex-wrap items-center gap-2">
+                        <span className="text-xs font-medium text-ink-primary">
+                          {t("preferences.display.gpuTitle")}
+                        </span>
+                        {gpuRestartRequired && (
+                          <Badge tone="warning">
+                            {t("preferences.display.gpuRestartBadge")}
+                          </Badge>
+                        )}
+                      </div>
+                      <p className="mt-1 text-[11px] leading-relaxed text-ink-muted">
+                        {t("preferences.display.gpuDesc")}
+                      </p>
+                    </div>
+                    <Switch
+                      checked={settings.preferHighPerformanceGpu}
+                      onCheckedChange={(checked) =>
+                        onUpdateSettings({ preferHighPerformanceGpu: checked })
+                      }
+                      aria-label={t("preferences.display.gpuTitle")}
+                    />
+                  </div>
                 </div>
               </div>
             )}

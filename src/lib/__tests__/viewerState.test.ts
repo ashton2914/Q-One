@@ -3,6 +3,7 @@ import {
   buildDimensionHighlightScrollRequest,
   canUseCompareTool,
   computeAnchoredScroll,
+  computeBufferedViewportNorm,
   computeCenterRegionScroll,
   computeContainedScrollTop,
   computeFitZoom,
@@ -24,6 +25,7 @@ import {
   shouldClearDirtyAfterSave,
   shouldHandleDrawingDimensionShortcut,
   shouldRenderDetailTile,
+  shouldUpdateCullWindow,
 } from "../viewerState";
 
 describe("viewerState review fixes", () => {
@@ -779,5 +781,42 @@ describe("viewerState review fixes", () => {
         1,
       ),
     ).toBeNull();
+  });
+
+  it("computes buffered viewport norm and applies hysteresis before updating cull window", () => {
+    const pageRect = { left: -200, top: -100, width: 1000, height: 1000 };
+    const containerRect = { left: 0, top: 0, width: 400, height: 400 };
+    // Unbuffered visible norm is [0.2..0.6] x [0.1..0.5], span = 0.4, overscan = 0.45 * 0.4 = 0.18
+    const buffered = computeBufferedViewportNorm(pageRect, containerRect, 0.45);
+    expect(buffered).not.toBeNull();
+    expect(buffered!.minX).toBeCloseTo(0.02, 5);
+    expect(buffered!.maxX).toBeCloseTo(0.78, 5);
+    expect(buffered!.minY).toBeCloseTo(0, 5);
+    expect(buffered!.maxY).toBeCloseTo(0.68, 5);
+
+    // Small pan well inside buffered window does NOT trigger cull window update
+    expect(
+      shouldUpdateCullWindow(buffered, {
+        minX: 0.24,
+        minY: 0.12,
+        maxX: 0.64,
+        maxY: 0.52,
+      }),
+    ).toBe(false);
+
+    // Panning close to right edge of buffered window DOES trigger update
+    expect(
+      shouldUpdateCullWindow(buffered, {
+        minX: 0.35,
+        minY: 0.12,
+        maxX: 0.75,
+        maxY: 0.52,
+      }),
+    ).toBe(true);
+
+    // Null current window always updates when visibleNorm is non-null
+    expect(
+      shouldUpdateCullWindow(null, { minX: 0.2, minY: 0.1, maxX: 0.6, maxY: 0.5 }),
+    ).toBe(true);
   });
 });

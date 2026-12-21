@@ -172,6 +172,30 @@ export function computeNonOverlappingLabelOffsets(
   const placed: PixelBox[] = [];
   const LABEL_H = 15;
   const GAP = 2;
+  const CELL_SIZE = 64;
+  const grid = new Map<number, number[]>();
+  const seenStamp = new Int32Array(items.length);
+  let stamp = 0;
+
+  const cellKey = (cx: number, cy: number) => cx * 65536 + cy;
+
+  const insertIntoGrid = (idx: number, box: PixelBox) => {
+    const cx0 = Math.floor(box.x / CELL_SIZE);
+    const cy0 = Math.floor(box.y / CELL_SIZE);
+    const cx1 = Math.floor((box.x + box.w) / CELL_SIZE);
+    const cy1 = Math.floor((box.y + box.h) / CELL_SIZE);
+    for (let cx = cx0; cx <= cx1; cx += 1) {
+      for (let cy = cy0; cy <= cy1; cy += 1) {
+        const key = cellKey(cx, cy);
+        let bucket = grid.get(key);
+        if (!bucket) {
+          bucket = [];
+          grid.set(key, bucket);
+        }
+        bucket.push(idx);
+      }
+    }
+  };
 
   const clampToPage = (x: number, y: number, w: number, h: number): PixelBox => ({
     x: Math.max(0, Math.min(Math.max(0, pageWidth - w), x)),
@@ -180,11 +204,74 @@ export function computeNonOverlappingLabelOffsets(
     h,
   });
 
-  const hasCollision = (box: PixelBox): boolean =>
-    placed.some((p) => boxesOverlap(box, p, GAP));
+  const findFirstBlocker = (box: PixelBox): PixelBox | undefined => {
+    const cx0 = Math.floor((box.x - GAP) / CELL_SIZE);
+    const cy0 = Math.floor((box.y - GAP) / CELL_SIZE);
+    const cx1 = Math.floor((box.x + box.w + GAP) / CELL_SIZE);
+    const cy1 = Math.floor((box.y + box.h + GAP) / CELL_SIZE);
+    stamp += 1;
+    let firstIdx = Infinity;
+    for (let cx = cx0; cx <= cx1; cx += 1) {
+      for (let cy = cy0; cy <= cy1; cy += 1) {
+        const bucket = grid.get(cellKey(cx, cy));
+        if (!bucket) continue;
+        for (let i = 0; i < bucket.length; i += 1) {
+          const idx = bucket[i];
+          if (seenStamp[idx] === stamp) continue;
+          seenStamp[idx] = stamp;
+          if (idx < firstIdx && boxesOverlap(box, placed[idx], GAP)) {
+            firstIdx = idx;
+          }
+        }
+      }
+    }
+    return firstIdx < Infinity ? placed[firstIdx] : undefined;
+  };
 
-  const totalOverlap = (box: PixelBox): number =>
-    placed.reduce((sum, p) => sum + overlapArea(box, p), 0);
+  const hasCollision = (box: PixelBox): boolean => {
+    const cx0 = Math.floor((box.x - GAP) / CELL_SIZE);
+    const cy0 = Math.floor((box.y - GAP) / CELL_SIZE);
+    const cx1 = Math.floor((box.x + box.w + GAP) / CELL_SIZE);
+    const cy1 = Math.floor((box.y + box.h + GAP) / CELL_SIZE);
+    stamp += 1;
+    for (let cx = cx0; cx <= cx1; cx += 1) {
+      for (let cy = cy0; cy <= cy1; cy += 1) {
+        const bucket = grid.get(cellKey(cx, cy));
+        if (!bucket) continue;
+        for (let i = 0; i < bucket.length; i += 1) {
+          const idx = bucket[i];
+          if (seenStamp[idx] === stamp) continue;
+          seenStamp[idx] = stamp;
+          if (boxesOverlap(box, placed[idx], GAP)) {
+            return true;
+          }
+        }
+      }
+    }
+    return false;
+  };
+
+  const totalOverlap = (box: PixelBox): number => {
+    const cx0 = Math.floor(box.x / CELL_SIZE);
+    const cy0 = Math.floor(box.y / CELL_SIZE);
+    const cx1 = Math.floor((box.x + box.w) / CELL_SIZE);
+    const cy1 = Math.floor((box.y + box.h) / CELL_SIZE);
+    stamp += 1;
+    let sum = 0;
+    for (let cx = cx0; cx <= cx1; cx += 1) {
+      for (let cy = cy0; cy <= cy1; cy += 1) {
+        const bucket = grid.get(cellKey(cx, cy));
+        if (!bucket) continue;
+        for (let i = 0; i < bucket.length; i += 1) {
+          const idx = bucket[i];
+          if (seenStamp[idx] === stamp) continue;
+          seenStamp[idx] = stamp;
+          sum += overlapArea(box, placed[idx]);
+        }
+      }
+    }
+    return sum;
+  };
 
   for (const item of items) {
     const labelW = Math.max(16, Math.ceil(item.label.length * 6.4 + 10));
@@ -214,7 +301,7 @@ export function computeNonOverlappingLabelOffsets(
       let slideX = topLeft.x;
       for (let step = 0; step < 6; step += 1) {
         const probe = clampToPage(slideX, topY, labelW, LABEL_H);
-        const blocker = placed.find((p) => boxesOverlap(probe, p, GAP));
+        const blocker = findFirstBlocker(probe);
         if (!blocker) break;
         const nextX = blocker.x + blocker.w + GAP;
         if (nextX <= slideX || nextX + labelW > pageWidth) break;
@@ -254,7 +341,9 @@ export function computeNonOverlappingLabelOffsets(
       }
     }
 
+    const placedIdx = placed.length;
     placed.push(chosen);
+    insertIntoGrid(placedIdx, chosen);
     result.set(item.id, {
       dx: chosen.x - item.px,
       dy: chosen.y - item.py,
@@ -457,4 +546,36 @@ export function clampBatchMoveDelta(
     dx: Math.min(Math.max(dx, minDx), maxDx),
     dy: Math.min(Math.max(dy, minDy), maxDy),
   };
+}
+
+export interface NormalizedViewportBounds {
+  minX: number;
+  minY: number;
+  maxX: number;
+  maxY: number;
+}
+
+/**
+ * Filters markers to those intersecting `viewportNorm`, while always preserving
+ * any marker for which `alwaysInclude(item)` returns true (e.g. selected, linked,
+ * editing, or actively dragged markers).
+ */
+export function filterMarkersInViewport<T>(
+  items: readonly T[],
+  viewportNorm: NormalizedViewportBounds | null | undefined,
+  getRect: (
+    item: T,
+  ) => { x: number; y: number; width: number; height: number } | null,
+  alwaysInclude?: (item: T) => boolean,
+): readonly T[] {
+  if (!viewportNorm) return items;
+  const { minX, minY, maxX, maxY } = viewportNorm;
+  return items.filter((item) => {
+    if (alwaysInclude?.(item)) return true;
+    const r = getRect(item);
+    if (!r) return false;
+    const x2 = r.x + Math.max(0, r.width);
+    const y2 = r.y + Math.max(0, r.height);
+    return x2 >= minX && r.x <= maxX && y2 >= minY && r.y <= maxY;
+  });
 }
