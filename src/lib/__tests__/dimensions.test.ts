@@ -8,6 +8,7 @@ import {
   countEffectiveLinkedPoints,
   createDimension,
   createProjectFromPdf,
+  deduplicateDrawingPointIds,
   duplicateDimension,
   duplicateDimensionsBatch,
   filterDimensions,
@@ -21,6 +22,7 @@ import {
   insertDimensionAtSlot,
   insertDimensionsAtSlot,
   isDimensionFilterActive,
+  isPageScopedKind,
   nextBalloonNumber,
   rememberDimensionType,
   reorderDimensionList,
@@ -403,15 +405,16 @@ describe("dimensions", () => {
     ).toEqual(["X1", "C", "A", "X2", "B"]);
   });
 
-  it("scopes Point and Note ID uniqueness per page and disambiguates duplicate labels across pages", () => {
+  it("scopes Note ID uniqueness per page while enforcing global Point ID uniqueness and auto-renaming duplicates", () => {
     const mk = (
       id: string,
       kind: Dimension["kind"],
       name: string,
       page: number | null,
+      drawingId = "d-1",
     ): Dimension => ({
       id,
-      drawingId: "d-1",
+      drawingId,
       kind,
       balloonNumber: 1,
       dimensionType: "",
@@ -425,7 +428,7 @@ describe("dimensions", () => {
       marker:
         page === null
           ? null
-          : { drawingId: "d-1", page, x: 0.1, y: 0.1, width: 0.1, height: 0.1 },
+          : { drawingId, page, x: 0.1, y: 0.1, width: 0.1, height: 0.1 },
     });
 
     const noteP1 = mk("n-p1", "note", "1", 1);
@@ -439,11 +442,17 @@ describe("dimensions", () => {
 
     const all = [noteP1, noteP2, ptP1, ptP2, ptUnique, dimP1];
 
-    // Same Note # or Point # on DIFFERENT pages is allowed
-    expect(validateDimensionId("1", noteP2.id, [noteP1, noteP2], "note")).toBeNull();
-    expect(validateDimensionId("P1", ptP2.id, [ptP1, ptP2], "point")).toBeNull();
+    expect(isPageScopedKind("note")).toBe(true);
+    expect(isPageScopedKind("point")).toBe(false);
 
-    // Same Note # or Point # on the SAME page is rejected with page info
+    // Same Note # on DIFFERENT pages is allowed
+    expect(validateDimensionId("1", noteP2.id, [noteP1, noteP2], "note")).toBeNull();
+    // Same Point # on DIFFERENT pages is rejected globally
+    expect(validateDimensionId("P1", ptP2.id, [ptP1, ptP2], "point")).toBe(
+      'Point # "P1" already exists.',
+    );
+
+    // Same Note # on the SAME page is rejected with page info
     expect(
       validateDimensionId("1", noteP2Dup.id, [noteP1, noteP2, noteP2Dup], "note"),
     ).toBe('Note # "1" already exists on P2.');
@@ -453,19 +462,38 @@ describe("dimensions", () => {
       validateDimensionId("100", dimP2.id, [dimP1, dimP2], "linear"),
     ).toBe('Dimension ID "100" already exists.');
 
-    // Canonical scoped keys uniquely identify per-page Notes & Points
+    // Canonical scoped keys uniquely identify per-page Notes & global Points
     expect(getAnnotationScopedKey(noteP1)).toBe("note:p1:1");
     expect(getAnnotationScopedKey(noteP2)).toBe("note:p2:1");
-    expect(getAnnotationScopedKey(noteP1)).not.toBe(
-      getAnnotationScopedKey(noteP2),
-    );
+    expect(getAnnotationScopedKey(ptP1)).toBe("point:p1");
 
-    // Display label adds (P#) only when duplicates exist across pages
+    // Display label adds (P#) for per-page Note duplicates, not global Points
     expect(formatScopedAnnotationLabel(noteP1, all)).toBe("1 (P1)");
     expect(formatScopedAnnotationLabel(noteP2, all)).toBe("1 (P2)");
-    expect(formatScopedAnnotationLabel(ptP1, all)).toBe("P1 (P1)");
-    expect(formatScopedAnnotationLabel(ptP2, all)).toBe("P1 (P2)");
     expect(formatScopedAnnotationLabel(ptUnique, all)).toBe("P9");
+
+    // Deduplication renames cross-page duplicate Points to P<page>-<pointId>
+    const dupA = mk("pt-a", "point", "1", 1);
+    const dupB = mk("pt-b", "point", "1", 2);
+    const uniqueOtherDrawing = mk("pt-c", "point", "1", 1, "d-2");
+    const deduped = deduplicateDrawingPointIds([
+      dupA,
+      dupB,
+      ptUnique,
+      uniqueOtherDrawing,
+    ]);
+    expect(deduped.renamedCount).toBe(2);
+    expect(deduped.dimensions.map((d) => d.name)).toEqual([
+      "P1-1",
+      "P2-1",
+      "P9",
+      "1",
+    ]);
+
+    // Clean list returns original reference without changes
+    const clean = deduplicateDrawingPointIds(deduped.dimensions);
+    expect(clean.renamedCount).toBe(0);
+    expect(clean.dimensions).toBe(deduped.dimensions);
   });
 
   it("batch-duplicates selected annotations sequentially after the highest existing number", () => {

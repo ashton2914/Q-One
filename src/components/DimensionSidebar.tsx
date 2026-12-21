@@ -353,15 +353,30 @@ function InlineEditCard({
   const availableDatums = getAvailableDatums(allDimensions);
   const linkedPointIds = dimension.linkedPointIds ?? [];
   const linkedNoteIds = dimension.linkedNoteIds ?? [];
-  const availablePoints = allDimensions
+  const [showOtherPagePoints, setShowOtherPagePoints] = useState(false);
+
+  useEffect(() => {
+    setShowOtherPagePoints(false);
+  }, [dimension.id]);
+
+  const allNamedPoints = allDimensions
     .filter(
-      (d) =>
-        getAnnotationKind(d) === "point" &&
-        d.name.trim().length > 0 &&
-        ((dimPage !== null && d.marker?.page === dimPage) ||
-          linkedPointIds.includes(d.id)),
+      (d) => getAnnotationKind(d) === "point" && d.name.trim().length > 0,
     )
     .sort((a, b) => compareAnnotationId(a.name, b.name));
+  const samePageOrLinkedPoints = allNamedPoints.filter(
+    (d) =>
+      (dimPage !== null && d.marker?.page === dimPage) ||
+      linkedPointIds.includes(d.id),
+  );
+  const otherPagePoints = allNamedPoints.filter(
+    (d) =>
+      !(dimPage !== null && d.marker?.page === dimPage) &&
+      !linkedPointIds.includes(d.id),
+  );
+  const availablePoints = showOtherPagePoints
+    ? allNamedPoints
+    : samePageOrLinkedPoints;
   const availableNotes = allDimensions
     .filter(
       (d) =>
@@ -569,12 +584,18 @@ function InlineEditCard({
     onUpdate,
   ]);
 
-  const availablePointIdSet = new Set(availablePoints.map((p) => p.id));
+  const availablePointIdSet = new Set(allNamedPoints.map((p) => p.id));
+  const visiblePointIdSet = new Set(availablePoints.map((p) => p.id));
   const availablePointGroups = pointGroups
-    .filter((g) => dimPage !== null && g.page === dimPage)
+    .filter(
+      (g) =>
+        showOtherPagePoints ||
+        (dimPage !== null && g.page === dimPage) ||
+        g.pointIds.some((pid) => linkedPointIds.includes(pid)),
+    )
     .map((g) => ({
       group: g,
-      memberIds: g.pointIds.filter((pid) => availablePointIdSet.has(pid)),
+      memberIds: g.pointIds.filter((pid) => visiblePointIdSet.has(pid)),
     }))
     .filter((entry) => entry.memberIds.length > 0);
 
@@ -1561,10 +1582,24 @@ function InlineEditCard({
                 );
               })()}
               {availablePoints.length === 0 ? (
-                <div className="text-[10px] italic text-neutral-500">
-                  {dimPage === null
-                    ? t("dimensions.markDimensionToLinkPoints")
-                    : t("dimensions.noPointsOnPage", { page: dimPage })}
+                <div className="flex flex-wrap items-center gap-2 text-[10px] italic text-neutral-500">
+                  <span>
+                    {dimPage === null
+                      ? t("dimensions.markDimensionToLinkPoints")
+                      : t("dimensions.noPointsOnPage", { page: dimPage })}
+                  </span>
+                  {otherPagePoints.length > 0 && (
+                    <button
+                      type="button"
+                      tabIndex={-1}
+                      onClick={() => setShowOtherPagePoints(true)}
+                      className="not-italic rounded border border-neutral-700 bg-neutral-900 px-1.5 py-0.5 font-mono text-[10px] font-medium text-purple-300 transition-colors hover:border-purple-500/50 hover:bg-purple-950/40 hover:text-purple-100"
+                    >
+                      {t("dimensions.linkedPointsMore", {
+                        count: otherPagePoints.length,
+                      })}
+                    </button>
+                  )}
                 </div>
               ) : (
                 <div className="space-y-2 select-none">
@@ -1638,6 +1673,11 @@ function InlineEditCard({
                               <span className="min-w-0 truncate">
                                 {group.name}
                               </span>
+                              {dimPage !== null && group.page !== dimPage && (
+                                <span className="shrink-0 rounded bg-neutral-800 px-1 text-[8px] text-neutral-300">
+                                  P{group.page}
+                                </span>
+                              )}
                               <span className="shrink-0 text-[9px] opacity-75">
                                 ({memberIds.length})
                               </span>
@@ -1717,6 +1757,14 @@ function InlineEditCard({
                             }`}
                           >
                             <span className="min-w-0 truncate">{ptLabel}</span>
+                            {(() => {
+                              const ptPage = getAnnotationPage(pt);
+                              return ptPage !== null && ptPage !== dimPage ? (
+                                <span className="shrink-0 rounded bg-neutral-800 px-1 text-[8px] text-neutral-300">
+                                  P{ptPage}
+                                </span>
+                              ) : null;
+                            })()}
                             {setNum !== undefined && (
                               <span className="shrink-0 rounded bg-purple-500/30 px-1 text-[8px] text-purple-100">
                                 S{setNum}
@@ -1725,6 +1773,22 @@ function InlineEditCard({
                           </button>
                         );
                       })}
+                      {otherPagePoints.length > 0 && (
+                        <button
+                          type="button"
+                          tabIndex={-1}
+                          onClick={() =>
+                            setShowOtherPagePoints((prev) => !prev)
+                          }
+                          className="inline-flex select-none items-center rounded border border-neutral-700 bg-neutral-900 px-1.5 py-0.5 font-mono text-[10px] font-medium text-purple-300 transition-colors hover:border-purple-500/50 hover:bg-purple-950/40 hover:text-purple-100"
+                        >
+                          {showOtherPagePoints
+                            ? t("dimensions.linkedPointsLess")
+                            : t("dimensions.linkedPointsMore", {
+                                count: otherPagePoints.length,
+                              })}
+                        </button>
+                      )}
                     </div>
                   </div>
 

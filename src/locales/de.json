@@ -1370,5 +1370,7 @@
   "dimensions.filterEmptyTitle": "Keine Anmerkungen entsprechen den aktuellen Filtern.",
   "dimensions.filterDimensionTypeHeading": "Maßtyp",
   "dimensions.filterSelectAll": "Alle auswählen",
-  "dimensions.filterDeselectAll": "Auswahl aufheben"
+  "dimensions.filterDeselectAll": "Auswahl aufheben",
+  "dimensions.linkedPointsMore": "Mehr (+{count})",
+  "dimensions.linkedPointsLess": "Weniger"
 }

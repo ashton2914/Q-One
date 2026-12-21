@@ -276,7 +276,81 @@ const KIND_ID_LABEL: Record<AnnotationKind, string> = {
 };
 
 export function isPageScopedKind(kind: AnnotationKind): boolean {
-  return kind === "point" || kind === "note";
+  return kind === "note";
+}
+
+/**
+ * Deduplicates Point IDs within each `(drawingId, annotsetId)` scope so Point
+ * numbers are globally unique across pages. Any Point ID that appears 2+ times
+ * (case-insensitively) is renamed to `P<page>-<pointId>` when a page is known,
+ * or `<pointId>-<n>` when unmarked or when `P<page>-<pointId>` would collide.
+ * Internal `id` UUIDs are preserved so `linkedPointIds` and `pointGroups` stay intact.
+ */
+export function deduplicateDrawingPointIds(
+  dimensions: readonly Dimension[],
+): { dimensions: Dimension[]; renamedCount: number } {
+  // scopeKey -> lowerName -> indices in `dimensions`
+  const groupsByScope = new Map<string, Map<string, number[]>>();
+  const takenByScope = new Map<string, Set<string>>();
+
+  dimensions.forEach((dim, idx) => {
+    if (getAnnotationKind(dim) !== "point") return;
+    const trimmed = dim.name.trim();
+    if (!trimmed) return;
+    const scopeKey = `${dim.drawingId ?? dim.marker?.drawingId ?? ""}::${dim.annotsetId ?? ""}`;
+    const lower = trimmed.toLowerCase();
+
+    let scopeMap = groupsByScope.get(scopeKey);
+    if (!scopeMap) {
+      scopeMap = new Map();
+      groupsByScope.set(scopeKey, scopeMap);
+    }
+    const list = scopeMap.get(lower) ?? [];
+    list.push(idx);
+    scopeMap.set(lower, list);
+
+    let taken = takenByScope.get(scopeKey);
+    if (!taken) {
+      taken = new Set();
+      takenByScope.set(scopeKey, taken);
+    }
+    taken.add(lower);
+  });
+
+  const renamedByIdx = new Map<number, string>();
+
+  for (const [scopeKey, scopeMap] of groupsByScope.entries()) {
+    const taken = takenByScope.get(scopeKey)!;
+    for (const indices of scopeMap.values()) {
+      if (indices.length < 2) continue;
+      for (const idx of indices) {
+        const pt = dimensions[idx];
+        const origName = pt.name.trim();
+        const page = getAnnotationPage(pt);
+        const baseCandidate = page !== null ? `P${page}-${origName}` : origName;
+        let candidate = baseCandidate;
+        if (taken.has(candidate.toLowerCase())) {
+          let suffix = page !== null ? 2 : 2;
+          while (taken.has(`${baseCandidate}-${suffix}`.toLowerCase())) {
+            suffix += 1;
+          }
+          candidate = `${baseCandidate}-${suffix}`;
+        }
+        taken.add(candidate.toLowerCase());
+        renamedByIdx.set(idx, candidate);
+      }
+    }
+  }
+
+  if (renamedByIdx.size === 0) {
+    return { dimensions: dimensions as Dimension[], renamedCount: 0 };
+  }
+
+  const next = dimensions.map((dim, idx) => {
+    const nextName = renamedByIdx.get(idx);
+    return nextName !== undefined ? { ...dim, name: nextName } : dim;
+  });
+  return { dimensions: next, renamedCount: renamedByIdx.size };
 }
 
 /**

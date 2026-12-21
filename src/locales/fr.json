@@ -1370,5 +1370,7 @@
   "dimensions.filterEmptyTitle": "Aucune annotation ne correspond aux filtres actuels.",
   "dimensions.filterDimensionTypeHeading": "Type de cote",
   "dimensions.filterSelectAll": "Tout sélectionner",
-  "dimensions.filterDeselectAll": "Tout désélectionner"
+  "dimensions.filterDeselectAll": "Tout désélectionner",
+  "dimensions.linkedPointsMore": "Plus (+{count})",
+  "dimensions.linkedPointsLess": "Réduire"
 }

@@ -5,7 +5,10 @@ import type {
   Part,
   ProjectData,
 } from "../types/project";
-import { CURRENT_SCHEMA_VERSION } from "./dimensions";
+import {
+  CURRENT_SCHEMA_VERSION,
+  deduplicateDrawingPointIds,
+} from "./dimensions";
 import { ensureDrawingAnnotsets } from "./annotsets";
 import { rebindSamePageLinkedPoints } from "./pointGroups";
 
@@ -415,39 +418,43 @@ export function normalizeLoadedProject(project: ProjectData): ProjectData {
     return latestAnnotsetByDrawing.get(drawingId) ?? null;
   };
 
-  const dimensions = rebindSamePageLinkedPoints(
-    project.dimensions.map((d) => {
-      const rawDim = d as typeof d & {
-        annotationRevisionId?: string | null;
-        nonDimInputMode?: Dimension["requirementInputMode"];
-      };
-      const {
-        annotationRevisionId: legacyAnnotsetId,
-        nonDimInputMode: legacyInputMode,
-        ...restDim
-      } = rawDim;
-      const drawingId =
-        restDim.drawingId ?? restDim.marker?.drawingId ?? defaultDrawingId;
-      const migratedKind =
-        (restDim.kind as string | undefined) === "non_dimensional"
-          ? ("requirement" as const)
-          : restDim.kind;
-      const requirementInputMode =
-        restDim.requirementInputMode ?? legacyInputMode;
-      return {
-        ...restDim,
-        ...(migratedKind !== undefined ? { kind: migratedKind } : {}),
-        ...(requirementInputMode !== undefined ? { requirementInputMode } : {}),
-        drawingId,
-        annotsetId: resolveAnnotsetId(
+  const { dimensions } = deduplicateDrawingPointIds(
+    rebindSamePageLinkedPoints(
+      project.dimensions.map((d) => {
+        const rawDim = d as typeof d & {
+          annotationRevisionId?: string | null;
+          nonDimInputMode?: Dimension["requirementInputMode"];
+        };
+        const {
+          annotationRevisionId: legacyAnnotsetId,
+          nonDimInputMode: legacyInputMode,
+          ...restDim
+        } = rawDim;
+        const drawingId =
+          restDim.drawingId ?? restDim.marker?.drawingId ?? defaultDrawingId;
+        const migratedKind =
+          (restDim.kind as string | undefined) === "non_dimensional"
+            ? ("requirement" as const)
+            : restDim.kind;
+        const requirementInputMode =
+          restDim.requirementInputMode ?? legacyInputMode;
+        return {
+          ...restDim,
+          ...(migratedKind !== undefined ? { kind: migratedKind } : {}),
+          ...(requirementInputMode !== undefined
+            ? { requirementInputMode }
+            : {}),
           drawingId,
-          restDim.annotsetId ?? legacyAnnotsetId,
-        ),
-        dimensionType: restDim.dimensionType ?? "",
-        quantity:
-          restDim.quantity && restDim.quantity > 0 ? restDim.quantity : 1,
-      };
-    }),
+          annotsetId: resolveAnnotsetId(
+            drawingId,
+            restDim.annotsetId ?? legacyAnnotsetId,
+          ),
+          dimensionType: restDim.dimensionType ?? "",
+          quantity:
+            restDim.quantity && restDim.quantity > 0 ? restDim.quantity : 1,
+        };
+      }),
+    ),
   );
 
   const pointGroups = (

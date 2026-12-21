@@ -1370,5 +1370,7 @@
   "dimensions.filterEmptyTitle": "현재 필터와 일치하는 주석이 없습니다.",
   "dimensions.filterDimensionTypeHeading": "치수 유형",
   "dimensions.filterSelectAll": "전체 선택",
-  "dimensions.filterDeselectAll": "전체 해제"
+  "dimensions.filterDeselectAll": "전체 해제",
+  "dimensions.linkedPointsMore": "더 보기 (+{count})",
+  "dimensions.linkedPointsLess": "접기"
 }

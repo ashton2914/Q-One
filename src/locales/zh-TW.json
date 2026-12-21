@@ -1370,5 +1370,7 @@
   "dimensions.filterEmptyTitle": "沒有符合目前篩選條件的標註。",
   "dimensions.filterDimensionTypeHeading": "尺寸類型",
   "dimensions.filterSelectAll": "全選",
-  "dimensions.filterDeselectAll": "全不選"
+  "dimensions.filterDeselectAll": "全不選",
+  "dimensions.linkedPointsMore": "更多 (+{count})",
+  "dimensions.linkedPointsLess": "收合"
 }

@@ -5517,11 +5517,7 @@ export default function App() {
     setPointCaptureState(null);
     setDrawingSidebarView("dimensions");
     const existingPagePointNames = activeDrawingDimensions
-      .filter(
-        (d) =>
-          getAnnotationKind(d) === "point" &&
-          getAnnotationPage(d) === currentPage,
-      )
+      .filter((d) => getAnnotationKind(d) === "point")
       .map((d) => d.name);
     setPointEntrySession({
       page: currentPage,
@@ -5556,11 +5552,7 @@ export default function App() {
         .map((pid) => byId.get(pid)?.name ?? "")
         .filter(Boolean);
       const existingPagePointNames = activeDrawingDimensions
-        .filter(
-          (d) =>
-            getAnnotationKind(d) === "point" &&
-            getAnnotationPage(d) === group.page,
-        )
+        .filter((d) => getAnnotationKind(d) === "point")
         .map((d) => d.name);
       const cal = group.calibration
         ? { ...group.calibration }
@@ -5755,22 +5747,19 @@ export default function App() {
         return;
       }
 
-      // Place mode: enforce same-page Point ID uniqueness, then create a new Point with frozen calibrated X/Y
+      // Place mode: enforce global Point ID uniqueness, then create a new Point with frozen calibrated X/Y
       const desiredName = pointEntrySession.nextId.trim();
       if (!desiredName) {
         showStatus("error", "Point ID is required before placing a point");
         return;
       }
       const existingPagePointNames = activeDrawingDimensions
-        .filter(
-          (d) =>
-            getAnnotationKind(d) === "point" && getAnnotationPage(d) === page,
-        )
+        .filter((d) => getAnnotationKind(d) === "point")
         .map((d) => d.name);
       if (hasPointIdCollisionOnPage(desiredName, existingPagePointNames)) {
         showStatus(
           "error",
-          `Point ID "${desiredName}" already exists on Page ${page}`,
+          `Point ID "${desiredName}" already exists`,
         );
         return;
       }

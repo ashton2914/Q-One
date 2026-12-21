@@ -1370,5 +1370,7 @@
   "dimensions.filterEmptyTitle": "Không có chú thích nào khớp với bộ lọc hiện tại.",
   "dimensions.filterDimensionTypeHeading": "Loại kích thước",
   "dimensions.filterSelectAll": "Chọn tất cả",
-  "dimensions.filterDeselectAll": "Bỏ chọn tất cả"
+  "dimensions.filterDeselectAll": "Bỏ chọn tất cả",
+  "dimensions.linkedPointsMore": "Thêm (+{count})",
+  "dimensions.linkedPointsLess": "Thu gọn"
 }

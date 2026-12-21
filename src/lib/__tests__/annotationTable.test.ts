@@ -451,7 +451,7 @@ describe("annotationTable", () => {
     expect(renamed.updatedDimensions.find((d) => d.id === "l4")?.name).toBe("319-CL8");
   });
 
-  it("auto-renames page-scoped points using same-page uniqueness", () => {
+  it("enforces global point uniqueness across pages and auto-renames past cross-page collisions", () => {
     const p1 = makeDim({ id: "p1", kind: "point", name: "P1", page: 1 });
     const p2 = makeDim({ id: "p2", kind: "point", name: "P2", page: 1 });
     const p3 = makeDim({ id: "p3", kind: "point", name: "P4", page: 1 });
@@ -460,6 +460,21 @@ describe("annotationTable", () => {
     const cols = getColumnsForKind("point");
     const nameCol = cols.findIndex((c) => c.key === "name");
 
+    // Rejecting cross-page duplicate produces a conflict for user prompt
+    const rejected = applyTableCellEdits(
+      all,
+      all,
+      cols,
+      [{ row: 2, col: nameCol, value: "P3" }],
+      [],
+      5,
+      { duplicateIdStrategy: "reject" },
+    );
+    expect(rejected.changedCount).toBe(0);
+    expect(rejected.duplicateIdConflicts).toHaveLength(1);
+    expect(rejected.duplicateIdConflicts[0].attemptedName).toBe("P3");
+
+    // Auto-rename skips P1, P2, and P3 (on P2) and picks P4
     const renamed = applyTableCellEdits(
       all,
       all,
@@ -470,7 +485,7 @@ describe("annotationTable", () => {
       { duplicateIdStrategy: "auto-rename" },
     );
     expect(renamed.changedCount).toBe(1);
-    expect(renamed.autoRenamedIds).toEqual([{ from: "P1", to: "P3" }]);
-    expect(renamed.updatedDimensions.find((d) => d.id === "p3")?.name).toBe("P3");
+    expect(renamed.autoRenamedIds).toEqual([{ from: "P1", to: "P4" }]);
+    expect(renamed.updatedDimensions.find((d) => d.id === "p3")?.name).toBe("P4");
   });
 });

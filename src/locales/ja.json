@@ -1370,5 +1370,7 @@
   "dimensions.filterEmptyTitle": "現在のフィルターに一致する注釈がありません。",
   "dimensions.filterDimensionTypeHeading": "寸法タイプ",
   "dimensions.filterSelectAll": "すべて選択",
-  "dimensions.filterDeselectAll": "すべて解除"
+  "dimensions.filterDeselectAll": "すべて解除",
+  "dimensions.linkedPointsMore": "他ページ (+{count})",
+  "dimensions.linkedPointsLess": "折りたたむ"
 }

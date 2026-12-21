@@ -1370,5 +1370,7 @@
   "dimensions.filterEmptyTitle": "No annotations match the current filters.",
   "dimensions.filterDimensionTypeHeading": "Dimension Type",
   "dimensions.filterSelectAll": "Select all",
-  "dimensions.filterDeselectAll": "Deselect all"
+  "dimensions.filterDeselectAll": "Deselect all",
+  "dimensions.linkedPointsMore": "More (+{count})",
+  "dimensions.linkedPointsLess": "Less"
 }
