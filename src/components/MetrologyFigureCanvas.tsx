@@ -219,6 +219,21 @@ export function MetrologyFigureCanvas({
     contentW: number;
     contentH: number;
   } | null>(null);
+  const detailRenderTimerRef = useRef<number | null>(null);
+  const detailRenderTaskRef = useRef<{
+    cancel: () => void;
+    promise: Promise<unknown>;
+  } | null>(null);
+  const cancelPendingDetailRender = useCallback(() => {
+    if (detailRenderTimerRef.current !== null) {
+      window.clearTimeout(detailRenderTimerRef.current);
+      detailRenderTimerRef.current = null;
+    }
+    if (detailRenderTaskRef.current) {
+      detailRenderTaskRef.current.cancel();
+      detailRenderTaskRef.current = null;
+    }
+  }, []);
 
   const { displaySettings } = usePdfDisplay();
   const [viewportSize, setViewportSize] = useState({ width: 0, height: 0 });
@@ -443,7 +458,8 @@ export function MetrologyFigureCanvas({
       window.clearTimeout(wheelCommitTimerRef.current);
       wheelCommitTimerRef.current = null;
     }
-  }, [clearDrafts, dimension?.id, figure.id]);
+    cancelPendingDetailRender();
+  }, [cancelPendingDetailRender, clearDrafts, dimension?.id, figure.id]);
 
   useEffect(() => {
     return () => {
@@ -455,8 +471,9 @@ export function MetrologyFigureCanvas({
         window.clearTimeout(wheelCommitTimerRef.current);
         wheelCommitTimerRef.current = null;
       }
+      cancelPendingDetailRender();
     };
-  }, []);
+  }, [cancelPendingDetailRender]);
 
   useEffect(() => {
     if (figure.locked) {
@@ -843,7 +860,7 @@ export function MetrologyFigureCanvas({
       panY: activeView.panY,
       effectiveScale,
       dpr,
-      marginPx: 120,
+      marginPx: 64,
     });
     if (!spec) {
       clearDetailTile();
@@ -853,15 +870,17 @@ export function MetrologyFigureCanvas({
     let cancelled = false;
     let renderTask: { cancel: () => void; promise: Promise<unknown> } | null =
       null;
-    const delayMs = existing && existing.renderKey === renderKey ? 120 : 0;
+    const delayMs = existing && existing.renderKey === renderKey ? 220 : 80;
 
+    cancelPendingDetailRender();
     const timer = window.setTimeout(() => {
+      detailRenderTimerRef.current = null;
       void getOrLoadPdfDoc(drawingId)
         .then(async (pdfDoc) => {
-          if (cancelled) return;
+          if (cancelled || isInteractingRef.current) return;
           const clampedPage = Math.max(1, Math.min(pdfDoc.numPages, pageNumReq));
           const page = await pdfDoc.getPage(clampedPage);
-          if (cancelled) return;
+          if (cancelled || isInteractingRef.current) return;
 
           const offscreen = document.createElement("canvas");
           offscreen.width = spec.pixelW;
@@ -884,7 +903,11 @@ export function MetrologyFigureCanvas({
             viewport,
             transform: [1, 0, 0, 1, spec.offsetX, spec.offsetY],
           });
+          detailRenderTaskRef.current = renderTask;
           await renderTask.promise;
+          if (detailRenderTaskRef.current === renderTask) {
+            detailRenderTaskRef.current = null;
+          }
 
           if (cancelled || !detailCanvasRef.current || isInteractingRef.current) {
             offscreen.width = 0;
@@ -920,14 +943,28 @@ export function MetrologyFigureCanvas({
           syncDetailCanvasStyle(effectiveScaleRef.current);
         })
         .catch(() => {
+          if (renderTask && detailRenderTaskRef.current === renderTask) {
+            detailRenderTaskRef.current = null;
+          }
           // Base overview canvas remains visible on transient cancellation/errors
         });
     }, delayMs);
+    detailRenderTimerRef.current = timer;
 
     return () => {
       cancelled = true;
-      window.clearTimeout(timer);
-      renderTask?.cancel();
+      if (detailRenderTimerRef.current === timer) {
+        window.clearTimeout(timer);
+        detailRenderTimerRef.current = null;
+      } else {
+        window.clearTimeout(timer);
+      }
+      if (renderTask) {
+        renderTask.cancel();
+        if (detailRenderTaskRef.current === renderTask) {
+          detailRenderTaskRef.current = null;
+        }
+      }
     };
   }, [
     figure.sourceKind,
@@ -1152,6 +1189,7 @@ export function MetrologyFigureCanvas({
     const onWheel = (e: WheelEvent) => {
       if (figureRef.current.locked) return;
       e.preventDefault();
+      cancelPendingDetailRender();
       const isMac =
         typeof navigator !== "undefined" &&
         navigator.platform.toUpperCase().includes("MAC");
@@ -1197,7 +1235,7 @@ export function MetrologyFigureCanvas({
     };
     el.addEventListener("wheel", onWheel, { passive: false });
     return () => el.removeEventListener("wheel", onWheel);
-  }, [applyZoomAtPoint, scheduleWheelPanCommit]);
+  }, [applyZoomAtPoint, cancelPendingDetailRender, scheduleWheelPanCommit]);
 
   const clientToNormalized = useCallback(
     (clientX: number, clientY: number): { x: number; y: number } | null => {
@@ -1675,6 +1713,7 @@ export function MetrologyFigureCanvas({
       window.clearTimeout(wheelCommitTimerRef.current);
       wheelCommitTimerRef.current = null;
     }
+    cancelPendingDetailRender();
     const startView = resolvedViewRef.current;
     e.currentTarget.setPointerCapture(e.pointerId);
     dragStateRef.current = {

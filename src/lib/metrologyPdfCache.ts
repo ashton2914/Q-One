@@ -98,7 +98,7 @@ export function computeMetrologyPdfDetailTile(params: {
     panY,
     effectiveScale,
     dpr,
-    marginPx = 120,
+    marginPx = 64,
   } = params;
   if (
     contentWidth <= 0 ||
@@ -136,9 +136,9 @@ export function computeMetrologyPdfDetailTile(params: {
   const rawH = contentH * effectiveScale * clampedDpr;
   const capRatio = Math.min(
     1,
-    2560 / Math.max(1, rawW),
-    2560 / Math.max(1, rawH),
-    Math.sqrt(4_500_000 / Math.max(1, rawW * rawH)),
+    1600 / Math.max(1, rawW),
+    1600 / Math.max(1, rawH),
+    Math.sqrt(2_000_000 / Math.max(1, rawW * rawH)),
   );
   const actualPixelPerContent = effectiveScale * clampedDpr * capRatio;
   const pixelW = Math.max(1, Math.floor(contentW * actualPixelPerContent));
