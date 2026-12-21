@@ -2988,11 +2988,7 @@ export const PdfViewer = memo(function PdfViewer({
       {pointEntrySession && (() => {
         const cal = pointEntrySession.calibration;
         const pagePointNames = dimensions
-          .filter(
-            (d) =>
-              getAnnotationKind(d) === "point" &&
-              getAnnotationPage(d) === pointEntrySession.page,
-          )
+          .filter((d) => getAnnotationKind(d) === "point")
           .map((d) => d.name);
         const isDuplicateNextId = hasPointIdCollisionOnPage(
           pointEntrySession.nextId,

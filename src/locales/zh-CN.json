@@ -1354,5 +1354,7 @@
   "app.confirmDeleteLockedAnnotsetWithCount": "是否删除已锁定的标注集“{name}”及其包含的 {count} 个标注？",
   "preferences.display.gpuTitle": "优先使用高性能 GPU 硬件加速",
   "preferences.display.gpuDesc": "在 Windows 上请求使用独立显卡进行硬件光栅化，以提升复杂图纸的拖动与缩放流畅度（需重启生效）。",
-  "preferences.display.gpuRestartBadge": "需重启生效"
+  "preferences.display.gpuRestartBadge": "需重启生效",
+  "dimensions.linkedPointsMore": "更多 (+{count})",
+  "dimensions.linkedPointsLess": "收起"
 }

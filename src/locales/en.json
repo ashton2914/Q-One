@@ -1354,5 +1354,7 @@
   "app.confirmDeleteLockedAnnotsetWithCount": "Delete locked annotset \"{name}\" and its {count} annotation(s)?",
   "preferences.display.gpuTitle": "Prefer High-Performance GPU Acceleration",
   "preferences.display.gpuDesc": "Request discrete GPU hardware rasterization for smoother PDF pan and zoom on Windows (requires restart).",
-  "preferences.display.gpuRestartBadge": "Restart required"
+  "preferences.display.gpuRestartBadge": "Restart required",
+  "dimensions.linkedPointsMore": "More (+{count})",
+  "dimensions.linkedPointsLess": "Less"
 }

@@ -1354,5 +1354,7 @@
   "app.confirmDeleteLockedAnnotsetWithCount": "¿Eliminar el Annotset bloqueado \"{name}\" y sus {count} anotación(es)?",
   "preferences.display.gpuTitle": "Preferir aceleración GPU de alto rendimiento",
   "preferences.display.gpuDesc": "Solicita rasterización por hardware en GPU dedicada en Windows para un desplazamiento y zoom de PDF más fluidos (requiere reinicio).",
-  "preferences.display.gpuRestartBadge": "Requiere reinicio"
+  "preferences.display.gpuRestartBadge": "Requiere reinicio",
+  "dimensions.linkedPointsMore": "Más (+{count})",
+  "dimensions.linkedPointsLess": "Menos"
 }

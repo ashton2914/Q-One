@@ -1354,5 +1354,7 @@
   "app.confirmDeleteLockedAnnotsetWithCount": "Gesperrtes Annotset „{name}“ und seine {count} Anmerkung(en) löschen?",
   "preferences.display.gpuTitle": "Hochleistungs-GPU-Beschleunigung bevorzugen",
   "preferences.display.gpuDesc": "Fordert unter Windows Hardware-Rasterung auf der dedizierten GPU für flüssigeres Schwenken und Zoomen von PDFs an (Neustart erforderlich).",
-  "preferences.display.gpuRestartBadge": "Neustart erforderlich"
+  "preferences.display.gpuRestartBadge": "Neustart erforderlich",
+  "dimensions.linkedPointsMore": "Mehr (+{count})",
+  "dimensions.linkedPointsLess": "Weniger"
 }

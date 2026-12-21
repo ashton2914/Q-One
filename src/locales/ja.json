@@ -1354,5 +1354,7 @@
   "app.confirmDeleteLockedAnnotsetWithCount": "ロック済み Annotset \"{name}\" とその {count} 件の注記を削除しますか？",
   "preferences.display.gpuTitle": "高パフォーマンス GPU アクセラレーションを優先",
   "preferences.display.gpuDesc": "Windows でディスクリート GPU によるハードウェアラスタライズを要求し、PDF のパンとズームを滑らかにします（再起動が必要）。",
-  "preferences.display.gpuRestartBadge": "再起動が必要"
+  "preferences.display.gpuRestartBadge": "再起動が必要",
+  "dimensions.linkedPointsMore": "他ページ (+{count})",
+  "dimensions.linkedPointsLess": "折りたたむ"
 }

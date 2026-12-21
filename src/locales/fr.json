@@ -1354,5 +1354,7 @@
   "app.confirmDeleteLockedAnnotsetWithCount": "Supprimer l’Annotset verrouillé « {name} » et ses {count} annotation(s) ?",
   "preferences.display.gpuTitle": "Privilégier l’accélération GPU haute performance",
   "preferences.display.gpuDesc": "Demande la rastérisation matérielle sur GPU dédié sous Windows pour un déplacement et un zoom PDF plus fluides (redémarrage requis).",
-  "preferences.display.gpuRestartBadge": "Redémarrage requis"
+  "preferences.display.gpuRestartBadge": "Redémarrage requis",
+  "dimensions.linkedPointsMore": "Plus (+{count})",
+  "dimensions.linkedPointsLess": "Réduire"
 }
