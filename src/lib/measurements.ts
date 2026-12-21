@@ -25,6 +25,8 @@ import {
 import { evaluateFormulaInput } from "./mathEval";
 import { resolveLinkedPointDisplayTokens } from "./pointGroups";
 import { diffDimensionPair, normId } from "./annotsetCompare";
+import { resolveLatestAnnotsetId } from "./annotsets";
+import { resolveLatestDrawingId } from "./partTree";
 import type { CellEdit } from "./annotationTable";
 
 export type MeasurableAnnotationKind =
@@ -115,6 +117,8 @@ export interface LockedAnnotsetOption {
   annotsetName: string;
   lockedAt?: string;
   dimensionCount: number;
+  isLatestDrawing?: boolean;
+  isSelectedAnnotset?: boolean;
 }
 
 function makeFreshId(prefix: string): string {
@@ -1942,12 +1946,15 @@ export function findLockedAnnotsetsForPart(
 ): LockedAnnotsetOption[] {
   if (!part) return [];
   const drawingMap = new Map(drawings.map((d) => [d.id, d]));
+  const latestDrawingId = resolveLatestDrawingId(part);
   const options: LockedAnnotsetOption[] = [];
 
   for (const drawingId of part.drawingIds) {
     const drw = drawingMap.get(drawingId);
     if (!drw) continue;
     const drawingLabel = drw.version?.trim() || drw.filename;
+    const isLatestDrawing = drw.id === latestDrawingId;
+    const selectedAnnotsetId = resolveLatestAnnotsetId(drw);
     for (const rev of drw.annotsets ?? []) {
       if (!rev.locked) continue;
       const dimensionCount = dimensions.filter(
@@ -1962,9 +1969,19 @@ export function findLockedAnnotsetsForPart(
         annotsetName: rev.name,
         lockedAt: rev.lockedAt,
         dimensionCount,
+        isLatestDrawing,
+        isSelectedAnnotset: rev.id === selectedAnnotsetId,
       });
     }
   }
+
+  const getPriority = (opt: LockedAnnotsetOption): number => {
+    if (opt.isLatestDrawing && opt.isSelectedAnnotset) return 0;
+    if (opt.isLatestDrawing) return 1;
+    if (opt.isSelectedAnnotset) return 2;
+    return 3;
+  };
+  options.sort((a, b) => getPriority(a) - getPriority(b));
 
   return options;
 }
