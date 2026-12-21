@@ -41,6 +41,7 @@ import {
   parseBalloonRangeExpression,
   previewMetrologyDesignRebind,
   rebindMetrologyDesignToAnnotset,
+  reorderMetrologyFigures,
   removeGagePlan,
   removeLabPlan,
   renameGagePlan,
@@ -1336,5 +1337,23 @@ describe("buildMetrologyDimensionHeaderInfo", () => {
     expect(info.specSecondary).toBe("A | BⓂ");
     expect(info.locationLabel).toBe("P3");
     expect(info.drawingLabel).toBe("bracket.pdf");
+  });
+
+  it("reorders metrology figures forward, backward, and ignores no-op/missing IDs", () => {
+    const f1 = createImageMetrologyFigure({ assetId: "a1", title: "Fig 1", idFactory: () => "f1" });
+    const f2 = createImageMetrologyFigure({ assetId: "a2", title: "Fig 2", idFactory: () => "f2" });
+    const f3 = createImageMetrologyFigure({ assetId: "a3", title: "Fig 3", idFactory: () => "f3" });
+    const input = [f1, f2, f3];
+
+    const forward = reorderMetrologyFigures(input, "f1", "f3");
+    expect(forward.map((f) => f.id)).toEqual(["f2", "f3", "f1"]);
+    // Input remains unmutated
+    expect(input.map((f) => f.id)).toEqual(["f1", "f2", "f3"]);
+
+    const backward = reorderMetrologyFigures(forward, "f1", "f2");
+    expect(backward.map((f) => f.id)).toEqual(["f1", "f2", "f3"]);
+
+    expect(reorderMetrologyFigures(input, "f2", "f2").map((f) => f.id)).toEqual(["f1", "f2", "f3"]);
+    expect(reorderMetrologyFigures(input, "f1", "missing").map((f) => f.id)).toEqual(["f1", "f2", "f3"]);
   });
 });

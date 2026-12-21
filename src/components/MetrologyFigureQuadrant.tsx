@@ -22,6 +22,7 @@ import {
   ensureDefaultLabDrawingFigures,
   isMetrologyFigureTitleTaken,
   nextMetrologyFigureTitle,
+  reorderMetrologyFigures,
   replaceMetrologyFigureImage,
 } from "../lib/metrology";
 import { confirmAction } from "../lib/confirm";
@@ -102,8 +103,71 @@ export function MetrologyFigureQuadrant({
   );
   const [renamingId, setRenamingId] = useState<string | null>(null);
   const [renameValue, setRenameValue] = useState("");
+  const [draggingFigureId, setDraggingFigureId] = useState<string | null>(null);
+  const dragOriginRef = useRef<{
+    figureId: string;
+    startX: number;
+    startY: number;
+    active: boolean;
+  } | null>(null);
+  const suppressClickRef = useRef(false);
+  const effectiveFiguresRef = useRef(effectiveFigures);
+  effectiveFiguresRef.current = effectiveFigures;
+  const onChangeFiguresRef = useRef(onChangeFigures);
+  onChangeFiguresRef.current = onChangeFigures;
   const lastHighlightKeyRef = useRef<number | null>(null);
   const firstEffectiveFigureId = effectiveFigures[0]?.id ?? null;
+
+  useEffect(() => {
+    const handlePointerMove = (e: PointerEvent) => {
+      const origin = dragOriginRef.current;
+      if (!origin) return;
+      if (!origin.active) {
+        const dx = e.clientX - origin.startX;
+        const dy = e.clientY - origin.startY;
+        if (Math.hypot(dx, dy) < 5) return;
+        origin.active = true;
+        suppressClickRef.current = true;
+        setDraggingFigureId(origin.figureId);
+      }
+      const hovered = document
+        .elementFromPoint(e.clientX, e.clientY)
+        ?.closest<HTMLElement>(
+          `[data-metrology-figure-id][data-metrology-figure-mode="${mode}"]`,
+        );
+      const targetId = hovered?.dataset.metrologyFigureId;
+      if (targetId && targetId !== origin.figureId) {
+        onChangeFiguresRef.current(
+          reorderMetrologyFigures(
+            effectiveFiguresRef.current,
+            origin.figureId,
+            targetId,
+          ),
+        );
+      }
+    };
+    const handlePointerUp = () => {
+      if (!dragOriginRef.current) return;
+      const wasActive = dragOriginRef.current.active;
+      dragOriginRef.current = null;
+      setDraggingFigureId(null);
+      if (wasActive) {
+        window.setTimeout(() => {
+          suppressClickRef.current = false;
+        }, 0);
+      } else {
+        suppressClickRef.current = false;
+      }
+    };
+    window.addEventListener("pointermove", handlePointerMove);
+    window.addEventListener("pointerup", handlePointerUp);
+    window.addEventListener("pointercancel", handlePointerUp);
+    return () => {
+      window.removeEventListener("pointermove", handlePointerMove);
+      window.removeEventListener("pointerup", handlePointerUp);
+      window.removeEventListener("pointercancel", handlePointerUp);
+    };
+  }, [mode]);
 
   useEffect(() => {
     setRenamingId(null);
@@ -283,16 +347,40 @@ export function MetrologyFigureQuadrant({
           {effectiveFigures.map((fig) => {
             const isSel = activeFigure?.id === fig.id;
             const isEditing = renamingId === fig.id;
+            const canReorder =
+              !readOnly && !renamingId && effectiveFigures.length > 1;
+            const isDragging = draggingFigureId === fig.id;
             const canRemove =
               !readOnly &&
               canRemoveMetrologyFigure(mode, effectiveFigures, fig.id);
             return (
               <div
                 key={fig.id}
+                data-metrology-figure-id={fig.id}
+                data-metrology-figure-mode={mode}
+                onPointerDown={(e) => {
+                  if (!canReorder || e.button !== 0) return;
+                  const target = e.target as HTMLElement | null;
+                  if (target?.closest("input, [data-figure-remove='true']")) {
+                    return;
+                  }
+                  dragOriginRef.current = {
+                    figureId: fig.id,
+                    startX: e.clientX,
+                    startY: e.clientY,
+                    active: false,
+                  };
+                }}
                 className={`group flex shrink-0 items-center gap-1 rounded border px-1.5 py-0.5 text-[11px] transition-colors ${
-                  isSel
-                    ? "border-border-focus bg-surface-raised text-ink-primary"
-                    : "border-border-subtle bg-surface-canvas text-ink-muted hover:text-ink-secondary"
+                  isDragging
+                    ? "cursor-grabbing border-blue-500/70 bg-surface-raised opacity-60 ring-1 ring-blue-500/70"
+                    : canReorder
+                      ? isSel
+                        ? "cursor-grab border-border-focus bg-surface-raised text-ink-primary"
+                        : "cursor-grab border-border-subtle bg-surface-canvas text-ink-muted hover:text-ink-secondary"
+                      : isSel
+                        ? "border-border-focus bg-surface-raised text-ink-primary"
+                        : "border-border-subtle bg-surface-canvas text-ink-muted hover:text-ink-secondary"
                 }`}
               >
                 {fig.locked && (
@@ -329,7 +417,10 @@ export function MetrologyFigureQuadrant({
                         e.preventDefault();
                       }
                     }}
-                    onClick={() => setActiveFigureId(fig.id)}
+                    onClick={() => {
+                      if (suppressClickRef.current) return;
+                      setActiveFigureId(fig.id);
+                    }}
                     onDoubleClick={() => {
                       if (readOnly) return;
                       setRenamingId(fig.id);
@@ -344,6 +435,7 @@ export function MetrologyFigureQuadrant({
                   <IconButton
                     variant="ghost"
                     size="xs"
+                    data-figure-remove="true"
                     aria-label={t("metrology.deleteFigureTitle")}
                     onClick={() => void handleRemoveFigure(fig)}
                     className="h-3.5 w-3.5 opacity-0 group-hover:opacity-100"

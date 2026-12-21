@@ -1608,6 +1608,21 @@ export function replaceMetrologyFigureImage(
   });
 }
 
+export function reorderMetrologyFigures(
+  figures: readonly MetrologyFigure[],
+  sourceId: string,
+  targetId: string,
+): MetrologyFigure[] {
+  if (sourceId === targetId) return [...figures];
+  const fromIdx = figures.findIndex((f) => f.id === sourceId);
+  const toIdx = figures.findIndex((f) => f.id === targetId);
+  if (fromIdx === -1 || toIdx === -1) return [...figures];
+  const next = [...figures];
+  const [moved] = next.splice(fromIdx, 1);
+  next.splice(toIdx, 0, moved);
+  return next;
+}
+
 export function collectReferencedAssetIds(
   designs: readonly MetrologyDesign[],
 ): Set<string> {
