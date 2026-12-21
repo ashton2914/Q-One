@@ -23,7 +23,10 @@ import {
 import { AboutModal, type AboutModalMode } from "./components/AboutModal";
 import { ActivityBar } from "./components/ActivityBar";
 import { WorkspaceTabBar } from "./components/WorkspaceTabBar";
-import { AnnotationsWorkspace } from "./components/AnnotationsWorkspace";
+import {
+  AnnotationsWorkspace,
+  type AnnotationsWorkspaceSnapshot,
+} from "./components/AnnotationsWorkspace";
 import { DimensionSidebar } from "./components/DimensionSidebar";
 import { DiscussionSidebar } from "./components/DiscussionSidebar";
 import { DrawingListSidebar } from "./components/DrawingListSidebar";
@@ -300,6 +303,7 @@ import {
 } from "./lib/detachedModules";
 import {
   addWorkspaceTab,
+  buildAnnotationsRestoreState,
   cloneTabViewport,
   closeWorkspaceTab,
   createDefaultTabViewport,
@@ -311,6 +315,7 @@ import {
   reorderWorkspaceTabs,
   restorePersistedTabsState,
   type ActiveTabIdByModule,
+  type AnnotationsRestoreState,
   type TabbedModule,
   type TabJumpTarget,
   type TabsByModule,
@@ -613,6 +618,10 @@ export default function App() {
     annotationsMode: "view" | "edit";
     annotationsCategory: string;
     annotationsScrollTop: number | null;
+    annotationsSearchQuery: string;
+    annotationsEditScrollLeft: number | null;
+    annotationsEditScrollTop: number | null;
+    annotationsColWidths: Record<string, number>;
     measurementScrollLeft: number | null;
     measurementScrollTop: number | null;
   }>({
@@ -627,6 +636,10 @@ export default function App() {
     annotationsMode: "view",
     annotationsCategory: "all",
     annotationsScrollTop: null,
+    annotationsSearchQuery: "",
+    annotationsEditScrollLeft: null,
+    annotationsEditScrollTop: null,
+    annotationsColWidths: {},
     measurementScrollLeft: null,
     measurementScrollTop: null,
   });
@@ -648,12 +661,8 @@ export default function App() {
     scrollLeft: number;
     scrollTop: number;
   } | null>(null);
-  const [annotationsRestoreState, setAnnotationsRestoreState] = useState<{
-    key: number;
-    mode?: "view" | "edit";
-    category?: string;
-    scrollTop?: number;
-  } | null>(null);
+  const [annotationsRestoreState, setAnnotationsRestoreState] =
+    useState<AnnotationsRestoreState | null>(null);
   const [measurementRestoreScroll, setMeasurementRestoreScroll] = useState<{
     key: number;
     scrollLeft?: number;
@@ -713,10 +722,17 @@ export default function App() {
   );
 
   const handleAnnotationsStateChange = useCallback(
-    (state: { mode: "view" | "edit"; category: string; scrollTop: number }) => {
+    (state: AnnotationsWorkspaceSnapshot) => {
+      const clonedWidths = { ...state.colWidths };
       viewportSnapshotRef.current.annotationsMode = state.mode;
       viewportSnapshotRef.current.annotationsCategory = state.category;
       viewportSnapshotRef.current.annotationsScrollTop = state.scrollTop;
+      viewportSnapshotRef.current.annotationsSearchQuery = state.searchQuery;
+      viewportSnapshotRef.current.annotationsEditScrollLeft =
+        state.editScrollLeft;
+      viewportSnapshotRef.current.annotationsEditScrollTop =
+        state.editScrollTop;
+      viewportSnapshotRef.current.annotationsColWidths = clonedWidths;
       const tabId = activeTabIdByModuleRef.current.drawing;
       if (tabId) {
         tabViewportMapRef.current[tabId] = {
@@ -724,11 +740,26 @@ export default function App() {
           annotationsMode: state.mode,
           annotationsCategory: state.category,
           annotationsScrollTop: state.scrollTop,
+          annotationsSearchQuery: state.searchQuery,
+          annotationsEditScrollLeft: state.editScrollLeft,
+          annotationsEditScrollTop: state.editScrollTop,
+          annotationsColWidths: clonedWidths,
         };
       }
     },
     [],
   );
+
+  const openAnnotationsOverlay = useCallback(() => {
+    const tabId = activeTabIdByModuleRef.current.drawing;
+    const vp =
+      (tabId ? tabViewportMapRef.current[tabId] : null) ??
+      viewportSnapshotRef.current;
+    const restoreKey =
+      Date.now() * 1000 + (++restoreKeySeqRef.current % 1000);
+    setAnnotationsRestoreState(buildAnnotationsRestoreState(vp, restoreKey));
+    setAnnotationsOverlayOpen(true);
+  }, []);
 
   const handleMeasurementScrollStateChange = useCallback(
     (scrollLeft: number, scrollTop: number) => {
@@ -1790,6 +1821,21 @@ export default function App() {
           typeof ws?.annotationsScrollTop === "number"
             ? ws.annotationsScrollTop
             : null,
+        annotationsSearchQuery:
+          typeof ws?.annotationsSearchQuery === "string"
+            ? ws.annotationsSearchQuery
+            : "",
+        annotationsEditScrollLeft:
+          typeof ws?.annotationsEditScrollLeft === "number"
+            ? ws.annotationsEditScrollLeft
+            : null,
+        annotationsEditScrollTop:
+          typeof ws?.annotationsEditScrollTop === "number"
+            ? ws.annotationsEditScrollTop
+            : null,
+        annotationsColWidths: ws?.annotationsColWidths
+          ? { ...ws.annotationsColWidths }
+          : {},
         measurementScrollLeft:
           typeof ws?.measurementScrollLeft === "number"
             ? ws.measurementScrollLeft
@@ -1847,14 +1893,13 @@ export default function App() {
       if (
         ws?.annotationsMode ||
         ws?.annotationsCategory ||
-        typeof ws?.annotationsScrollTop === "number"
+        typeof ws?.annotationsScrollTop === "number" ||
+        typeof ws?.annotationsSearchQuery === "string" ||
+        typeof ws?.annotationsEditScrollLeft === "number" ||
+        typeof ws?.annotationsEditScrollTop === "number" ||
+        ws?.annotationsColWidths
       ) {
-        setAnnotationsRestoreState({
-          key: restoreKey,
-          mode: ws?.annotationsMode === "edit" ? "edit" : "view",
-          category: ws?.annotationsCategory ?? "all",
-          scrollTop: ws?.annotationsScrollTop ?? 0,
-        });
+        setAnnotationsRestoreState(buildAnnotationsRestoreState(ws, restoreKey));
       } else {
         setAnnotationsRestoreState(null);
       }
@@ -2178,6 +2223,10 @@ export default function App() {
           annotationsMode: vp.annotationsMode,
           annotationsCategory: vp.annotationsCategory,
           annotationsScrollTop: vp.annotationsScrollTop,
+          annotationsSearchQuery: vp.annotationsSearchQuery,
+          annotationsEditScrollLeft: vp.annotationsEditScrollLeft,
+          annotationsEditScrollTop: vp.annotationsEditScrollTop,
+          annotationsColWidths: vp.annotationsColWidths,
           activeMeasurementDatasetId,
           measurementKindTab,
           measurementScrollLeft: vp.measurementScrollLeft,
@@ -2551,6 +2600,10 @@ export default function App() {
         annotationsMode: vp.annotationsMode,
         annotationsCategory: vp.annotationsCategory,
         annotationsScrollTop: vp.annotationsScrollTop,
+        annotationsSearchQuery: vp.annotationsSearchQuery,
+        annotationsEditScrollLeft: vp.annotationsEditScrollLeft,
+        annotationsEditScrollTop: vp.annotationsEditScrollTop,
+        annotationsColWidths: vp.annotationsColWidths,
         activeMeasurementDatasetId,
         measurementKindTab,
         measurementScrollLeft: vp.measurementScrollLeft,
@@ -7321,7 +7374,7 @@ export default function App() {
             await handleOpenDrawing(drawingId, revisionId);
           }
           setDrawingSidebarView("dimensions");
-          setAnnotationsOverlayOpen(true);
+          openAnnotationsOverlay();
           setAnnotationsLocateRequest(locateReq);
         },
         buildSyncState: () => ({
@@ -7602,7 +7655,7 @@ export default function App() {
         patch.annotationsLocateRequest.key !== lastAppliedAnnotLocateKeyRef.current
       ) {
         lastAppliedAnnotLocateKeyRef.current = patch.annotationsLocateRequest.key;
-        setAnnotationsOverlayOpen(true);
+        openAnnotationsOverlay();
         setAnnotationsLocateRequest(patch.annotationsLocateRequest);
       }
       if (patch.activeMeasurementDatasetId !== undefined)
@@ -8438,6 +8491,10 @@ export default function App() {
         updated.annotationsMode = vp.annotationsMode;
         updated.annotationsCategory = vp.annotationsCategory;
         updated.annotationsScrollTop = vp.annotationsScrollTop ?? 0;
+        updated.annotationsSearchQuery = vp.annotationsSearchQuery;
+        updated.annotationsEditScrollLeft = vp.annotationsEditScrollLeft ?? 0;
+        updated.annotationsEditScrollTop = vp.annotationsEditScrollTop ?? 0;
+        updated.annotationsColWidths = { ...vp.annotationsColWidths };
       } else if (mod === "measurement") {
         updated.measurementScrollLeft = vp.measurementScrollLeft ?? 0;
         updated.measurementScrollTop = vp.measurementScrollTop ?? 0;
@@ -8471,6 +8528,15 @@ export default function App() {
           vp.annotationsCategory ?? "all";
         viewportSnapshotRef.current.annotationsScrollTop =
           vp.annotationsScrollTop ?? 0;
+        viewportSnapshotRef.current.annotationsSearchQuery =
+          vp.annotationsSearchQuery ?? "";
+        viewportSnapshotRef.current.annotationsEditScrollLeft =
+          vp.annotationsEditScrollLeft ?? 0;
+        viewportSnapshotRef.current.annotationsEditScrollTop =
+          vp.annotationsEditScrollTop ?? 0;
+        viewportSnapshotRef.current.annotationsColWidths = vp.annotationsColWidths
+          ? { ...vp.annotationsColWidths }
+          : {};
         setPdfRestoreState({
           key: restoreKey,
           zoom: vp.pdfZoom ?? zoom,
@@ -8482,12 +8548,7 @@ export default function App() {
           key: restoreKey,
           scrollTop: vp.dimensionSidebarScrollTop ?? 0,
         });
-        setAnnotationsRestoreState({
-          key: restoreKey,
-          mode: vp.annotationsMode ?? "view",
-          category: vp.annotationsCategory ?? "all",
-          scrollTop: vp.annotationsScrollTop ?? 0,
-        });
+        setAnnotationsRestoreState(buildAnnotationsRestoreState(vp, restoreKey));
       } else if (tab.module === "measurement") {
         viewportSnapshotRef.current.measurementScrollLeft =
           vp.measurementScrollLeft ?? 0;
@@ -9596,9 +9657,7 @@ export default function App() {
                           onDismissFlaggedReview={handleDismissFlaggedReviewCb}
                           restoreScrollTop={dimSidebarRestoreScroll}
                           onScrollTopChange={handleDimSidebarScrollChange}
-                          onOpenAnnotationsOverlay={() =>
-                            setAnnotationsOverlayOpen(true)
-                          }
+                          onOpenAnnotationsOverlay={openAnnotationsOverlay}
                         />
                           );
                         })()}

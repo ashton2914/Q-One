@@ -36,8 +36,39 @@ export interface WorkspaceTabViewport {
   annotationsMode?: "view" | "edit";
   annotationsCategory?: string;
   annotationsScrollTop?: number | null;
+  annotationsSearchQuery?: string;
+  annotationsEditScrollLeft?: number | null;
+  annotationsEditScrollTop?: number | null;
+  annotationsColWidths?: Record<string, number>;
   measurementScrollLeft?: number | null;
   measurementScrollTop?: number | null;
+}
+
+export interface AnnotationsRestoreState {
+  key: number;
+  mode: "view" | "edit";
+  category: string;
+  scrollTop: number;
+  searchQuery: string;
+  editScrollLeft: number;
+  editScrollTop: number;
+  colWidths: Record<string, number>;
+}
+
+export function buildAnnotationsRestoreState(
+  vp: Partial<WorkspaceTabViewport> | null | undefined,
+  key: number,
+): AnnotationsRestoreState {
+  return {
+    key,
+    mode: vp?.annotationsMode === "edit" ? "edit" : "view",
+    category: vp?.annotationsCategory || "all",
+    scrollTop: Math.max(0, vp?.annotationsScrollTop ?? 0),
+    searchQuery: vp?.annotationsSearchQuery ?? "",
+    editScrollLeft: Math.max(0, vp?.annotationsEditScrollLeft ?? 0),
+    editScrollTop: Math.max(0, vp?.annotationsEditScrollTop ?? 0),
+    colWidths: vp?.annotationsColWidths ? { ...vp.annotationsColWidths } : {},
+  };
 }
 
 export function createDefaultTabViewport(): WorkspaceTabViewport {
@@ -50,6 +81,9 @@ export function createDefaultTabViewport(): WorkspaceTabViewport {
     annotationsMode: "view",
     annotationsCategory: "all",
     annotationsScrollTop: 0,
+    annotationsSearchQuery: "",
+    annotationsEditScrollLeft: 0,
+    annotationsEditScrollTop: 0,
     measurementScrollLeft: 0,
     measurementScrollTop: 0,
   };
@@ -59,7 +93,12 @@ export function cloneTabViewport(
   vp?: WorkspaceTabViewport | null,
 ): WorkspaceTabViewport {
   if (!vp) return createDefaultTabViewport();
-  return { ...vp };
+  return {
+    ...vp,
+    ...(vp.annotationsColWidths
+      ? { annotationsColWidths: { ...vp.annotationsColWidths } }
+      : {}),
+  };
 }
 
 export interface WorkspaceTab {
