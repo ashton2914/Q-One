@@ -207,6 +207,8 @@ export function MetrologyFigureCanvas({
   const pendingPanViewRef = useRef<MetrologyFigureView | null>(null);
   const wheelCommitTimerRef = useRef<number | null>(null);
   const rafViewIdRef = useRef<number | null>(null);
+  const panRafIdRef = useRef<number | null>(null);
+  const persistViewTimerRef = useRef<number | null>(null);
   const pendingLiveViewRef = useRef<MetrologyFigureView | null>(null);
   const [liveView, setLiveView] = useState<MetrologyFigureView | null>(null);
   const [isInteracting, setIsInteracting] = useState(false);
@@ -232,6 +234,16 @@ export function MetrologyFigureCanvas({
     if (detailRenderTaskRef.current) {
       detailRenderTaskRef.current.cancel();
       detailRenderTaskRef.current = null;
+    }
+  }, []);
+  const cancelPendingViewPersist = useCallback(() => {
+    if (persistViewTimerRef.current !== null) {
+      window.clearTimeout(persistViewTimerRef.current);
+      persistViewTimerRef.current = null;
+    }
+    if (panRafIdRef.current !== null) {
+      window.cancelAnimationFrame(panRafIdRef.current);
+      panRafIdRef.current = null;
     }
   }, []);
 
@@ -443,7 +455,7 @@ export function MetrologyFigureCanvas({
     }
     panOffsetRef.current = { dx: 0, dy: 0 };
     if (panLayerRef.current) {
-      panLayerRef.current.style.transform = "";
+      panLayerRef.current.style.transform = "translate3d(0px, 0px, 0)";
     }
     pendingPanViewRef.current = null;
     pendingLiveViewRef.current = null;
@@ -459,7 +471,8 @@ export function MetrologyFigureCanvas({
       wheelCommitTimerRef.current = null;
     }
     cancelPendingDetailRender();
-  }, [cancelPendingDetailRender, clearDrafts, dimension?.id, figure.id]);
+    cancelPendingViewPersist();
+  }, [cancelPendingDetailRender, cancelPendingViewPersist, clearDrafts, dimension?.id, figure.id]);
 
   useEffect(() => {
     return () => {
@@ -472,8 +485,9 @@ export function MetrologyFigureCanvas({
         wheelCommitTimerRef.current = null;
       }
       cancelPendingDetailRender();
+      cancelPendingViewPersist();
     };
-  }, [cancelPendingDetailRender]);
+  }, [cancelPendingDetailRender, cancelPendingViewPersist]);
 
   useEffect(() => {
     if (figure.locked) {
@@ -776,7 +790,7 @@ export function MetrologyFigureCanvas({
   useLayoutEffect(() => {
     panOffsetRef.current = { dx: 0, dy: 0 };
     if (panLayerRef.current) {
-      panLayerRef.current.style.transform = "";
+      panLayerRef.current.style.transform = "translate3d(0px, 0px, 0)";
     }
   }, [activeView.panX, activeView.panY, activeView.zoomFactor]);
 
@@ -993,12 +1007,10 @@ export function MetrologyFigureCanvas({
         window.cancelAnimationFrame(rafViewIdRef.current);
         rafViewIdRef.current = null;
       }
+      cancelPendingViewPersist();
       pendingPanViewRef.current = null;
       pendingLiveViewRef.current = null;
       panOffsetRef.current = { dx: 0, dy: 0 };
-      if (panLayerRef.current) {
-        panLayerRef.current.style.transform = "";
-      }
       isInteractingRef.current = false;
       setLiveView(null);
       setIsInteracting(false);
@@ -1008,10 +1020,43 @@ export function MetrologyFigureCanvas({
         view: nextView,
       });
     },
-    [onChangeFigure],
+    [cancelPendingViewPersist, onChangeFigure],
   );
   const updateViewRef = useRef(updateView);
   updateViewRef.current = updateView;
+
+  const commitInteractiveView = useCallback(
+    (nextView: MetrologyFigureView) => {
+      if (wheelCommitTimerRef.current !== null) {
+        window.clearTimeout(wheelCommitTimerRef.current);
+        wheelCommitTimerRef.current = null;
+      }
+      if (rafViewIdRef.current !== null) {
+        window.cancelAnimationFrame(rafViewIdRef.current);
+        rafViewIdRef.current = null;
+      }
+      cancelPendingViewPersist();
+      pendingPanViewRef.current = null;
+      pendingLiveViewRef.current = null;
+      isInteractingRef.current = false;
+      setIsInteracting(false);
+      setTransientFocusView(null);
+      setLiveView(nextView);
+      const targetFigureId = figureRef.current.id;
+      persistViewTimerRef.current = window.setTimeout(() => {
+        persistViewTimerRef.current = null;
+        if (figureRef.current.id !== targetFigureId) return;
+        onChangeFigure({
+          ...figureRef.current,
+          view: nextView,
+        });
+        setLiveView(null);
+      }, 350);
+    },
+    [cancelPendingViewPersist, onChangeFigure],
+  );
+  const commitInteractiveViewRef = useRef(commitInteractiveView);
+  commitInteractiveViewRef.current = commitInteractiveView;
 
   const scheduleLiveView = useCallback((nextView: MetrologyFigureView) => {
     resolvedViewRef.current = nextView;
@@ -1031,8 +1076,13 @@ export function MetrologyFigureCanvas({
     const dx = nextView.panX - activeViewRef.current.panX;
     const dy = nextView.panY - activeViewRef.current.panY;
     panOffsetRef.current = { dx, dy };
-    if (panLayerRef.current) {
-      panLayerRef.current.style.transform = `translate3d(${dx}px, ${dy}px, 0)`;
+    if (panRafIdRef.current === null) {
+      panRafIdRef.current = window.requestAnimationFrame(() => {
+        panRafIdRef.current = null;
+        if (panLayerRef.current) {
+          panLayerRef.current.style.transform = `translate3d(${panOffsetRef.current.dx}px, ${panOffsetRef.current.dy}px, 0)`;
+        }
+      });
     }
   }, []);
 
@@ -1046,7 +1096,7 @@ export function MetrologyFigureCanvas({
       }
       wheelCommitTimerRef.current = window.setTimeout(() => {
         wheelCommitTimerRef.current = null;
-        updateViewRef.current(nextView);
+        commitInteractiveViewRef.current(nextView);
       }, 140);
     },
     [applyPanLayerDirect],
@@ -1064,7 +1114,7 @@ export function MetrologyFigureCanvas({
       }
       wheelCommitTimerRef.current = window.setTimeout(() => {
         wheelCommitTimerRef.current = null;
-        updateViewRef.current(nextView);
+        commitInteractiveViewRef.current(nextView);
       }, 140);
     },
     [scheduleLiveView],
@@ -1190,6 +1240,7 @@ export function MetrologyFigureCanvas({
       if (figureRef.current.locked) return;
       e.preventDefault();
       cancelPendingDetailRender();
+      cancelPendingViewPersist();
       const isMac =
         typeof navigator !== "undefined" &&
         navigator.platform.toUpperCase().includes("MAC");
@@ -1235,7 +1286,7 @@ export function MetrologyFigureCanvas({
     };
     el.addEventListener("wheel", onWheel, { passive: false });
     return () => el.removeEventListener("wheel", onWheel);
-  }, [applyZoomAtPoint, cancelPendingDetailRender, scheduleWheelPanCommit]);
+  }, [applyZoomAtPoint, cancelPendingDetailRender, cancelPendingViewPersist, scheduleWheelPanCommit]);
 
   const clientToNormalized = useCallback(
     (clientX: number, clientY: number): { x: number; y: number } | null => {
@@ -1649,7 +1700,7 @@ export function MetrologyFigureCanvas({
     if (figure.locked || e.button !== 0) return;
     if ((e.target as HTMLElement).closest("[data-canvas-ui='true']")) return;
     setContextMenu(null);
-    viewportRef.current?.focus();
+    viewportRef.current?.focus({ preventScroll: true });
 
     if (tool === "point") {
       const norm = clientToNormalized(e.clientX, e.clientY);
@@ -1714,6 +1765,7 @@ export function MetrologyFigureCanvas({
       wheelCommitTimerRef.current = null;
     }
     cancelPendingDetailRender();
+    cancelPendingViewPersist();
     const startView = resolvedViewRef.current;
     e.currentTarget.setPointerCapture(e.pointerId);
     dragStateRef.current = {
@@ -1871,13 +1923,17 @@ export function MetrologyFigureCanvas({
       if (drag.moved && pendingPanViewRef.current) {
         const committed = pendingPanViewRef.current;
         pendingPanViewRef.current = null;
-        updateView(committed);
+        commitInteractiveView(committed);
       } else {
+        if (panRafIdRef.current !== null) {
+          window.cancelAnimationFrame(panRafIdRef.current);
+          panRafIdRef.current = null;
+        }
         isInteractingRef.current = false;
         pendingPanViewRef.current = null;
         panOffsetRef.current = { dx: 0, dy: 0 };
         if (panLayerRef.current) {
-          panLayerRef.current.style.transform = "";
+          panLayerRef.current.style.transform = "translate3d(0px, 0px, 0)";
         }
         setIsInteracting(false);
         setLiveView(null);
@@ -2514,7 +2570,14 @@ export function MetrologyFigureCanvas({
       className={`group relative h-full w-full overflow-hidden bg-surface-canvas outline-none select-none ${cursorClass}`}
     >
       {/* Unified Pan Layer (zero-rerender 1:1 GPU translation for PDF + all overlays) */}
-      <div ref={panLayerRef} className="pointer-events-none absolute inset-0">
+      <div
+        ref={panLayerRef}
+        className="pointer-events-none absolute inset-0"
+        style={{
+          transform: "translate3d(0px, 0px, 0)",
+          willChange: "transform",
+        }}
+      >
       {/* Transformed Content Layer (1:1 translation, matching PdfViewer compositing) */}
       <div
         className="pointer-events-none absolute top-0 left-0"
