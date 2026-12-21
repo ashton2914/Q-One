@@ -78,6 +78,7 @@ import {
   getPdfDisplayCanvasRenderKey,
 } from "../lib/pdfDisplay";
 import {
+  computeMetrologyPdfDetailTile,
   getCachedRenderedPdfPage,
   getOrLoadCachedPdfDoc,
   setCachedRenderedPdfPage,
@@ -199,6 +200,22 @@ export function MetrologyFigureCanvas({
   const { t } = useI18n();
   const viewportRef = useRef<HTMLDivElement>(null);
   const pdfCanvasRef = useRef<HTMLCanvasElement>(null);
+  const detailCanvasRef = useRef<HTMLCanvasElement>(null);
+  const baseRenderScaleRef = useRef<number>(1);
+  const detailTileMetaRef = useRef<{
+    renderKey: string;
+    effectiveScale: number;
+    contentX: number;
+    contentY: number;
+    contentW: number;
+    contentH: number;
+  } | null>(null);
+  const [detailTileBox, setDetailTileBox] = useState<{
+    contentX: number;
+    contentY: number;
+    contentW: number;
+    contentH: number;
+  } | null>(null);
 
   const { displaySettings } = usePdfDisplay();
   const [viewportSize, setViewportSize] = useState({ width: 0, height: 0 });
@@ -400,6 +417,8 @@ export function MetrologyFigureCanvas({
     setHighlightedOverlay(null);
     setHighlightedDrawingPointIds([]);
     lastHighlightKeyRef.current = null;
+    detailTileMetaRef.current = null;
+    setDetailTileBox(null);
   }, [clearDrafts, dimension?.id, figure.id]);
 
   useEffect(() => {
@@ -464,6 +483,7 @@ export function MetrologyFigureCanvas({
       const ctx = currentCanvas.getContext("2d");
       if (ctx) {
         ctx.drawImage(cachedPage.canvas, 0, 0);
+        baseRenderScaleRef.current = cachedPage.baseRenderScale;
         renderedPdfKeyRef.current = renderKey;
         setContentSize((prev) =>
           prev &&
@@ -526,8 +546,10 @@ export function MetrologyFigureCanvas({
               canvas: snapshot,
               width: w,
               height: h,
+              baseRenderScale: renderScale,
             });
           }
+          baseRenderScaleRef.current = renderScale;
           renderedPdfKeyRef.current = renderKey;
           setContentSize({ width: w, height: h });
           setLoading(false);
@@ -678,6 +700,186 @@ export function MetrologyFigureCanvas({
 
   const effectiveScale = baseScale * activeView.zoomFactor;
   focusLayoutRef.current = { contentSize, viewportSize, baseScale };
+
+  // Layer 2: Razor-sharp native-vector viewport detail tile for zoomed/HiDPI Metrology PDFs
+  useEffect(() => {
+    const clearDetailTile = () => {
+      detailTileMetaRef.current = null;
+      setDetailTileBox(null);
+      const canvas = detailCanvasRef.current;
+      if (canvas) {
+        canvas.width = 0;
+        canvas.height = 0;
+      }
+    };
+
+    if (
+      figure.sourceKind !== "pdf" ||
+      !figure.drawingId ||
+      !contentSize ||
+      viewportSize.width <= 0 ||
+      viewportSize.height <= 0
+    ) {
+      clearDetailTile();
+      return;
+    }
+
+    const drawingId = figure.drawingId;
+    const pageNumReq = figure.page ?? 1;
+    const baseRenderScale = baseRenderScaleRef.current;
+    const dpr = window.devicePixelRatio || 1;
+    const renderKey = `${drawingId}::${pageNumReq}::${getPdfDisplayCanvasRenderKey(displaySettings)}`;
+
+    const tightSpec = computeMetrologyPdfDetailTile({
+      contentWidth: contentSize.width,
+      contentHeight: contentSize.height,
+      baseRenderScale,
+      viewportWidth: viewportSize.width,
+      viewportHeight: viewportSize.height,
+      panX: activeView.panX,
+      panY: activeView.panY,
+      effectiveScale,
+      dpr,
+      marginPx: 0,
+    });
+    if (!tightSpec) {
+      clearDetailTile();
+      return;
+    }
+
+    const existing = detailTileMetaRef.current;
+    if (
+      existing &&
+      existing.renderKey === renderKey &&
+      Math.abs(existing.effectiveScale - effectiveScale) /
+        Math.max(0.01, effectiveScale) <
+        0.02 &&
+      existing.contentX <= tightSpec.contentX &&
+      existing.contentY <= tightSpec.contentY &&
+      existing.contentX + existing.contentW >=
+        tightSpec.contentX + tightSpec.contentW &&
+      existing.contentY + existing.contentH >=
+        tightSpec.contentY + tightSpec.contentH
+    ) {
+      return;
+    }
+
+    const spec = computeMetrologyPdfDetailTile({
+      contentWidth: contentSize.width,
+      contentHeight: contentSize.height,
+      baseRenderScale,
+      viewportWidth: viewportSize.width,
+      viewportHeight: viewportSize.height,
+      panX: activeView.panX,
+      panY: activeView.panY,
+      effectiveScale,
+      dpr,
+      marginPx: 120,
+    });
+    if (!spec) {
+      clearDetailTile();
+      return;
+    }
+
+    let cancelled = false;
+    let renderTask: { cancel: () => void; promise: Promise<unknown> } | null =
+      null;
+    const delayMs = existing && existing.renderKey === renderKey ? 120 : 0;
+
+    const timer = window.setTimeout(() => {
+      void getOrLoadPdfDoc(drawingId)
+        .then(async (pdfDoc) => {
+          if (cancelled) return;
+          const clampedPage = Math.max(1, Math.min(pdfDoc.numPages, pageNumReq));
+          const page = await pdfDoc.getPage(clampedPage);
+          if (cancelled) return;
+
+          const offscreen = document.createElement("canvas");
+          offscreen.width = spec.pixelW;
+          offscreen.height = spec.pixelH;
+          const offCtx = offscreen.getContext("2d");
+          if (!offCtx) {
+            offscreen.width = 0;
+            offscreen.height = 0;
+            return;
+          }
+
+          offCtx.fillStyle = "#ffffff";
+          offCtx.fillRect(0, 0, spec.pixelW, spec.pixelH);
+          configureLineWeightContext(offCtx, displaySettings, spec.tileDpr);
+
+          const viewport = page.getViewport({ scale: spec.pdfRenderScale });
+          renderTask = page.render({
+            canvas: offscreen,
+            canvasContext: offCtx,
+            viewport,
+            transform: [1, 0, 0, 1, spec.offsetX, spec.offsetY],
+          });
+          await renderTask.promise;
+
+          if (cancelled || !detailCanvasRef.current) {
+            offscreen.width = 0;
+            offscreen.height = 0;
+            return;
+          }
+
+          const target = detailCanvasRef.current;
+          if (
+            target.width !== offscreen.width ||
+            target.height !== offscreen.height
+          ) {
+            target.width = offscreen.width;
+            target.height = offscreen.height;
+          } else {
+            target.getContext("2d")?.clearRect(0, 0, target.width, target.height);
+          }
+          const targetCtx = target.getContext("2d");
+          if (targetCtx) {
+            targetCtx.drawImage(offscreen, 0, 0);
+          }
+          offscreen.width = 0;
+          offscreen.height = 0;
+
+          detailTileMetaRef.current = {
+            renderKey,
+            effectiveScale,
+            contentX: spec.contentX,
+            contentY: spec.contentY,
+            contentW: spec.contentW,
+            contentH: spec.contentH,
+          };
+          setDetailTileBox({
+            contentX: spec.contentX,
+            contentY: spec.contentY,
+            contentW: spec.contentW,
+            contentH: spec.contentH,
+          });
+        })
+        .catch(() => {
+          // Base overview canvas remains visible on transient cancellation/errors
+        });
+    }, delayMs);
+
+    return () => {
+      cancelled = true;
+      window.clearTimeout(timer);
+      renderTask?.cancel();
+    };
+  }, [
+    figure.sourceKind,
+    figure.drawingId,
+    figure.page,
+    contentSize,
+    viewportSize,
+    activeView.panX,
+    activeView.panY,
+    activeView.zoomFactor,
+    effectiveScale,
+    displaySettings.lineWeightMode,
+    displaySettings.customLineWidth,
+    displaySettings.highContrast,
+    getOrLoadPdfDoc,
+  ]);
 
   const updateView = useCallback(
     (nextView: MetrologyFigureView) => {
@@ -2109,13 +2311,28 @@ export function MetrologyFigureCanvas({
         }}
       >
         {figure.sourceKind === "pdf" ? (
-          <canvas
-            ref={pdfCanvasRef}
-            style={{
-              filter: buildPdfCanvasFilter(displaySettings),
-              display: contentSize ? "block" : "none",
-            }}
-          />
+          <>
+            <canvas
+              ref={pdfCanvasRef}
+              style={{
+                filter: buildPdfCanvasFilter(displaySettings),
+                display: contentSize ? "block" : "none",
+              }}
+            />
+            <canvas
+              ref={detailCanvasRef}
+              style={{
+                position: "absolute",
+                left: detailTileBox?.contentX ?? 0,
+                top: detailTileBox?.contentY ?? 0,
+                width: detailTileBox?.contentW ?? 0,
+                height: detailTileBox?.contentH ?? 0,
+                filter: buildPdfCanvasFilter(displaySettings),
+                display: detailTileBox && contentSize ? "block" : "none",
+                pointerEvents: "none",
+              }}
+            />
+          </>
         ) : imageUrl ? (
           <img
             src={imageUrl}

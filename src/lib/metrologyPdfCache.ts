@@ -54,6 +54,112 @@ export interface RenderedPdfPageEntry {
   canvas: HTMLCanvasElement;
   width: number;
   height: number;
+  baseRenderScale: number;
+}
+
+export interface MetrologyPdfDetailTileSpec {
+  contentX: number;
+  contentY: number;
+  contentW: number;
+  contentH: number;
+  pixelW: number;
+  pixelH: number;
+  pdfRenderScale: number;
+  offsetX: number;
+  offsetY: number;
+  tileDpr: number;
+}
+
+/**
+ * Computes the visible viewport detail-tile geometry and backing-store
+ * resolution for Metrology PDF figures, strictly capped for WKWebView GPU stability.
+ * Returns null when the base overview canvas already covers native resolution
+ * or when the PDF is completely outside the viewport.
+ */
+export function computeMetrologyPdfDetailTile(params: {
+  contentWidth: number;
+  contentHeight: number;
+  baseRenderScale: number;
+  viewportWidth: number;
+  viewportHeight: number;
+  panX: number;
+  panY: number;
+  effectiveScale: number;
+  dpr: number;
+  marginPx?: number;
+}): MetrologyPdfDetailTileSpec | null {
+  const {
+    contentWidth,
+    contentHeight,
+    baseRenderScale,
+    viewportWidth,
+    viewportHeight,
+    panX,
+    panY,
+    effectiveScale,
+    dpr,
+    marginPx = 120,
+  } = params;
+  if (
+    contentWidth <= 0 ||
+    contentHeight <= 0 ||
+    baseRenderScale <= 0 ||
+    viewportWidth <= 0 ||
+    viewportHeight <= 0 ||
+    effectiveScale <= 0
+  ) {
+    return null;
+  }
+
+  const clampedDpr = Math.min(Math.max(1, dpr), 2);
+  if (effectiveScale * clampedDpr <= 1.1) {
+    return null;
+  }
+
+  const contentX = Math.max(0, (-panX - marginPx) / effectiveScale);
+  const contentY = Math.max(0, (-panY - marginPx) / effectiveScale);
+  const right = Math.min(
+    contentWidth,
+    (viewportWidth - panX + marginPx) / effectiveScale,
+  );
+  const bottom = Math.min(
+    contentHeight,
+    (viewportHeight - panY + marginPx) / effectiveScale,
+  );
+  const contentW = right - contentX;
+  const contentH = bottom - contentY;
+  if (contentW < 1 || contentH < 1) {
+    return null;
+  }
+
+  const rawW = contentW * effectiveScale * clampedDpr;
+  const rawH = contentH * effectiveScale * clampedDpr;
+  const capRatio = Math.min(
+    1,
+    2560 / Math.max(1, rawW),
+    2560 / Math.max(1, rawH),
+    Math.sqrt(4_500_000 / Math.max(1, rawW * rawH)),
+  );
+  const actualPixelPerContent = effectiveScale * clampedDpr * capRatio;
+  const pixelW = Math.max(1, Math.floor(contentW * actualPixelPerContent));
+  const pixelH = Math.max(1, Math.floor(contentH * actualPixelPerContent));
+  const pdfRenderScale = baseRenderScale * actualPixelPerContent;
+  const offsetX = -contentX * actualPixelPerContent;
+  const offsetY = -contentY * actualPixelPerContent;
+  const tileDpr = clampedDpr * capRatio;
+
+  return {
+    contentX,
+    contentY,
+    contentW,
+    contentH,
+    pixelW,
+    pixelH,
+    pdfRenderScale,
+    offsetX,
+    offsetY,
+    tileDpr,
+  };
 }
 
 const pdfDocCache = new LruCache<string, Promise<PDFDocumentProxy>>(
