@@ -100,7 +100,7 @@ Before completing any UI or interaction change, verify all 10 gates:
 - [ ] **Tokens & Primitives**: New UI uses `@theme` tokens (`surface-*`, `border-*`, `ink-*`, `accent-*`) and `src/components/ui/` primitives (`Modal`, `Switch`, `FloatingMenu`, `Button`, `Input`, etc.) where applicable.
 - [ ] **Semantic Colors**: Primary CTA is monochrome (`variant="primary"`); `blue`/`emerald`/`amber`/`rose`/`purple`/`cyan`/`sky` and diff colors (`+`/`~`/`-`) strictly match their documented roles.
 - [ ] **Monospace Values**: IDs, part numbers, revisions, tolerances, coordinates, filenames, version tags, counts, percentages, and shortcut hints use `font-mono`.
-- [ ] **Modals & Portal Menus**: Dialogs use `<Modal />` (`Esc` + backdrop close + ARIA); context menus and popovers use `<FloatingMenu />` (`z-[100]` portal with viewport flip/clamp).
+- [ ] **Modals & Portal Menus**: Dialogs use `<Modal />` (`Esc` + explicit close + ARIA; backdrop click disabled by default); context menus and popovers use `<FloatingMenu />` (`z-[100]` portal with viewport flip/clamp).
 - [ ] **Keyboard & IME Guards**: All keyboard handlers guard `isComposing`, modifier keys, and `INPUT`/`TEXTAREA`/`SELECT`/`contentEditable` targets.
 - [ ] **Tauri Pointer DnD**: Drag interactions and column resizing use pointer events (never HTML5 `draggable` / `onDragStart`).
 - [ ] **Unified Confirmations**: Destructive actions and dirty-state discards call `confirmAction()` from `src/lib/confirm.ts` with explicit impact copy.
