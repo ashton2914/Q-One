@@ -1354,5 +1354,18 @@
   "app.confirmDeleteLockedAnnotsetWithCount": "잠긴 Annotset \"{name}\" 및 주석 {count}개를 삭제하시겠습니까?",
   "preferences.display.gpuTitle": "고성능 GPU 하드웨어 가속 우선 사용",
   "preferences.display.gpuDesc": "Windows에서 외장 GPU 하드웨어 래스터화를 요청하여 PDF 이동 및 확대를 더 부드럽게 합니다(재시작 필요).",
-  "preferences.display.gpuRestartBadge": "재시작 필요"
+  "preferences.display.gpuRestartBadge": "재시작 필요",
+  "dimensions.filterTitle": "주석 필터",
+  "dimensions.filterClear": "초기화",
+  "dimensions.filterKindHeading": "유형",
+  "dimensions.filterPlacementHeading": "배치 상태",
+  "dimensions.filterPlacementAll": "전체",
+  "dimensions.filterPlacementPlaced": "배치됨",
+  "dimensions.filterPlacementUnplaced": "미배치",
+  "dimensions.filterReviewHeading": "검토",
+  "dimensions.filterReviewAll": "전체",
+  "dimensions.filterReviewFlagged": "이슈 있음",
+  "dimensions.filterReviewClean": "정상",
+  "dimensions.filterShowingCount": "{shown} / {total} 표시 중",
+  "dimensions.filterEmptyTitle": "현재 필터와 일치하는 주석이 없습니다."
 }

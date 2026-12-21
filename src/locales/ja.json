@@ -1354,5 +1354,18 @@
   "app.confirmDeleteLockedAnnotsetWithCount": "ロック済み Annotset \"{name}\" とその {count} 件の注記を削除しますか？",
   "preferences.display.gpuTitle": "高パフォーマンス GPU アクセラレーションを優先",
   "preferences.display.gpuDesc": "Windows でディスクリート GPU によるハードウェアラスタライズを要求し、PDF のパンとズームを滑らかにします（再起動が必要）。",
-  "preferences.display.gpuRestartBadge": "再起動が必要"
+  "preferences.display.gpuRestartBadge": "再起動が必要",
+  "dimensions.filterTitle": "注釈をフィルター",
+  "dimensions.filterClear": "クリア",
+  "dimensions.filterKindHeading": "種類",
+  "dimensions.filterPlacementHeading": "配置状態",
+  "dimensions.filterPlacementAll": "すべて",
+  "dimensions.filterPlacementPlaced": "配置済み",
+  "dimensions.filterPlacementUnplaced": "未配置",
+  "dimensions.filterReviewHeading": "レビュー",
+  "dimensions.filterReviewAll": "すべて",
+  "dimensions.filterReviewFlagged": "指摘あり",
+  "dimensions.filterReviewClean": "問題なし",
+  "dimensions.filterShowingCount": "{shown} / {total} 件を表示",
+  "dimensions.filterEmptyTitle": "現在のフィルターに一致する注釈がありません。"
 }

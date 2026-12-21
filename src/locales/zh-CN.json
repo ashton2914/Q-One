@@ -1354,5 +1354,18 @@
   "app.confirmDeleteLockedAnnotsetWithCount": "是否删除已锁定的标注集“{name}”及其包含的 {count} 个标注？",
   "preferences.display.gpuTitle": "优先使用高性能 GPU 硬件加速",
   "preferences.display.gpuDesc": "在 Windows 上请求使用独立显卡进行硬件光栅化，以提升复杂图纸的拖动与缩放流畅度（需重启生效）。",
-  "preferences.display.gpuRestartBadge": "需重启生效"
+  "preferences.display.gpuRestartBadge": "需重启生效",
+  "dimensions.filterTitle": "筛选标注",
+  "dimensions.filterClear": "清除",
+  "dimensions.filterKindHeading": "类型",
+  "dimensions.filterPlacementHeading": "标定状态",
+  "dimensions.filterPlacementAll": "全部",
+  "dimensions.filterPlacementPlaced": "已标定",
+  "dimensions.filterPlacementUnplaced": "未标定",
+  "dimensions.filterReviewHeading": "复核状态",
+  "dimensions.filterReviewAll": "全部",
+  "dimensions.filterReviewFlagged": "有问题",
+  "dimensions.filterReviewClean": "无问题",
+  "dimensions.filterShowingCount": "显示 {shown} / {total}",
+  "dimensions.filterEmptyTitle": "没有符合当前筛选条件的标注。"
 }

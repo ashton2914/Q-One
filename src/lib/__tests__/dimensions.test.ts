@@ -1,12 +1,15 @@
 import { describe, expect, it } from "vitest";
 import {
+  DEFAULT_DIMENSION_FILTER,
   assignPointsToLinkedSet,
   computePointDragGhostPosition,
+  countActiveDimensionFilters,
   countEffectiveLinkedPoints,
   createDimension,
   createProjectFromPdf,
   duplicateDimension,
   duplicateDimensionsBatch,
+  filterDimensions,
   findPointLinkedSet,
   findTypeCompletion,
   formatScopedAnnotationLabel,
@@ -16,6 +19,7 @@ import {
   getLinkedPointCountMismatch,
   insertDimensionAtSlot,
   insertDimensionsAtSlot,
+  isDimensionFilterActive,
   nextBalloonNumber,
   rememberDimensionType,
   reorderDimensionList,
@@ -873,5 +877,92 @@ describe("searchDimensions", () => {
     expect(res.totalCount).toBe(10);
     expect(res.dimensions).toHaveLength(4);
     expect(res.dimensions.map((d) => d.id)).toEqual(["m-0", "m-1", "m-2", "m-3"]);
+  });
+
+  it("filters dimensions by kind, placement, and review status while preserving alwaysIncludeIds", () => {
+    const dLinearPlaced = makeDim({
+      id: "lin-1",
+      kind: "linear",
+      marker: { drawingId: "drw-1", page: 1, x: 0.2, y: 0.2, width: 0.1, height: 0.05 },
+    });
+    const dGdtUnplaced = makeDim({
+      id: "gdt-1",
+      kind: "gdt",
+      marker: null,
+    });
+    const dNotePlacedFlagged = makeDim({
+      id: "note-1",
+      kind: "note",
+      marker: { drawingId: "drw-1", page: 1, x: 0.5, y: 0.5, width: 0.1, height: 0.05 },
+    });
+    const reviewResults = {
+      "gdt-1": { status: "flagged" },
+      "note-1": { status: "flagged" },
+    };
+    const list = [dLinearPlaced, dGdtUnplaced, dNotePlacedFlagged];
+
+    expect(isDimensionFilterActive(DEFAULT_DIMENSION_FILTER)).toBe(false);
+    expect(countActiveDimensionFilters(DEFAULT_DIMENSION_FILTER)).toBe(0);
+    expect(filterDimensions(list, DEFAULT_DIMENSION_FILTER)).toBe(list);
+
+    const byKind = {
+      ...DEFAULT_DIMENSION_FILTER,
+      kinds: ["linear", "note"] as const,
+    };
+    expect(
+      isDimensionFilterActive({ ...byKind, kinds: [...byKind.kinds] }),
+    ).toBe(true);
+    expect(
+      countActiveDimensionFilters({ ...byKind, kinds: [...byKind.kinds] }),
+    ).toBe(2);
+    expect(
+      filterDimensions(list, { ...byKind, kinds: [...byKind.kinds] }).map(
+        (d) => d.id,
+      ),
+    ).toEqual(["lin-1", "note-1"]);
+
+    expect(
+      filterDimensions(
+        list,
+        {
+          kinds: [],
+          placement: "placed",
+          review: "flagged",
+        },
+        { reviewResults },
+      ).map((d) => d.id),
+    ).toEqual(["note-1"]);
+
+    expect(
+      filterDimensions(
+        list,
+        {
+          kinds: [],
+          placement: "unplaced",
+          review: "all",
+        },
+        { reviewResults },
+      ).map((d) => d.id),
+    ).toEqual(["gdt-1"]);
+
+    expect(
+      filterDimensions(
+        list,
+        {
+          kinds: [],
+          placement: "all",
+          review: "clean",
+        },
+        { reviewResults },
+      ).map((d) => d.id),
+    ).toEqual(["lin-1"]);
+
+    expect(
+      filterDimensions(
+        list,
+        { kinds: ["linear"], placement: "placed", review: "clean" },
+        { alwaysIncludeIds: new Set(["gdt-1"]), reviewResults },
+      ).map((d) => d.id),
+    ).toEqual(["lin-1", "gdt-1"]);
   });
 });

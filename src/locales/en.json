@@ -1354,5 +1354,18 @@
   "app.confirmDeleteLockedAnnotsetWithCount": "Delete locked annotset \"{name}\" and its {count} annotation(s)?",
   "preferences.display.gpuTitle": "Prefer High-Performance GPU Acceleration",
   "preferences.display.gpuDesc": "Request discrete GPU hardware rasterization for smoother PDF pan and zoom on Windows (requires restart).",
-  "preferences.display.gpuRestartBadge": "Restart required"
+  "preferences.display.gpuRestartBadge": "Restart required",
+  "dimensions.filterTitle": "Filter annotations",
+  "dimensions.filterClear": "Clear",
+  "dimensions.filterKindHeading": "Type",
+  "dimensions.filterPlacementHeading": "Placement",
+  "dimensions.filterPlacementAll": "All",
+  "dimensions.filterPlacementPlaced": "Placed",
+  "dimensions.filterPlacementUnplaced": "Unplaced",
+  "dimensions.filterReviewHeading": "Review",
+  "dimensions.filterReviewAll": "All",
+  "dimensions.filterReviewFlagged": "Flagged",
+  "dimensions.filterReviewClean": "Clean",
+  "dimensions.filterShowingCount": "Showing {shown} / {total}",
+  "dimensions.filterEmptyTitle": "No annotations match the current filters."
 }
