@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import type { ProjectData } from "../../types/project";
 import {
   addWorkspaceTab,
+  buildAnnotationsRestoreState,
   cloneTabViewport,
   closeWorkspaceTab,
   createDefaultTabViewport,
@@ -246,5 +247,52 @@ describe("workspaceTabs", () => {
     expect(restored.activeTabIdByModule.drawing).toBe("drawing-tab-10");
     expect(restored.tabsByModule.metrology).toHaveLength(1);
     expect(restored.activeTabIdByModule.metrology).toBe(restored.tabsByModule.metrology[0].id);
+  });
+
+  it("builds annotations restore state with defaults, clamping, and cloned colWidths", () => {
+    const defaults = buildAnnotationsRestoreState(null, 101);
+    expect(defaults).toEqual({
+      key: 101,
+      mode: "view",
+      category: "all",
+      scrollTop: 0,
+      searchQuery: "",
+      editScrollLeft: 0,
+      editScrollTop: 0,
+      colWidths: {},
+    });
+
+    const sourceWidths = { name: 140, nominal: 120 };
+    const restored = buildAnnotationsRestoreState(
+      {
+        annotationsMode: "edit",
+        annotationsCategory: "gdt",
+        annotationsScrollTop: -25,
+        annotationsSearchQuery: "Ø12",
+        annotationsEditScrollLeft: 48,
+        annotationsEditScrollTop: 310,
+        annotationsColWidths: sourceWidths,
+      },
+      202,
+    );
+    expect(restored).toEqual({
+      key: 202,
+      mode: "edit",
+      category: "gdt",
+      scrollTop: 0,
+      searchQuery: "Ø12",
+      editScrollLeft: 48,
+      editScrollTop: 310,
+      colWidths: { name: 140, nominal: 120 },
+    });
+    restored.colWidths.name = 999;
+    expect(sourceWidths.name).toBe(140);
+
+    const clonedVp = cloneTabViewport({
+      annotationsColWidths: sourceWidths,
+    });
+    expect(clonedVp.annotationsColWidths).toEqual({ name: 140, nominal: 120 });
+    clonedVp.annotationsColWidths!.name = 500;
+    expect(sourceWidths.name).toBe(140);
   });
 });

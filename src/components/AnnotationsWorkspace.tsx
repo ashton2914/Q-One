@@ -34,6 +34,7 @@ import {
 import { formatTolerance, getAnnotationPage } from "../lib/dimensions";
 import { formatMarkerLocation } from "../lib/drawingGrid";
 import { resolveLinkedPointDisplayTokens } from "../lib/pointGroups";
+import type { AnnotationsRestoreState } from "../lib/workspaceTabs";
 import type {
   AnnotationKind,
   Dimension,
@@ -81,22 +82,37 @@ export interface AnnotationsWorkspaceProps {
   onLocateOnDrawing: (dimensionId: string) => void;
   locateDimensionRequest?: { id: string; key: number } | null;
   onNotify: (kind: "info" | "error", text: string) => void;
-  restoreState?: {
-    key: number;
-    mode?: "view" | "edit";
-    category?: string;
-    scrollTop?: number;
-  } | null;
-  onStateChange?: (state: {
-    mode: "view" | "edit";
-    category: string;
-    scrollTop: number;
-  }) => void;
+  restoreState?: AnnotationsRestoreState | null;
+  onStateChange?: (state: AnnotationsWorkspaceSnapshot) => void;
   onClose?: () => void;
+}
+
+export interface AnnotationsWorkspaceSnapshot {
+  mode: "view" | "edit";
+  category: string;
+  scrollTop: number;
+  searchQuery: string;
+  editScrollLeft: number;
+  editScrollTop: number;
+  colWidths: Record<string, number>;
 }
 
 type CategoryTab = "all" | AnnotationKind;
 type DisplayMode = "view" | "edit";
+
+const VALID_CATEGORY_TABS = new Set<string>([
+  "all",
+  "linear",
+  "gdt",
+  "requirement",
+  "note",
+  "point",
+  "datum",
+]);
+
+function isValidCategoryTab(value?: string): value is CategoryTab {
+  return Boolean(value && VALID_CATEGORY_TABS.has(value));
+}
 
 const MAX_UNDO_STACK = 40;
 
@@ -167,7 +183,9 @@ export const AnnotationsWorkspace = memo(function AnnotationsWorkspace({
   onClose,
 }: AnnotationsWorkspaceProps) {
   const { t } = useI18n();
-  const [mode, setMode] = useState<DisplayMode>("view");
+  const [mode, setMode] = useState<DisplayMode>(() =>
+    restoreState?.mode === "edit" && !readOnly ? "edit" : "view",
+  );
 
   useEffect(() => {
     if (readOnly && mode === "edit") {
@@ -194,9 +212,16 @@ export const AnnotationsWorkspace = memo(function AnnotationsWorkspace({
     },
     [t],
   );
-  const [activeTab, setActiveTab] = useState<CategoryTab>("all");
-  const appliedRestoreKeyRef = useRef<number>(0);
-  const [searchQuery, setSearchQuery] = useState<string>("");
+  const [activeTab, setActiveTab] = useState<CategoryTab>(() =>
+    isValidCategoryTab(restoreState?.category) ? restoreState.category : "all",
+  );
+  const appliedRestoreKeyRef = useRef<number>(restoreState?.key ?? 0);
+  const [gridRestoreKey, setGridRestoreKey] = useState<number>(
+    restoreState?.key ?? 0,
+  );
+  const [searchQuery, setSearchQuery] = useState<string>(
+    () => restoreState?.searchQuery ?? "",
+  );
   const [selectionSummary, setSelectionSummary] = useState<{
     selectedRowIds: string[];
     rowCount: number;
@@ -204,7 +229,33 @@ export const AnnotationsWorkspace = memo(function AnnotationsWorkspace({
   }>({ selectedRowIds: [], rowCount: 0, colCount: 0 });
 
   const viewScrollRef = useRef<HTMLDivElement>(null);
-  const savedViewScrollTopRef = useRef<number>(0);
+  const savedViewScrollTopRef = useRef<number>(
+    Math.max(0, restoreState?.scrollTop ?? 0),
+  );
+  const savedEditScrollRef = useRef<{ left: number; top: number }>({
+    left: Math.max(0, restoreState?.editScrollLeft ?? 0),
+    top: Math.max(0, restoreState?.editScrollTop ?? 0),
+  });
+  const savedColWidthsRef = useRef<Record<string, number>>(
+    restoreState?.colWidths ? { ...restoreState.colWidths } : {},
+  );
+
+  const emitStateChange = useCallback(
+    (overrides?: Partial<AnnotationsWorkspaceSnapshot>) => {
+      onStateChange?.({
+        mode: overrides?.mode ?? mode,
+        category: overrides?.category ?? activeTab,
+        scrollTop: overrides?.scrollTop ?? savedViewScrollTopRef.current,
+        searchQuery: overrides?.searchQuery ?? searchQuery,
+        editScrollLeft:
+          overrides?.editScrollLeft ?? savedEditScrollRef.current.left,
+        editScrollTop:
+          overrides?.editScrollTop ?? savedEditScrollRef.current.top,
+        colWidths: overrides?.colWidths ?? savedColWidthsRef.current,
+      });
+    },
+    [mode, activeTab, searchQuery, onStateChange],
+  );
 
   useLayoutEffect(() => {
     if (!isActive || mode !== "view") return;
@@ -219,10 +270,13 @@ export const AnnotationsWorkspace = memo(function AnnotationsWorkspace({
     }
     appliedRestoreKeyRef.current = restoreState.key;
     if (restoreState.mode === "view" || restoreState.mode === "edit") {
-      setMode(restoreState.mode);
+      setMode(restoreState.mode === "edit" && readOnly ? "view" : restoreState.mode);
     }
-    if (restoreState.category) {
-      setActiveTab(restoreState.category as CategoryTab);
+    if (isValidCategoryTab(restoreState.category)) {
+      setActiveTab(restoreState.category);
+    }
+    if (typeof restoreState.searchQuery === "string") {
+      setSearchQuery(restoreState.searchQuery);
     }
     if (typeof restoreState.scrollTop === "number") {
       savedViewScrollTopRef.current = Math.max(0, restoreState.scrollTop);
@@ -231,15 +285,19 @@ export const AnnotationsWorkspace = memo(function AnnotationsWorkspace({
         el.scrollTop = savedViewScrollTopRef.current;
       }
     }
-  }, [restoreState]);
+    savedEditScrollRef.current = {
+      left: Math.max(0, restoreState.editScrollLeft ?? 0),
+      top: Math.max(0, restoreState.editScrollTop ?? 0),
+    };
+    savedColWidthsRef.current = restoreState.colWidths
+      ? { ...restoreState.colWidths }
+      : {};
+    setGridRestoreKey(restoreState.key);
+  }, [restoreState, readOnly]);
 
   useEffect(() => {
-    onStateChange?.({
-      mode,
-      category: activeTab,
-      scrollTop: savedViewScrollTopRef.current,
-    });
-  }, [mode, activeTab, onStateChange]);
+    emitStateChange();
+  }, [emitStateChange]);
 
   const [highlightedDimId, setHighlightedDimId] = useState<string | null>(null);
   const lastLocateKeyRef = useRef<number | null>(null);
@@ -1340,11 +1398,7 @@ export const AnnotationsWorkspace = memo(function AnnotationsWorkspace({
             const el = e.currentTarget;
             if (el.clientHeight > 0) {
               savedViewScrollTopRef.current = el.scrollTop;
-              onStateChange?.({
-                mode,
-                category: activeTab,
-                scrollTop: el.scrollTop,
-              });
+              emitStateChange({ scrollTop: el.scrollTop });
             }
           }}
           className="min-h-0 flex-1 overflow-auto p-4"
@@ -1470,6 +1524,20 @@ export const AnnotationsWorkspace = memo(function AnnotationsWorkspace({
             onDuplicateRows={onDuplicateRows}
             onDeleteRows={onDeleteRows}
             onSelectionChange={setSelectionSummary}
+            restoreKey={gridRestoreKey}
+            initialScroll={savedEditScrollRef.current}
+            onScrollChange={(scroll) => {
+              savedEditScrollRef.current = scroll;
+              emitStateChange({
+                editScrollLeft: scroll.left,
+                editScrollTop: scroll.top,
+              });
+            }}
+            initialColWidths={savedColWidthsRef.current}
+            onColWidthsChange={(colWidths) => {
+              savedColWidthsRef.current = colWidths;
+              emitStateChange({ colWidths });
+            }}
             onNotify={onNotify}
           />
           <div className="flex h-6 shrink-0 items-center justify-between border-t border-border-subtle bg-surface-chrome px-3 font-mono text-[10px] text-ink-subtle">

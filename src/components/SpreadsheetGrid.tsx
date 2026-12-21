@@ -55,6 +55,11 @@ export interface SpreadsheetGridProps {
     rowCount: number;
     colCount: number;
   }) => void;
+  restoreKey?: number;
+  initialScroll?: { left: number; top: number };
+  onScrollChange?: (scroll: { left: number; top: number }) => void;
+  initialColWidths?: Record<string, number>;
+  onColWidthsChange?: (colWidths: Record<string, number>) => void;
   onNotify?: (kind: "info" | "error", text: string) => void;
 }
 
@@ -80,19 +85,29 @@ export function SpreadsheetGrid({
   onDuplicateRows,
   onDeleteRows,
   onSelectionChange,
+  restoreKey,
+  initialScroll,
+  onScrollChange,
+  initialColWidths,
+  onColWidthsChange,
   onNotify,
 }: SpreadsheetGridProps) {
   const { t } = useI18n();
   const containerRef = useRef<HTMLDivElement>(null);
   const savedScrollRef = useRef<{ left: number; top: number }>({
-    left: 0,
-    top: 0,
+    left: Math.max(0, initialScroll?.left ?? 0),
+    top: Math.max(0, initialScroll?.top ?? 0),
   });
   const editInputRef = useRef<HTMLInputElement>(null);
   const editSelectRef = useRef<HTMLSelectElement>(null);
   const skipNextBlurCommitRef = useRef(false);
 
-  const [colWidths, setColWidths] = useState<Record<string, number>>({});
+  const [colWidths, setColWidths] = useState<Record<string, number>>(() =>
+    initialColWidths ? { ...initialColWidths } : {},
+  );
+  const colWidthsRef = useRef<Record<string, number>>(colWidths);
+  colWidthsRef.current = colWidths;
+  const lastRestoreKeyRef = useRef<number | undefined>(restoreKey);
   const [activeCell, setActiveCell] = useState<GridPosition | null>(
     rows.length > 0 && columns.length > 0 ? { row: 0, col: 0 } : null,
   );
@@ -233,6 +248,25 @@ export function SpreadsheetGrid({
     el.scrollLeft = savedScrollRef.current.left;
     el.scrollTop = savedScrollRef.current.top;
   }, [isActive]);
+
+  useEffect(() => {
+    if (restoreKey === undefined || restoreKey === lastRestoreKeyRef.current) {
+      return;
+    }
+    lastRestoreKeyRef.current = restoreKey;
+    const nextScroll = {
+      left: Math.max(0, initialScroll?.left ?? 0),
+      top: Math.max(0, initialScroll?.top ?? 0),
+    };
+    savedScrollRef.current = nextScroll;
+    if (containerRef.current) {
+      containerRef.current.scrollLeft = nextScroll.left;
+      containerRef.current.scrollTop = nextScroll.top;
+    }
+    const nextWidths = initialColWidths ? { ...initialColWidths } : {};
+    colWidthsRef.current = nextWidths;
+    setColWidths(nextWidths);
+  }, [restoreKey, initialScroll, initialColWidths]);
 
   // Close context menu on outside click
   useEffect(() => {
@@ -729,16 +763,19 @@ export function SpreadsheetGrid({
 
       const onPointerMove = (ev: PointerEvent) => {
         const nextW = Math.max(minW, Math.round(startW + (ev.clientX - startX)));
-        setColWidths((prev) => ({ ...prev, [col.key]: nextW }));
+        const next = { ...colWidthsRef.current, [col.key]: nextW };
+        colWidthsRef.current = next;
+        setColWidths(next);
       };
       const onPointerUp = () => {
         window.removeEventListener("pointermove", onPointerMove);
         window.removeEventListener("pointerup", onPointerUp);
+        onColWidthsChange?.({ ...colWidthsRef.current });
       };
       window.addEventListener("pointermove", onPointerMove);
       window.addEventListener("pointerup", onPointerUp);
     },
-    [getColumnWidth],
+    [getColumnWidth, onColWidthsChange],
   );
 
   // Keyboard navigation & shortcuts (IME-safe)
@@ -971,7 +1008,9 @@ export function SpreadsheetGrid({
           if (!isActive) return;
           const el = e.currentTarget;
           if (el.clientHeight > 0) {
-            savedScrollRef.current = { left: el.scrollLeft, top: el.scrollTop };
+            const nextScroll = { left: el.scrollLeft, top: el.scrollTop };
+            savedScrollRef.current = nextScroll;
+            onScrollChange?.(nextScroll);
           }
         }}
         className="relative flex-1 overflow-auto bg-surface-canvas outline-none select-none"

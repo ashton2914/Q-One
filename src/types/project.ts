@@ -577,6 +577,10 @@ export interface ProjectWorkspaceState {
   annotationsMode?: "view" | "edit";
   annotationsCategory?: string;
   annotationsScrollTop?: number | null;
+  annotationsSearchQuery?: string;
+  annotationsEditScrollLeft?: number | null;
+  annotationsEditScrollTop?: number | null;
+  annotationsColWidths?: Record<string, number>;
   activeMeasurementDatasetId?: string | null;
   measurementKindTab?: string;
   measurementScrollLeft?: number | null;
