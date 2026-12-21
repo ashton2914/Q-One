@@ -18,7 +18,7 @@ This document defines the behavioral and interaction contracts for **Q-One** acr
 
 - **Modal Dialogs (`<Modal />`)**:
   - Always set `role="dialog"`, `aria-modal="true"`, and `aria-labelledby`.
-  - Close on `Esc` (guarded against `e.isComposing`) and on backdrop `onMouseDown` (`e.target === e.currentTarget`).
+  - Close on `Esc` (guarded against `e.isComposing`) and explicit close/cancel controls; backdrop click-to-close is disabled by default (`closeOnBackdrop = false`) to prevent accidental dismissal.
   - Show a monospace `Esc` hint beside the top-right close button.
 - **Context Menus & Popovers (`<FloatingMenu />`)**:
   - Always render via `FloatingMenu` (`createPortal` to `document.body`, `z-[100]`) so menus escape sidebar `overflow-hidden` and never clip at window edges.

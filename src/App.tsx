@@ -9825,11 +9825,6 @@ export default function App() {
             {annotationsOverlayOpen && (
               <div
                 className="absolute inset-0 z-40 flex bg-black/55 p-3 backdrop-blur-[1px]"
-                onMouseDown={(e) => {
-                  if (e.target === e.currentTarget) {
-                    setAnnotationsOverlayOpen(false);
-                  }
-                }}
               >
                 <div
                   role="dialog"

@@ -12,6 +12,7 @@ export interface ModalProps {
   icon?: ReactNode;
   size?: ModalSize;
   closeLabel?: string;
+  closeOnBackdrop?: boolean;
   className?: string;
   children: ReactNode;
 }
@@ -29,6 +30,7 @@ export function Modal({
   icon,
   size = "sm",
   closeLabel,
+  closeOnBackdrop = false,
   className,
   children,
 }: ModalProps) {
@@ -57,7 +59,7 @@ export function Modal({
       aria-modal="true"
       aria-labelledby={titleId}
       onMouseDown={(e) => {
-        if (e.target === e.currentTarget) {
+        if (closeOnBackdrop && e.target === e.currentTarget) {
           onClose();
         }
       }}
