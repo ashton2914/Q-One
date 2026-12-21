@@ -199,12 +199,15 @@ export function MetrologyFigureCanvas({
 }: MetrologyFigureCanvasProps) {
   const { t } = useI18n();
   const viewportRef = useRef<HTMLDivElement>(null);
-  const contentLayerRef = useRef<HTMLDivElement>(null);
   const pdfCanvasRef = useRef<HTMLCanvasElement>(null);
   const detailCanvasRef = useRef<HTMLCanvasElement>(null);
   const baseRenderScaleRef = useRef<number>(1);
   const pendingPanViewRef = useRef<MetrologyFigureView | null>(null);
   const wheelCommitTimerRef = useRef<number | null>(null);
+  const rafViewIdRef = useRef<number | null>(null);
+  const pendingLiveViewRef = useRef<MetrologyFigureView | null>(null);
+  const [liveView, setLiveView] = useState<MetrologyFigureView | null>(null);
+  const [isInteracting, setIsInteracting] = useState(false);
   const detailTileMetaRef = useRef<{
     renderKey: string;
     effectiveScale: number;
@@ -423,6 +426,13 @@ export function MetrologyFigureCanvas({
     detailTileMetaRef.current = null;
     setDetailTileBox(null);
     pendingPanViewRef.current = null;
+    pendingLiveViewRef.current = null;
+    setLiveView(null);
+    setIsInteracting(false);
+    if (rafViewIdRef.current !== null) {
+      window.cancelAnimationFrame(rafViewIdRef.current);
+      rafViewIdRef.current = null;
+    }
     if (wheelCommitTimerRef.current !== null) {
       window.clearTimeout(wheelCommitTimerRef.current);
       wheelCommitTimerRef.current = null;
@@ -431,6 +441,10 @@ export function MetrologyFigureCanvas({
 
   useEffect(() => {
     return () => {
+      if (rafViewIdRef.current !== null) {
+        window.cancelAnimationFrame(rafViewIdRef.current);
+        rafViewIdRef.current = null;
+      }
       if (wheelCommitTimerRef.current !== null) {
         window.clearTimeout(wheelCommitTimerRef.current);
         wheelCommitTimerRef.current = null;
@@ -711,7 +725,7 @@ export function MetrologyFigureCanvas({
     viewportSize.width,
   ]);
 
-  const activeView = transientFocusView ?? resolvedView;
+  const activeView = liveView ?? transientFocusView ?? resolvedView;
   const resolvedViewRef = useRef(activeView);
   resolvedViewRef.current = activeView;
 
@@ -738,6 +752,9 @@ export function MetrologyFigureCanvas({
       viewportSize.height <= 0
     ) {
       clearDetailTile();
+      return;
+    }
+    if (isInteracting) {
       return;
     }
 
@@ -892,6 +909,7 @@ export function MetrologyFigureCanvas({
     activeView.panY,
     activeView.zoomFactor,
     effectiveScale,
+    isInteracting,
     displaySettings.lineWeightMode,
     displaySettings.customLineWidth,
     displaySettings.highContrast,
@@ -904,7 +922,14 @@ export function MetrologyFigureCanvas({
         window.clearTimeout(wheelCommitTimerRef.current);
         wheelCommitTimerRef.current = null;
       }
+      if (rafViewIdRef.current !== null) {
+        window.cancelAnimationFrame(rafViewIdRef.current);
+        rafViewIdRef.current = null;
+      }
       pendingPanViewRef.current = null;
+      pendingLiveViewRef.current = null;
+      setLiveView(null);
+      setIsInteracting(false);
       setTransientFocusView(null);
       onChangeFigure({
         ...figureRef.current,
@@ -916,17 +941,23 @@ export function MetrologyFigureCanvas({
   const updateViewRef = useRef(updateView);
   updateViewRef.current = updateView;
 
-  const applyTransformDirect = useCallback((view: MetrologyFigureView) => {
-    const el = contentLayerRef.current;
-    if (!el) return;
-    const eff = focusLayoutRef.current.baseScale * view.zoomFactor;
-    el.style.transform = `translate3d(${view.panX}px, ${view.panY}px, 0) scale(${eff})`;
+  const scheduleLiveView = useCallback((nextView: MetrologyFigureView) => {
+    resolvedViewRef.current = nextView;
+    pendingLiveViewRef.current = nextView;
+    if (rafViewIdRef.current === null) {
+      rafViewIdRef.current = window.requestAnimationFrame(() => {
+        rafViewIdRef.current = null;
+        if (pendingLiveViewRef.current) {
+          setLiveView(pendingLiveViewRef.current);
+        }
+      });
+    }
   }, []);
 
   const scheduleWheelViewCommit = useCallback(
     (nextView: MetrologyFigureView) => {
-      resolvedViewRef.current = nextView;
-      applyTransformDirect(nextView);
+      setIsInteracting(true);
+      scheduleLiveView(nextView);
       if (wheelCommitTimerRef.current !== null) {
         window.clearTimeout(wheelCommitTimerRef.current);
       }
@@ -935,7 +966,7 @@ export function MetrologyFigureCanvas({
         updateViewRef.current(nextView);
       }, 140);
     },
-    [applyTransformDirect],
+    [scheduleLiveView],
   );
 
   const focusTargets = useMemo(
@@ -1619,8 +1650,8 @@ export function MetrologyFigureCanvas({
         panY: drag.startPanY + (e.clientY - drag.startClientY),
       };
       pendingPanViewRef.current = nextView;
-      resolvedViewRef.current = nextView;
-      applyTransformDirect(nextView);
+      setIsInteracting(true);
+      scheduleLiveView(nextView);
     } else if (drag.mode === "marquee") {
       const el = viewportRef.current;
       if (!el) return;
@@ -1733,8 +1764,12 @@ export function MetrologyFigureCanvas({
         const committed = pendingPanViewRef.current;
         pendingPanViewRef.current = null;
         updateView(committed);
-      } else if (!drag.moved) {
-        setSelectedKeys(new Set());
+      } else {
+        setIsInteracting(false);
+        setLiveView(null);
+        if (!drag.moved) {
+          setSelectedKeys(new Set());
+        }
       }
     }
     dragStateRef.current = null;
@@ -2364,65 +2399,77 @@ export function MetrologyFigureCanvas({
       onPointerCancel={handleViewportPointerUp}
       className={`group relative h-full w-full overflow-hidden bg-surface-canvas outline-none select-none ${cursorClass}`}
     >
-      {/* Transformed Content Layer */}
+      {/* Transformed Content Layer (1:1 translation, matching PdfViewer compositing) */}
       <div
-        ref={contentLayerRef}
         className="pointer-events-none absolute top-0 left-0"
         style={{
-          width: contentSize?.width ?? 0,
-          height: contentSize?.height ?? 0,
-          transform: `translate3d(${activeView.panX}px, ${activeView.panY}px, 0) scale(${effectiveScale})`,
+          width: contentSize ? contentSize.width * effectiveScale : 0,
+          height: contentSize ? contentSize.height * effectiveScale : 0,
+          transform: `translate3d(${activeView.panX}px, ${activeView.panY}px, 0)`,
           transformOrigin: "0 0",
-          willChange: "transform",
+          contain: "layout paint style",
         }}
       >
-        {figure.sourceKind === "pdf" ? (
-          <div
-            style={{
-              position: "relative",
-              filter: buildPdfCanvasFilter(displaySettings),
-              display: contentSize ? "block" : "none",
-            }}
-          >
-            <canvas
-              ref={pdfCanvasRef}
-              style={{
-                display: "block",
-              }}
-            />
-            <canvas
-              ref={detailCanvasRef}
-              style={{
-                position: "absolute",
-                left: detailTileBox?.contentX ?? 0,
-                top: detailTileBox?.contentY ?? 0,
-                width: detailTileBox?.contentW ?? 0,
-                height: detailTileBox?.contentH ?? 0,
-                display: detailTileBox ? "block" : "none",
-                pointerEvents: "none",
-              }}
-            />
-          </div>
-        ) : imageUrl ? (
-          <img
-            src={imageUrl}
-            alt={figure.title}
-            draggable={false}
-            onLoad={(e) => {
-              const img = e.currentTarget;
-              if (img.naturalWidth > 0 && img.naturalHeight > 0) {
-                setContentSize({
-                  width: img.naturalWidth,
-                  height: img.naturalHeight,
-                });
-              }
-            }}
-            onError={() => {
-              setError("Failed to load image.");
-            }}
-            className="block max-w-none"
-          />
-        ) : null}
+        {(() => {
+          const canvasFilter = buildPdfCanvasFilter(displaySettings);
+          const filterStyle =
+            canvasFilter !== "none" ? { filter: canvasFilter } : undefined;
+          if (figure.sourceKind === "pdf") {
+            return (
+              <div
+                className="relative h-full w-full"
+                style={{
+                  display: contentSize ? "block" : "none",
+                }}
+              >
+                <canvas
+                  ref={pdfCanvasRef}
+                  className="block h-full w-full"
+                  style={filterStyle}
+                />
+                <canvas
+                  ref={detailCanvasRef}
+                  className="pointer-events-none absolute block"
+                  style={{
+                    left: (detailTileBox?.contentX ?? 0) * effectiveScale,
+                    top: (detailTileBox?.contentY ?? 0) * effectiveScale,
+                    width: (detailTileBox?.contentW ?? 0) * effectiveScale,
+                    height: (detailTileBox?.contentH ?? 0) * effectiveScale,
+                    display: detailTileBox ? "block" : "none",
+                    ...filterStyle,
+                  }}
+                />
+              </div>
+            );
+          }
+          if (imageUrl) {
+            return (
+              <img
+                src={imageUrl}
+                alt={figure.title}
+                draggable={false}
+                onLoad={(e) => {
+                  const img = e.currentTarget;
+                  if (img.naturalWidth > 0 && img.naturalHeight > 0) {
+                    setContentSize({
+                      width: img.naturalWidth,
+                      height: img.naturalHeight,
+                    });
+                  }
+                }}
+                onError={() => {
+                  setError("Failed to load image.");
+                }}
+                className={
+                  contentSize
+                    ? "block h-full w-full max-w-none"
+                    : "block max-w-none"
+                }
+              />
+            );
+          }
+          return null;
+        })()}
       </div>
 
       {/* Dimension Marker Highlight (for PDF) */}
