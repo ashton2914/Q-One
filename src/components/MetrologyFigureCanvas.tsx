@@ -87,6 +87,7 @@ import {
   computeWheelPanDelta,
   computeWheelTargetZoom,
   detectWheelZoomInputMode,
+  isMiddleMouseButton,
 } from "../lib/viewerState";
 import {
   getDrawingBytes,
@@ -260,6 +261,7 @@ export function MetrologyFigureCanvas({
   const [error, setError] = useState<string | null>(null);
 
   const [tool, setTool] = useState<CanvasTool>("pan");
+  const [isMiddlePanning, setIsMiddlePanning] = useState(false);
   const [selectedKeys, setSelectedKeys] = useState<Set<string>>(() => new Set());
   const [marqueeBox, setMarqueeBox] = useState<{
     left: number;
@@ -462,6 +464,7 @@ export function MetrologyFigureCanvas({
     isInteractingRef.current = false;
     setLiveView(null);
     setIsInteracting(false);
+    setIsMiddlePanning(false);
     if (rafViewIdRef.current !== null) {
       window.cancelAnimationFrame(rafViewIdRef.current);
       rafViewIdRef.current = null;
@@ -1614,6 +1617,7 @@ export function MetrologyFigureCanvas({
         startPanX: number;
         startPanY: number;
         moved: boolean;
+        temporary?: boolean;
       }
     | {
         mode: "marquee";
@@ -1695,6 +1699,36 @@ export function MetrologyFigureCanvas({
     },
     [],
   );
+
+  const handleViewportPointerDownCapture = (
+    e: React.PointerEvent<HTMLDivElement>,
+  ) => {
+    if (figure.locked || !isMiddleMouseButton(e.button)) return;
+    if ((e.target as HTMLElement).closest("[data-canvas-ui='true']")) return;
+    e.preventDefault();
+    e.stopPropagation();
+    setContextMenu(null);
+    viewportRef.current?.focus({ preventScroll: true });
+    if (wheelCommitTimerRef.current !== null) {
+      window.clearTimeout(wheelCommitTimerRef.current);
+      wheelCommitTimerRef.current = null;
+    }
+    cancelPendingDetailRender();
+    cancelPendingViewPersist();
+    const startView = resolvedViewRef.current;
+    e.currentTarget.setPointerCapture(e.pointerId);
+    dragStateRef.current = {
+      mode: "pan",
+      pointerId: e.pointerId,
+      startClientX: e.clientX,
+      startClientY: e.clientY,
+      startPanX: startView.panX,
+      startPanY: startView.panY,
+      moved: false,
+      temporary: true,
+    };
+    setIsMiddlePanning(true);
+  };
 
   const handleViewportPointerDown = (e: React.PointerEvent<HTMLDivElement>) => {
     if (figure.locked || e.button !== 0) return;
@@ -1920,6 +1954,7 @@ export function MetrologyFigureCanvas({
       }
       setMarqueeBox(null);
     } else if (drag.mode === "pan") {
+      setIsMiddlePanning(false);
       if (drag.moved && pendingPanViewRef.current) {
         const committed = pendingPanViewRef.current;
         pendingPanViewRef.current = null;
@@ -1937,7 +1972,7 @@ export function MetrologyFigureCanvas({
         }
         setIsInteracting(false);
         setLiveView(null);
-        if (!drag.moved) {
+        if (!drag.moved && !drag.temporary) {
           setSelectedKeys(new Set());
         }
       }
@@ -2304,15 +2339,17 @@ export function MetrologyFigureCanvas({
 
   const cursorClass = figure.locked
     ? "cursor-default"
-    : tool === "point" ||
-        tool === "line" ||
-        tool === "circle" ||
-        tool === "ellipse" ||
-        tool === "midline"
-      ? "cursor-crosshair"
-      : tool === "select" || tool === "transform"
-        ? "cursor-default"
-        : "cursor-grab active:cursor-grabbing";
+    : isMiddlePanning
+      ? "cursor-grabbing"
+      : tool === "point" ||
+          tool === "line" ||
+          tool === "circle" ||
+          tool === "ellipse" ||
+          tool === "midline"
+        ? "cursor-crosshair"
+        : tool === "select" || tool === "transform"
+          ? "cursor-default"
+          : "cursor-grab active:cursor-grabbing";
 
   const groupTransformDragRef = useRef<{
     mode: "move" | "scale";
@@ -2563,6 +2600,17 @@ export function MetrologyFigureCanvas({
       onKeyDown={handleKeyDown}
       onPaste={handlePaste}
       onContextMenu={(e) => openOverlayContextMenu(e)}
+      onMouseDownCapture={(e) => {
+        if (!figure.locked && isMiddleMouseButton(e.button)) {
+          e.preventDefault();
+        }
+      }}
+      onAuxClickCapture={(e) => {
+        if (!figure.locked && isMiddleMouseButton(e.button)) {
+          e.preventDefault();
+        }
+      }}
+      onPointerDownCapture={handleViewportPointerDownCapture}
       onPointerDown={handleViewportPointerDown}
       onPointerMove={handleViewportPointerMove}
       onPointerUp={handleViewportPointerUp}
