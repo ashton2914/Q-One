@@ -1,10 +1,13 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import {
+  ChevronDown,
+  ClipboardPaste,
   FileText,
   ImagePlus,
   ImageUp,
   Lock,
   Plus,
+  Upload,
   X,
 } from "lucide-react";
 import type {
@@ -26,10 +29,11 @@ import {
   replaceMetrologyFigureImage,
 } from "../lib/metrology";
 import { confirmAction } from "../lib/confirm";
+import { readImageFileFromClipboard } from "../lib/clipboardImage";
 import type { MetrologyClickedFigureElement } from "../lib/metrologyMentions";
 import { useI18n } from "../contexts/I18nContext";
 import { MetrologyFigureCanvas } from "./MetrologyFigureCanvas";
-import { Button, EmptyState, IconButton } from "./ui";
+import { Button, EmptyState, FloatingMenu, IconButton } from "./ui";
 
 export interface MetrologyFigureHighlightRequest {
   figureId: string;
@@ -104,6 +108,10 @@ export function MetrologyFigureQuadrant({
   const [renamingId, setRenamingId] = useState<string | null>(null);
   const [renameValue, setRenameValue] = useState("");
   const [draggingFigureId, setDraggingFigureId] = useState<string | null>(null);
+  const [addImageMenu, setAddImageMenu] = useState<{
+    x: number;
+    y: number;
+  } | null>(null);
   const dragOriginRef = useRef<{
     figureId: string;
     startX: number;
@@ -117,6 +125,33 @@ export function MetrologyFigureQuadrant({
   onChangeFiguresRef.current = onChangeFigures;
   const lastHighlightKeyRef = useRef<number | null>(null);
   const firstEffectiveFigureId = effectiveFigures[0]?.id ?? null;
+
+  useEffect(() => {
+    if (!addImageMenu) return;
+    const handlePointerDown = (e: PointerEvent) => {
+      const target = e.target as HTMLElement | null;
+      if (target?.closest("[data-floating-menu='true']")) return;
+      if (target?.closest("[data-add-image-trigger='true']")) return;
+      setAddImageMenu(null);
+    };
+    const handleKeyDown = (e: KeyboardEvent) => {
+      if (e.isComposing) return;
+      if (e.key === "Escape") {
+        setAddImageMenu(null);
+      }
+    };
+    const handleWindowClose = () => setAddImageMenu(null);
+    window.addEventListener("pointerdown", handlePointerDown);
+    window.addEventListener("keydown", handleKeyDown);
+    window.addEventListener("blur", handleWindowClose);
+    window.addEventListener("resize", handleWindowClose);
+    return () => {
+      window.removeEventListener("pointerdown", handlePointerDown);
+      window.removeEventListener("keydown", handleKeyDown);
+      window.removeEventListener("blur", handleWindowClose);
+      window.removeEventListener("resize", handleWindowClose);
+    };
+  }, [addImageMenu]);
 
   useEffect(() => {
     const handlePointerMove = (e: PointerEvent) => {
@@ -283,6 +318,32 @@ export function MetrologyFigureQuadrant({
       );
     }
     setRenamingId(null);
+  };
+
+  const openAddImageMenu = (e: React.MouseEvent<HTMLButtonElement>) => {
+    e.stopPropagation();
+    if (readOnly) return;
+    if (addImageMenu) {
+      setAddImageMenu(null);
+      return;
+    }
+    const rect = e.currentTarget.getBoundingClientRect();
+    setAddImageMenu({ x: rect.left, y: rect.bottom + 4 });
+  };
+
+  const handlePasteFromClipboard = async () => {
+    setAddImageMenu(null);
+    if (readOnly) return;
+    const result = await readImageFileFromClipboard();
+    if (result.ok) {
+      await handleImportImage(result.file);
+      return;
+    }
+    if (result.reason === "empty") {
+      onNotify?.("info", t("metrology.clipboardNoImage"));
+    } else {
+      onNotify?.("error", t("metrology.clipboardImageReadFailed"));
+    }
   };
 
   const handlePaste = (e: React.ClipboardEvent<HTMLElement>) => {
@@ -477,11 +538,15 @@ export function MetrologyFigureQuadrant({
             <Button
               variant="ghost"
               size="xs"
-              onClick={() => fileInputRef.current?.click()}
+              data-add-image-trigger="true"
+              aria-haspopup="menu"
+              aria-expanded={addImageMenu !== null}
+              onClick={openAddImageMenu}
               title={t("metrology.addImage")}
             >
               <ImagePlus className="h-3 w-3" />
               <Plus className="h-2.5 w-2.5" />
+              <ChevronDown className="h-2.5 w-2.5 opacity-70" />
             </Button>
           </div>
         )}
@@ -549,10 +614,14 @@ export function MetrologyFigureQuadrant({
                       <Button
                         variant="secondary"
                         size="xs"
-                        onClick={() => fileInputRef.current?.click()}
+                        data-add-image-trigger="true"
+                        aria-haspopup="menu"
+                        aria-expanded={addImageMenu !== null}
+                        onClick={openAddImageMenu}
                       >
                         <ImagePlus className="h-3.5 w-3.5" />
                         {t("metrology.addImage")}
+                        <ChevronDown className="h-3 w-3 opacity-70" />
                       </Button>
                     </>
                   ) : (
@@ -560,10 +629,14 @@ export function MetrologyFigureQuadrant({
                       <Button
                         variant="primary"
                         size="xs"
-                        onClick={() => fileInputRef.current?.click()}
+                        data-add-image-trigger="true"
+                        aria-haspopup="menu"
+                        aria-expanded={addImageMenu !== null}
+                        onClick={openAddImageMenu}
                       >
                         <ImagePlus className="h-3.5 w-3.5" />
                         {t("metrology.addImage")}
+                        <ChevronDown className="h-3 w-3 opacity-70" />
                       </Button>
                       <Button
                         variant="secondary"
@@ -581,6 +654,37 @@ export function MetrologyFigureQuadrant({
           </div>
         )}
       </div>
+      {addImageMenu && !readOnly && (
+        <FloatingMenu
+          x={addImageMenu.x}
+          y={addImageMenu.y}
+          role="menu"
+          onPointerDown={(e) => e.stopPropagation()}
+          className="w-48 rounded-md border border-border-control bg-surface-chrome py-1 shadow-2xl"
+        >
+          <button
+            type="button"
+            role="menuitem"
+            onClick={() => void handlePasteFromClipboard()}
+            className="flex w-full items-center gap-2 px-3 py-1.5 text-left text-xs text-ink-primary hover:bg-surface-hover"
+          >
+            <ClipboardPaste className="h-3.5 w-3.5 shrink-0 text-ink-muted" />
+            <span>{t("metrology.pasteImageFromClipboard")}</span>
+          </button>
+          <button
+            type="button"
+            role="menuitem"
+            onClick={() => {
+              setAddImageMenu(null);
+              fileInputRef.current?.click();
+            }}
+            className="flex w-full items-center gap-2 px-3 py-1.5 text-left text-xs text-ink-primary hover:bg-surface-hover"
+          >
+            <Upload className="h-3.5 w-3.5 shrink-0 text-ink-muted" />
+            <span>{t("metrology.uploadImageFile")}</span>
+          </button>
+        </FloatingMenu>
+      )}
     </section>
   );
 }
