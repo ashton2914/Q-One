@@ -538,6 +538,9 @@ export default function App() {
   const [activeMetrologyDimensionId, setActiveMetrologyDimensionId] = useState<
     string | null
   >(null);
+  const [metrologySidebarView, setMetrologySidebarView] = useState<
+    "designs" | "detail"
+  >("designs");
   const [annotationsOverlayOpen, setAnnotationsOverlayOpen] =
     useState<boolean>(false);
   const [annotationsLocateRequest, setAnnotationsLocateRequest] = useState<{
@@ -1764,6 +1767,13 @@ export default function App() {
             : "design",
       );
       setActiveMetrologyDimensionId(ws?.activeMetrologyDimensionId ?? null);
+      setMetrologySidebarView(
+        ws?.metrologySidebarView === "detail" &&
+          ws?.activeMetrologyDesignId &&
+          validMtdIds.has(ws.activeMetrologyDesignId)
+          ? "detail"
+          : "designs",
+      );
       setPdfBytes(restoredPdfBytes);
       setProjectDrawingSortMode(restoredSortMode);
       setExpandedDrawingIds(restoredExpanded);
@@ -1943,6 +1953,12 @@ export default function App() {
                 : rawSub === "analyze" || rawSub === "msa"
                   ? "analyze"
                   : "design",
+            metrologySidebarView:
+              ws?.metrologySidebarView === "detail" &&
+              ws?.activeMetrologyDesignId &&
+              validMtdIds.has(ws.activeMetrologyDesignId)
+                ? "detail"
+                : "designs",
             measurementDatasetId:
               ws?.activeMeasurementDatasetId &&
               validMeasIds.has(ws.activeMeasurementDatasetId)
@@ -2234,6 +2250,7 @@ export default function App() {
           activeMetrologyDesignId,
           activeMetrologySubModule,
           activeMetrologyDimensionId,
+          metrologySidebarView,
         };
         const snapshot: ProjectData = {
           ...project,
@@ -2611,6 +2628,7 @@ export default function App() {
         activeMetrologyDesignId,
         activeMetrologySubModule,
         activeMetrologyDimensionId,
+        metrologySidebarView,
         multiWindow: {
           hostBounds: bounds.host ?? null,
           tabsByModule: serializedTabsByModule,
@@ -2638,6 +2656,7 @@ export default function App() {
       activeMetrologyDesignId,
       activeMetrologySubModule,
       activeMetrologyDimensionId,
+      metrologySidebarView,
     ],
   );
 
@@ -4446,6 +4465,8 @@ export default function App() {
           : prev,
       );
       setActiveMetrologyDesignId(created.id);
+      setActiveMetrologySubModule("design");
+      setMetrologySidebarView("detail");
       markDirty();
       showStatus("info", t("metrology.statusCreated", { name: created.name }));
     },
@@ -8340,6 +8361,7 @@ export default function App() {
                 metrologyDesignId: activeMetrologyDesignId,
                 metrologySubModule: activeMetrologySubModule,
                 metrologyDimensionId: activeMetrologyDimensionId,
+                metrologySidebarView,
                 measurementDatasetId: activeMeasurementDatasetId,
                 measurementKindTab,
               },
@@ -8426,6 +8448,7 @@ export default function App() {
         target.metrologyDesignId === activeMetrologyDesignId &&
         target.metrologySubModule === activeMetrologySubModule &&
         target.metrologyDimensionId === activeMetrologyDimensionId &&
+        target.metrologySidebarView === metrologySidebarView &&
         target.measurementDatasetId === activeMeasurementDatasetId &&
         target.measurementKindTab === measurementKindTab
       ) {
@@ -8448,6 +8471,7 @@ export default function App() {
                 metrologyDesignId: activeMetrologyDesignId,
                 metrologySubModule: activeMetrologySubModule,
                 metrologyDimensionId: activeMetrologyDimensionId,
+                metrologySidebarView,
                 measurementDatasetId: activeMeasurementDatasetId,
                 measurementKindTab,
               }
@@ -8472,6 +8496,7 @@ export default function App() {
     activeMetrologyDesignId,
     activeMetrologySubModule,
     activeMetrologyDimensionId,
+    metrologySidebarView,
     activeMeasurementDatasetId,
     measurementKindTab,
   ]);
@@ -8600,6 +8625,7 @@ export default function App() {
       setActiveMetrologyDesignId(tab.metrologyDesignId);
       setActiveMetrologySubModule(tab.metrologySubModule);
       setActiveMetrologyDimensionId(tab.metrologyDimensionId);
+      setMetrologySidebarView(tab.metrologySidebarView ?? "designs");
       setActiveMeasurementDatasetId(tab.measurementDatasetId);
       setMeasurementKindTab(tab.measurementKindTab);
     },
@@ -9341,6 +9367,8 @@ export default function App() {
                 activeDesignId={activeMetrologyDesignId}
                 activeSubModule={activeMetrologySubModule}
                 activeDimensionId={activeMetrologyDimensionId}
+                sidebarLevel={metrologySidebarView}
+                onSidebarLevelChange={setMetrologySidebarView}
                 onSelectDesign={setActiveMetrologyDesignId}
                 onSelectSubModule={setActiveMetrologySubModule}
                 onSelectDimension={setActiveMetrologyDimensionId}

@@ -118,6 +118,8 @@ export interface MetrologyWorkspaceProps {
   activeDesignId: string | null;
   activeSubModule: MetrologySubModule;
   activeDimensionId: string | null;
+  sidebarLevel: "designs" | "detail";
+  onSidebarLevelChange: (level: "designs" | "detail") => void;
   onSelectDesign: (designId: string | null) => void;
   onSelectSubModule: (subModule: MetrologySubModule) => void;
   onSelectDimension: (dimensionId: string | null) => void;
@@ -166,6 +168,8 @@ export const MetrologyWorkspace = memo(function MetrologyWorkspace({
   activeDesignId,
   activeSubModule,
   activeDimensionId,
+  sidebarLevel,
+  onSidebarLevelChange,
   onSelectDesign,
   onSelectSubModule,
   onSelectDimension,
@@ -924,17 +928,14 @@ export const MetrologyWorkspace = memo(function MetrologyWorkspace({
     onSelectDimension(dimensionId);
   };
 
-  const [sidebarLevel, setSidebarLevel] = useState<"designs" | "detail">(
-    "designs",
-  );
   const [verifyKind, setVerifyKind] = useState<"grr" | "arr">("grr");
   const [activeChannel, setActiveChannel] = useState<MetrologyChannel>("lab");
 
   useEffect(() => {
     if (!activeDesign && sidebarLevel === "detail") {
-      setSidebarLevel("designs");
+      onSidebarLevelChange("designs");
     }
-  }, [activeDesign, sidebarLevel]);
+  }, [activeDesign, sidebarLevel, onSidebarLevelChange]);
 
   const grrVerifyColCount = useMemo(() => {
     if (!activeDesign) return 0;
@@ -1115,7 +1116,7 @@ export const MetrologyWorkspace = memo(function MetrologyWorkspace({
                     <div className="flex items-center justify-between gap-2 border-b border-border-subtle bg-surface-canvas/70 px-2.5 py-1.5">
                       <button
                         type="button"
-                        onClick={() => setSidebarLevel("designs")}
+                        onClick={() => onSidebarLevelChange("designs")}
                         className="inline-flex shrink-0 items-center gap-1 rounded px-1.5 py-0.5 text-[11px] font-medium text-ink-secondary transition-colors hover:bg-surface-raised hover:text-ink-primary"
                       >
                         <ChevronLeft className="h-3.5 w-3.5" />
@@ -1507,7 +1508,7 @@ export const MetrologyWorkspace = memo(function MetrologyWorkspace({
                                         onClick={() => {
                                           setRenamingDesignId(null);
                                           onSelectDesign(design.id);
-                                          setSidebarLevel("detail");
+                                          onSidebarLevelChange("detail");
                                         }}
                                         className="flex min-w-0 flex-1 flex-col items-start text-left"
                                       >

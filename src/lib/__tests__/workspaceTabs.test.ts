@@ -295,4 +295,62 @@ describe("workspaceTabs", () => {
     clonedVp.annotationsColWidths!.name = 500;
     expect(sourceWidths.name).toBe(140);
   });
+
+  it("preserves metrologySidebarView when metrologyDesignId exists and resets to designs when missing", () => {
+    const project = {
+      schemaVersion: 1,
+      projectId: "p1",
+      name: "Demo",
+      createdAt: "",
+      updatedAt: "",
+      parts: [{ id: "part-1", name: "P1", notes: "", parentId: null, drawingIds: [] }],
+      drawings: [],
+      dimensions: [],
+      pointGroups: [],
+      measurements: [],
+      metrologyDesigns: [
+        {
+          id: "mtd-1",
+          partId: "part-1",
+          drawingId: "drw-1",
+          annotsetId: "rev-1",
+          name: "Metrology-01",
+          createdAt: "",
+          updatedAt: "",
+          includedDimensionIds: [],
+          figures: [],
+          stepsByDimensionId: {},
+        },
+      ],
+    } as unknown as ProjectData;
+
+    const restored = restorePersistedTabsState({
+      project,
+      persistedTabsByModule: {
+        metrology: [
+          {
+            id: "metrology-tab-1",
+            module: "metrology",
+            partId: "part-1",
+            metrologyDesignId: "mtd-1",
+            metrologySidebarView: "detail",
+          },
+          {
+            id: "metrology-tab-2",
+            module: "metrology",
+            partId: "part-1",
+            metrologyDesignId: "deleted-mtd",
+            metrologySidebarView: "detail",
+          },
+        ],
+      },
+      persistedActiveTabIdByModule: {
+        metrology: "metrology-tab-1",
+      },
+    });
+
+    expect(restored.tabsByModule.metrology[0].metrologySidebarView).toBe("detail");
+    expect(restored.tabsByModule.metrology[1].metrologyDesignId).toBeNull();
+    expect(restored.tabsByModule.metrology[1].metrologySidebarView).toBe("designs");
+  });
 });

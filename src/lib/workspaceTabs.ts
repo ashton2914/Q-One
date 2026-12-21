@@ -115,6 +115,7 @@ export interface WorkspaceTab {
   metrologyDesignId: string | null;
   metrologySubModule: MetrologySubModule;
   metrologyDimensionId: string | null;
+  metrologySidebarView: "designs" | "detail";
   measurementDatasetId: string | null;
   measurementKindTab: MeasurementViewTab;
   detachedWindowLabel?: string | null;
@@ -149,6 +150,7 @@ export function createWorkspaceTab(
     metrologyDesignId: seed?.metrologyDesignId ?? null,
     metrologySubModule: seed?.metrologySubModule ?? "design",
     metrologyDimensionId: seed?.metrologyDimensionId ?? null,
+    metrologySidebarView: seed?.metrologySidebarView ?? "designs",
     measurementDatasetId: seed?.measurementDatasetId ?? null,
     measurementKindTab: seed?.measurementKindTab ?? "dimensions",
     detachedWindowLabel: seed?.detachedWindowLabel ?? null,
@@ -455,6 +457,10 @@ export function restorePersistedTabsState(params: {
           typeof raw.metrologyDimensionId === "string"
             ? raw.metrologyDimensionId
             : null,
+        metrologySidebarView:
+          raw.metrologySidebarView === "detail" && metrologyDesignId
+            ? "detail"
+            : "designs",
         measurementDatasetId,
         measurementKindTab:
           typeof raw.measurementKindTab === "string" && raw.measurementKindTab

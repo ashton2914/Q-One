@@ -106,7 +106,7 @@ export function ActivityBar({
   return (
     <nav
       aria-label={t("activity.modules")}
-      className="flex w-12 shrink-0 flex-col items-center gap-1 border-r border-neutral-800 bg-neutral-950 py-2 select-none"
+      className="flex w-14 shrink-0 flex-col items-center gap-1 border-r border-neutral-800 bg-neutral-950 py-2 select-none"
     >
       {items.map((item) => {
         const Icon = item.icon;
@@ -131,7 +131,7 @@ export function ActivityBar({
                 y: e.clientY,
               });
             }}
-            className={`group relative flex h-10 w-10 flex-col items-center justify-center rounded-md transition-colors ${
+            className={`group relative flex h-10 w-12 flex-col items-center justify-center rounded-md transition-colors ${
               isActive
                 ? "bg-neutral-800 text-white"
                 : "text-neutral-500 hover:bg-neutral-900 hover:text-neutral-200"
