@@ -7,6 +7,7 @@ import type {
 } from "../types/project";
 import {
   CURRENT_SCHEMA_VERSION,
+  deduplicateDrawingNoteIds,
   deduplicateDrawingPointIds,
 } from "./dimensions";
 import { ensureDrawingAnnotsets } from "./annotsets";
@@ -418,7 +419,7 @@ export function normalizeLoadedProject(project: ProjectData): ProjectData {
     return latestAnnotsetByDrawing.get(drawingId) ?? null;
   };
 
-  const { dimensions } = deduplicateDrawingPointIds(
+  const { dimensions: dedupedPoints } = deduplicateDrawingPointIds(
     rebindSamePageLinkedPoints(
       project.dimensions.map((d) => {
         const rawDim = d as typeof d & {
@@ -456,6 +457,7 @@ export function normalizeLoadedProject(project: ProjectData): ProjectData {
       }),
     ),
   );
+  const { dimensions } = deduplicateDrawingNoteIds(dedupedPoints);
 
   const pointGroups = (
     Array.isArray(project.pointGroups) ? project.pointGroups : []

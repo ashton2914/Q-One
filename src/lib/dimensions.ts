@@ -275,26 +275,28 @@ const KIND_ID_LABEL: Record<AnnotationKind, string> = {
   point: "Point #",
 };
 
-export function isPageScopedKind(kind: AnnotationKind): boolean {
-  return kind === "note";
+export function isPageScopedKind(_kind: AnnotationKind): boolean {
+  return false;
 }
 
 /**
- * Deduplicates Point IDs within each `(drawingId, annotsetId)` scope so Point
- * numbers are globally unique across pages. Any Point ID that appears 2+ times
- * (case-insensitively) is renamed to `P<page>-<pointId>` when a page is known,
- * or `<pointId>-<n>` when unmarked or when `P<page>-<pointId>` would collide.
- * Internal `id` UUIDs are preserved so `linkedPointIds` and `pointGroups` stay intact.
+ * Deduplicates IDs for a given annotation kind (`"point"` or `"note"`) within
+ * each `(drawingId, annotsetId)` scope so IDs are globally unique across pages.
+ * Any ID that appears 2+ times (case-insensitively) is renamed to
+ * `P<page>-<id>` when a page is known, or `<id>-<n>` when unmarked or when
+ * `P<page>-<id>` would collide. Internal `id` UUIDs are preserved so links
+ * remain intact.
  */
-export function deduplicateDrawingPointIds(
+function deduplicateDrawingIdsByKind(
   dimensions: readonly Dimension[],
+  targetKind: "point" | "note",
 ): { dimensions: Dimension[]; renamedCount: number } {
   // scopeKey -> lowerName -> indices in `dimensions`
   const groupsByScope = new Map<string, Map<string, number[]>>();
   const takenByScope = new Map<string, Set<string>>();
 
   dimensions.forEach((dim, idx) => {
-    if (getAnnotationKind(dim) !== "point") return;
+    if (getAnnotationKind(dim) !== targetKind) return;
     const trimmed = dim.name.trim();
     if (!trimmed) return;
     const scopeKey = `${dim.drawingId ?? dim.marker?.drawingId ?? ""}::${dim.annotsetId ?? ""}`;
@@ -324,13 +326,13 @@ export function deduplicateDrawingPointIds(
     for (const indices of scopeMap.values()) {
       if (indices.length < 2) continue;
       for (const idx of indices) {
-        const pt = dimensions[idx];
-        const origName = pt.name.trim();
-        const page = getAnnotationPage(pt);
+        const item = dimensions[idx];
+        const origName = item.name.trim();
+        const page = getAnnotationPage(item);
         const baseCandidate = page !== null ? `P${page}-${origName}` : origName;
         let candidate = baseCandidate;
         if (taken.has(candidate.toLowerCase())) {
-          let suffix = page !== null ? 2 : 2;
+          let suffix = 2;
           while (taken.has(`${baseCandidate}-${suffix}`.toLowerCase())) {
             suffix += 1;
           }
@@ -351,6 +353,18 @@ export function deduplicateDrawingPointIds(
     return nextName !== undefined ? { ...dim, name: nextName } : dim;
   });
   return { dimensions: next, renamedCount: renamedByIdx.size };
+}
+
+export function deduplicateDrawingPointIds(
+  dimensions: readonly Dimension[],
+): { dimensions: Dimension[]; renamedCount: number } {
+  return deduplicateDrawingIdsByKind(dimensions, "point");
+}
+
+export function deduplicateDrawingNoteIds(
+  dimensions: readonly Dimension[],
+): { dimensions: Dimension[]; renamedCount: number } {
+  return deduplicateDrawingIdsByKind(dimensions, "note");
 }
 
 /**
