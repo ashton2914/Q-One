@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import {
   Check,
   Circle,
@@ -199,6 +199,8 @@ export function MetrologyFigureCanvas({
 }: MetrologyFigureCanvasProps) {
   const { t } = useI18n();
   const viewportRef = useRef<HTMLDivElement>(null);
+  const panLayerRef = useRef<HTMLDivElement>(null);
+  const panOffsetRef = useRef<{ dx: number; dy: number }>({ dx: 0, dy: 0 });
   const pdfCanvasRef = useRef<HTMLCanvasElement>(null);
   const detailCanvasRef = useRef<HTMLCanvasElement>(null);
   const baseRenderScaleRef = useRef<number>(1);
@@ -212,12 +214,6 @@ export function MetrologyFigureCanvas({
   const detailTileMetaRef = useRef<{
     renderKey: string;
     effectiveScale: number;
-    contentX: number;
-    contentY: number;
-    contentW: number;
-    contentH: number;
-  } | null>(null);
-  const [detailTileBox, setDetailTileBox] = useState<{
     contentX: number;
     contentY: number;
     contentW: number;
@@ -425,7 +421,15 @@ export function MetrologyFigureCanvas({
     setHighlightedDrawingPointIds([]);
     lastHighlightKeyRef.current = null;
     detailTileMetaRef.current = null;
-    setDetailTileBox(null);
+    if (detailCanvasRef.current) {
+      detailCanvasRef.current.style.display = "none";
+      detailCanvasRef.current.width = 0;
+      detailCanvasRef.current.height = 0;
+    }
+    panOffsetRef.current = { dx: 0, dy: 0 };
+    if (panLayerRef.current) {
+      panLayerRef.current.style.transform = "";
+    }
     pendingPanViewRef.current = null;
     pendingLiveViewRef.current = null;
     isInteractingRef.current = false;
@@ -728,19 +732,48 @@ export function MetrologyFigureCanvas({
   ]);
 
   const activeView = liveView ?? transientFocusView ?? resolvedView;
+  const activeViewRef = useRef(activeView);
+  activeViewRef.current = activeView;
   const resolvedViewRef = useRef(activeView);
-  resolvedViewRef.current = pendingLiveViewRef.current ?? activeView;
+  resolvedViewRef.current = pendingLiveViewRef.current ?? pendingPanViewRef.current ?? activeView;
 
   const effectiveScale = baseScale * activeView.zoomFactor;
+  const effectiveScaleRef = useRef(effectiveScale);
+  effectiveScaleRef.current = effectiveScale;
   focusLayoutRef.current = { contentSize, viewportSize, baseScale };
+
+  const syncDetailCanvasStyle = useCallback((scale: number) => {
+    const canvas = detailCanvasRef.current;
+    const meta = detailTileMetaRef.current;
+    if (!canvas || !meta || scale <= 0) {
+      if (canvas) canvas.style.display = "none";
+      return;
+    }
+    canvas.style.left = `${meta.contentX * scale}px`;
+    canvas.style.top = `${meta.contentY * scale}px`;
+    canvas.style.width = `${meta.contentW * scale}px`;
+    canvas.style.height = `${meta.contentH * scale}px`;
+    canvas.style.display = "block";
+  }, []);
+
+  useLayoutEffect(() => {
+    panOffsetRef.current = { dx: 0, dy: 0 };
+    if (panLayerRef.current) {
+      panLayerRef.current.style.transform = "";
+    }
+  }, [activeView.panX, activeView.panY, activeView.zoomFactor]);
+
+  useLayoutEffect(() => {
+    syncDetailCanvasStyle(effectiveScale);
+  }, [effectiveScale, syncDetailCanvasStyle]);
 
   // Layer 2: Razor-sharp native-vector viewport detail tile for zoomed/HiDPI Metrology PDFs
   useEffect(() => {
     const clearDetailTile = () => {
       detailTileMetaRef.current = null;
-      setDetailTileBox(null);
       const canvas = detailCanvasRef.current;
       if (canvas) {
+        canvas.style.display = "none";
         canvas.width = 0;
         canvas.height = 0;
       }
@@ -884,12 +917,7 @@ export function MetrologyFigureCanvas({
             contentW: spec.contentW,
             contentH: spec.contentH,
           };
-          setDetailTileBox({
-            contentX: spec.contentX,
-            contentY: spec.contentY,
-            contentW: spec.contentW,
-            contentH: spec.contentH,
-          });
+          syncDetailCanvasStyle(effectiveScaleRef.current);
         })
         .catch(() => {
           // Base overview canvas remains visible on transient cancellation/errors
@@ -930,6 +958,10 @@ export function MetrologyFigureCanvas({
       }
       pendingPanViewRef.current = null;
       pendingLiveViewRef.current = null;
+      panOffsetRef.current = { dx: 0, dy: 0 };
+      if (panLayerRef.current) {
+        panLayerRef.current.style.transform = "";
+      }
       isInteractingRef.current = false;
       setLiveView(null);
       setIsInteracting(false);
@@ -956,6 +988,32 @@ export function MetrologyFigureCanvas({
       });
     }
   }, []);
+
+  const applyPanLayerDirect = useCallback((nextView: MetrologyFigureView) => {
+    resolvedViewRef.current = nextView;
+    const dx = nextView.panX - activeViewRef.current.panX;
+    const dy = nextView.panY - activeViewRef.current.panY;
+    panOffsetRef.current = { dx, dy };
+    if (panLayerRef.current) {
+      panLayerRef.current.style.transform = `translate3d(${dx}px, ${dy}px, 0)`;
+    }
+  }, []);
+
+  const scheduleWheelPanCommit = useCallback(
+    (nextView: MetrologyFigureView) => {
+      isInteractingRef.current = true;
+      pendingPanViewRef.current = nextView;
+      applyPanLayerDirect(nextView);
+      if (wheelCommitTimerRef.current !== null) {
+        window.clearTimeout(wheelCommitTimerRef.current);
+      }
+      wheelCommitTimerRef.current = window.setTimeout(() => {
+        wheelCommitTimerRef.current = null;
+        updateViewRef.current(nextView);
+      }, 140);
+    },
+    [applyPanLayerDirect],
+  );
 
   const scheduleWheelViewCommit = useCallback(
     (nextView: MetrologyFigureView) => {
@@ -1130,7 +1188,7 @@ export function MetrologyFigureCanvas({
           { width: el.clientWidth, height: el.clientHeight },
         );
         const prev = resolvedViewRef.current;
-        scheduleWheelViewCommit({
+        scheduleWheelPanCommit({
           ...prev,
           panX: prev.panX - delta.dx,
           panY: prev.panY - delta.dy,
@@ -1139,7 +1197,7 @@ export function MetrologyFigureCanvas({
     };
     el.addEventListener("wheel", onWheel, { passive: false });
     return () => el.removeEventListener("wheel", onWheel);
-  }, [applyZoomAtPoint, scheduleWheelViewCommit]);
+  }, [applyZoomAtPoint, scheduleWheelPanCommit]);
 
   const clientToNormalized = useCallback(
     (clientX: number, clientY: number): { x: number; y: number } | null => {
@@ -1660,12 +1718,9 @@ export function MetrologyFigureCanvas({
         panX: drag.startPanX + (e.clientX - drag.startClientX),
         panY: drag.startPanY + (e.clientY - drag.startClientY),
       };
+      isInteractingRef.current = true;
       pendingPanViewRef.current = nextView;
-      if (!isInteractingRef.current) {
-        isInteractingRef.current = true;
-        setIsInteracting(true);
-      }
-      scheduleLiveView(nextView);
+      applyPanLayerDirect(nextView);
     } else if (drag.mode === "marquee") {
       const el = viewportRef.current;
       if (!el) return;
@@ -1780,6 +1835,11 @@ export function MetrologyFigureCanvas({
         updateView(committed);
       } else {
         isInteractingRef.current = false;
+        pendingPanViewRef.current = null;
+        panOffsetRef.current = { dx: 0, dy: 0 };
+        if (panLayerRef.current) {
+          panLayerRef.current.style.transform = "";
+        }
         setIsInteracting(false);
         setLiveView(null);
         if (!drag.moved) {
@@ -2414,6 +2474,8 @@ export function MetrologyFigureCanvas({
       onPointerCancel={handleViewportPointerUp}
       className={`group relative h-full w-full overflow-hidden bg-surface-canvas outline-none select-none ${cursorClass}`}
     >
+      {/* Unified Pan Layer (zero-rerender 1:1 GPU translation for PDF + all overlays) */}
+      <div ref={panLayerRef} className="pointer-events-none absolute inset-0">
       {/* Transformed Content Layer (1:1 translation, matching PdfViewer compositing) */}
       <div
         className="pointer-events-none absolute top-0 left-0"
@@ -2446,11 +2508,7 @@ export function MetrologyFigureCanvas({
                   ref={detailCanvasRef}
                   className="pointer-events-none absolute block"
                   style={{
-                    left: (detailTileBox?.contentX ?? 0) * effectiveScale,
-                    top: (detailTileBox?.contentY ?? 0) * effectiveScale,
-                    width: (detailTileBox?.contentW ?? 0) * effectiveScale,
-                    height: (detailTileBox?.contentH ?? 0) * effectiveScale,
-                    display: detailTileBox ? "block" : "none",
+                    display: "none",
                     ...filterStyle,
                   }}
                 />
@@ -3763,6 +3821,7 @@ export function MetrologyFigureCanvas({
             </div>
           );
         })}
+      </div>
 
       {/* Needs Review Banner */}
       {figure.needsReview && (
