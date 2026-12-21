@@ -2363,7 +2363,7 @@ export default function App() {
           localAutoSaveInFlightRef.current = false;
         }
       })();
-    }, 250);
+    }, 1500);
     return () => window.clearTimeout(timer);
   }, [
     remoteSession,
