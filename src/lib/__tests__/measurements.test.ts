@@ -1646,4 +1646,86 @@ describe("MeasurementDataset lifecycle and grid edits", () => {
     const c530 = cols.find((c) => c.key === "dim-530");
     expect(c530?.linkedPointIds).toEqual(["pt-a1", "pt-a2"]);
   });
+
+  it("prioritizes the Latest drawing's selected locked annotset first in findLockedAnnotsetsForPart", () => {
+    const drawings: DrawingEntry[] = [
+      {
+        id: "drw-a",
+        version: "Rev A",
+        filename: "a.pdf",
+        archivePath: "drawings/a.pdf",
+        pageCount: 1,
+        annotsets: [
+          { id: "a1", name: "A1", createdAt: "", locked: true },
+          { id: "a2", name: "A2", createdAt: "", locked: true },
+        ],
+        latestAnnotsetId: "a2",
+      },
+      {
+        id: "drw-b",
+        version: "Rev B",
+        filename: "b.pdf",
+        archivePath: "drawings/b.pdf",
+        pageCount: 1,
+        annotsets: [
+          { id: "b1", name: "B1", createdAt: "", locked: true },
+          { id: "b2", name: "B2", createdAt: "", locked: true },
+          { id: "b3", name: "B3", createdAt: "", locked: false },
+        ],
+        latestAnnotsetId: "b2",
+      },
+      {
+        id: "drw-c",
+        version: "Rev C",
+        filename: "c.pdf",
+        archivePath: "drawings/c.pdf",
+        pageCount: 1,
+        annotsets: [{ id: "c1", name: "C1", createdAt: "", locked: true }],
+        latestAnnotsetId: "c1",
+      },
+    ];
+
+    const explicitPart: Part = {
+      id: "part-1",
+      parentId: null,
+      name: "Housing",
+      partNumber: "PN-1",
+      revision: "B",
+      notes: "",
+      drawingIds: ["drw-a", "drw-b", "drw-c"],
+      latestDrawingId: "drw-b",
+    };
+
+    const explicitOrder = findLockedAnnotsetsForPart(
+      explicitPart,
+      drawings,
+      [],
+    );
+    expect(explicitOrder.map((o) => `${o.drawingId}:${o.annotsetId}`)).toEqual([
+      "drw-b:b2",
+      "drw-b:b1",
+      "drw-a:a2",
+      "drw-c:c1",
+      "drw-a:a1",
+    ]);
+    expect(explicitOrder[0].isLatestDrawing).toBe(true);
+    expect(explicitOrder[0].isSelectedAnnotset).toBe(true);
+    expect(explicitOrder[1].isLatestDrawing).toBe(true);
+    expect(explicitOrder[1].isSelectedAnnotset).toBe(false);
+
+    // Fallback when latestDrawingId is unset: most recently added drawing (drw-c) is Latest
+    const fallbackPart: Part = {
+      ...explicitPart,
+      latestDrawingId: null,
+    };
+    const fallbackOrder = findLockedAnnotsetsForPart(
+      fallbackPart,
+      drawings,
+      [],
+    );
+    expect(fallbackOrder[0].drawingId).toBe("drw-c");
+    expect(fallbackOrder[0].annotsetId).toBe("c1");
+    expect(fallbackOrder[0].isLatestDrawing).toBe(true);
+    expect(fallbackOrder[0].isSelectedAnnotset).toBe(true);
+  });
 });

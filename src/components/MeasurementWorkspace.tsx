@@ -1469,6 +1469,11 @@ export const MeasurementWorkspace = memo(function MeasurementWorkspace({
                       <span className="truncate">
                         {opt.drawingLabel} · {opt.annotsetName}
                       </span>
+                      {opt.isLatestDrawing && (
+                        <Badge tone="warning" className="shrink-0">
+                          {t("drawings.latest")}
+                        </Badge>
+                      )}
                     </span>
                     <span className="shrink-0 font-mono text-[10px] text-ink-subtle">
                       {t(
@@ -1638,6 +1643,11 @@ export const MeasurementWorkspace = memo(function MeasurementWorkspace({
                           <span className="truncate">
                             {opt.drawingLabel} · {opt.annotsetName}
                           </span>
+                          {opt.isLatestDrawing && (
+                            <Badge tone="warning" className="shrink-0">
+                              {t("drawings.latest")}
+                            </Badge>
+                          )}
                         </span>
                         <span className="shrink-0 font-mono text-[10px] text-ink-subtle">
                           {t(

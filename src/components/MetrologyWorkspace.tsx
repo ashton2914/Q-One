@@ -2080,6 +2080,7 @@ export const MetrologyWorkspace = memo(function MetrologyWorkspace({
                   key={`${opt.drawingId}::${opt.annotsetId}`}
                   value={`${opt.drawingId}::${opt.annotsetId}`}
                 >
+                  {opt.isLatestDrawing ? `[${t("drawings.latest")}] ` : ""}
                   {opt.drawingLabel} / {opt.annotsetName} ({opt.dimensionCount})
                 </option>
               ))}
@@ -2150,6 +2151,7 @@ export const MetrologyWorkspace = memo(function MetrologyWorkspace({
                   key={`${opt.drawingId}::${opt.annotsetId}`}
                   value={`${opt.drawingId}::${opt.annotsetId}`}
                 >
+                  {opt.isLatestDrawing ? `[${t("drawings.latest")}] ` : ""}
                   {opt.drawingLabel} / {opt.annotsetName} ({opt.dimensionCount})
                 </option>
               ))}
