@@ -199,9 +199,12 @@ export function MetrologyFigureCanvas({
 }: MetrologyFigureCanvasProps) {
   const { t } = useI18n();
   const viewportRef = useRef<HTMLDivElement>(null);
+  const contentLayerRef = useRef<HTMLDivElement>(null);
   const pdfCanvasRef = useRef<HTMLCanvasElement>(null);
   const detailCanvasRef = useRef<HTMLCanvasElement>(null);
   const baseRenderScaleRef = useRef<number>(1);
+  const pendingPanViewRef = useRef<MetrologyFigureView | null>(null);
+  const wheelCommitTimerRef = useRef<number | null>(null);
   const detailTileMetaRef = useRef<{
     renderKey: string;
     effectiveScale: number;
@@ -419,7 +422,21 @@ export function MetrologyFigureCanvas({
     lastHighlightKeyRef.current = null;
     detailTileMetaRef.current = null;
     setDetailTileBox(null);
+    pendingPanViewRef.current = null;
+    if (wheelCommitTimerRef.current !== null) {
+      window.clearTimeout(wheelCommitTimerRef.current);
+      wheelCommitTimerRef.current = null;
+    }
   }, [clearDrafts, dimension?.id, figure.id]);
+
+  useEffect(() => {
+    return () => {
+      if (wheelCommitTimerRef.current !== null) {
+        window.clearTimeout(wheelCommitTimerRef.current);
+        wheelCommitTimerRef.current = null;
+      }
+    };
+  }, []);
 
   useEffect(() => {
     if (figure.locked) {
@@ -883,6 +900,11 @@ export function MetrologyFigureCanvas({
 
   const updateView = useCallback(
     (nextView: MetrologyFigureView) => {
+      if (wheelCommitTimerRef.current !== null) {
+        window.clearTimeout(wheelCommitTimerRef.current);
+        wheelCommitTimerRef.current = null;
+      }
+      pendingPanViewRef.current = null;
       setTransientFocusView(null);
       onChangeFigure({
         ...figureRef.current,
@@ -893,6 +915,28 @@ export function MetrologyFigureCanvas({
   );
   const updateViewRef = useRef(updateView);
   updateViewRef.current = updateView;
+
+  const applyTransformDirect = useCallback((view: MetrologyFigureView) => {
+    const el = contentLayerRef.current;
+    if (!el) return;
+    const eff = focusLayoutRef.current.baseScale * view.zoomFactor;
+    el.style.transform = `translate3d(${view.panX}px, ${view.panY}px, 0) scale(${eff})`;
+  }, []);
+
+  const scheduleWheelViewCommit = useCallback(
+    (nextView: MetrologyFigureView) => {
+      resolvedViewRef.current = nextView;
+      applyTransformDirect(nextView);
+      if (wheelCommitTimerRef.current !== null) {
+        window.clearTimeout(wheelCommitTimerRef.current);
+      }
+      wheelCommitTimerRef.current = window.setTimeout(() => {
+        wheelCommitTimerRef.current = null;
+        updateViewRef.current(nextView);
+      }, 140);
+    },
+    [applyTransformDirect],
+  );
 
   const focusTargets = useMemo(
     () =>
@@ -975,7 +1019,12 @@ export function MetrologyFigureCanvas({
   ]);
 
   const applyZoomAtPoint = useCallback(
-    (nextZoomRaw: number, anchorX: number, anchorY: number) => {
+    (
+      nextZoomRaw: number,
+      anchorX: number,
+      anchorY: number,
+      commitImmediate = true,
+    ) => {
       if (!contentSize) return;
       const prevView = resolvedViewRef.current;
       const nextZoom = Math.max(
@@ -987,13 +1036,18 @@ export function MetrologyFigureCanvas({
       const nextEff = baseScale * nextZoom;
       const contentX = (anchorX - prevView.panX) / prevEff;
       const contentY = (anchorY - prevView.panY) / prevEff;
-      updateView({
+      const nextView: MetrologyFigureView = {
         zoomFactor: nextZoom,
         panX: anchorX - contentX * nextEff,
         panY: anchorY - contentY * nextEff,
-      });
+      };
+      if (commitImmediate) {
+        updateView(nextView);
+      } else {
+        scheduleWheelViewCommit(nextView);
+      }
     },
-    [baseScale, contentSize, updateView],
+    [baseScale, contentSize, scheduleWheelViewCommit, updateView],
   );
 
   // Wheel zoom / pan (only when unlocked)
@@ -1027,7 +1081,7 @@ export function MetrologyFigureCanvas({
           MAX_ZOOM_FACTOR,
           mode,
         );
-        applyZoomAtPoint(targetZoom, anchorX, anchorY);
+        applyZoomAtPoint(targetZoom, anchorX, anchorY, false);
       } else {
         const delta = computeWheelPanDelta(
           {
@@ -1039,7 +1093,7 @@ export function MetrologyFigureCanvas({
           { width: el.clientWidth, height: el.clientHeight },
         );
         const prev = resolvedViewRef.current;
-        updateView({
+        scheduleWheelViewCommit({
           ...prev,
           panX: prev.panX - delta.dx,
           panY: prev.panY - delta.dy,
@@ -1048,7 +1102,7 @@ export function MetrologyFigureCanvas({
     };
     el.addEventListener("wheel", onWheel, { passive: false });
     return () => el.removeEventListener("wheel", onWheel);
-  }, [applyZoomAtPoint, updateView]);
+  }, [applyZoomAtPoint, scheduleWheelViewCommit]);
 
   const clientToNormalized = useCallback(
     (clientX: number, clientY: number): { x: number; y: number } | null => {
@@ -1559,11 +1613,14 @@ export function MetrologyFigureCanvas({
     drag.moved = true;
 
     if (drag.mode === "pan") {
-      updateView({
+      const nextView: MetrologyFigureView = {
         ...resolvedViewRef.current,
         panX: drag.startPanX + (e.clientX - drag.startClientX),
         panY: drag.startPanY + (e.clientY - drag.startClientY),
-      });
+      };
+      pendingPanViewRef.current = nextView;
+      resolvedViewRef.current = nextView;
+      applyTransformDirect(nextView);
     } else if (drag.mode === "marquee") {
       const el = viewportRef.current;
       if (!el) return;
@@ -1671,8 +1728,14 @@ export function MetrologyFigureCanvas({
         setSelectedKeys(new Set());
       }
       setMarqueeBox(null);
-    } else if (!drag.moved && drag.mode === "pan") {
-      setSelectedKeys(new Set());
+    } else if (drag.mode === "pan") {
+      if (drag.moved && pendingPanViewRef.current) {
+        const committed = pendingPanViewRef.current;
+        pendingPanViewRef.current = null;
+        updateView(committed);
+      } else if (!drag.moved) {
+        setSelectedKeys(new Set());
+      }
     }
     dragStateRef.current = null;
   };
@@ -2298,25 +2361,33 @@ export function MetrologyFigureCanvas({
       onPointerDown={handleViewportPointerDown}
       onPointerMove={handleViewportPointerMove}
       onPointerUp={handleViewportPointerUp}
+      onPointerCancel={handleViewportPointerUp}
       className={`group relative h-full w-full overflow-hidden bg-surface-canvas outline-none select-none ${cursorClass}`}
     >
       {/* Transformed Content Layer */}
       <div
+        ref={contentLayerRef}
         className="pointer-events-none absolute top-0 left-0"
         style={{
           width: contentSize?.width ?? 0,
           height: contentSize?.height ?? 0,
-          transform: `translate(${activeView.panX}px, ${activeView.panY}px) scale(${effectiveScale})`,
+          transform: `translate3d(${activeView.panX}px, ${activeView.panY}px, 0) scale(${effectiveScale})`,
           transformOrigin: "0 0",
+          willChange: "transform",
         }}
       >
         {figure.sourceKind === "pdf" ? (
-          <>
+          <div
+            style={{
+              position: "relative",
+              filter: buildPdfCanvasFilter(displaySettings),
+              display: contentSize ? "block" : "none",
+            }}
+          >
             <canvas
               ref={pdfCanvasRef}
               style={{
-                filter: buildPdfCanvasFilter(displaySettings),
-                display: contentSize ? "block" : "none",
+                display: "block",
               }}
             />
             <canvas
@@ -2327,12 +2398,11 @@ export function MetrologyFigureCanvas({
                 top: detailTileBox?.contentY ?? 0,
                 width: detailTileBox?.contentW ?? 0,
                 height: detailTileBox?.contentH ?? 0,
-                filter: buildPdfCanvasFilter(displaySettings),
-                display: detailTileBox && contentSize ? "block" : "none",
+                display: detailTileBox ? "block" : "none",
                 pointerEvents: "none",
               }}
             />
-          </>
+          </div>
         ) : imageUrl ? (
           <img
             src={imageUrl}
