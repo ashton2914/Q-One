@@ -101,17 +101,21 @@ import { WelcomeBlueprintBackdrop } from "./components/WelcomeBlueprintBackdrop"
 import { Badge, Button, EmptyState } from "./components/ui";
 import { confirmAction } from "./lib/confirm";
 import {
+  DEFAULT_DIMENSION_FILTER,
   createDimension,
   duplicateDimension,
   duplicateDimensionsBatch,
+  filterDimensions,
   getAnnotationPage,
   insertDimensionAtSlot,
   insertDimensionsAtSlot,
+  isDimensionFilterActive,
   reorderWithinSection,
   replaceDrawingDimensionsOrder,
   resolveAdjacentDimensionId,
   sortDrawingAnnotations,
   validateDimensionId,
+  type DimensionFilterState,
 } from "./lib/dimensions";
 import {
   addPointsToGroup,
@@ -1314,6 +1318,14 @@ export default function App() {
     }
     return project.metrologyDesigns.filter((d) => d.partId === activePartId);
   }, [project?.metrologyDesigns, activePartId]);
+
+  const [dimensionFilter, setDimensionFilter] = useState<DimensionFilterState>(
+    DEFAULT_DIMENSION_FILTER,
+  );
+
+  useEffect(() => {
+    setDimensionFilter(DEFAULT_DIMENSION_FILTER);
+  }, [activeDrawingId]);
 
   const activeDrawingDimensions = useMemo(() => {
     if (!project?.dimensions || !activeDrawingId) return [];
@@ -4874,6 +4886,25 @@ export default function App() {
     () => activeAnnotset?.reviewResults ?? {},
     [activeAnnotset],
   );
+
+  const filteredDrawingDimensions = useMemo(() => {
+    if (!isDimensionFilterActive(dimensionFilter)) {
+      return activeDrawingDimensions;
+    }
+    const alwaysInclude = new Set<string>();
+    if (editingDimensionId) alwaysInclude.add(editingDimensionId);
+    if (placingDimensionId) alwaysInclude.add(placingDimensionId);
+    return filterDimensions(activeDrawingDimensions, dimensionFilter, {
+      alwaysIncludeIds: alwaysInclude,
+      reviewResults: activeReviewResults,
+    });
+  }, [
+    activeDrawingDimensions,
+    dimensionFilter,
+    editingDimensionId,
+    placingDimensionId,
+    activeReviewResults,
+  ]);
 
   const activeReviewCount = useMemo(
     () => Object.keys(activeReviewResults).length,
@@ -9512,6 +9543,8 @@ export default function App() {
                           openDiscussionCount={openDiscussionCount}
                           onDuplicateToEdit={handleDuplicateActiveRevisionToEdit}
                           dimensions={activeDrawingDimensions}
+                          dimensionFilter={dimensionFilter}
+                          onDimensionFilterChange={setDimensionFilter}
                           pointGroups={activeDrawingPointGroups}
                           selectedDimensionId={selectedDimensionId}
                           selectedDimensionIds={selectedDimensionIds}
@@ -9660,7 +9693,7 @@ export default function App() {
                 zoom={zoom}
                 fitRequestKey={fitRequestKey}
                 scrollToPageRequest={scrollToPageRequest}
-                dimensions={activeDrawingDimensions}
+                dimensions={filteredDrawingDimensions}
                 selectedDimensionId={selectedDimensionId}
                 selectedDimensionIds={selectedDimensionIds}
                 editingDimensionId={editingDimensionId}

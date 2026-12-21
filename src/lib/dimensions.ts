@@ -1092,3 +1092,104 @@ export function searchDimensions(
     totalCount: matches.length,
   };
 }
+
+export type DimensionPlacementFilter = "all" | "placed" | "unplaced";
+export type DimensionReviewFilter = "all" | "flagged" | "clean";
+
+export interface DimensionFilterState {
+  kinds: AnnotationKind[];
+  dimensionTypes: string[];
+  placement: DimensionPlacementFilter;
+  review: DimensionReviewFilter;
+}
+
+export const DEFAULT_DIMENSION_FILTER: DimensionFilterState = {
+  kinds: [],
+  dimensionTypes: [],
+  placement: "all",
+  review: "all",
+};
+
+export function collectAvailableDimensionTypes(
+  dimensions: readonly Dimension[],
+): string[] {
+  const seen = new Map<string, string>();
+  for (const dim of dimensions) {
+    const trimmed = (dim.dimensionType ?? "").trim();
+    if (!trimmed) continue;
+    const key = trimmed.toUpperCase();
+    if (!seen.has(key)) {
+      seen.set(key, trimmed);
+    }
+  }
+  return Array.from(seen.values()).sort((a, b) => a.localeCompare(b));
+}
+
+export function isDimensionFilterActive(filter: DimensionFilterState): boolean {
+  return (
+    filter.kinds.length > 0 ||
+    filter.dimensionTypes.length > 0 ||
+    filter.placement !== "all" ||
+    filter.review !== "all"
+  );
+}
+
+export function countActiveDimensionFilters(
+  filter: DimensionFilterState,
+): number {
+  let count = filter.kinds.length + filter.dimensionTypes.length;
+  if (filter.placement !== "all") count += 1;
+  if (filter.review !== "all") count += 1;
+  return count;
+}
+
+/**
+ * Filters annotations by kind, dimensionType, marker placement, and review-issue
+ * status while always preserving any IDs in `alwaysIncludeIds` (e.g. currently
+ * editing or placing annotations).
+ */
+export function filterDimensions(
+  dimensions: readonly Dimension[],
+  filter: DimensionFilterState,
+  options?: {
+    alwaysIncludeIds?: ReadonlySet<string>;
+    reviewResults?: Record<string, { status?: string }>;
+  },
+): Dimension[] {
+  if (!isDimensionFilterActive(filter)) {
+    return dimensions as Dimension[];
+  }
+  const kindSet = filter.kinds.length > 0 ? new Set(filter.kinds) : null;
+  const typeSet =
+    filter.dimensionTypes.length > 0
+      ? new Set(filter.dimensionTypes.map((t) => t.trim().toUpperCase()))
+      : null;
+  const alwaysIncludeIds = options?.alwaysIncludeIds;
+  const reviewResults = options?.reviewResults;
+  return dimensions.filter((dim) => {
+    if (alwaysIncludeIds?.has(dim.id)) return true;
+    if (kindSet && !kindSet.has(getAnnotationKind(dim))) {
+      return false;
+    }
+    if (typeSet) {
+      const dimType = (dim.dimensionType ?? "").trim().toUpperCase();
+      if (!dimType || !typeSet.has(dimType)) {
+        return false;
+      }
+    }
+    if (filter.placement === "placed" && dim.marker === null) {
+      return false;
+    }
+    if (filter.placement === "unplaced" && dim.marker !== null) {
+      return false;
+    }
+    const isFlagged = reviewResults?.[dim.id]?.status === "flagged";
+    if (filter.review === "flagged" && !isFlagged) {
+      return false;
+    }
+    if (filter.review === "clean" && isFlagged) {
+      return false;
+    }
+    return true;
+  });
+}
