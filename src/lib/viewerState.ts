@@ -878,3 +878,24 @@ export function shouldUpdateCullWindow(
   }
   return false;
 }
+
+export function isMiddleMouseButton(button: number): boolean {
+  return button === 1;
+}
+
+export function resolvePdfViewportCursorClass(params: {
+  isPanning: boolean;
+  isCrosshairMode: boolean;
+  viewerTool: "hand" | "text";
+}): string {
+  if (params.isPanning) {
+    return "cursor-grabbing select-none";
+  }
+  if (params.isCrosshairMode) {
+    return "cursor-crosshair select-none";
+  }
+  if (params.viewerTool === "hand") {
+    return "cursor-grab select-none";
+  }
+  return "cursor-default";
+}

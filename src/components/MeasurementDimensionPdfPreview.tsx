@@ -26,6 +26,7 @@ import {
   computeWheelPanDelta,
   computeWheelTargetZoom,
   detectWheelZoomInputMode,
+  isMiddleMouseButton,
   resolvePreviewKeyAction,
   type ViewerPanKey,
 } from "../lib/viewerState";
@@ -626,7 +627,10 @@ export function MeasurementDimensionPdfPreview({
   ]);
 
   const handlePointerDown = (e: React.PointerEvent<HTMLDivElement>) => {
-    if (e.button !== 0 || !firstMarker) return;
+    if ((e.button !== 0 && !isMiddleMouseButton(e.button)) || !firstMarker) return;
+    if (isMiddleMouseButton(e.button)) {
+      e.preventDefault();
+    }
     e.currentTarget.focus({ preventScroll: true });
     e.currentTarget.setPointerCapture(e.pointerId);
     dragRef.current = {
@@ -791,6 +795,16 @@ export function MeasurementDimensionPdfPreview({
           }}
           onPointerLeave={() => {
             isHoveredRef.current = false;
+          }}
+          onMouseDownCapture={(e) => {
+            if (isMiddleMouseButton(e.button)) {
+              e.preventDefault();
+            }
+          }}
+          onAuxClickCapture={(e) => {
+            if (isMiddleMouseButton(e.button)) {
+              e.preventDefault();
+            }
           }}
           onPointerDown={handlePointerDown}
           onPointerMove={handlePointerMove}

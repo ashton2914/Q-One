@@ -55,6 +55,8 @@ import {
   computeWheelTargetZoom,
   detectWheelZoomInputMode,
   findMostVisiblePage,
+  isMiddleMouseButton,
+  resolvePdfViewportCursorClass,
   resolveViewerKeyAction,
   scaleCropToRenderZoom,
   shouldApplyFit,
@@ -2429,6 +2431,34 @@ export const PdfViewer = memo(function PdfViewer({
     panRafRef.current = window.requestAnimationFrame(runSmoothPan);
   }, []);
 
+  const startPanning = (
+    el: HTMLDivElement,
+    pointerId: number,
+    clientX: number,
+    clientY: number,
+  ) => {
+    el.setPointerCapture(pointerId);
+    panRef.current = {
+      pointerId,
+      startClientX: clientX,
+      startClientY: clientY,
+      startScrollLeft: el.scrollLeft,
+      startScrollTop: el.scrollTop,
+      targetScrollLeft: el.scrollLeft,
+      targetScrollTop: el.scrollTop,
+    };
+    setIsPanning(true);
+  };
+
+  const handleViewportPointerDownCapture = (
+    e: React.PointerEvent<HTMLDivElement>,
+  ) => {
+    if (!isMiddleMouseButton(e.button) || !containerRef.current) return;
+    e.preventDefault();
+    e.stopPropagation();
+    startPanning(containerRef.current, e.pointerId, e.clientX, e.clientY);
+  };
+
   const handleViewportPointerDown = (e: React.PointerEvent<HTMLDivElement>) => {
     if (
       e.button !== 0 ||
@@ -2447,18 +2477,7 @@ export const PdfViewer = memo(function PdfViewer({
     if (viewerTool !== "hand") {
       return;
     }
-    const el = containerRef.current;
-    el.setPointerCapture(e.pointerId);
-    panRef.current = {
-      pointerId: e.pointerId,
-      startClientX: e.clientX,
-      startClientY: e.clientY,
-      startScrollLeft: el.scrollLeft,
-      startScrollTop: el.scrollTop,
-      targetScrollLeft: el.scrollLeft,
-      targetScrollTop: el.scrollTop,
-    };
-    setIsPanning(true);
+    startPanning(containerRef.current, e.pointerId, e.clientX, e.clientY);
   };
 
   const handleViewportPointerMove = (e: React.PointerEvent<HTMLDivElement>) => {
@@ -3629,11 +3648,22 @@ export const PdfViewer = memo(function PdfViewer({
       <div
         ref={containerRef}
         style={{ overflowAnchor: "none" }}
+        onMouseDownCapture={(e) => {
+          if (isMiddleMouseButton(e.button)) {
+            e.preventDefault();
+          }
+        }}
+        onAuxClickCapture={(e) => {
+          if (isMiddleMouseButton(e.button)) {
+            e.preventDefault();
+          }
+        }}
         onMouseDown={(e) => {
           if (viewerTool === "hand" || placingDimensionId) {
             e.preventDefault();
           }
         }}
+        onPointerDownCapture={handleViewportPointerDownCapture}
         onPointerDown={handleViewportPointerDown}
         onPointerMove={(e) => {
           lastPointerPosRef.current = {
@@ -3647,17 +3677,17 @@ export const PdfViewer = memo(function PdfViewer({
         }}
         onPointerUp={stopPanning}
         onPointerCancel={stopPanning}
-        className={`flex-1 overflow-auto overscroll-none p-6 ${
-          placingDimensionId ||
-          pointCapturePage !== null ||
-          pointEntrySession !== null
-            ? "cursor-crosshair select-none"
-            : viewerTool === "hand"
-              ? isPanning
-                ? "cursor-grabbing select-none"
-                : "cursor-grab select-none"
-              : "cursor-default"
-        }`}
+        className={`flex-1 overflow-auto overscroll-none p-6 ${resolvePdfViewportCursorClass(
+          {
+            isPanning,
+            isCrosshairMode: Boolean(
+              placingDimensionId ||
+                pointCapturePage !== null ||
+                pointEntrySession !== null,
+            ),
+            viewerTool,
+          },
+        )}`}
       >
         <div className="mx-auto flex w-fit flex-col items-center gap-6">
           {pdfDoc &&

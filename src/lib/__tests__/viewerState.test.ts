@@ -15,6 +15,8 @@ import {
   computeWheelTargetZoom,
   detectWheelZoomInputMode,
   findMostVisiblePage,
+  isMiddleMouseButton,
+  resolvePdfViewportCursorClass,
   resolvePreviewKeyAction,
   resolveViewerKeyAction,
   resolveViewerToolShortcut,
@@ -818,5 +820,43 @@ describe("viewerState review fixes", () => {
     expect(
       shouldUpdateCullWindow(null, { minX: 0.2, minY: 0.1, maxX: 0.6, maxY: 0.5 }),
     ).toBe(true);
+  });
+
+  it("detects middle mouse button and prioritizes grabbing cursor during temporary pan", () => {
+    expect(isMiddleMouseButton(1)).toBe(true);
+    expect(isMiddleMouseButton(0)).toBe(false);
+    expect(isMiddleMouseButton(2)).toBe(false);
+
+    expect(
+      resolvePdfViewportCursorClass({
+        isPanning: true,
+        isCrosshairMode: true,
+        viewerTool: "text",
+      }),
+    ).toBe("cursor-grabbing select-none");
+
+    expect(
+      resolvePdfViewportCursorClass({
+        isPanning: false,
+        isCrosshairMode: true,
+        viewerTool: "hand",
+      }),
+    ).toBe("cursor-crosshair select-none");
+
+    expect(
+      resolvePdfViewportCursorClass({
+        isPanning: false,
+        isCrosshairMode: false,
+        viewerTool: "hand",
+      }),
+    ).toBe("cursor-grab select-none");
+
+    expect(
+      resolvePdfViewportCursorClass({
+        isPanning: false,
+        isCrosshairMode: false,
+        viewerTool: "text",
+      }),
+    ).toBe("cursor-default");
   });
 });
