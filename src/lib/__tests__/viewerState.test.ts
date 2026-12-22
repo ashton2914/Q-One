@@ -306,6 +306,12 @@ describe("viewerState review fixes", () => {
     expect(resolveViewerKeyAction({ ...base, key: "r" })).toEqual({
       type: "fit",
     });
+    expect(resolveViewerKeyAction({ ...base, key: "f" })).toEqual({
+      type: "focus",
+    });
+    expect(resolveViewerKeyAction({ ...base, key: "F" })).toEqual({
+      type: "focus",
+    });
     expect(resolveViewerKeyAction({ ...base, key: "w" })).toEqual({
       type: "pan",
       key: "w",
