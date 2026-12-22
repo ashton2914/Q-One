@@ -1,5 +1,7 @@
 import { invoke } from "@tauri-apps/api/core";
+import { listen } from "@tauri-apps/api/event";
 import { open, save } from "@tauri-apps/plugin-dialog";
+import pkg from "../../package.json";
 import { ByteLruCache } from "./blobLru";
 import {
   DEFAULT_PDF_DISPLAY_SETTINGS,
@@ -29,7 +31,14 @@ import type {
   ProjectData,
   ProjectWorkspaceState,
 } from "../types/project";
-import type { GithubReleaseItem } from "./releaseVersion";
+import {
+  selectLatestGithubRelease,
+  type GithubReleaseItem,
+} from "./releaseVersion";
+import {
+  INITIAL_UPDATE_STATE,
+  type UpdateStateSnapshot,
+} from "./updateState";
 import { openExternalUrlWithAdapter } from "./externalUrl";
 import { DEFAULT_UI_ZOOM, normalizeUiZoom } from "./uiZoom";
 import {
@@ -51,6 +60,7 @@ export interface AppSettings {
   drawingSortMode: DrawingSortMode;
   autoSaveEnabled: boolean;
   receivePreReleases: boolean;
+  autoDownloadUpdates: boolean;
   language: LanguagePreference;
   uiZoom: number;
   mcp: McpSettings;
@@ -653,6 +663,10 @@ export async function loadAppSettings(): Promise<AppSettings> {
       drawingSortMode: normalizeDrawingSortMode(raw?.drawingSortMode),
       autoSaveEnabled: Boolean(raw?.autoSaveEnabled),
       receivePreReleases: Boolean(raw?.receivePreReleases),
+      autoDownloadUpdates:
+        raw?.autoDownloadUpdates !== undefined
+          ? Boolean(raw.autoDownloadUpdates)
+          : true,
       language: normalizeLanguagePreference(raw?.language),
       uiZoom: normalizeUiZoom(raw?.uiZoom),
       mcp: normalizeMcpSettings(raw?.mcp),
@@ -670,6 +684,10 @@ export async function loadAppSettings(): Promise<AppSettings> {
           drawingSortMode: normalizeDrawingSortMode(parsed?.drawingSortMode),
           autoSaveEnabled: Boolean(parsed?.autoSaveEnabled),
           receivePreReleases: Boolean(parsed?.receivePreReleases),
+          autoDownloadUpdates:
+            parsed?.autoDownloadUpdates !== undefined
+              ? Boolean(parsed.autoDownloadUpdates)
+              : true,
           language: normalizeLanguagePreference(parsed?.language),
           uiZoom: normalizeUiZoom(parsed?.uiZoom),
           mcp: normalizeMcpSettings(parsed?.mcp),
@@ -686,6 +704,7 @@ export async function loadAppSettings(): Promise<AppSettings> {
       drawingSortMode: "custom",
       autoSaveEnabled: false,
       receivePreReleases: false,
+      autoDownloadUpdates: true,
       language: DEFAULT_LANGUAGE_PREFERENCE,
       uiZoom: DEFAULT_UI_ZOOM,
       mcp: { ...DEFAULT_MCP_SETTINGS },
@@ -727,6 +746,10 @@ export async function saveAppSettings(
       patch.receivePreReleases !== undefined
         ? Boolean(patch.receivePreReleases)
         : existing.receivePreReleases,
+    autoDownloadUpdates:
+      patch.autoDownloadUpdates !== undefined
+        ? Boolean(patch.autoDownloadUpdates)
+        : existing.autoDownloadUpdates,
     language:
       patch.language !== undefined
         ? normalizeLanguagePreference(patch.language)
@@ -969,4 +992,89 @@ export async function getSharedAnnotsetClipboard(): Promise<unknown | null> {
   } catch {
     return null;
   }
+}
+
+export const UPDATE_STATE_EVENT = "qone://update-state";
+
+export async function getUpdateState(): Promise<UpdateStateSnapshot> {
+  if (isTauriRuntime()) {
+    try {
+      return await invoke<UpdateStateSnapshot>("get_update_state");
+    } catch {
+      return { ...INITIAL_UPDATE_STATE, currentVersion: pkg.version };
+    }
+  }
+  return { ...INITIAL_UPDATE_STATE, currentVersion: pkg.version };
+}
+
+export async function checkForUpdates(options: {
+  includePreReleases: boolean;
+  autoDownload: boolean;
+  silent: boolean;
+}): Promise<UpdateStateSnapshot> {
+  if (isTauriRuntime()) {
+    return await invoke<UpdateStateSnapshot>("check_for_updates", {
+      includePreReleases: options.includePreReleases,
+      autoDownload: options.autoDownload,
+      silent: options.silent,
+    });
+  }
+
+  const list = await fetchGithubReleases(options.includePreReleases);
+  const selected = selectLatestGithubRelease(
+    list,
+    pkg.version,
+    options.includePreReleases,
+  );
+  return {
+    ...INITIAL_UPDATE_STATE,
+    status: selected.hasUpdate
+      ? "available"
+      : options.silent
+        ? "idle"
+        : "upToDate",
+    currentVersion: selected.currentVersion,
+    latestTag: selected.latestTag,
+    latestVersion: selected.latestVersion,
+    isPrerelease: selected.isPrerelease,
+    releaseNotes: selected.releaseNotes,
+    releaseUrl: selected.releaseUrl,
+    publishedAt: selected.publishedAt,
+    assets: selected.assets,
+    canAutoInstall: false,
+  };
+}
+
+export async function downloadAvailableUpdate(
+  includePreReleases: boolean,
+): Promise<UpdateStateSnapshot> {
+  if (isTauriRuntime()) {
+    return await invoke<UpdateStateSnapshot>("download_available_update", {
+      includePreReleases,
+    });
+  }
+  return checkForUpdates({
+    includePreReleases,
+    autoDownload: false,
+    silent: false,
+  });
+}
+
+export async function installDownloadedUpdate(): Promise<void> {
+  if (isTauriRuntime()) {
+    await invoke<void>("install_downloaded_update");
+  }
+}
+
+export async function subscribeUpdateState(
+  callback: (snapshot: UpdateStateSnapshot) => void,
+): Promise<() => void> {
+  if (!isTauriRuntime()) {
+    return () => {};
+  }
+  return await listen<UpdateStateSnapshot>(UPDATE_STATE_EVENT, (event) => {
+    if (event.payload) {
+      callback(event.payload);
+    }
+  });
 }

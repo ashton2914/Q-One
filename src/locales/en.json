@@ -1385,5 +1385,16 @@
   "dimensions.filterSelectAll": "Select all",
   "dimensions.filterDeselectAll": "Deselect all",
   "dimensions.linkedPointsMore": "More (+{count})",
-  "dimensions.linkedPointsLess": "Less"
+  "dimensions.linkedPointsLess": "Less",
+  "about.badgeNew": "New",
+  "about.downloadingUpdate": "Downloading Update…",
+  "about.downloadingProgress": "Download progress",
+  "about.readyToInstall": "Update Ready to Install",
+  "about.downloadUpdate": "Download Update",
+  "about.restartAndUpdate": "Restart & Update",
+  "about.installingUpdate": "Installing…",
+  "about.confirmRestartUnsaved": "You have unsaved changes. Restarting to install the update will discard unsaved work. Continue?",
+  "preferences.updates.autoDownloadTitle": "Automatic Background Updates",
+  "preferences.updates.autoDownloadDesc": "Silently check for and download new versions in the background so they are ready to install when you restart.",
+  "preferences.updates.autoDownloadAria": "Automatic Background Updates"
 }

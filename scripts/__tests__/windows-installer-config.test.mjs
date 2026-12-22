@@ -103,6 +103,11 @@ describe("Windows per-user installer configuration", () => {
     expect(nsi).toContain("StrCpy $UninstallOnlyMode 1");
     expect(nsi).toContain("${If} $UninstallOnlyMode = 1");
 
+    // Migrating from legacy WiX MSI during update/upgrade runs msiexec passively/quietly
+    // so Windows Installer does not show an interactive "Are you sure you want to uninstall?" prompt
+    expect(nsi).toContain('StrCpy $R1 "$R1 /passive /norestart"');
+    expect(nsi).toContain('StrCpy $R1 "$R1 /qn /norestart"');
+
     // Uninstall never deletes user settings under ~/.config
     expect(nsi).not.toContain(".config");
   });

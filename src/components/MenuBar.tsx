@@ -15,6 +15,11 @@ import {
 } from "lucide-react";
 import { QOneLogo } from "./QOneLogo";
 import { useI18n } from "../contexts/I18nContext";
+import {
+  getUpdateBadgeTone,
+  hasUpdateBadge,
+  type UpdateStateSnapshot,
+} from "../lib/updateState";
 
 export interface MenuBarProps {
   projectName: string | null;
@@ -35,6 +40,7 @@ export interface MenuBarProps {
   onOpenPreferences: () => void;
   onOpenAbout: () => void;
   onCheckUpdates: () => void;
+  updateState?: UpdateStateSnapshot;
 }
 
 function truncateMiddle(text: string, maxLength = 22): string {
@@ -65,8 +71,11 @@ export function MenuBar({
   onOpenPreferences,
   onOpenAbout,
   onCheckUpdates,
+  updateState,
 }: MenuBarProps) {
   const { t } = useI18n();
+  const badgeTone = getUpdateBadgeTone(updateState);
+  const showUpdateBadge = hasUpdateBadge(updateState);
   const [openMenu, setOpenMenu] = useState<"file" | "about" | null>(null);
   const menuRef = useRef<HTMLDivElement | null>(null);
 
@@ -273,19 +282,27 @@ export function MenuBar({
             onClick={() =>
               setOpenMenu((m) => (m === "about" ? null : "about"))
             }
-            className={`rounded px-2.5 py-1 text-xs font-medium transition-colors ${
+            className={`inline-flex items-center gap-1.5 rounded px-2.5 py-1 text-xs font-medium transition-colors ${
               openMenu === "about"
                 ? "bg-neutral-800 text-white"
                 : "text-neutral-300 hover:bg-neutral-800/80 hover:text-white"
             }`}
           >
-            {t("menu.about")}
+            <span>{t("menu.about")}</span>
+            {showUpdateBadge && (
+              <span
+                aria-label={t("about.updateAvailable")}
+                className={`h-1.5 w-1.5 rounded-full ${
+                  badgeTone === "ready" ? "bg-emerald-400" : "bg-blue-400"
+                }`}
+              />
+            )}
           </button>
 
           {openMenu === "about" && (
             <div
               role="menu"
-              className="absolute left-0 top-full mt-1 w-52 rounded-md border border-neutral-700/90 bg-neutral-900 py-1 shadow-2xl"
+              className="absolute left-0 top-full mt-1 w-64 rounded-md border border-neutral-700/90 bg-neutral-900 py-1 shadow-2xl"
             >
               <button
                 type="button"
@@ -301,10 +318,28 @@ export function MenuBar({
                 type="button"
                 role="menuitem"
                 onClick={() => runAction(onCheckUpdates)}
-                className="flex w-full items-center gap-2 px-3 py-1.5 text-left text-xs text-neutral-200 hover:bg-neutral-800 hover:text-white"
+                className="flex w-full items-center justify-between gap-2 px-3 py-1.5 text-left text-xs text-neutral-200 hover:bg-neutral-800 hover:text-white"
               >
-                <Download className="h-3.5 w-3.5 text-neutral-400" />
-                {t("menu.checkUpdate")}
+                <span className="inline-flex items-center gap-2">
+                  <Download className="h-3.5 w-3.5 text-neutral-400" />
+                  {t("menu.checkUpdate")}
+                </span>
+                {showUpdateBadge && (
+                  <span
+                    className={`inline-flex items-center gap-1 rounded border px-1.5 py-0.5 font-mono text-[10px] font-medium ${
+                      badgeTone === "ready"
+                        ? "border-emerald-500/40 bg-emerald-500/15 text-emerald-300"
+                        : "border-blue-500/40 bg-blue-500/15 text-blue-300"
+                    }`}
+                  >
+                    <span
+                      className={`h-1.5 w-1.5 rounded-full ${
+                        badgeTone === "ready" ? "bg-emerald-400" : "bg-blue-400"
+                      }`}
+                    />
+                    {updateState?.latestTag ?? t("about.badgeNew")}
+                  </span>
+                )}
               </button>
             </div>
           )}

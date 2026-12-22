@@ -827,6 +827,27 @@ export function PreferencesModal({
                     />
                   </div>
                 </div>
+
+                <div className="rounded-lg border border-neutral-800 bg-neutral-900/50 p-3.5">
+                  <div className="flex items-start justify-between gap-4">
+                    <div className="min-w-0">
+                      <div className="text-xs font-medium text-neutral-100">
+                        {t("preferences.updates.autoDownloadTitle")}
+                      </div>
+                      <p className="mt-1 text-[11px] leading-relaxed text-neutral-400">
+                        {t("preferences.updates.autoDownloadDesc")}
+                      </p>
+                    </div>
+                    <Switch
+                      checked={settings.autoDownloadUpdates}
+                      onCheckedChange={(checked) =>
+                        onUpdateSettings({ autoDownloadUpdates: checked })
+                      }
+                      aria-label={t("preferences.updates.autoDownloadAria")}
+                      className="mt-0.5"
+                    />
+                  </div>
+                </div>
               </div>
             )}
 

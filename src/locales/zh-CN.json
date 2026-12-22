@@ -1385,5 +1385,16 @@
   "dimensions.filterSelectAll": "全选",
   "dimensions.filterDeselectAll": "全不选",
   "dimensions.linkedPointsMore": "更多 (+{count})",
-  "dimensions.linkedPointsLess": "收起"
+  "dimensions.linkedPointsLess": "收起",
+  "about.badgeNew": "新版本",
+  "about.downloadingUpdate": "正在下载更新…",
+  "about.downloadingProgress": "下载进度",
+  "about.readyToInstall": "更新已就绪",
+  "about.downloadUpdate": "下载更新",
+  "about.restartAndUpdate": "重启并更新",
+  "about.installingUpdate": "正在安装…",
+  "about.confirmRestartUnsaved": "当前有未保存的更改。重启以安装更新将丢失未保存的内容，确定继续吗？",
+  "preferences.updates.autoDownloadTitle": "后台自动下载更新",
+  "preferences.updates.autoDownloadDesc": "在后台静默检查并自动下载新版本，准备就绪后可随时重启应用完成更新。",
+  "preferences.updates.autoDownloadAria": "后台自动下载更新"
 }

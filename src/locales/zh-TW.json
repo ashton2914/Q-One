@@ -1385,5 +1385,16 @@
   "dimensions.filterSelectAll": "全選",
   "dimensions.filterDeselectAll": "全不選",
   "dimensions.linkedPointsMore": "更多 (+{count})",
-  "dimensions.linkedPointsLess": "收合"
+  "dimensions.linkedPointsLess": "收合",
+  "about.badgeNew": "新版本",
+  "about.downloadingUpdate": "正在下載更新…",
+  "about.downloadingProgress": "下載進度",
+  "about.readyToInstall": "更新已就緒",
+  "about.downloadUpdate": "下載更新",
+  "about.restartAndUpdate": "重新啟動並更新",
+  "about.installingUpdate": "正在安裝…",
+  "about.confirmRestartUnsaved": "目前有未儲存的變更。重新啟動以安裝更新將會捨棄未儲存的工作，確定繼續嗎？",
+  "preferences.updates.autoDownloadTitle": "背景自動下載更新",
+  "preferences.updates.autoDownloadDesc": "在背景靜默檢查並自動下載新版本，就緒後即可隨時重新啟動完成更新。",
+  "preferences.updates.autoDownloadAria": "背景自動下載更新"
 }

@@ -8,6 +8,7 @@ pub mod project_lock;
 pub mod releases;
 pub mod server_auth;
 pub mod settings;
+pub mod updater;
 pub mod windows;
 pub mod workspace_state;
 
@@ -114,10 +115,12 @@ pub fn run() {
 
     builder
         .plugin(tauri_plugin_dialog::init())
+        .plugin(tauri_plugin_updater::Builder::new().build())
         .manage(project_state)
         .manage(mcp_state)
         .manage(window_registry)
         .manage(windows::AnnotsetClipboardState::new())
+        .manage(updater::UpdaterState::new())
         .setup(move |app| {
             let initial_settings = settings::load_app_settings().unwrap_or_default();
             if let Some(window) = app.get_webview_window("main") {
@@ -142,6 +145,20 @@ pub fn run() {
                 let state = app_handle.state::<mcp::McpState>();
                 let _ = state.reconfigure(app_handle.clone(), initial_mcp).await;
             });
+            if std::env::var_os("QONE_DISABLE_AUTO_UPDATE").is_none() {
+                let update_handle = app.handle().clone();
+                let receive_pre_releases = initial_settings.receive_pre_releases;
+                let auto_download_updates = initial_settings.auto_download_updates;
+                tauri::async_runtime::spawn(async move {
+                    tokio::time::sleep(std::time::Duration::from_secs(4)).await;
+                    updater::run_startup_check(
+                        update_handle,
+                        receive_pre_releases,
+                        auto_download_updates,
+                    )
+                    .await;
+                });
+            }
             Ok(())
         })
         .on_window_event(|window, event| {
@@ -206,6 +223,10 @@ pub fn run() {
             mcp::apply_mcp_settings,
             mcp::complete_mcp_render_request,
             releases::fetch_github_releases,
+            updater::get_update_state,
+            updater::check_for_updates,
+            updater::download_available_update,
+            updater::install_downloaded_update,
             external_url::open_external_url,
             windows::take_startup_project_path,
             windows::create_new_window,
