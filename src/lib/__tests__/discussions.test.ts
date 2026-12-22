@@ -8,6 +8,8 @@ import {
   extractActiveMentionQuery,
   insertMentionToken,
   parseDiscussionSegments,
+  remapDiscussionMentions,
+  resolveDiscussionMentionDimension,
   toggleDiscussionResolved,
 } from "../discussions";
 import { createEvenPageGrid } from "../drawingGrid";
@@ -148,5 +150,192 @@ describe("discussions", () => {
     expect(mentionSegs[1].mention.dimensionId).toBe("dim-1");
     expect(mentionSegs[2].mention.kind).toBe("page");
     expect(mentionSegs[2].mention.page).toBe(2);
+  });
+
+  it("does not let stale or missing recorded annotation dimensionId overwrite live candidates", () => {
+    const dims: Dimension[] = [
+      ...sampleDims,
+      {
+        id: "dim-701a",
+        drawingId: "drw-1",
+        annotsetId: "rev-1",
+        page: 1,
+        kind: "linear",
+        balloonNumber: 158,
+        dimensionType: "",
+        name: "701-A",
+        quantity: 1,
+        nominal: "20.00",
+        upperTol: "",
+        lowerTol: "",
+        unit: "mm",
+        notes: "",
+        marker: null,
+      },
+    ];
+
+    const segments = parseDiscussionSegments(
+      "Check @#632 and @#701-A",
+      [
+        {
+          token: "@#632",
+          kind: "annotation",
+          dimensionId: "stale-dim-632",
+          label: "#632",
+        },
+        {
+          token: "@#701-A",
+          kind: "annotation",
+          label: "#701-A",
+        },
+      ],
+      { pageCount: 1, dimensions: dims },
+    );
+
+    const mentionSegs = segments.filter((s) => s.type === "mention");
+    expect(mentionSegs).toHaveLength(2);
+    expect(mentionSegs[0].mention.dimensionId).toBe("dim-1");
+    expect(mentionSegs[1].mention.dimensionId).toBe("dim-701a");
+  });
+
+  it("resolves annotation mentions by exact ID, normalized token, or stripped code/label", () => {
+    const dims: Dimension[] = [
+      ...sampleDims,
+      {
+        id: "dim-701a",
+        drawingId: "drw-1",
+        annotsetId: "rev-1",
+        page: 2,
+        kind: "linear",
+        balloonNumber: 158,
+        dimensionType: "",
+        name: "701-A",
+        quantity: 1,
+        nominal: "20.00",
+        upperTol: "",
+        lowerTol: "",
+        unit: "mm",
+        notes: "",
+        marker: null,
+      },
+      {
+        id: "dim-balloon-only",
+        drawingId: "drw-1",
+        annotsetId: "rev-1",
+        page: 2,
+        kind: "linear",
+        balloonNumber: 205,
+        dimensionType: "",
+        name: "",
+        quantity: 1,
+        nominal: "5.00",
+        upperTol: "",
+        lowerTol: "",
+        unit: "mm",
+        notes: "",
+        marker: null,
+      },
+    ];
+
+    // (a) Exact dimensionId
+    expect(
+      resolveDiscussionMentionDimension(
+        { token: "@#old", kind: "annotation", dimensionId: "dim-1" },
+        dims,
+      )?.id,
+    ).toBe("dim-1");
+
+    // (b) Normalized formatAnnotationMentionToken match (case-insensitive)
+    expect(
+      resolveDiscussionMentionDimension(
+        { token: " @#701-a ", kind: "annotation", dimensionId: "stale-id" },
+        dims,
+      )?.id,
+    ).toBe("dim-701a");
+    expect(
+      resolveDiscussionMentionDimension(
+        { token: "@pt:tp1", kind: "annotation", dimensionId: "stale-pt" },
+        dims,
+      )?.id,
+    ).toBe("dim-pt-1");
+
+    // (c) Stripped code/label matching d.name or String(d.balloonNumber) case-insensitively
+    expect(
+      resolveDiscussionMentionDimension(
+        { token: "701-a", kind: "annotation" },
+        dims,
+      )?.id,
+    ).toBe("dim-701a");
+    expect(
+      resolveDiscussionMentionDimension(
+        { token: "#701-A", kind: "annotation", dimensionId: "missing" },
+        dims,
+      )?.id,
+    ).toBe("dim-701a");
+    expect(
+      resolveDiscussionMentionDimension(
+        { token: "@#999", kind: "annotation", label: "701-a" },
+        dims,
+      )?.id,
+    ).toBe("dim-701a");
+    expect(
+      resolveDiscussionMentionDimension(
+        { token: "@#205", kind: "annotation", dimensionId: "missing" },
+        dims,
+      )?.id,
+    ).toBe("dim-balloon-only");
+
+    // Non-annotation or unmatched returns null
+    expect(
+      resolveDiscussionMentionDimension(
+        { token: "@P1", kind: "page", page: 1 },
+        dims,
+      ),
+    ).toBeNull();
+    expect(
+      resolveDiscussionMentionDimension(
+        { token: "@#does-not-exist", kind: "annotation", dimensionId: "missing" },
+        dims,
+      ),
+    ).toBeNull();
+  });
+
+  it("remaps dimensionId on thread and comment mentions", () => {
+    const threads = [
+      {
+        ...createDiscussionThread(
+          "Check @#632 on @P1",
+          [
+            { token: "@#632", kind: "annotation" as const, dimensionId: "old-1", label: "#632" },
+            { token: "@P1", kind: "page" as const, page: 1, label: "P1" },
+          ],
+          "2026-12-01T10:00:00Z",
+        ),
+        comments: [
+          {
+            id: "cmt-1",
+            content: "Also @#701-A",
+            mentions: [
+              { token: "@#701-A", kind: "annotation" as const, dimensionId: "old-2", label: "#701-A" },
+              { token: "@#999", kind: "annotation" as const, dimensionId: "unmapped", label: "#999" },
+            ],
+            createdAt: "2026-12-01T10:05:00Z",
+          },
+        ],
+      },
+    ];
+
+    const dimIdMap = new Map([
+      ["old-1", "new-1"],
+      ["old-2", "new-2"],
+    ]);
+
+    const remapped = remapDiscussionMentions(threads, dimIdMap);
+    expect(remapped[0].mentions?.[0].dimensionId).toBe("new-1");
+    expect(remapped[0].mentions?.[1]).toEqual({ token: "@P1", kind: "page", page: 1, label: "P1" });
+    expect(remapped[0].comments[0].mentions?.[0].dimensionId).toBe("new-2");
+    expect(remapped[0].comments[0].mentions?.[1].dimensionId).toBe("unmapped");
+    // Input remains unmutated
+    expect(threads[0].mentions?.[0].dimensionId).toBe("old-1");
   });
 });

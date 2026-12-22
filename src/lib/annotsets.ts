@@ -361,6 +361,7 @@ export function duplicateAnnotsetData(params: {
 }): {
   clonedDimensions: Dimension[];
   clonedPointGroups: PointGroup[];
+  dimIdMap: Map<string, string>;
 } {
   const nextId = params.idFactory ?? makeFreshId;
   const resolvedTargetDrawingId = params.targetDrawingId ?? params.drawingId;
@@ -447,7 +448,7 @@ export function duplicateAnnotsetData(params: {
     calibration: grp.calibration ? { ...grp.calibration } : grp.calibration,
   }));
 
-  return { clonedDimensions, clonedPointGroups };
+  return { clonedDimensions, clonedPointGroups, dimIdMap };
 }
 
 export interface AnnotsetReference {
