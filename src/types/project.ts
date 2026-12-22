@@ -42,6 +42,12 @@ export interface MetrologyFigureView {
   zoomFactor: number;
   panX: number;
   panY: number;
+  /** Pan X normalized by fixed-aspect stage width (panX / stageWidth) for resize/zoom-invariant framing */
+  panXNorm?: number;
+  /** Pan Y normalized by fixed-aspect stage height (panY / stageHeight) for resize/zoom-invariant framing */
+  panYNorm?: number;
+  /** Cached content aspect ratio (contentWidth / contentHeight) for viewport visibility checks */
+  contentAspect?: number;
 }
 
 export interface MetrologyPoint {

@@ -54,8 +54,9 @@ import {
   computeFocusTargetRegion,
 } from "../lib/cpkDistribution";
 import {
+  METROLOGY_FIGURE_ASPECT_RATIO,
   adjustMidlineEndpointOffset,
-  computeFocusViewForNormalizedPoints,
+  computeFixedAspectStageSize,
   computeFocusViewForNormalizedRegion,
   constructMidlineFromLines,
   constructMidlineFromPoints,
@@ -63,6 +64,7 @@ import {
   fitEllipseFromPoints,
   fitLineFromPoints,
   recomputeAssociatedGeometry,
+  resolveNormalizedFigurePan,
   translateFigureSelection,
 } from "../lib/metrologyGeometry";
 import {
@@ -249,7 +251,19 @@ export function MetrologyFigureCanvas({
   }, []);
 
   const { displaySettings } = usePdfDisplay();
-  const [viewportSize, setViewportSize] = useState({ width: 0, height: 0 });
+  const containerRef = useRef<HTMLDivElement>(null);
+  const [containerSize, setContainerSize] = useState({ width: 0, height: 0 });
+  const viewportSize = useMemo(
+    () =>
+      computeFixedAspectStageSize(
+        containerSize.width,
+        containerSize.height,
+        METROLOGY_FIGURE_ASPECT_RATIO,
+      ),
+    [containerSize.height, containerSize.width],
+  );
+  const viewportSizeRef = useRef(viewportSize);
+  viewportSizeRef.current = viewportSize;
   const [contentSize, setContentSize] = useState<{
     width: number;
     height: number;
@@ -295,13 +309,6 @@ export function MetrologyFigureCanvas({
     useState<MetrologyFigureView | null>(null);
   const [focusIndex, setFocusIndex] = useState<number | null>(null);
   const lastHighlightKeyRef = useRef<number | null>(null);
-  const allDrawingPointsRef = useRef(allDrawingPoints);
-  allDrawingPointsRef.current = allDrawingPoints;
-  const focusLayoutRef = useRef<{
-    contentSize: { width: number; height: number } | null;
-    viewportSize: { width: number; height: number };
-    baseScale: number;
-  }>({ contentSize: null, viewportSize: { width: 0, height: 0 }, baseScale: 1 });
 
   useEffect(() => {
     setTransientFocusView(null);
@@ -318,79 +325,18 @@ export function MetrologyFigureCanvas({
     if (lastHighlightKeyRef.current === highlightRequest.key) return;
     lastHighlightKeyRef.current = highlightRequest.key;
 
-    const fig = figureRef.current;
-    const targetCoords: Array<{ x: number; y: number }> = [];
-
     if (highlightRequest.elementKind && highlightRequest.elementId) {
       setHighlightedOverlay({
         kind: highlightRequest.elementKind,
         id: highlightRequest.elementId,
       });
       setHighlightedDrawingPointIds([]);
-
-      const targetId = highlightRequest.elementId;
-      if (highlightRequest.elementKind === "point") {
-        const pt = fig.points.find(
-          (p) => p.id === targetId || p.refPointId === targetId,
-        );
-        if (pt) targetCoords.push({ x: pt.x, y: pt.y });
-      } else if (highlightRequest.elementKind === "line") {
-        const ln = fig.lines.find((l) => l.id === targetId);
-        if (ln) {
-          targetCoords.push({ x: ln.x1, y: ln.y1 }, { x: ln.x2, y: ln.y2 });
-        }
-      } else if (highlightRequest.elementKind === "circle") {
-        const cir = (fig.circles ?? []).find((c) => c.id === targetId);
-        if (cir) targetCoords.push({ x: cir.cx, y: cir.cy });
-      } else if (highlightRequest.elementKind === "ellipse") {
-        const el = (fig.ellipses ?? []).find((e) => e.id === targetId);
-        if (el) targetCoords.push({ x: el.cx, y: el.cy });
-      }
     } else if (
       highlightRequest.drawingPointIds &&
       highlightRequest.drawingPointIds.length > 0
     ) {
       setHighlightedOverlay(null);
       setHighlightedDrawingPointIds([...highlightRequest.drawingPointIds]);
-
-      const idSet = new Set(highlightRequest.drawingPointIds);
-      const figPage = fig.page ?? 1;
-      for (const pt of allDrawingPointsRef.current) {
-        if (
-          idSet.has(pt.id) &&
-          pt.marker &&
-          pt.marker.drawingId === fig.drawingId &&
-          pt.marker.page === figPage
-        ) {
-          targetCoords.push({ x: pt.marker.x, y: pt.marker.y });
-        }
-      }
-      for (const pt of fig.points) {
-        if (pt.refDrawingPointId && idSet.has(pt.refDrawingPointId)) {
-          targetCoords.push({ x: pt.x, y: pt.y });
-        }
-      }
-    }
-
-    const { contentSize: cSize, viewportSize: vSize, baseScale: bScale } =
-      focusLayoutRef.current;
-    if (cSize && targetCoords.length > 0) {
-      const nextView = computeFocusViewForNormalizedPoints({
-        points: targetCoords,
-        currentView: resolvedViewRef.current,
-        contentSize: cSize,
-        viewportSize: vSize,
-        baseScale: bScale,
-        minZoom: MIN_ZOOM_FACTOR,
-        maxZoom: MAX_ZOOM_FACTOR,
-      });
-      if (nextView) {
-        if (fig.locked) {
-          setTransientFocusView(nextView);
-        } else {
-          updateViewRef.current(nextView);
-        }
-      }
     }
 
     const timer = window.setTimeout(() => {
@@ -416,15 +362,15 @@ export function MetrologyFigureCanvas({
   }, [contentSize]);
 
 
-  // Measure viewport
+  // Measure outer container so the fixed-aspect stage stays centered & resize-invariant
   useEffect(() => {
-    const el = viewportRef.current;
+    const el = containerRef.current;
     if (!el) return;
     const update = () => {
       const rect = el.getBoundingClientRect();
-      setViewportSize({
-        width: Math.max(0, Math.round(rect.width)),
-        height: Math.max(0, Math.round(rect.height)),
+      setContainerSize({
+        width: Math.max(0, rect.width),
+        height: Math.max(0, rect.height),
       });
     };
     update();
@@ -713,11 +659,17 @@ export function MetrologyFigureCanvas({
 
   const resolvedView: MetrologyFigureView = useMemo(() => {
     const v = figure.view;
-    const isUntouched = v.zoomFactor === 1 && v.panX === 0 && v.panY === 0;
-    if (!isUntouched || !contentSize || viewportSize.width <= 0 || viewportSize.height <= 0) {
+    if (!contentSize || viewportSize.width <= 0 || viewportSize.height <= 0) {
       return v;
     }
+    const isUntouched =
+      v.zoomFactor === 1 &&
+      v.panX === 0 &&
+      v.panY === 0 &&
+      v.panXNorm === undefined &&
+      v.panYNorm === undefined;
     if (
+      isUntouched &&
       figure.sourceKind === "pdf" &&
       dimension?.marker &&
       dimension.marker.drawingId === figure.drawingId &&
@@ -740,21 +692,35 @@ export function MetrologyFigureCanvas({
       const eff = baseScale * nextZoom;
       const cx = (m.x + m.width / 2) * contentSize.width;
       const cy = (m.y + m.height / 2) * contentSize.height;
+      const panX = viewportSize.width / 2 - cx * eff;
+      const panY = viewportSize.height / 2 - cy * eff;
       return {
         zoomFactor: nextZoom,
-        panX: viewportSize.width / 2 - cx * eff,
-        panY: viewportSize.height / 2 - cy * eff,
+        panX,
+        panY,
+        panXNorm: panX / viewportSize.width,
+        panYNorm: panY / viewportSize.height,
+        contentAspect,
       };
     }
-    const scaledW = contentSize.width * baseScale;
-    const scaledH = contentSize.height * baseScale;
+    const { panX, panY, panXNorm, panYNorm } = resolveNormalizedFigurePan(
+      v,
+      viewportSize.width,
+      viewportSize.height,
+      contentAspect,
+      METROLOGY_FIGURE_ASPECT_RATIO,
+    );
     return {
-      zoomFactor: 1,
-      panX: (viewportSize.width - scaledW) / 2,
-      panY: (viewportSize.height - scaledH) / 2,
+      ...v,
+      panX,
+      panY,
+      panXNorm,
+      panYNorm,
+      contentAspect,
     };
   }, [
     baseScale,
+    contentAspect,
     contentSize,
     dimension?.marker,
     figure.drawingId,
@@ -774,7 +740,6 @@ export function MetrologyFigureCanvas({
   const effectiveScale = baseScale * activeView.zoomFactor;
   const effectiveScaleRef = useRef(effectiveScale);
   effectiveScaleRef.current = effectiveScale;
-  focusLayoutRef.current = { contentSize, viewportSize, baseScale };
 
   const syncDetailCanvasStyle = useCallback((scale: number) => {
     const canvas = detailCanvasRef.current;
@@ -1000,6 +965,25 @@ export function MetrologyFigureCanvas({
     getOrLoadPdfDoc,
   ]);
 
+  const withStageNormalizedView = useCallback(
+    (nextView: MetrologyFigureView): MetrologyFigureView => {
+      const w = viewportSizeRef.current.width;
+      const h = viewportSizeRef.current.height;
+      const cs = contentSizeRef.current;
+      const ca = cs && cs.height > 0 ? cs.width / cs.height : undefined;
+      if (w <= 0 || h <= 0) {
+        return ca !== undefined ? { ...nextView, contentAspect: ca } : nextView;
+      }
+      return {
+        ...nextView,
+        panXNorm: nextView.panX / w,
+        panYNorm: nextView.panY / h,
+        ...(ca !== undefined ? { contentAspect: ca } : {}),
+      };
+    },
+    [],
+  );
+
   const updateView = useCallback(
     (nextView: MetrologyFigureView) => {
       if (wheelCommitTimerRef.current !== null) {
@@ -1020,10 +1004,10 @@ export function MetrologyFigureCanvas({
       setTransientFocusView(null);
       onChangeFigure({
         ...figureRef.current,
-        view: nextView,
+        view: withStageNormalizedView(nextView),
       });
     },
-    [cancelPendingViewPersist, onChangeFigure],
+    [cancelPendingViewPersist, onChangeFigure, withStageNormalizedView],
   );
   const updateViewRef = useRef(updateView);
   updateViewRef.current = updateView;
@@ -1044,19 +1028,20 @@ export function MetrologyFigureCanvas({
       isInteractingRef.current = false;
       setIsInteracting(false);
       setTransientFocusView(null);
-      setLiveView(nextView);
+      const normalized = withStageNormalizedView(nextView);
+      setLiveView(normalized);
       const targetFigureId = figureRef.current.id;
       persistViewTimerRef.current = window.setTimeout(() => {
         persistViewTimerRef.current = null;
         if (figureRef.current.id !== targetFigureId) return;
         onChangeFigure({
           ...figureRef.current,
-          view: nextView,
+          view: normalized,
         });
         setLiveView(null);
       }, 350);
     },
-    [cancelPendingViewPersist, onChangeFigure],
+    [cancelPendingViewPersist, onChangeFigure, withStageNormalizedView],
   );
   const commitInteractiveViewRef = useRef(commitInteractiveView);
   commitInteractiveViewRef.current = commitInteractiveView;
@@ -2595,28 +2580,36 @@ export function MetrologyFigureCanvas({
 
   return (
     <div
-      ref={viewportRef}
-      tabIndex={0}
-      onKeyDown={handleKeyDown}
-      onPaste={handlePaste}
-      onContextMenu={(e) => openOverlayContextMenu(e)}
-      onMouseDownCapture={(e) => {
-        if (!figure.locked && isMiddleMouseButton(e.button)) {
-          e.preventDefault();
-        }
-      }}
-      onAuxClickCapture={(e) => {
-        if (!figure.locked && isMiddleMouseButton(e.button)) {
-          e.preventDefault();
-        }
-      }}
-      onPointerDownCapture={handleViewportPointerDownCapture}
-      onPointerDown={handleViewportPointerDown}
-      onPointerMove={handleViewportPointerMove}
-      onPointerUp={handleViewportPointerUp}
-      onPointerCancel={handleViewportPointerUp}
-      className={`group relative h-full w-full overflow-hidden bg-surface-canvas outline-none select-none ${cursorClass}`}
+      ref={containerRef}
+      className="relative flex h-full w-full items-center justify-center overflow-hidden bg-surface-canvas"
     >
+      <div
+        ref={viewportRef}
+        tabIndex={0}
+        style={{
+          width: viewportSize.width > 0 ? viewportSize.width : "100%",
+          height: viewportSize.height > 0 ? viewportSize.height : "100%",
+        }}
+        onKeyDown={handleKeyDown}
+        onPaste={handlePaste}
+        onContextMenu={(e) => openOverlayContextMenu(e)}
+        onMouseDownCapture={(e) => {
+          if (!figure.locked && isMiddleMouseButton(e.button)) {
+            e.preventDefault();
+          }
+        }}
+        onAuxClickCapture={(e) => {
+          if (!figure.locked && isMiddleMouseButton(e.button)) {
+            e.preventDefault();
+          }
+        }}
+        onPointerDownCapture={handleViewportPointerDownCapture}
+        onPointerDown={handleViewportPointerDown}
+        onPointerMove={handleViewportPointerMove}
+        onPointerUp={handleViewportPointerUp}
+        onPointerCancel={handleViewportPointerUp}
+        className={`group relative overflow-hidden border border-border-subtle/50 bg-surface-canvas outline-none select-none ${cursorClass}`}
+      >
       {/* Unified Pan Layer (zero-rerender 1:1 GPU translation for PDF + all overlays) */}
       <div
         ref={panLayerRef}
@@ -4484,6 +4477,7 @@ export function MetrologyFigureCanvas({
           {error}
         </div>
       )}
+      </div>
     </div>
   );
 }

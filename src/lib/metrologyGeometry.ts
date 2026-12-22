@@ -837,3 +837,187 @@ export function computeFocusViewForNormalizedRegion(params: {
     panY: viewportSize.height / 2 - cy * eff,
   };
 }
+
+/** Canonical fixed aspect ratio (16:10) for Metrology figure stages */
+export const METROLOGY_FIGURE_ASPECT_RATIO = 16 / 10;
+
+const STAGE_FIT_RATIO = 0.94;
+
+/**
+ * Computes the largest stage rectangle of `aspect` (width / height) that fits
+ * inside a container of `(containerWidth, containerHeight)`.
+ */
+export function computeFixedAspectStageSize(
+  containerWidth: number,
+  containerHeight: number,
+  aspect = METROLOGY_FIGURE_ASPECT_RATIO,
+): { width: number; height: number } {
+  if (
+    !Number.isFinite(containerWidth) ||
+    !Number.isFinite(containerHeight) ||
+    containerWidth <= 0 ||
+    containerHeight <= 0
+  ) {
+    return { width: 0, height: 0 };
+  }
+  const a = safeAspect(aspect);
+  if (containerWidth / containerHeight > a) {
+    const height = containerHeight;
+    return { width: height * a, height };
+  }
+  const width = containerWidth;
+  return { width, height: width / a };
+}
+
+/**
+ * Returns the stage-relative width and height fractions occupied by the
+ * fitted content at zoomFactor = 1. Depends only on aspect ratios, making
+ * framing invariant to pixel stage size and UI zoom.
+ */
+export function computeFigureFitFractions(
+  contentAspect: number,
+  stageAspect = METROLOGY_FIGURE_ASPECT_RATIO,
+): { fitWidthFrac: number; fitHeightFrac: number } {
+  const ca = safeAspect(contentAspect);
+  const sa = safeAspect(stageAspect);
+  if (ca >= sa) {
+    return {
+      fitWidthFrac: STAGE_FIT_RATIO,
+      fitHeightFrac: STAGE_FIT_RATIO * (sa / ca),
+    };
+  }
+  return {
+    fitWidthFrac: STAGE_FIT_RATIO * (ca / sa),
+    fitHeightFrac: STAGE_FIT_RATIO,
+  };
+}
+
+/**
+ * Resolves pixel `(panX, panY)` and stage-normalized `(panXNorm, panYNorm)`
+ * for a figure view on a fixed-aspect stage of `(stageWidth, stageHeight)`.
+ */
+export function resolveNormalizedFigurePan(
+  view: MetrologyFigureView,
+  stageWidth: number,
+  stageHeight: number,
+  contentAspect: number,
+  stageAspect = METROLOGY_FIGURE_ASPECT_RATIO,
+): { panX: number; panY: number; panXNorm: number; panYNorm: number } {
+  const hasNorm =
+    typeof view.panXNorm === "number" &&
+    Number.isFinite(view.panXNorm) &&
+    typeof view.panYNorm === "number" &&
+    Number.isFinite(view.panYNorm);
+
+  if (stageWidth <= 0 || stageHeight <= 0) {
+    return {
+      panX: view.panX,
+      panY: view.panY,
+      panXNorm: hasNorm ? view.panXNorm! : 0,
+      panYNorm: hasNorm ? view.panYNorm! : 0,
+    };
+  }
+
+  if (hasNorm) {
+    const panXNorm = view.panXNorm!;
+    const panYNorm = view.panYNorm!;
+    return {
+      panX: panXNorm * stageWidth,
+      panY: panYNorm * stageHeight,
+      panXNorm,
+      panYNorm,
+    };
+  }
+
+  const isUntouched =
+    view.zoomFactor === 1 && view.panX === 0 && view.panY === 0;
+  if (isUntouched) {
+    const { fitWidthFrac, fitHeightFrac } = computeFigureFitFractions(
+      contentAspect,
+      stageAspect,
+    );
+    const panXNorm = (1 - fitWidthFrac) / 2;
+    const panYNorm = (1 - fitHeightFrac) / 2;
+    return {
+      panX: panXNorm * stageWidth,
+      panY: panYNorm * stageHeight,
+      panXNorm,
+      panYNorm,
+    };
+  }
+
+  return {
+    panX: view.panX,
+    panY: view.panY,
+    panXNorm: view.panX / stageWidth,
+    panYNorm: view.panY / stageHeight,
+  };
+}
+
+/**
+ * Checks whether a normalized content coordinate `(nx, ny)` in `[0, 1]^2`
+ * falls inside the current `[0, 1]^2` viewport bounds of the figure's
+ * fixed-aspect stage.
+ */
+export function isNormalizedPointVisibleInFigure(
+  nx: number,
+  ny: number,
+  view: MetrologyFigureView,
+  contentAspect: number,
+  stageAspect = METROLOGY_FIGURE_ASPECT_RATIO,
+): boolean {
+  if (!Number.isFinite(nx) || !Number.isFinite(ny)) return false;
+  const zoom =
+    Number.isFinite(view.zoomFactor) && view.zoomFactor > 0
+      ? view.zoomFactor
+      : 1;
+  const effectiveContentAspect =
+    typeof view.contentAspect === "number" &&
+    Number.isFinite(view.contentAspect) &&
+    view.contentAspect > 0.05
+      ? view.contentAspect
+      : contentAspect;
+  const { fitWidthFrac, fitHeightFrac } = computeFigureFitFractions(
+    effectiveContentAspect,
+    stageAspect,
+  );
+  const panXNorm =
+    typeof view.panXNorm === "number" && Number.isFinite(view.panXNorm)
+      ? view.panXNorm
+      : (1 - fitWidthFrac * zoom) / 2;
+  const panYNorm =
+    typeof view.panYNorm === "number" && Number.isFinite(view.panYNorm)
+      ? view.panYNorm
+      : (1 - fitHeightFrac * zoom) / 2;
+
+  const sx = panXNorm + nx * fitWidthFrac * zoom;
+  const sy = panYNorm + ny * fitHeightFrac * zoom;
+  const eps = 1e-4;
+  return sx >= -eps && sx <= 1 + eps && sy >= -eps && sy <= 1 + eps;
+}
+
+/**
+ * Searches `figures` in tab order and returns the first figure where at least
+ * one target coordinate returned by `getCoordsForFigure` is visible inside its
+ * current viewport bounds.
+ */
+export function findFirstVisibleFigureForCoords<T extends MetrologyFigure>(
+  figures: readonly T[],
+  getCoordsForFigure: (figure: T) => readonly { x: number; y: number }[],
+  defaultContentAspect = 1,
+  stageAspect = METROLOGY_FIGURE_ASPECT_RATIO,
+): T | null {
+  for (const fig of figures) {
+    const coords = getCoordsForFigure(fig);
+    if (coords.length === 0) continue;
+    const ca = fig.view.contentAspect ?? defaultContentAspect;
+    if (
+      coords.some((pt) =>
+        isNormalizedPointVisibleInFigure(pt.x, pt.y, fig.view, ca, stageAspect),
+      )
+    ) {
+      return fig;
+    }
+  }
+  return null;
+}

@@ -1,15 +1,21 @@
 import { describe, expect, it } from "vitest";
 import type { MetrologyFigure } from "../../types/project";
 import {
+  METROLOGY_FIGURE_ASPECT_RATIO,
   adjustMidlineEndpointOffset,
+  computeFigureFitFractions,
+  computeFixedAspectStageSize,
   computeFocusViewForNormalizedPoints,
   computeFocusViewForNormalizedRegion,
   constructMidlineFromLines,
   constructMidlineFromPoints,
+  findFirstVisibleFigureForCoords,
   fitCircleFromPoints,
   fitEllipseFromPoints,
   fitLineFromPoints,
+  isNormalizedPointVisibleInFigure,
   recomputeAssociatedGeometry,
+  resolveNormalizedFigurePan,
   translateFigureSelection,
 } from "../metrologyGeometry";
 
@@ -418,6 +424,159 @@ describe("metrology CAD geometry engine", () => {
         minZoom: 0.25,
         maxZoom: 8,
       }),
+    ).toBeNull();
+  });
+
+  it("computes fixed-aspect stage size and fit fractions for resize/zoom invariance", () => {
+    expect(METROLOGY_FIGURE_ASPECT_RATIO).toBeCloseTo(16 / 10, 6);
+
+    // Wider container -> height-limited
+    const wide = computeFixedAspectStageSize(1000, 500);
+    expect(wide.height).toBeCloseTo(500, 4);
+    expect(wide.width).toBeCloseTo(800, 4);
+
+    // Taller container -> width-limited
+    const tall = computeFixedAspectStageSize(800, 600);
+    expect(tall.width).toBeCloseTo(800, 4);
+    expect(tall.height).toBeCloseTo(500, 4);
+
+    // Invalid container -> 0x0
+    expect(computeFixedAspectStageSize(0, 400)).toEqual({ width: 0, height: 0 });
+    expect(computeFixedAspectStageSize(400, -10)).toEqual({ width: 0, height: 0 });
+
+    // Content wider than 16:10 stage -> width fills 0.94, height is proportionally smaller
+    const wideFit = computeFigureFitFractions(16 / 9);
+    expect(wideFit.fitWidthFrac).toBeCloseTo(0.94, 4);
+    expect(wideFit.fitHeightFrac).toBeCloseTo(0.94 * ((16 / 10) / (16 / 9)), 4);
+
+    // Content taller than 16:10 stage -> height fills 0.94, width is proportionally smaller
+    const tallFit = computeFigureFitFractions(0.75);
+    expect(tallFit.fitHeightFrac).toBeCloseTo(0.94, 4);
+    expect(tallFit.fitWidthFrac).toBeCloseTo(0.94 * (0.75 / (16 / 10)), 4);
+  });
+
+  it("resolves normalized figure pan invariantly across stage resizes", () => {
+    const contentAspect = 1.6;
+    const stageA = computeFixedAspectStageSize(800, 600); // 800 x 500
+    const stageB = computeFixedAspectStageSize(1200, 600); // 960 x 600
+
+    // Saved normalized pan overrides stale pixel panX/panY
+    const savedView = {
+      zoomFactor: 2,
+      panX: 999,
+      panY: 999,
+      panXNorm: -0.25,
+      panYNorm: -0.1,
+      contentAspect,
+    };
+    const resA = resolveNormalizedFigurePan(
+      savedView,
+      stageA.width,
+      stageA.height,
+      contentAspect,
+    );
+    const resB = resolveNormalizedFigurePan(
+      savedView,
+      stageB.width,
+      stageB.height,
+      contentAspect,
+    );
+    expect(resA.panX).toBeCloseTo(-0.25 * 800, 4);
+    expect(resA.panY).toBeCloseTo(-0.1 * 500, 4);
+    expect(resB.panX).toBeCloseTo(-0.25 * 960, 4);
+    expect(resB.panY).toBeCloseTo(-0.1 * 600, 4);
+    expect(resA.panX / stageA.width).toBeCloseTo(resB.panX / stageB.width, 6);
+    expect(resA.panY / stageA.height).toBeCloseTo(resB.panY / stageB.height, 6);
+
+    // Untouched view centers fitted content
+    const untouched = resolveNormalizedFigurePan(
+      { zoomFactor: 1, panX: 0, panY: 0 },
+      stageA.width,
+      stageA.height,
+      contentAspect,
+    );
+    expect(untouched.panXNorm).toBeCloseTo((1 - 0.94) / 2, 4);
+    expect(untouched.panYNorm).toBeCloseTo((1 - 0.94) / 2, 4);
+  });
+
+  it("checks normalized point visibility and picks the first visible figure in tab order", () => {
+    const contentAspect = 1.6;
+    // Zoomed 2x showing roughly [0.0, 0.53] x [0.0, 0.53]
+    const topLeftZoom = {
+      zoomFactor: 2,
+      panX: 0,
+      panY: 0,
+      panXNorm: 0,
+      panYNorm: 0,
+      contentAspect,
+    };
+    // Zoomed 2x showing roughly [0.47, 1.0] x [0.47, 1.0]
+    const bottomRightZoom = {
+      zoomFactor: 2,
+      panX: 0,
+      panY: 0,
+      panXNorm: 1 - 0.94 * 2,
+      panYNorm: 1 - 0.94 * 2,
+      contentAspect,
+    };
+
+    expect(
+      isNormalizedPointVisibleInFigure(0.2, 0.2, topLeftZoom, contentAspect),
+    ).toBe(true);
+    expect(
+      isNormalizedPointVisibleInFigure(0.85, 0.85, topLeftZoom, contentAspect),
+    ).toBe(false);
+    expect(
+      isNormalizedPointVisibleInFigure(0.85, 0.85, bottomRightZoom, contentAspect),
+    ).toBe(true);
+    expect(
+      isNormalizedPointVisibleInFigure(Number.NaN, 0.5, topLeftZoom, contentAspect),
+    ).toBe(false);
+
+    const fig1: MetrologyFigure = {
+      id: "fig-1",
+      title: "图1",
+      sourceKind: "pdf",
+      view: topLeftZoom,
+      points: [{ id: "p1", name: "P1", x: 0.2, y: 0.2 }],
+      lines: [],
+      locked: false,
+    };
+    const fig2: MetrologyFigure = {
+      id: "fig-2",
+      title: "图2",
+      sourceKind: "pdf",
+      view: bottomRightZoom,
+      points: [{ id: "p2", name: "P2", x: 0.85, y: 0.85 }],
+      lines: [],
+      locked: false,
+    };
+
+    // Visible in both fig1 and fig2 (e.g. center 0.5, 0.5) -> picks fig1
+    expect(
+      findFirstVisibleFigureForCoords(
+        [fig1, fig2],
+        () => [{ x: 0.5, y: 0.5 }],
+        contentAspect,
+      )?.id,
+    ).toBe("fig-1");
+
+    // Visible only in fig2 -> picks fig2
+    expect(
+      findFirstVisibleFigureForCoords(
+        [fig1, fig2],
+        () => [{ x: 0.85, y: 0.85 }],
+        contentAspect,
+      )?.id,
+    ).toBe("fig-2");
+
+    // Visible in neither -> returns null
+    expect(
+      findFirstVisibleFigureForCoords(
+        [fig1, fig2],
+        () => [{ x: 0.9, y: 0.1 }],
+        contentAspect,
+      ),
     ).toBeNull();
   });
 });
