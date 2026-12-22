@@ -189,6 +189,8 @@ import {
   createDiscussionThread,
   deleteDiscussionComment,
   deleteDiscussionThread,
+  remapDiscussionMentions,
+  resolveDiscussionMentionDimension,
   toggleDiscussionResolved,
 } from "./lib/discussions";
 import {
@@ -3480,8 +3482,17 @@ export default function App() {
       if (!drawing) return null;
       const revisions = drawing.annotsets ?? [];
       const sourceRev = revisions.find((r) => r.id === sourceRevisionId);
+      const baseNewRev = createAnnotset(nextAnnotsetName(revisions));
+      const { clonedDimensions, clonedPointGroups, dimIdMap } =
+        duplicateAnnotsetData({
+          drawingId,
+          sourceAnnotsetId: sourceRevisionId,
+          targetAnnotsetId: baseNewRev.id,
+          dimensions: project.dimensions,
+          pointGroups: project.pointGroups ?? [],
+        });
       const newRev = {
-        ...createAnnotset(nextAnnotsetName(revisions)),
+        ...baseNewRev,
         pageGrids: sourceRev?.pageGrids
           ? sourceRev.pageGrids.map((g) => ({
               ...g,
@@ -3493,24 +3504,9 @@ export default function App() {
             }))
           : undefined,
         discussions: sourceRev?.discussions
-          ? sourceRev.discussions.map((t) => ({
-              ...t,
-              mentions: t.mentions ? t.mentions.map((m) => ({ ...m })) : undefined,
-              comments: t.comments.map((c) => ({
-                ...c,
-                mentions: c.mentions ? c.mentions.map((m) => ({ ...m })) : undefined,
-              })),
-            }))
+          ? remapDiscussionMentions(sourceRev.discussions, dimIdMap)
           : undefined,
       };
-      const { clonedDimensions, clonedPointGroups } =
-        duplicateAnnotsetData({
-          drawingId,
-          sourceAnnotsetId: sourceRevisionId,
-          targetAnnotsetId: newRev.id,
-          dimensions: project.dimensions,
-          pointGroups: project.pointGroups ?? [],
-        });
 
       setProject((prev) => {
         if (!prev) return prev;
@@ -3974,9 +3970,10 @@ export default function App() {
 
   const handleFocusDiscussionMention = useCallback(
     (mention: DiscussionMention) => {
-      if (mention.kind === "annotation" && mention.dimensionId) {
-        const dim = activeDrawingDimensions.find(
-          (d) => d.id === mention.dimensionId,
+      if (mention.kind === "annotation") {
+        const dim = resolveDiscussionMentionDimension(
+          mention,
+          activeDrawingDimensions,
         );
         if (!dim) return;
         setSelectedDimensionId(dim.id);

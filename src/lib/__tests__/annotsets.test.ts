@@ -185,7 +185,7 @@ describe("annotsets", () => {
     ];
 
     let seq = 1;
-    const { clonedDimensions, clonedPointGroups } =
+    const { clonedDimensions, clonedPointGroups, dimIdMap } =
       duplicateAnnotsetData({
         drawingId: "drw-1",
         sourceAnnotsetId: "rev-1",
@@ -204,6 +204,11 @@ describe("annotsets", () => {
     const clonedPoint = clonedDimensions.find((d) => d.name === "F1")!;
     const clonedNote = clonedDimensions.find((d) => d.name === "1-1")!;
     const clonedLinear = clonedDimensions.find((d) => d.name === "101")!;
+
+    expect(dimIdMap.get("p1")).toBe(clonedPoint.id);
+    expect(dimIdMap.get("n1")).toBe(clonedNote.id);
+    expect(dimIdMap.get("d1")).toBe(clonedLinear.id);
+    expect(dimIdMap.has("other-rev-dim")).toBe(false);
 
     expect(clonedPoint.id).not.toBe("p1");
     expect(clonedLinear.linkedPointIds).toEqual([clonedPoint.id]);

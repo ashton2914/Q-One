@@ -280,8 +280,10 @@ export function parseDiscussionSegments(
 ): DiscussionSegment[] {
   if (!content) return [];
 
-  // Build lookup map: recorded mentions take priority, then live candidates
+  // Build lookup map: live candidates first, then recorded mentions (without letting
+  // stale/missing annotation dimensionIds overwrite valid live candidates).
   const byToken = new Map<string, DiscussionMention>();
+  const liveDimIds = new Set(context.dimensions.map((d) => d.id));
   const candidates = buildMentionCandidates(context);
   for (const c of candidates) {
     if (!byToken.has(c.token.toLowerCase())) {
@@ -296,7 +298,14 @@ export function parseDiscussionSegments(
     }
   }
   for (const m of mentions ?? []) {
-    byToken.set(m.token.toLowerCase(), m);
+    const key = m.token.toLowerCase();
+    if (m.kind === "annotation") {
+      const hasLiveId = Boolean(m.dimensionId && liveDimIds.has(m.dimensionId));
+      if (!hasLiveId && byToken.has(key)) {
+        continue;
+      }
+    }
+    byToken.set(key, m);
   }
 
   const segments: DiscussionSegment[] = [];
@@ -371,4 +380,84 @@ export function getMentionKindTone(kind: DiscussionMentionKind): string {
     case "annotation":
       return "border-blue-500/40 bg-blue-500/15 text-blue-300 hover:border-blue-400";
   }
+}
+
+function stripMentionCode(value: string): string {
+  return value.trim().replace(/^@?#?/, "").toLowerCase();
+}
+
+/**
+ * Resolves an annotation discussion mention to a live Dimension using:
+ * (a) exact dimensionId, (b) normalized mention token, or (c) stripped code/label.
+ */
+export function resolveDiscussionMentionDimension(
+  mention: DiscussionMention,
+  dimensions: readonly Dimension[],
+): Dimension | null {
+  if (mention.kind !== "annotation") return null;
+
+  if (mention.dimensionId) {
+    const exact = dimensions.find((d) => d.id === mention.dimensionId);
+    if (exact) return exact;
+  }
+
+  const normalizedToken = mention.token.trim().toLowerCase();
+  if (normalizedToken) {
+    const byToken = dimensions.find(
+      (d) => formatAnnotationMentionToken(d).toLowerCase() === normalizedToken,
+    );
+    if (byToken) return byToken;
+  }
+
+  const candidateCodes = [
+    mention.token ? stripMentionCode(mention.token) : "",
+    mention.label ? stripMentionCode(mention.label) : "",
+  ].filter(Boolean);
+
+  for (const code of candidateCodes) {
+    const matched = dimensions.find((d) => {
+      const dimName = d.name.trim().replace(/^#/, "").toLowerCase();
+      if (dimName && dimName === code) return true;
+      if (d.balloonNumber > 0 && String(d.balloonNumber).toLowerCase() === code) {
+        return true;
+      }
+      return false;
+    });
+    if (matched) return matched;
+  }
+
+  return null;
+}
+
+function remapMentionList(
+  mentions: readonly DiscussionMention[] | undefined,
+  dimIdMap: ReadonlyMap<string, string>,
+): DiscussionMention[] | undefined {
+  if (!mentions) return undefined;
+  return mentions.map((m) => {
+    if (m.kind === "annotation" && m.dimensionId) {
+      const nextId = dimIdMap.get(m.dimensionId);
+      if (nextId) {
+        return { ...m, dimensionId: nextId };
+      }
+    }
+    return { ...m };
+  });
+}
+
+/**
+ * Remaps annotation mention dimensionIds across threads and comments using dimIdMap.
+ */
+export function remapDiscussionMentions(
+  discussions: readonly DiscussionThread[],
+  dimIdMap: ReadonlyMap<string, string>,
+): DiscussionThread[] {
+  return discussions.map((thread) => ({
+    ...thread,
+    mentions: remapMentionList(thread.mentions, dimIdMap),
+    comments: thread.comments.map((comment) => ({
+      ...comment,
+      mentions: remapMentionList(comment.mentions, dimIdMap),
+    })),
+  }));
 }
