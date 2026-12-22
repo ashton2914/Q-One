@@ -86,9 +86,12 @@ import {
   getUpdateState,
   installDownloadedUpdate,
   loadLocalWorkspaceState,
+  removeRecentProjectSetting,
   saveLocalWorkspaceState,
   setRemoteBlobResolver,
+  subscribeRecentProjectsUpdated,
   subscribeUpdateState,
+  upsertRecentProjectSetting,
 } from "./lib/tauriApi";
 import {
   INITIAL_UPDATE_STATE,
@@ -112,9 +115,8 @@ import {
 import { QOneLogo } from "./components/QOneLogo";
 import { WelcomeBlueprintBackdrop } from "./components/WelcomeBlueprintBackdrop";
 import {
-  removeRecentProject,
-  upsertLocalRecentProject,
-  upsertRemoteRecentProject,
+  createLocalRecentProjectEntry,
+  createRemoteRecentProjectEntry,
   type RecentProjectEntry,
 } from "./lib/recentProjects";
 import { Badge, Button, EmptyState } from "./components/ui";
@@ -617,6 +619,7 @@ export default function App() {
     recentProjects: [],
     preferHighPerformanceGpu: false,
   });
+  const recentProjectsTouchedRef = useRef(false);
   const activeLocale = useMemo(
     () => resolveLocale(appSettings.language),
     [appSettings.language],
@@ -804,7 +807,12 @@ export default function App() {
     let cancelled = false;
     void loadAppSettings().then((loaded) => {
       if (!cancelled) {
-        setAppSettings(loaded);
+        setAppSettings((prev) => ({
+          ...loaded,
+          recentProjects: recentProjectsTouchedRef.current
+            ? prev.recentProjects
+            : loaded.recentProjects,
+        }));
         setProjectDrawingSortMode((prev) =>
           project ? prev : loaded.drawingSortMode,
         );
@@ -1070,6 +1078,27 @@ export default function App() {
     void subscribeUpdateState((snapshot) => {
       if (!disposed) {
         setUpdateState(snapshot);
+      }
+    }).then((fn) => {
+      if (disposed) {
+        fn();
+      } else {
+        unlisten = fn;
+      }
+    });
+    return () => {
+      disposed = true;
+      unlisten?.();
+    };
+  }, []);
+
+  useEffect(() => {
+    let disposed = false;
+    let unlisten: (() => void) | undefined;
+    void subscribeRecentProjectsUpdated((entries) => {
+      if (!disposed) {
+        recentProjectsTouchedRef.current = true;
+        setAppSettings((prev) => ({ ...prev, recentProjects: entries }));
       }
     }).then((fn) => {
       if (disposed) {
@@ -1718,21 +1747,20 @@ export default function App() {
   }, [confirmDiscardIfDirty, showStatus, t]);
 
   const recordRecentProject = useCallback(
-    (updater: (prev: RecentProjectEntry[]) => RecentProjectEntry[]) => {
-      setAppSettings((prev) => {
-        const nextRecent = updater(prev.recentProjects);
-        void saveAppSettings({ recentProjects: nextRecent });
-        return { ...prev, recentProjects: nextRecent };
+    (entry: RecentProjectEntry | null) => {
+      if (!entry) return;
+      recentProjectsTouchedRef.current = true;
+      void upsertRecentProjectSetting(entry).then((nextRecent) => {
+        setAppSettings((prev) => ({ ...prev, recentProjects: nextRecent }));
       });
     },
     [],
   );
 
   const handleRemoveRecentProject = useCallback((id: string) => {
-    setAppSettings((prev) => {
-      const nextRecent = removeRecentProject(prev.recentProjects, id);
-      void saveAppSettings({ recentProjects: nextRecent });
-      return { ...prev, recentProjects: nextRecent };
+    recentProjectsTouchedRef.current = true;
+    void removeRecentProjectSetting(id).then((nextRecent) => {
+      setAppSettings((prev) => ({ ...prev, recentProjects: nextRecent }));
     });
   }, []);
 
@@ -1896,8 +1924,8 @@ export default function App() {
       setAutoEditDrawingVersionRequest(null);
       setIsDirty(false);
       setActiveModule(restoredModule);
-      recordRecentProject((prev) =>
-        upsertLocalRecentProject(prev, {
+      recordRecentProject(
+        createLocalRecentProjectEntry({
           name: normalized.name,
           filePath: path,
         }),
@@ -2362,8 +2390,8 @@ export default function App() {
           workspaceState: undefined,
         };
         await saveProject(targetPath, snapshot);
-        recordRecentProject((prev) =>
-          upsertLocalRecentProject(prev, {
+        recordRecentProject(
+          createLocalRecentProjectEntry({
             name: resolvedProjectName,
             filePath: targetPath,
           }),
@@ -2957,8 +2985,8 @@ export default function App() {
       setActiveModule(restoredMod);
       setPdfBytes(null);
       setIsDirty(false);
-      recordRecentProject((prev) =>
-        upsertRemoteRecentProject(prev, {
+      recordRecentProject(
+        createRemoteRecentProjectEntry({
           name: assembled.name || ctx.projectSummary.name,
           serverId: ctx.connection.id,
           serverLabel: ctx.connection.label,

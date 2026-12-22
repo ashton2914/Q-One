@@ -91,13 +91,14 @@ export function normalizeRecentProjects(value: unknown): RecentProjectEntry[] {
     .slice(0, MAX_RECENT_PROJECTS);
 }
 
-export function upsertLocalRecentProject(
-  list: RecentProjectEntry[],
-  input: { name: string; filePath: string; openedAt?: string },
-): RecentProjectEntry[] {
+export function createLocalRecentProjectEntry(input: {
+  name: string;
+  filePath: string;
+  openedAt?: string;
+}): RecentProjectEntry | null {
   const filePath = input.filePath.trim();
-  if (!filePath) return list;
-  const entry: RecentProjectEntry = {
+  if (!filePath) return null;
+  return {
     id: makeLocalRecentId(filePath),
     kind: "local",
     name: input.name.trim() || filePath.split(/[\\/]/).pop() || filePath,
@@ -108,7 +109,52 @@ export function upsertLocalRecentProject(
     serverUrl: null,
     projectId: null,
   };
-  return normalizeRecentProjects([entry, ...list.filter((e) => e.id !== entry.id)]);
+}
+
+export function createRemoteRecentProjectEntry(input: {
+  name: string;
+  serverId: string;
+  serverLabel?: string | null;
+  serverUrl?: string | null;
+  projectId: string;
+  openedAt?: string;
+}): RecentProjectEntry | null {
+  const serverId = input.serverId.trim();
+  const projectId = input.projectId.trim();
+  if (!serverId || !projectId) return null;
+  return {
+    id: makeRemoteRecentId(serverId, projectId),
+    kind: "remote",
+    name: input.name.trim() || projectId,
+    lastOpenedAt: input.openedAt ?? new Date().toISOString(),
+    filePath: null,
+    serverId,
+    serverLabel: input.serverLabel?.trim() || null,
+    serverUrl: input.serverUrl?.trim() || null,
+    projectId,
+  };
+}
+
+export function upsertRecentProject(
+  list: RecentProjectEntry[],
+  entry: RecentProjectEntry,
+): RecentProjectEntry[] {
+  const normalized = normalizeRecentProjects([entry]);
+  if (normalized.length === 0) return normalizeRecentProjects(list);
+  const validEntry = normalized[0];
+  return normalizeRecentProjects([
+    validEntry,
+    ...list.filter((e) => e.id !== validEntry.id),
+  ]);
+}
+
+export function upsertLocalRecentProject(
+  list: RecentProjectEntry[],
+  input: { name: string; filePath: string; openedAt?: string },
+): RecentProjectEntry[] {
+  const entry = createLocalRecentProjectEntry(input);
+  if (!entry) return list;
+  return upsertRecentProject(list, entry);
 }
 
 export function upsertRemoteRecentProject(
@@ -122,21 +168,9 @@ export function upsertRemoteRecentProject(
     openedAt?: string;
   },
 ): RecentProjectEntry[] {
-  const serverId = input.serverId.trim();
-  const projectId = input.projectId.trim();
-  if (!serverId || !projectId) return list;
-  const entry: RecentProjectEntry = {
-    id: makeRemoteRecentId(serverId, projectId),
-    kind: "remote",
-    name: input.name.trim() || projectId,
-    lastOpenedAt: input.openedAt ?? new Date().toISOString(),
-    filePath: null,
-    serverId,
-    serverLabel: input.serverLabel?.trim() || null,
-    serverUrl: input.serverUrl?.trim() || null,
-    projectId,
-  };
-  return normalizeRecentProjects([entry, ...list.filter((e) => e.id !== entry.id)]);
+  const entry = createRemoteRecentProjectEntry(input);
+  if (!entry) return list;
+  return upsertRecentProject(list, entry);
 }
 
 export function removeRecentProject(

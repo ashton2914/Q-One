@@ -43,6 +43,8 @@ import { openExternalUrlWithAdapter } from "./externalUrl";
 import { DEFAULT_UI_ZOOM, normalizeUiZoom } from "./uiZoom";
 import {
   normalizeRecentProjects,
+  removeRecentProject,
+  upsertRecentProject,
   type RecentProjectEntry,
 } from "./recentProjects";
 export type { RecentProjectEntry };
@@ -1064,6 +1066,59 @@ export async function installDownloadedUpdate(): Promise<void> {
   if (isTauriRuntime()) {
     await invoke<void>("install_downloaded_update");
   }
+}
+
+export const RECENT_PROJECTS_UPDATED_EVENT = "qone://recent-projects-updated";
+
+export async function upsertRecentProjectSetting(
+  entry: RecentProjectEntry,
+): Promise<RecentProjectEntry[]> {
+  if (isTauriRuntime()) {
+    try {
+      const updated = await invoke<RecentProjectEntry[]>("upsert_recent_project", {
+        entry,
+      });
+      return normalizeRecentProjects(updated);
+    } catch {
+      // Fallback to read-modify-write if command is unavailable
+    }
+  }
+  const existing = await loadAppSettings();
+  const next = upsertRecentProject(existing.recentProjects, entry);
+  await saveAppSettings({ recentProjects: next });
+  return next;
+}
+
+export async function removeRecentProjectSetting(
+  id: string,
+): Promise<RecentProjectEntry[]> {
+  if (isTauriRuntime()) {
+    try {
+      const updated = await invoke<RecentProjectEntry[]>("remove_recent_project", {
+        id,
+      });
+      return normalizeRecentProjects(updated);
+    } catch {
+      // Fallback to read-modify-write if command is unavailable
+    }
+  }
+  const existing = await loadAppSettings();
+  const next = removeRecentProject(existing.recentProjects, id);
+  await saveAppSettings({ recentProjects: next });
+  return next;
+}
+
+export async function subscribeRecentProjectsUpdated(
+  callback: (entries: RecentProjectEntry[]) => void,
+): Promise<() => void> {
+  if (!isTauriRuntime()) {
+    return () => {};
+  }
+  return await listen<RecentProjectEntry[]>(RECENT_PROJECTS_UPDATED_EVENT, (event) => {
+    if (Array.isArray(event.payload)) {
+      callback(normalizeRecentProjects(event.payload));
+    }
+  });
 }
 
 export async function subscribeUpdateState(

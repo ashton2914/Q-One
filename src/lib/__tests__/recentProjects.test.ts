@@ -1,12 +1,15 @@
 import { describe, expect, it } from "vitest";
 import {
   MAX_RECENT_PROJECTS,
+  createLocalRecentProjectEntry,
+  createRemoteRecentProjectEntry,
   formatRecentOpenedAt,
   makeLocalRecentId,
   makeRemoteRecentId,
   normalizeRecentProjects,
   removeRecentProject,
   upsertLocalRecentProject,
+  upsertRecentProject,
   upsertRemoteRecentProject,
   type RecentProjectEntry,
 } from "../recentProjects";
@@ -112,5 +115,41 @@ describe("recentProjects", () => {
     const formatted = formatRecentOpenedAt("2026-12-22T09:05:00Z");
     expect(formatted).toMatch(/^\d{4}-\d{2}-\d{2} \d{2}:\d{2}$/);
     expect(formatRecentOpenedAt("not-a-date")).toBe("");
+  });
+
+  it("creates local and remote entries and upserts a generic entry", () => {
+    expect(createLocalRecentProjectEntry({ name: "Empty", filePath: "   " })).toBeNull();
+    expect(
+      createRemoteRecentProjectEntry({ name: "Empty", serverId: "", projectId: "p1" }),
+    ).toBeNull();
+
+    const localEntry = createLocalRecentProjectEntry({
+      name: "  Widget  ",
+      filePath: " /tmp/widget.qone ",
+      openedAt: "2026-12-22T10:00:00Z",
+    });
+    expect(localEntry).toMatchObject({
+      id: "local:/tmp/widget.qone",
+      kind: "local",
+      name: "Widget",
+      filePath: "/tmp/widget.qone",
+    });
+
+    const remoteEntry = createRemoteRecentProjectEntry({
+      name: "Cloud Widget",
+      serverId: "srv-1",
+      serverLabel: "Lab",
+      serverUrl: "http://127.0.0.1:8742",
+      projectId: "proj-1",
+      openedAt: "2026-12-22T11:00:00Z",
+    });
+    expect(remoteEntry).not.toBeNull();
+
+    let list = upsertRecentProject([], localEntry!);
+    list = upsertRecentProject(list, remoteEntry!);
+    expect(list.map((e) => e.id)).toEqual([
+      "remote:srv-1:proj-1",
+      "local:/tmp/widget.qone",
+    ]);
   });
 });

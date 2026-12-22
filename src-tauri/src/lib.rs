@@ -209,6 +209,8 @@ pub fn run() {
             project::release_project_lock,
             settings::load_app_settings,
             settings::save_app_settings,
+            settings::upsert_recent_project,
+            settings::remove_recent_project,
             settings::check_files_exist,
             workspace_state::load_workspace_state,
             workspace_state::save_workspace_state,
