@@ -206,7 +206,7 @@ export function WorkspaceTabBar({
       >
         {dockedTabs.map((tab, index) => {
           const isActive = tab.id === activeTabId;
-          const { title, subtitle } = formatWorkspaceTabTitle(
+          const { title, subtitle, tooltip } = formatWorkspaceTabTitle(
             tab,
             project,
             moduleLabel,
@@ -257,7 +257,7 @@ export function WorkspaceTabBar({
                     ? "z-10 h-full rounded-t-[8px] border-x border-t border-b-0 border-border-subtle bg-surface-canvas px-2.5 text-ink-primary"
                     : "mb-[3px] h-[26px] rounded-md border border-transparent bg-transparent px-2 text-ink-muted hover:bg-surface-raised/70 hover:text-ink-primary"
                 }`}
-                title={subtitle ? `${title} — ${subtitle}` : title}
+                title={tooltip ?? (subtitle ? `${title} — ${subtitle}` : title)}
               >
                 {isActive && (
                   <>
@@ -416,7 +416,7 @@ export function WorkspaceTabBar({
           className="min-w-[210px] rounded-md border border-border-control bg-surface-chrome py-1 text-xs text-ink-primary shadow-2xl"
         >
           {detachedTabs.map((tab) => {
-            const { title, subtitle } = formatWorkspaceTabTitle(
+            const { title, subtitle, tooltip } = formatWorkspaceTabTitle(
               tab,
               project,
               moduleLabel,
@@ -426,6 +426,7 @@ export function WorkspaceTabBar({
                 key={tab.id}
                 type="button"
                 role="menuitem"
+                title={tooltip ?? (subtitle ? `${title} — ${subtitle}` : title)}
                 onClick={() => {
                   setDetachedMenuPos(null);
                   if (tab.detachedWindowLabel) {
