@@ -5,6 +5,7 @@ import {
   formatDownloadProgress,
   getUpdateBadgeTone,
   hasUpdateBadge,
+  shouldAutoCheckForUpdates,
   type UpdateStateSnapshot,
 } from "../updateState";
 
@@ -58,5 +59,17 @@ describe("updateState helpers", () => {
       percent: null,
       label: "1.0 MB",
     });
+  });
+
+  it("determines when opening update view should auto-check for updates", () => {
+    expect(shouldAutoCheckForUpdates("idle")).toBe(true);
+    expect(shouldAutoCheckForUpdates("upToDate")).toBe(true);
+    expect(shouldAutoCheckForUpdates("error")).toBe(true);
+
+    expect(shouldAutoCheckForUpdates("checking")).toBe(false);
+    expect(shouldAutoCheckForUpdates("available")).toBe(false);
+    expect(shouldAutoCheckForUpdates("downloading")).toBe(false);
+    expect(shouldAutoCheckForUpdates("ready")).toBe(false);
+    expect(shouldAutoCheckForUpdates("installing")).toBe(false);
   });
 });

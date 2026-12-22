@@ -63,6 +63,13 @@ export function hasUpdateBadge(
   return getUpdateBadgeTone(snapshot) !== null;
 }
 
+/**
+ * Returns whether opening the update view should automatically trigger a check.
+ */
+export function shouldAutoCheckForUpdates(status: UpdateStatus): boolean {
+  return status === "idle" || status === "upToDate" || status === "error";
+}
+
 export function formatByteSize(bytes: number): string {
   if (!Number.isFinite(bytes) || bytes <= 0) return "0 B";
   if (bytes < 1024) return `${Math.round(bytes)} B`;
