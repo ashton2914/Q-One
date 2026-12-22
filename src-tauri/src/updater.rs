@@ -426,6 +426,86 @@ pub async fn check_and_optionally_download(
     result
 }
 
+async fn run_test_manifest_check(
+    app: &AppHandle,
+    state: &UpdaterState,
+    manifest_url: &str,
+    auto_download: bool,
+    silent: bool,
+) -> Result<UpdateStateSnapshot, String> {
+    let current_version = env!("CARGO_PKG_VERSION");
+    match resolve_tauri_update(app, manifest_url).await {
+        Ok(Some(update)) => {
+            let tag = format!("v{}", update.version);
+            {
+                let mut guard = state
+                    .inner
+                    .lock()
+                    .map_err(|_| "Updater state lock poisoned".to_string())?;
+                if guard.snapshot.status == UpdateStatus::Ready
+                    && guard.pending.as_ref().is_some_and(|p| p.tag == tag)
+                {
+                    emit_snapshot(app, &guard.snapshot);
+                    return Ok(guard.snapshot.clone());
+                }
+                guard.pending = None;
+                guard.snapshot.latest_tag = Some(tag.clone());
+                guard.snapshot.latest_version = Some(update.version.clone());
+                guard.snapshot.is_prerelease = update.version.contains('-');
+                guard.snapshot.release_notes =
+                    update.body.clone().unwrap_or_default().trim().to_string();
+                guard.snapshot.release_url = None;
+                guard.snapshot.published_at = None;
+                guard.snapshot.assets = Vec::new();
+                guard.snapshot.downloaded_bytes = 0;
+                guard.snapshot.total_bytes = None;
+                guard.snapshot.can_auto_install = true;
+                guard.snapshot.error = None;
+            }
+            if auto_download {
+                return Ok(download_tauri_update(app, state, update, tag, silent).await);
+            }
+            let mut guard = state
+                .inner
+                .lock()
+                .map_err(|_| "Updater state lock poisoned".to_string())?;
+            guard.snapshot.status = UpdateStatus::Available;
+            emit_snapshot(app, &guard.snapshot);
+            Ok(guard.snapshot.clone())
+        }
+        Ok(None) => {
+            let mut guard = state
+                .inner
+                .lock()
+                .map_err(|_| "Updater state lock poisoned".to_string())?;
+            guard.pending = None;
+            guard.snapshot = UpdateStateSnapshot::idle(current_version);
+            if !silent {
+                guard.snapshot.status = UpdateStatus::UpToDate;
+            }
+            emit_snapshot(app, &guard.snapshot);
+            Ok(guard.snapshot.clone())
+        }
+        Err(err) => {
+            let mut guard = state
+                .inner
+                .lock()
+                .map_err(|_| "Updater state lock poisoned".to_string())?;
+            if silent {
+                guard.snapshot.status = UpdateStatus::Idle;
+                guard.snapshot.error = None;
+                emit_snapshot(app, &guard.snapshot);
+                Ok(guard.snapshot.clone())
+            } else {
+                guard.snapshot.status = UpdateStatus::Error;
+                guard.snapshot.error = Some(err.clone());
+                emit_snapshot(app, &guard.snapshot);
+                Err(err)
+            }
+        }
+    }
+}
+
 async fn run_check_inner(
     app: &AppHandle,
     state: &UpdaterState,
@@ -433,6 +513,15 @@ async fn run_check_inner(
     auto_download: bool,
     silent: bool,
 ) -> Result<UpdateStateSnapshot, String> {
+    if let Some(test_manifest_url) = std::env::var("QONE_UPDATER_TEST_MANIFEST_URL")
+        .ok()
+        .map(|s| s.trim().to_string())
+        .filter(|s| !s.is_empty())
+    {
+        return run_test_manifest_check(app, state, &test_manifest_url, auto_download, silent)
+            .await;
+    }
+
     let releases_list = match releases::fetch_github_releases(include_pre_releases).await {
         Ok(list) => list,
         Err(err) => {
