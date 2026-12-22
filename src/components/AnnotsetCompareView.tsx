@@ -7,9 +7,12 @@ import {
   useState,
 } from "react";
 import {
+  Check,
+  ChevronDown,
   GitCompareArrows,
   Lock,
   MapPin,
+  Star,
   Unlock,
   X,
 } from "lucide-react";
@@ -17,9 +20,12 @@ import type { Dimension } from "../types/project";
 import { GDT_SYMBOL_OPTIONS, getAnnotationKind } from "../lib/annotations";
 import {
   buildAnnotsetComparison,
+  groupCompareAnnotsetOptions,
   type CompareDiffRow,
   type CompareDiffStatus,
+  type CompareDrawingGroup,
 } from "../lib/annotsetCompare";
+import { FloatingMenu } from "./ui";
 import { computeHighlightUnionRegion } from "../lib/viewerState";
 import { useI18n } from "../contexts/I18nContext";
 import type { Translator } from "../lib/i18n";
@@ -444,6 +450,21 @@ export function AnnotsetCompareView({
   const [filterMode, setFilterMode] = useState<"all" | "changes">("all");
   const [syncPdf, setSyncPdf] = useState<boolean>(true);
   const [selectedRowKey, setSelectedRowKey] = useState<string | null>(null);
+  const [baseMenuPos, setBaseMenuPos] = useState<{
+    x: number;
+    y: number;
+  } | null>(null);
+  const baseDrawingGroups = useMemo<CompareDrawingGroup[]>(
+    () => groupCompareAnnotsetOptions(compareOptions),
+    [compareOptions],
+  );
+
+  useEffect(() => {
+    if (!baseMenuPos) return;
+    const close = () => setBaseMenuPos(null);
+    window.addEventListener("pointerdown", close);
+    return () => window.removeEventListener("pointerdown", close);
+  }, [baseMenuPos]);
 
   const initialPage = Math.max(1, initialPdfViewport?.page ?? 1);
   const initialZoom = initialPdfViewport?.zoom ?? 1;
@@ -550,6 +571,11 @@ export function AnnotsetCompareView({
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
       if (e.isComposing || e.metaKey || e.ctrlKey || e.altKey) return;
+      if (baseMenuPos && e.key === "Escape") {
+        e.preventDefault();
+        setBaseMenuPos(null);
+        return;
+      }
       const isExitKey = e.key === "Escape" || e.key.toLowerCase() === "l";
       if (!isExitKey) return;
       const target = e.target as HTMLElement | null;
@@ -567,7 +593,7 @@ export function AnnotsetCompareView({
     };
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);
-  }, [handleExit]);
+  }, [handleExit, baseMenuPos]);
 
   // Canonical sort + uncollapsed flat 1-to-1 diff
   const comparison = useMemo(
@@ -857,24 +883,133 @@ export function AnnotsetCompareView({
             <span className="shrink-0 text-[10px] font-medium uppercase tracking-wider text-neutral-500">
               {t("compare.baseLabel")}
             </span>
-            <select
+            <button
+              type="button"
               aria-label={t("compare.selectBaseAnnotsetAria")}
-              value={`${baseDrawingId}::${baseAnnotsetId}`}
-              onChange={(e) => {
-                const [dId, rId] = e.target.value.split("::");
-                if (dId && rId) onSwitchBaseAnnotset(dId, rId);
+              aria-expanded={Boolean(baseMenuPos)}
+              onClick={(e) => {
+                e.stopPropagation();
+                if (baseMenuPos) {
+                  setBaseMenuPos(null);
+                } else {
+                  const rect = e.currentTarget.getBoundingClientRect();
+                  setBaseMenuPos({ x: rect.left, y: rect.bottom + 6 });
+                }
               }}
-              className="max-w-[240px] truncate rounded border border-neutral-700 bg-neutral-900 px-2 py-1 font-mono text-[11px] text-neutral-100 focus:border-blue-500 focus:outline-none"
+              className={`inline-flex max-w-[260px] items-center gap-1.5 rounded border px-2 py-1 font-mono text-[11px] transition-colors focus:outline-none ${
+                baseMenuPos
+                  ? "border-blue-500 bg-neutral-900 text-neutral-100"
+                  : "border-neutral-700 bg-neutral-900 text-neutral-100 hover:border-neutral-600"
+              }`}
             >
-              {compareOptions.map((opt) => (
-                <option
-                  key={`${opt.drawingId}::${opt.annotsetId}`}
-                  value={`${opt.drawingId}::${opt.annotsetId}`}
-                >
-                  {opt.drawingLabel} · {opt.annotsetLabel} ({opt.annotationCount})
-                </option>
-              ))}
-            </select>
+              <span className="min-w-0 truncate">
+                {baseDrawingLabel} · {baseAnnotsetLabel}
+              </span>
+              <ChevronDown className="h-3 w-3 shrink-0 text-neutral-400" />
+            </button>
+            {baseMenuPos && (
+              <FloatingMenu
+                x={baseMenuPos.x}
+                y={baseMenuPos.y}
+                role="menu"
+                aria-label={t("compare.selectBaseAnnotsetAria")}
+                onPointerDown={(e) => e.stopPropagation()}
+                className="w-80 rounded-md border border-neutral-700 bg-neutral-950/95 p-1.5 text-xs text-neutral-200 shadow-2xl backdrop-blur-md"
+              >
+                <div className="mb-1 flex items-center justify-between border-b border-neutral-800 px-2 py-1.5">
+                  <span className="text-[10px] font-semibold uppercase tracking-wider text-neutral-400">
+                    {t("viewer.compareMenuHeading")}
+                  </span>
+                  <span className="font-mono text-[10px] text-neutral-500">
+                    {compareOptions.length}
+                  </span>
+                </div>
+                {baseDrawingGroups.length === 0 ? (
+                  <div className="px-2.5 py-3 text-[11px] leading-relaxed text-neutral-500">
+                    {t("viewer.compareEmpty")}
+                  </div>
+                ) : (
+                  <div className="flex max-h-72 flex-col gap-1.5 overflow-y-auto py-0.5">
+                    {baseDrawingGroups.map((group) => (
+                      <div
+                        key={group.drawingId}
+                        className="rounded border border-neutral-800/80 bg-neutral-900/40 p-1"
+                      >
+                        <div className="px-1.5 py-1">
+                          <div className="flex items-center justify-between gap-1.5">
+                            <span className="min-w-0 truncate font-mono text-[11px] font-semibold text-neutral-100">
+                              {group.versionLabel}
+                            </span>
+                            <div className="flex shrink-0 items-center gap-1">
+                              {group.isLatestDrawing && (
+                                <span className="inline-flex items-center gap-0.5 rounded-full bg-amber-500/15 px-1.5 py-[1px] text-[9px] font-medium text-amber-300 ring-1 ring-amber-500/40">
+                                  <Star className="h-2.5 w-2.5 fill-amber-400 text-amber-400" />
+                                  {t("drawings.latest")}
+                                </span>
+                              )}
+                              {group.isCurrentDrawing && (
+                                <span className="inline-flex items-center rounded-full bg-neutral-800 px-1.5 py-[1px] text-[9px] font-medium text-neutral-300 ring-1 ring-neutral-700">
+                                  {t("compare.currentLabel")}
+                                </span>
+                              )}
+                            </div>
+                          </div>
+                          {group.drawingVersion && (
+                            <div
+                              title={group.filename}
+                              className="mt-0.5 truncate font-mono text-[10px] text-neutral-500"
+                            >
+                              {group.filename}
+                            </div>
+                          )}
+                        </div>
+                        <div className="mt-0.5 flex flex-col gap-0.5 pl-2">
+                          {group.annotsets.map((opt) => {
+                            const isSelected =
+                              opt.drawingId === baseDrawingId &&
+                              opt.annotsetId === baseAnnotsetId;
+                            return (
+                              <button
+                                key={`${opt.drawingId}::${opt.annotsetId}`}
+                                type="button"
+                                role="menuitemradio"
+                                aria-checked={isSelected}
+                                onClick={() => {
+                                  setBaseMenuPos(null);
+                                  if (!isSelected) {
+                                    onSwitchBaseAnnotset(
+                                      opt.drawingId,
+                                      opt.annotsetId,
+                                    );
+                                  }
+                                }}
+                                className={`flex w-full items-center justify-between gap-2 rounded px-2 py-1.5 text-left transition-colors ${
+                                  isSelected
+                                    ? "bg-blue-600/20 text-blue-100 ring-1 ring-blue-500/40"
+                                    : "hover:bg-neutral-800"
+                                }`}
+                              >
+                                <span className="flex min-w-0 flex-1 items-center gap-1.5">
+                                  {isSelected && (
+                                    <Check className="h-3 w-3 shrink-0 text-blue-400" />
+                                  )}
+                                  <span className="min-w-0 truncate text-[11px] text-neutral-200">
+                                    {opt.annotsetLabel}
+                                  </span>
+                                </span>
+                                <span className="shrink-0 rounded bg-neutral-900 px-1.5 py-0.5 font-mono text-[10px] text-neutral-400 ring-1 ring-neutral-800">
+                                  {opt.annotationCount}
+                                </span>
+                              </button>
+                            );
+                          })}
+                        </div>
+                      </div>
+                    ))}
+                  </div>
+                )}
+              </FloatingMenu>
+            )}
 
             <span className="shrink-0 font-mono text-[11px] text-neutral-500">
               →

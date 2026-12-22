@@ -99,6 +99,7 @@ import {
   resolveRestoredPartAndDrawing,
 } from "./lib/workspaceStateKey";
 import { parseQonePasswordError } from "./lib/projectSecurity";
+import { buildCompareDrawingGroups } from "./lib/annotsetCompare";
 import { I18nProvider } from "./contexts/I18nContext";
 import {
   PdfDisplayProvider,
@@ -230,6 +231,7 @@ import {
   normalizeLoadedProject,
   reparentPart,
   resolveLatestDrawingId,
+  sortDrawings,
   type DrawingSortMode,
 } from "./lib/partTree";
 import {
@@ -1546,52 +1548,26 @@ export default function App() {
 
   const compareAnnotsetOptions = useMemo<CompareAnnotsetOption[]>(() => {
     if (!project?.drawings || !project?.dimensions || !activeDrawingId) return [];
-    const activePartDrawingSet = new Set(activePartDrawings.map((ap) => ap.id));
-    const orderedDrawings: DrawingEntry[] = [
-      ...activePartDrawings,
-      ...project.drawings.filter((d) => !activePartDrawingSet.has(d.id)),
-    ];
-    const options: CompareAnnotsetOption[] = [];
-    for (const drw of orderedDrawings) {
-      const drawingLabel = drw.version?.trim()
-        ? `Version: ${drw.version.trim()}`
-        : drw.filename;
-      const revisions =
-        drw.annotsets && drw.annotsets.length > 0
-          ? drw.annotsets
-          : [
-              {
-                id: makeDefaultAnnotsetId(drw.id),
-                name: "Annotset 1",
-                createdAt: "",
-                updatedAt: "",
-              },
-            ];
-      for (const rev of revisions) {
-        if (
-          drw.id === activeDrawingId &&
-          rev.id === resolvedActiveRevisionId
-        ) {
-          continue;
-        }
-        const count = dimCountByRevision.get(`${drw.id}::${rev.id}`) ?? 0;
-        options.push({
-          drawingId: drw.id,
-          annotsetId: rev.id,
-          drawingLabel,
-          annotsetLabel: rev.name,
-          annotationCount: count,
-          isSameDrawing: drw.id === activeDrawingId,
-        });
-      }
-    }
-    return options;
+    const sortedPartDrawings = sortDrawings(
+      activePartDrawings,
+      projectDrawingSortMode,
+    );
+    const groups = buildCompareDrawingGroups({
+      partDrawings: sortedPartDrawings,
+      activeDrawingId,
+      activeAnnotsetId: resolvedActiveRevisionId,
+      latestDrawingId: activePartLatestDrawingId,
+      dimCountByRevision,
+    });
+    return groups.flatMap((g) => g.annotsets);
   }, [
     project?.drawings,
     project?.dimensions,
     activeDrawingId,
     resolvedActiveRevisionId,
     activePartDrawings,
+    projectDrawingSortMode,
+    activePartLatestDrawingId,
     dimCountByRevision,
   ]);
 
@@ -1628,6 +1604,9 @@ export default function App() {
 
   const handleStartCompare = useCallback(
     async (baseDrawingId: string, baseRevisionId: string) => {
+      if (!activePartDrawings.some((d) => d.id === baseDrawingId)) {
+        return;
+      }
       const seq = ++compareLoadSeqRef.current;
       try {
         let bytes: Uint8Array;
@@ -1649,7 +1628,7 @@ export default function App() {
         );
       }
     },
-    [activeDrawingId, pdfBytes, showStatus],
+    [activePartDrawings, activeDrawingId, pdfBytes, showStatus],
   );
 
   const compareBaseDrawing = useMemo(() => {

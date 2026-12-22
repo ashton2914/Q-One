@@ -1,6 +1,10 @@
 import { describe, expect, it } from "vitest";
-import type { Dimension } from "../../types/project";
-import { buildAnnotsetComparison } from "../annotsetCompare";
+import type { Dimension, DrawingEntry } from "../../types/project";
+import {
+  buildAnnotsetComparison,
+  buildCompareDrawingGroups,
+  groupCompareAnnotsetOptions,
+} from "../annotsetCompare";
 
 function makeDim(overrides: Partial<Dimension>): Dimension {
   return {
@@ -141,5 +145,189 @@ describe("annotsetCompare", () => {
     expect(row301.changedFields).toEqual([]);
     expect(row302.status).toBe("modified");
     expect(row302.changedFields).toEqual(["Points", "Notes"]);
+  });
+});
+
+function makeDrawing(overrides: Partial<DrawingEntry>): DrawingEntry {
+  return {
+    id: overrides.id ?? "drw-1",
+    filename: overrides.filename ?? "part_a.pdf",
+    archivePath: overrides.archivePath ?? "drawings/part_a.pdf",
+    pageCount: overrides.pageCount ?? 1,
+    ...overrides,
+  };
+}
+
+describe("buildCompareDrawingGroups", () => {
+  it("groups candidate annotsets by drawing version, excludes active pair, and omits empty drawings", () => {
+    const partDrawings: DrawingEntry[] = [
+      makeDrawing({
+        id: "drw-v1",
+        version: "X01",
+        filename: "housing_x01.pdf",
+        // Only 1 annotset, which is the active one -> omitted after exclusion
+        annotsets: [{ id: "rev-1", name: "Initial", createdAt: "" }],
+      }),
+      makeDrawing({
+        id: "drw-v2",
+        version: " X02 ",
+        filename: "housing_x02.pdf",
+        annotsets: [
+          { id: "rev-2a", name: "Annotset 1", createdAt: "" },
+          { id: "rev-2b", name: "Final", createdAt: "" },
+        ],
+      }),
+      makeDrawing({
+        id: "drw-v3",
+        filename: "housing_unversioned.pdf",
+        // No explicit annotsets -> defaults to Annotset 1 via makeDefaultAnnotsetId
+      }),
+    ];
+
+    const dimCountByRevision = new Map<string, number>([
+      ["drw-v1::rev-1", 12],
+      ["drw-v2::rev-2a", 8],
+      ["drw-v2::rev-2b", 15],
+      ["drw-v3::rev-drw-v3-1", 4],
+    ]);
+
+    const groups = buildCompareDrawingGroups({
+      partDrawings,
+      activeDrawingId: "drw-v1",
+      activeAnnotsetId: "rev-1",
+      latestDrawingId: "drw-v2",
+      dimCountByRevision,
+    });
+
+    expect(groups).toHaveLength(2);
+
+    expect(groups[0]).toEqual({
+      drawingId: "drw-v2",
+      versionLabel: "Version: X02",
+      drawingVersion: "X02",
+      filename: "housing_x02.pdf",
+      isCurrentDrawing: false,
+      isLatestDrawing: true,
+      annotsets: [
+        {
+          drawingId: "drw-v2",
+          annotsetId: "rev-2a",
+          drawingLabel: "Version: X02",
+          drawingVersion: "X02",
+          drawingFilename: "housing_x02.pdf",
+          isLatestDrawing: true,
+          annotsetLabel: "Annotset 1",
+          annotationCount: 8,
+          isSameDrawing: false,
+        },
+        {
+          drawingId: "drw-v2",
+          annotsetId: "rev-2b",
+          drawingLabel: "Version: X02",
+          drawingVersion: "X02",
+          drawingFilename: "housing_x02.pdf",
+          isLatestDrawing: true,
+          annotsetLabel: "Final",
+          annotationCount: 15,
+          isSameDrawing: false,
+        },
+      ],
+    });
+
+    expect(groups[1]).toEqual({
+      drawingId: "drw-v3",
+      versionLabel: "housing_unversioned.pdf",
+      drawingVersion: undefined,
+      filename: "housing_unversioned.pdf",
+      isCurrentDrawing: false,
+      isLatestDrawing: false,
+      annotsets: [
+        {
+          drawingId: "drw-v3",
+          annotsetId: "rev-drw-v3-1",
+          drawingLabel: "housing_unversioned.pdf",
+          drawingVersion: undefined,
+          drawingFilename: "housing_unversioned.pdf",
+          isLatestDrawing: false,
+          annotsetLabel: "Annotset 1",
+          annotationCount: 4,
+          isSameDrawing: false,
+        },
+      ],
+    });
+  });
+
+  it("retains the current drawing when it has other annotsets and marks isCurrentDrawing", () => {
+    const partDrawings: DrawingEntry[] = [
+      makeDrawing({
+        id: "drw-cur",
+        version: "B",
+        filename: "bracket_b.pdf",
+        annotsets: [
+          { id: "rev-a", name: "Draft", createdAt: "" },
+          { id: "rev-b", name: "Released", createdAt: "" },
+        ],
+      }),
+    ];
+
+    const groups = buildCompareDrawingGroups({
+      partDrawings,
+      activeDrawingId: "drw-cur",
+      activeAnnotsetId: "rev-b",
+      latestDrawingId: "drw-cur",
+      dimCountByRevision: new Map([["drw-cur::rev-a", 7]]),
+    });
+
+    expect(groups).toHaveLength(1);
+    expect(groups[0].isCurrentDrawing).toBe(true);
+    expect(groups[0].isLatestDrawing).toBe(true);
+    expect(groups[0].annotsets.map((a) => a.annotsetId)).toEqual(["rev-a"]);
+    expect(groups[0].annotsets[0].isSameDrawing).toBe(true);
+    expect(groups[0].annotsets[0].annotationCount).toBe(7);
+  });
+
+  it("returns empty array when activeDrawingId is null", () => {
+    const groups = buildCompareDrawingGroups({
+      partDrawings: [makeDrawing({ id: "drw-1", version: "A" })],
+      activeDrawingId: null,
+      activeAnnotsetId: null,
+      latestDrawingId: "drw-1",
+      dimCountByRevision: new Map(),
+    });
+    expect(groups).toEqual([]);
+  });
+
+  it("round-trips flat options back into drawing groups via groupCompareAnnotsetOptions", () => {
+    const partDrawings: DrawingEntry[] = [
+      makeDrawing({
+        id: "drw-1",
+        version: "A",
+        filename: "a.pdf",
+        annotsets: [
+          { id: "r1", name: "S1", createdAt: "" },
+          { id: "r2", name: "S2", createdAt: "" },
+        ],
+      }),
+      makeDrawing({
+        id: "drw-2",
+        version: "B",
+        filename: "b.pdf",
+        annotsets: [{ id: "r3", name: "S3", createdAt: "" }],
+      }),
+    ];
+
+    const groups = buildCompareDrawingGroups({
+      partDrawings,
+      activeDrawingId: "drw-1",
+      activeAnnotsetId: "r1",
+      latestDrawingId: "drw-2",
+      dimCountByRevision: new Map([
+        ["drw-1::r2", 3],
+        ["drw-2::r3", 9],
+      ]),
+    });
+
+    const flat = groups.flatMap((g) => g.annotsets);
+    expect(groupCompareAnnotsetOptions(flat)).toEqual(groups);
   });
 });

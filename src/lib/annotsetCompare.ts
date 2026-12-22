@@ -1,6 +1,134 @@
-import type { Dimension, GdtDatumRef } from "../types/project";
+import type { Dimension, DrawingEntry, GdtDatumRef } from "../types/project";
 import { getAnnotationKind } from "./annotations";
+import { makeDefaultAnnotsetId } from "./annotsets";
 import { getAnnotationPage, sortDrawingAnnotations } from "./dimensions";
+
+export interface CompareAnnotsetOption {
+  drawingId: string;
+  annotsetId: string;
+  drawingLabel: string;
+  drawingVersion?: string;
+  drawingFilename: string;
+  isLatestDrawing: boolean;
+  annotsetLabel: string;
+  annotationCount: number;
+  isSameDrawing: boolean;
+}
+
+export interface CompareDrawingGroup {
+  drawingId: string;
+  versionLabel: string;
+  drawingVersion?: string;
+  filename: string;
+  isCurrentDrawing: boolean;
+  isLatestDrawing: boolean;
+  annotsets: CompareAnnotsetOption[];
+}
+
+export interface BuildCompareDrawingGroupsParams {
+  partDrawings: readonly DrawingEntry[];
+  activeDrawingId: string | null;
+  activeAnnotsetId: string | null;
+  latestDrawingId: string | null;
+  dimCountByRevision: ReadonlyMap<string, number>;
+}
+
+/**
+ * Builds version-grouped candidate annotsets for Compare from the active part's
+ * drawings only, excluding the currently active (drawingId, annotsetId) pair
+ * and omitting drawings with no remaining candidate annotsets.
+ */
+export function buildCompareDrawingGroups({
+  partDrawings,
+  activeDrawingId,
+  activeAnnotsetId,
+  latestDrawingId,
+  dimCountByRevision,
+}: BuildCompareDrawingGroupsParams): CompareDrawingGroup[] {
+  if (!activeDrawingId) return [];
+
+  const groups: CompareDrawingGroup[] = [];
+  for (const drw of partDrawings) {
+    const trimmedVersion = drw.version?.trim() || undefined;
+    const versionLabel = trimmedVersion
+      ? `Version: ${trimmedVersion}`
+      : drw.filename;
+    const isCurrentDrawing = drw.id === activeDrawingId;
+    const isLatestDrawing = drw.id === latestDrawingId;
+    const revisions =
+      drw.annotsets && drw.annotsets.length > 0
+        ? drw.annotsets
+        : [
+            {
+              id: makeDefaultAnnotsetId(drw.id),
+              name: "Annotset 1",
+              createdAt: "",
+            },
+          ];
+
+    const annotsets: CompareAnnotsetOption[] = [];
+    for (const rev of revisions) {
+      if (isCurrentDrawing && rev.id === activeAnnotsetId) {
+        continue;
+      }
+      annotsets.push({
+        drawingId: drw.id,
+        annotsetId: rev.id,
+        drawingLabel: versionLabel,
+        drawingVersion: trimmedVersion,
+        drawingFilename: drw.filename,
+        isLatestDrawing,
+        annotsetLabel: rev.name,
+        annotationCount: dimCountByRevision.get(`${drw.id}::${rev.id}`) ?? 0,
+        isSameDrawing: isCurrentDrawing,
+      });
+    }
+
+    if (annotsets.length > 0) {
+      groups.push({
+        drawingId: drw.id,
+        versionLabel,
+        drawingVersion: trimmedVersion,
+        filename: drw.filename,
+        isCurrentDrawing,
+        isLatestDrawing,
+        annotsets,
+      });
+    }
+  }
+
+  return groups;
+}
+
+/**
+ * Groups flat CompareAnnotsetOption entries by drawingId while preserving order.
+ */
+export function groupCompareAnnotsetOptions(
+  options: readonly CompareAnnotsetOption[],
+): CompareDrawingGroup[] {
+  const groups: CompareDrawingGroup[] = [];
+  const byDrawingId = new Map<string, CompareDrawingGroup>();
+
+  for (const opt of options) {
+    let group = byDrawingId.get(opt.drawingId);
+    if (!group) {
+      group = {
+        drawingId: opt.drawingId,
+        versionLabel: opt.drawingLabel,
+        drawingVersion: opt.drawingVersion,
+        filename: opt.drawingFilename,
+        isCurrentDrawing: opt.isSameDrawing,
+        isLatestDrawing: opt.isLatestDrawing,
+        annotsets: [],
+      };
+      byDrawingId.set(opt.drawingId, group);
+      groups.push(group);
+    }
+    group.annotsets.push(opt);
+  }
+
+  return groups;
+}
 
 export type CompareDiffStatus = "same" | "modified" | "added" | "removed";
 
