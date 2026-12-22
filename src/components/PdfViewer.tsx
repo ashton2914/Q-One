@@ -3,6 +3,7 @@ import {
   useCallback,
   useEffect,
   useLayoutEffect,
+  useMemo,
   useRef,
   useState,
 } from "react";
@@ -20,6 +21,7 @@ import {
   ClipboardPaste,
   Copy,
   Crosshair,
+  Focus,
   GitCompareArrows,
   Grid3X3,
   Hand,
@@ -92,6 +94,10 @@ import {
   hasPointIdCollisionOnPage,
 } from "../lib/pointGroups";
 import { evaluateFormulaInput } from "../lib/mathEval";
+import {
+  buildPreviewFocusTargets,
+  computeFocusTargetRegion,
+} from "../lib/cpkDistribution";
 import type {
   Dimension,
   DrawingAnnotsetMode,
@@ -1425,6 +1431,131 @@ export const PdfViewer = memo(function PdfViewer({
   const [renderError, setRenderError] = useState<string | null>(null);
   const [viewportEpoch, setViewportEpoch] = useState<number>(0);
 
+  const selectedDimension = useMemo(
+    () =>
+      selectedDimensionId
+        ? (dimensions.find((d) => d.id === selectedDimensionId) ?? null)
+        : null,
+    [dimensions, selectedDimensionId],
+  );
+  const focusTargets = useMemo(
+    () =>
+      selectedDimension
+        ? buildPreviewFocusTargets({
+            dimension: selectedDimension,
+            allDimensions: dimensions,
+          })
+        : [],
+    [dimensions, selectedDimension],
+  );
+  const [focusIndex, setFocusIndex] = useState<number | null>(null);
+
+  useEffect(() => {
+    setFocusIndex(null);
+  }, [selectedDimensionId, drawingId, pdfBytes]);
+
+  const activeFocusTarget =
+    focusIndex !== null && focusTargets.length > 0
+      ? (focusTargets[focusIndex % focusTargets.length] ?? null)
+      : null;
+
+  const handleFitToView = useCallback(() => {
+    setFocusIndex(null);
+    onFitToView();
+  }, [onFitToView]);
+
+  const handleCycleFocus = useCallback(() => {
+    if (focusTargets.length === 0) return;
+    const nextIdx =
+      focusIndex === null ? 0 : (focusIndex + 1) % focusTargets.length;
+    const target = focusTargets[nextIdx];
+    if (!target) return;
+    setFocusIndex(nextIdx);
+
+    const region = computeFocusTargetRegion(target);
+    const container = containerRef.current;
+    const pageEl = pageElsRef.current.get(target.page);
+    if (!container || !pageEl) return;
+
+    const containerRect = container.getBoundingClientRect();
+    const baseSize = pageSizes[target.page - 1];
+    if (target.page !== currentPageRef.current) {
+      onPageChange(target.page);
+    }
+
+    if (baseSize && containerRect.width > 0 && containerRect.height > 0) {
+      const currentCommittedZoom = committedDisplayZoomRef.current;
+      const nextZoom = computeHighlightAutoZoom({
+        currentZoom: 5,
+        viewportWidth: containerRect.width,
+        viewportHeight: containerRect.height,
+        basePageWidth: baseSize.width,
+        basePageHeight: baseSize.height,
+        regionWidth: region.width,
+        regionHeight: region.height,
+        maxZoom: 5,
+      });
+
+      if (Math.abs(nextZoom - currentCommittedZoom) > 0.001) {
+        if (zoomRafRef.current !== null) {
+          window.cancelAnimationFrame(zoomRafRef.current);
+          zoomRafRef.current = null;
+        }
+        if (panRafRef.current !== null) {
+          window.cancelAnimationFrame(panRafRef.current);
+          panRafRef.current = null;
+        }
+        pendingAnchorScrollRef.current = null;
+        zoomAnchorRef.current = null;
+        pendingCenterRegionRef.current = {
+          page: target.page,
+          marker: region,
+          expectedZoom: nextZoom,
+        };
+        targetZoomRef.current = nextZoom;
+        displayZoomRef.current = nextZoom;
+        setDisplayZoom(nextZoom);
+        setRenderZoom(nextZoom);
+        onZoomChange(nextZoom);
+        return;
+      }
+    }
+
+    if (zoomRafRef.current !== null) {
+      window.cancelAnimationFrame(zoomRafRef.current);
+      zoomRafRef.current = null;
+    }
+    if (panRafRef.current !== null) {
+      window.cancelAnimationFrame(panRafRef.current);
+      panRafRef.current = null;
+    }
+    pendingCenterRegionRef.current = null;
+    const pRect = pageEl.getBoundingClientRect();
+    const scrollTarget = computeCenterRegionScroll({
+      scrollLeft: container.scrollLeft,
+      scrollTop: container.scrollTop,
+      scrollWidth: container.scrollWidth,
+      scrollHeight: container.scrollHeight,
+      viewportLeft: containerRect.left,
+      viewportTop: containerRect.top,
+      viewportWidth: containerRect.width,
+      viewportHeight: containerRect.height,
+      pageLeft: pRect.left,
+      pageTop: pRect.top,
+      pageWidth: pRect.width,
+      pageHeight: pRect.height,
+      markerX: region.x,
+      markerY: region.y,
+      markerWidth: region.width,
+      markerHeight: region.height,
+    });
+    container.scrollTo({
+      left: scrollTarget.left,
+      top: scrollTarget.top,
+      behavior: "smooth",
+    });
+  }, [focusIndex, focusTargets, onPageChange, onZoomChange, pageSizes]);
+
   const captureZoomAnchor = useCallback(
     (clientX: number, clientY: number): ZoomAnchor | null => {
       const container = containerRef.current;
@@ -1648,7 +1779,12 @@ export const PdfViewer = memo(function PdfViewer({
       }
       if (action.type === "fit") {
         e.preventDefault();
-        onFitToView();
+        handleFitToView();
+        return;
+      }
+      if (action.type === "focus") {
+        e.preventDefault();
+        handleCycleFocus();
         return;
       }
       if (action.type === "pan") {
@@ -1700,7 +1836,8 @@ export const PdfViewer = memo(function PdfViewer({
     onStartCompare,
     captureZoomAnchor,
     startSmoothZoomAnimation,
-    onFitToView,
+    handleFitToView,
+    handleCycleFocus,
   ]);
 
   // Sync external zoom changes (Fit / +/- buttons) smoothly
@@ -2869,7 +3006,32 @@ export const PdfViewer = memo(function PdfViewer({
             </button>
           </div>
 
+          {activeFocusTarget && focusTargets.length > 1 && (
+            <span className="max-w-[140px] truncate rounded border border-blue-500/40 bg-blue-500/10 px-1.5 py-0.5 font-mono text-[10px] text-blue-300">
+              {((focusIndex ?? 0) % focusTargets.length) + 1}/{focusTargets.length}
+              {" · "}
+              {activeFocusTarget.label}
+            </span>
+          )}
+
           <div className="flex items-center gap-1 rounded bg-neutral-900 px-1 py-0.5 ring-1 ring-neutral-800">
+            <button
+              type="button"
+              disabled={focusTargets.length === 0}
+              onClick={handleCycleFocus}
+              aria-label={t("measurement.detailSidebar.cycleFocus")}
+              title={t("measurement.detailSidebar.cycleFocus")}
+              className="inline-flex items-center gap-1 rounded px-1.5 py-1 hover:bg-neutral-800 disabled:cursor-not-allowed disabled:text-neutral-600"
+            >
+              <Focus
+                className={`h-3.5 w-3.5 ${
+                  focusIndex !== null && focusTargets.length > 0
+                    ? "text-blue-400"
+                    : ""
+                }`}
+              />
+              <span className="font-mono text-[10px] opacity-65">F</span>
+            </button>
             <button
               type="button"
               disabled={displayZoom <= 0.25}
@@ -2897,7 +3059,7 @@ export const PdfViewer = memo(function PdfViewer({
             </button>
             <button
               type="button"
-              onClick={onFitToView}
+              onClick={handleFitToView}
               aria-label={t("viewer.fitToViewport")}
               title={t("viewer.fitToViewport")}
               className="inline-flex items-center gap-1 rounded px-1.5 py-1 text-[11px] hover:bg-neutral-800"

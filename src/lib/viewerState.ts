@@ -41,13 +41,14 @@ export type ViewerKeyAction =
   | { type: "compare" }
   | { type: "zoom"; direction: "in" | "out" }
   | { type: "fit" }
+  | { type: "focus" }
   | { type: "pan"; key: ViewerPanKey };
 
 /**
  * Resolves single-key PDF viewer shortcuts:
  * - C: Pan (Hand), V: Text Selection, P: Points, M: Batch Move, K: Review, L: Compare
  * - W/A/S/D: Smooth viewport panning
- * - Q: Zoom Out, E: Zoom In, R: Fit
+ * - Q: Zoom Out, E: Zoom In, R: Fit, F: Cycle Focus
  * Ignores events inside text inputs, during IME composition, or with modifier keys.
  */
 export function resolveViewerKeyAction(
@@ -75,6 +76,7 @@ export function resolveViewerKeyAction(
   if (lower === "q") return { type: "zoom", direction: "out" };
   if (lower === "e") return { type: "zoom", direction: "in" };
   if (lower === "r") return { type: "fit" };
+  if (lower === "f") return { type: "focus" };
   if (lower === "w" || lower === "a" || lower === "s" || lower === "d") {
     return { type: "pan", key: lower };
   }
@@ -123,6 +125,7 @@ export function resolvePreviewKeyAction(
   if (lower === "q") return { type: "zoom", direction: "out" };
   if (lower === "e") return { type: "zoom", direction: "in" };
   if (lower === "r") return { type: "fit" };
+  if (lower === "f") return { type: "focus" };
   if (lower === "w" || lower === "a" || lower === "s" || lower === "d") {
     return { type: "pan", key: lower };
   }
