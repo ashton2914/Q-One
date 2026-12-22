@@ -1,3 +1,4 @@
+import { resolveMenuBarBreadcrumb } from "./lib/menuBreadcrumb";
 import { resolveWindowTitleLabel } from "./lib/windowTitle";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Util, getDocument, type PDFDocumentProxy } from "pdfjs-dist";
@@ -1413,6 +1414,42 @@ export default function App() {
       ) ?? null
     );
   }, [activeDrawing, resolvedActiveRevisionId]);
+
+  const activeMetrologyDesign = useMemo(() => {
+    if (!activeMetrologyDesignId) return null;
+    return (
+      (project?.metrologyDesigns ?? EMPTY_METROLOGY_DESIGNS).find(
+        (d) => d.id === activeMetrologyDesignId,
+      ) ?? null
+    );
+  }, [project?.metrologyDesigns, activeMetrologyDesignId]);
+
+  const activeMeasurementDataset = useMemo(() => {
+    if (!activeMeasurementDatasetId) return null;
+    return (
+      (project?.measurements ?? EMPTY_MEASUREMENTS).find(
+        (m) => m.id === activeMeasurementDatasetId,
+      ) ?? null
+    );
+  }, [project?.measurements, activeMeasurementDatasetId]);
+
+  const menuBarBreadcrumb = useMemo(
+    () =>
+      resolveMenuBarBreadcrumb({
+        activeModule,
+        activeDrawing,
+        activeAnnotset,
+        activeMetrologyDesign,
+        activeMeasurementDataset,
+      }),
+    [
+      activeModule,
+      activeDrawing,
+      activeAnnotset,
+      activeMetrologyDesign,
+      activeMeasurementDataset,
+    ],
+  );
 
   const isActiveRevisionLocked = Boolean(activeAnnotset?.locked);
 
@@ -9151,16 +9188,8 @@ export default function App() {
       <MenuBar
         projectName={displayedProjectName}
         partName={activePart ? activePart.name.trim() || "Untitled Part" : null}
-        drawingLabel={
-          activeDrawing
-            ? activeDrawing.version?.trim()
-              ? `Version ${activeDrawing.version.trim()}`
-              : activeDrawing.filename
-            : null
-        }
-        reviewLabel={
-          activeDrawing ? (activeAnnotset?.name ?? "Annotset 1") : null
-        }
+        drawingLabel={menuBarBreadcrumb.drawingLabel}
+        reviewLabel={menuBarBreadcrumb.reviewLabel}
         isDirty={isDirty}
         isEncrypted={isProjectEncrypted}
         hasProject={project !== null}
