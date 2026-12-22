@@ -18,9 +18,6 @@ import { FloatingMenu } from "./ui";
 export interface ActivityBarProps {
   activeModule: ActiveModule;
   onSelectModule: (module: ActiveModule) => void;
-  hasActiveDrawing: boolean;
-  hasMetrology?: boolean;
-  hasMeasurements?: boolean;
   detachedModules?: ReadonlySet<DetachableModule>;
   canDetachModules?: boolean;
   detachDisabledReason?: string;
@@ -32,9 +29,6 @@ export interface ActivityBarProps {
 export function ActivityBar({
   activeModule,
   onSelectModule,
-  hasActiveDrawing,
-  hasMetrology = false,
-  hasMeasurements = false,
   detachedModules,
   canDetachModules = false,
   detachDisabledReason,
@@ -74,28 +68,24 @@ export function ActivityBar({
     label: string;
     shortLabel?: string;
     icon: typeof Network;
-    indicator?: boolean;
   }> = [
     { id: "project", label: t("activity.project"), icon: Network },
     {
       id: "drawing",
       label: t("activity.drawing"),
       icon: FileText,
-      indicator: hasActiveDrawing,
     },
     {
       id: "metrology",
       label: t("activity.metrology"),
       shortLabel: t("activity.metrologyShort"),
       icon: DraftingCompass,
-      indicator: hasMetrology,
     },
     {
       id: "measurement",
       label: t("activity.measurement"),
       shortLabel: t("activity.measurementShort"),
       icon: Ruler,
-      indicator: hasMeasurements,
     },
   ];
 
@@ -144,13 +134,8 @@ export function ActivityBar({
             <span className="mt-0.5 text-[9px] font-medium leading-none">
               {item.shortLabel ?? item.label}
             </span>
-            {isDetached ? (
+            {isDetached && (
               <ExternalLink className="absolute right-1 top-1 h-2.5 w-2.5 text-accent-blue" />
-            ) : (
-              item.indicator &&
-              !isActive && (
-                <span className="absolute right-1.5 top-1.5 h-1.5 w-1.5 rounded-full bg-emerald-400" />
-              )
             )}
           </button>
         );

@@ -2572,9 +2572,6 @@ export const PdfViewer = memo(function PdfViewer({
         >
           <SlidersHorizontal className="h-3.5 w-3.5" />
           <span>{t("viewer.display")}</span>
-          {hasCustomPdfDisplaySettings(displaySettings) && (
-            <span className="h-1.5 w-1.5 rounded-full bg-blue-400" />
-          )}
         </button>
 
         {displayMenuPos && (

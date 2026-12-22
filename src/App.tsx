@@ -1341,18 +1341,6 @@ export default function App() {
     [activeDiscussions],
   );
 
-  const activePartMeasurements = useMemo(() => {
-    if (!project?.measurements || !activePartId) return EMPTY_MEASUREMENTS;
-    return project.measurements.filter((m) => m.partId === activePartId);
-  }, [project?.measurements, activePartId]);
-
-  const activePartMetrologyDesigns = useMemo(() => {
-    if (!project?.metrologyDesigns || !activePartId) {
-      return EMPTY_METROLOGY_DESIGNS;
-    }
-    return project.metrologyDesigns.filter((d) => d.partId === activePartId);
-  }, [project?.metrologyDesigns, activePartId]);
-
   const [dimensionFilter, setDimensionFilter] = useState<DimensionFilterState>(
     DEFAULT_DIMENSION_FILTER,
   );
@@ -9204,9 +9192,6 @@ export default function App() {
           <ActivityBar
             activeModule={activeModule}
             onSelectModule={handleSelectModule}
-            hasActiveDrawing={activeDrawingId !== null}
-            hasMetrology={activePartMetrologyDesigns.length > 0}
-            hasMeasurements={activePartMeasurements.length > 0}
             detachedModules={detachedModules}
             canDetachModules={project !== null && !remoteSession && !isPartWindow}
             detachDisabledReason={

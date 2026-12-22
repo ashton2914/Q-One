@@ -498,7 +498,6 @@ export const DrawingListSidebar = memo(function DrawingListSidebar({
         </div>
         {activePart && (
           <div className="mt-1 flex items-center gap-1.5 text-[11px] text-neutral-400">
-            <span className="h-1.5 w-1.5 shrink-0 rounded-full bg-emerald-400" />
             <span className="truncate font-medium text-neutral-300">
               {activePart.name.trim() || t("drawings.untitledPart")}
             </span>
@@ -814,13 +813,6 @@ export const DrawingListSidebar = memo(function DrawingListSidebar({
                                   >
                                     <div className="min-w-0 flex-1">
                                       <div className="flex items-center gap-1.5">
-                                        <span
-                                          className={`h-1.5 w-1.5 shrink-0 rounded-full ${
-                                            isRevActive
-                                              ? "bg-emerald-400"
-                                              : "bg-neutral-600"
-                                          }`}
-                                        />
                                         {isRevEditing ? (
                                           (() => {
                                             const isDuplicateRevName =

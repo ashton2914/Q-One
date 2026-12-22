@@ -1386,7 +1386,6 @@ export const MetrologyWorkspace = memo(function MetrologyWorkspace({
                       </div>
                       {activePart && (
                         <div className="mt-1 flex items-center gap-1.5 text-[11px] text-ink-muted">
-                          <span className="h-1.5 w-1.5 shrink-0 rounded-full bg-emerald-400" />
                           <span className="truncate font-medium text-ink-secondary">
                             {activePart.name.trim() ||
                               t("drawings.untitledPart")}
