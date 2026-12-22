@@ -397,9 +397,23 @@ Function PageLeaveReinstall
 
     ${If} $WixMode = 2
       ReadRegStr $R1 HKCU "$R6" "UninstallString"
+      ${If} $UninstallOnlyMode = 0
+        ${If} ${Silent}
+          StrCpy $R1 "$R1 /qn /norestart"
+        ${Else}
+          StrCpy $R1 "$R1 /passive /norestart"
+        ${EndIf}
+      ${EndIf}
       ExecWait '$R1' $0
     ${ElseIf} $WixMode = 1
       ReadRegStr $R1 HKLM "$R6" "UninstallString"
+      ${If} $UninstallOnlyMode = 0
+        ${If} ${Silent}
+          StrCpy $R1 "$R1 /qn /norestart"
+        ${Else}
+          StrCpy $R1 "$R1 /passive /norestart"
+        ${EndIf}
+      ${EndIf}
       ExecWait '$R1' $0
     ${Else}
       ReadRegStr $4 SHCTX "${MANUPRODUCTKEY}" ""
@@ -416,10 +430,12 @@ Function PageLeaveReinstall
 
     ${If} $0 <> 0
     ${OrIf} ${FileExists} "$INSTDIR\${MAINBINARYNAME}.exe"
-      ; User cancelled wix uninstaller? return to select un/reinstall page
+      ; User cancelled wix uninstaller (1602 = ERROR_INSTALL_USEREXIT, 1223 = ERROR_CANCELLED / UAC)
       ${If} $WixMode <> 0
-      ${AndIf} $0 = 1602
-        Abort
+        ${If} $0 = 1602
+        ${OrIf} $0 = 1223
+          Abort
+        ${EndIf}
       ${EndIf}
 
       ; User cancelled NSIS uninstaller? return to select un/reinstall page
