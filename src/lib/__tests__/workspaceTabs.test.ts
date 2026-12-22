@@ -117,8 +117,28 @@ describe("workspaceTabs", () => {
       currentPage: 2,
     });
     expect(formatWorkspaceTabTitle(drwTab, project, "Drawing")).toEqual({
-      title: "bracket.pdf (Rev A)",
-      subtitle: "Annotset 1 · P2",
+      title: "Annotset 1",
+      tooltip: "bracket.pdf (Rev A) · Annotset 1 · P2",
+    });
+    expect(formatWorkspaceTabTitle(drwTab, project, "Drawing").subtitle).toBeUndefined();
+
+    const drwTabNoAnnotset = createWorkspaceTab("drawing", {
+      drawingId: "drw-1",
+      annotsetId: null,
+      currentPage: 1,
+    });
+    expect(formatWorkspaceTabTitle(drwTabNoAnnotset, project, "Drawing")).toEqual({
+      title: "Annotset 1",
+      tooltip: "bracket.pdf (Rev A) · Annotset 1 · P1",
+    });
+
+    const drwTabMissingDrawing = createWorkspaceTab("drawing", {
+      drawingId: "missing-drw",
+      annotsetId: "rev-1",
+      currentPage: 1,
+    });
+    expect(formatWorkspaceTabTitle(drwTabMissingDrawing, project, "Drawing")).toEqual({
+      title: "Drawing",
     });
 
     const measTab = createWorkspaceTab("measurement", {

@@ -243,7 +243,7 @@ export function formatWorkspaceTabTitle(
   tab: WorkspaceTab,
   project: ProjectData | null,
   fallbackModuleLabel: string,
-): { title: string; subtitle?: string } {
+): { title: string; subtitle?: string; tooltip?: string } {
   if (!project) {
     return { title: fallbackModuleLabel };
   }
@@ -254,15 +254,16 @@ export function formatWorkspaceTabTitle(
     if (!drawing) {
       return { title: fallbackModuleLabel };
     }
-    const baseName = drawing.version?.trim()
+    const drawingLabel = drawing.version?.trim()
       ? `${drawing.filename} (${drawing.version.trim()})`
       : drawing.filename;
     const annotset = tab.annotsetId
       ? (drawing.annotsets ?? []).find((a) => a.id === tab.annotsetId)
       : null;
+    const annotsetName = annotset?.name?.trim() || "Annotset 1";
     return {
-      title: baseName,
-      subtitle: annotset?.name ? `${annotset.name} · P${tab.currentPage}` : `P${tab.currentPage}`,
+      title: annotsetName,
+      tooltip: `${drawingLabel} · ${annotsetName} · P${tab.currentPage}`,
     };
   }
   if (tab.module === "metrology") {
