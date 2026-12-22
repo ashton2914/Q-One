@@ -434,8 +434,10 @@ async fn run_test_manifest_check(
     silent: bool,
 ) -> Result<UpdateStateSnapshot, String> {
     let current_version = env!("CARGO_PKG_VERSION");
+    eprintln!("[updater-test] checking {manifest_url} from v{current_version}");
     match resolve_tauri_update(app, manifest_url).await {
         Ok(Some(update)) => {
+            eprintln!("[updater-test] found update v{}", update.version);
             let tag = format!("v{}", update.version);
             {
                 let mut guard = state
@@ -474,6 +476,7 @@ async fn run_test_manifest_check(
             Ok(guard.snapshot.clone())
         }
         Ok(None) => {
+            eprintln!("[updater-test] up to date (Ok(None))");
             let mut guard = state
                 .inner
                 .lock()
@@ -487,6 +490,7 @@ async fn run_test_manifest_check(
             Ok(guard.snapshot.clone())
         }
         Err(err) => {
+            eprintln!("[updater-test] check error: {err}");
             let mut guard = state
                 .inner
                 .lock()
@@ -525,6 +529,7 @@ async fn run_check_inner(
     let releases_list = match releases::fetch_github_releases(include_pre_releases).await {
         Ok(list) => list,
         Err(err) => {
+            eprintln!("[updater-test] check error: {err}");
             let mut guard = state
                 .inner
                 .lock()
