@@ -1,4 +1,10 @@
-import { useCallback, useEffect, useState, type MouseEvent } from "react";
+import {
+  useCallback,
+  useEffect,
+  useRef,
+  useState,
+  type MouseEvent,
+} from "react";
 import {
   CheckCircle2,
   Download,
@@ -17,6 +23,7 @@ import {
   formatDownloadProgress,
   getUpdateBadgeTone,
   hasUpdateBadge,
+  shouldAutoCheckForUpdates,
   type UpdateStateSnapshot,
 } from "../lib/updateState";
 import { openExternalUrl } from "../lib/tauriApi";
@@ -90,19 +97,22 @@ export function AboutModal({
     }
   }, [onCheckForUpdates, t]);
 
+  const updateStatusRef = useRef(updateState.status);
+  updateStatusRef.current = updateState.status;
+  const runUpdateCheckRef = useRef(runUpdateCheck);
+  runUpdateCheckRef.current = runUpdateCheck;
+
   useEffect(() => {
     if (!open) return;
     setMode(initialMode);
     setLocalError(null);
     if (
       initialMode === "update" &&
-      (updateState.status === "idle" ||
-        updateState.status === "upToDate" ||
-        updateState.status === "error")
+      shouldAutoCheckForUpdates(updateStatusRef.current)
     ) {
-      void runUpdateCheck();
+      void runUpdateCheckRef.current();
     }
-  }, [open, initialMode, runUpdateCheck, updateState.status]);
+  }, [open, initialMode]);
 
   const handleOpenExternalLink = useCallback(
     (e: MouseEvent<HTMLAnchorElement>, url: string) => {
@@ -199,11 +209,7 @@ export function AboutModal({
                 type="button"
                 onClick={() => {
                   setMode("update");
-                  if (
-                    updateState.status === "idle" ||
-                    updateState.status === "upToDate" ||
-                    updateState.status === "error"
-                  ) {
+                  if (shouldAutoCheckForUpdates(updateState.status)) {
                     void runUpdateCheck();
                   }
                 }}
