@@ -198,6 +198,7 @@ export function WelcomeScreen({
                   <button
                     type="button"
                     disabled={!isAvailable || openingId !== null}
+                    title={subtitle || undefined}
                     onClick={() => {
                       if (!isAvailable || openingId !== null) return;
                       setOpeningId(entry.id);
@@ -255,8 +256,12 @@ export function WelcomeScreen({
                         )}
                       </div>
                       {subtitle && (
-                        <div className="truncate font-mono text-[11px] text-ink-muted">
-                          {subtitle}
+                        <div
+                          title={subtitle}
+                          dir="rtl"
+                          className="overflow-hidden text-ellipsis whitespace-nowrap text-left font-mono text-[11px] text-ink-muted"
+                        >
+                          <bdi dir="ltr">{subtitle}</bdi>
                         </div>
                       )}
                     </div>
