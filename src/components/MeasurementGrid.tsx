@@ -108,13 +108,13 @@ export interface MeasurementGridProps {
   onRenameAttributeColumn: (columnId: string, name: string) => void;
   onReorderAttributeColumns: (fromIndex: number, toIndex: number) => void;
   onDeleteAttributeColumn: (columnId: string) => void;
-  onInsertRows: (
+  onInsertRows?: (
     anchorRowId: string | null,
     position: "above" | "below",
     count: number,
   ) => void;
-  onDuplicateRows: (rowIds: string[]) => void;
-  onDeleteRows: (rowIds: string[]) => void;
+  onDuplicateRows?: (rowIds: string[]) => void;
+  onDeleteRows?: (rowIds: string[]) => void;
   onViewInDrawing?: (dimensionId: string) => void;
   onViewInAnnotations?: (dimensionId: string) => void;
   onViewSupplementalPoints?: (dimensionId: string) => void;
@@ -122,6 +122,11 @@ export interface MeasurementGridProps {
   focusColumnKeysRequest?: { keys: string[]; key: number } | null;
   onSelectedColumnChange?: (column: MeasurementColumnSpec | null) => void;
   onSelectedColumnsChange?: (columns: MeasurementColumnSpec[]) => void;
+  onSelectionChange?: (summary: {
+    selectedRowIds: string[];
+    rowCount: number;
+    colCount: number;
+  }) => void;
   onNotify?: (kind: "info" | "error", text: string) => void;
 }
 
@@ -585,6 +590,7 @@ export const MeasurementGrid = memo(function MeasurementGrid({
   focusColumnKeysRequest,
   onSelectedColumnChange,
   onSelectedColumnsChange,
+  onSelectionChange,
   onNotify,
 }: MeasurementGridProps) {
   const { t } = useI18n();
@@ -1148,6 +1154,24 @@ export const MeasurementGrid = memo(function MeasurementGrid({
     [selection, activeCell, rowCount, totalCols],
   );
 
+  useEffect(() => {
+    if (!onSelectionChange) return;
+    if (!selectedIndices) {
+      onSelectionChange({ selectedRowIds: [], rowCount: 0, colCount: 0 });
+      return;
+    }
+    const ids: string[] = [];
+    for (const r of selectedIndices.rowIndices) {
+      const row = rows[r];
+      if (row) ids.push(row.id);
+    }
+    onSelectionChange({
+      selectedRowIds: ids,
+      rowCount: selectedIndices.rowIndices.length,
+      colCount: selectedIndices.colIndices.length,
+    });
+  }, [selectedIndices, rows, onSelectionChange]);
+
   const contiguousRange = useMemo<NormalizedGridRange | null>(
     () => getContiguousSelectionRange(selection, activeCell, rowCount, totalCols),
     [selection, activeCell, rowCount, totalCols],
@@ -1452,6 +1476,7 @@ export const MeasurementGrid = memo(function MeasurementGrid({
             container.scrollTop,
             ROW_HEIGHT,
             s.rowCount,
+            p.summaryHeight,
           );
           setSelection(updateHeaderDrag(session, targetRow));
         } else {
@@ -1478,7 +1503,7 @@ export const MeasurementGrid = memo(function MeasurementGrid({
         let scrolled = false;
 
         if (session.axis === "row") {
-          const topEdge = rect.top + p.headerHeight;
+          const topEdge = rect.top + p.headerHeight + p.pinnedSummaryHeight;
           const bottomEdge = rect.bottom;
           let delta = 0;
           if (lastY < topEdge + EDGE_ZONE) {
@@ -3180,66 +3205,68 @@ export const MeasurementGrid = memo(function MeasurementGrid({
           )}
         </tbody>
 
-        <tfoot>
-          <tr className="group/addrow bg-surface-canvas">
-            <td
-              style={{
-                width: ROW_HDR_WIDTH,
-                minWidth: ROW_HDR_WIDTH,
-                maxWidth: ROW_HDR_WIDTH,
-                height: ROW_HEIGHT,
-                left: 0,
-              }}
-              className="sticky z-20 box-border border-b border-r border-border-subtle bg-surface-chrome p-0 text-center transition-colors group-hover/addrow:bg-surface-raised"
-            >
-              <button
-                type="button"
-                onClick={() => onInsertRows(null, "below", 1)}
-                title={t("measurement.addSampleRow")}
-                aria-label={t("measurement.addSampleRow")}
-                className="inline-flex h-5 w-5 items-center justify-center rounded border border-border-control bg-surface-canvas text-ink-muted transition-colors hover:bg-surface-hover hover:text-ink-primary group-hover/addrow:text-ink-primary"
+        {onInsertRows && (
+          <tfoot>
+            <tr className="group/addrow bg-surface-canvas">
+              <td
+                style={{
+                  width: ROW_HDR_WIDTH,
+                  minWidth: ROW_HDR_WIDTH,
+                  maxWidth: ROW_HDR_WIDTH,
+                  height: ROW_HEIGHT,
+                  left: 0,
+                }}
+                className="sticky z-20 box-border border-b border-r border-border-subtle bg-surface-chrome p-0 text-center transition-colors group-hover/addrow:bg-surface-raised"
               >
-                <Plus className="h-3 w-3" />
-              </button>
-            </td>
-            <td
-              colSpan={Math.max(1, attrCount)}
-              style={{
-                width: stickyLeftWidth - ROW_HDR_WIDTH,
-                minWidth: stickyLeftWidth - ROW_HDR_WIDTH,
-                maxWidth: stickyLeftWidth - ROW_HDR_WIDTH,
-                height: ROW_HEIGHT,
-                left: ROW_HDR_WIDTH,
-              }}
-              onClick={
-                attrCount === 0
-                  ? () => onInsertRows(null, "below", 1)
-                  : undefined
-              }
-              className={`sticky z-20 box-border border-b border-b-border-subtle border-r-2 border-r-border-control bg-surface-chrome p-0 transition-colors group-hover/addrow:bg-surface-raised ${
-                attrCount === 0 ? "cursor-pointer" : ""
-              }`}
-            >
-              {attrCount > 0 && (
                 <button
                   type="button"
                   onClick={() => onInsertRows(null, "below", 1)}
-                  className="flex h-full w-full items-center px-2 text-left text-[11px] text-ink-subtle transition-colors group-hover/addrow:text-ink-secondary"
+                  title={t("measurement.addSampleRow")}
+                  aria-label={t("measurement.addSampleRow")}
+                  className="inline-flex h-5 w-5 items-center justify-center rounded border border-border-control bg-surface-canvas text-ink-muted transition-colors hover:bg-surface-hover hover:text-ink-primary group-hover/addrow:text-ink-primary"
                 >
-                  <span className="truncate">{t("measurement.addSampleRow")}</span>
+                  <Plus className="h-3 w-3" />
                 </button>
-              )}
-            </td>
-            {addRowTrailingColSpan > 0 && (
+              </td>
               <td
-                colSpan={addRowTrailingColSpan}
-                style={{ height: ROW_HEIGHT }}
-                onClick={() => onInsertRows(null, "below", 1)}
-                className="box-border cursor-pointer border-b border-border-subtle bg-surface-canvas p-0 transition-colors group-hover/addrow:bg-surface-raised/30"
-              />
-            )}
-          </tr>
-        </tfoot>
+                colSpan={Math.max(1, attrCount)}
+                style={{
+                  width: stickyLeftWidth - ROW_HDR_WIDTH,
+                  minWidth: stickyLeftWidth - ROW_HDR_WIDTH,
+                  maxWidth: stickyLeftWidth - ROW_HDR_WIDTH,
+                  height: ROW_HEIGHT,
+                  left: ROW_HDR_WIDTH,
+                }}
+                onClick={
+                  attrCount === 0
+                    ? () => onInsertRows(null, "below", 1)
+                    : undefined
+                }
+                className={`sticky z-20 box-border border-b border-b-border-subtle border-r-2 border-r-border-control bg-surface-chrome p-0 transition-colors group-hover/addrow:bg-surface-raised ${
+                  attrCount === 0 ? "cursor-pointer" : ""
+                }`}
+              >
+                {attrCount > 0 && (
+                  <button
+                    type="button"
+                    onClick={() => onInsertRows(null, "below", 1)}
+                    className="flex h-full w-full items-center px-2 text-left text-[11px] text-ink-subtle transition-colors group-hover/addrow:text-ink-secondary"
+                  >
+                    <span className="truncate">{t("measurement.addSampleRow")}</span>
+                  </button>
+                )}
+              </td>
+              {addRowTrailingColSpan > 0 && (
+                <td
+                  colSpan={addRowTrailingColSpan}
+                  style={{ height: ROW_HEIGHT }}
+                  onClick={() => onInsertRows(null, "below", 1)}
+                  className="box-border cursor-pointer border-b border-border-subtle bg-surface-canvas p-0 transition-colors group-hover/addrow:bg-surface-raised/30"
+                />
+              )}
+            </tr>
+          </tfoot>
+        )}
       </table>
 
       {/* Context Menu */}
@@ -3256,6 +3283,7 @@ export const MeasurementGrid = memo(function MeasurementGrid({
             }
             return rows[menu.row] ? [rows[menu.row].id] : [];
           };
+          const contextRowIds = getTargetRowIds();
           return (
             <FloatingMenu
               x={menu.x}
@@ -3346,61 +3374,77 @@ export const MeasurementGrid = memo(function MeasurementGrid({
                 <Eraser className="h-3.5 w-3.5 text-ink-muted" />
                 {t("grid.clearCells")}
               </button>
-              <div className="my-1 border-t border-border-subtle" />
-              <button
-                type="button"
-                role="menuitem"
-                onClick={() => {
-                  const anchorId = rows[menu.row]?.id ?? null;
-                  setMenu(null);
-                  onInsertRows(anchorId, "above", 1);
-                }}
-                className="flex w-full items-center gap-2 px-3 py-1.5 text-left text-ink-secondary hover:bg-surface-raised hover:text-ink-primary"
-              >
-                <ArrowUpToLine className="h-3.5 w-3.5 text-ink-muted" />
-                {t("grid.insertRowAbove")}
-              </button>
-              <button
-                type="button"
-                role="menuitem"
-                onClick={() => {
-                  const anchorId = rows[menu.row]?.id ?? null;
-                  setMenu(null);
-                  onInsertRows(anchorId, "below", 1);
-                }}
-                className="flex w-full items-center gap-2 px-3 py-1.5 text-left text-ink-secondary hover:bg-surface-raised hover:text-ink-primary"
-              >
-                <ArrowDownToLine className="h-3.5 w-3.5 text-ink-muted" />
-                {t("grid.insertRowBelow")}
-              </button>
-              <button
-                type="button"
-                role="menuitem"
-                onClick={() => {
-                  const ids = getTargetRowIds();
-                  setMenu(null);
-                  if (ids.length > 0) onDuplicateRows(ids);
-                }}
-                className="flex w-full items-center gap-2 px-3 py-1.5 text-left text-ink-secondary hover:bg-surface-raised hover:text-ink-primary"
-              >
-                <Copy className="h-3.5 w-3.5 text-ink-muted" />
-                {t("measurement.duplicateRow")}
-              </button>
-              {rows.length > 1 && (
+              {(onInsertRows || onDuplicateRows) && contextRowIds.length > 0 && (
+                <div className="my-1 border-t border-border-subtle" />
+              )}
+              {onInsertRows && contextRowIds.length > 0 && (
+                <>
+                  <button
+                    type="button"
+                    role="menuitem"
+                    onClick={() => {
+                      const anchorId = contextRowIds[0];
+                      const count = contextRowIds.length;
+                      setMenu(null);
+                      if (anchorId) onInsertRows(anchorId, "above", count);
+                    }}
+                    className="flex w-full items-center gap-2 px-3 py-1.5 text-left text-ink-secondary hover:bg-surface-raised hover:text-ink-primary"
+                  >
+                    <ArrowUpToLine className="h-3.5 w-3.5 text-ink-muted" />
+                    {contextRowIds.length > 1
+                      ? t("grid.insertRowsAbove", { count: contextRowIds.length })
+                      : t("grid.insertRowAbove")}
+                  </button>
+                  <button
+                    type="button"
+                    role="menuitem"
+                    onClick={() => {
+                      const anchorId = contextRowIds[contextRowIds.length - 1];
+                      const count = contextRowIds.length;
+                      setMenu(null);
+                      if (anchorId) onInsertRows(anchorId, "below", count);
+                    }}
+                    className="flex w-full items-center gap-2 px-3 py-1.5 text-left text-ink-secondary hover:bg-surface-raised hover:text-ink-primary"
+                  >
+                    <ArrowDownToLine className="h-3.5 w-3.5 text-ink-muted" />
+                    {contextRowIds.length > 1
+                      ? t("grid.insertRowsBelow", { count: contextRowIds.length })
+                      : t("grid.insertRowBelow")}
+                  </button>
+                </>
+              )}
+              {onDuplicateRows && contextRowIds.length > 0 && (
+                <button
+                  type="button"
+                  role="menuitem"
+                  onClick={() => {
+                    setMenu(null);
+                    onDuplicateRows(contextRowIds);
+                  }}
+                  className="flex w-full items-center gap-2 px-3 py-1.5 text-left text-ink-secondary hover:bg-surface-raised hover:text-ink-primary"
+                >
+                  <Copy className="h-3.5 w-3.5 text-ink-muted" />
+                  {contextRowIds.length > 1
+                    ? t("grid.duplicateRows", { count: contextRowIds.length })
+                    : t("grid.duplicateRow")}
+                </button>
+              )}
+              {onDeleteRows && contextRowIds.length > 0 && rows.length > 1 && (
                 <>
                   <div className="my-1 border-t border-border-subtle" />
                   <button
                     type="button"
                     role="menuitem"
                     onClick={() => {
-                      const ids = getTargetRowIds();
                       setMenu(null);
-                      if (ids.length > 0) onDeleteRows(ids);
+                      onDeleteRows(contextRowIds);
                     }}
-                    className="flex w-full items-center gap-2 px-3 py-1.5 text-left text-rose-400 hover:bg-rose-950/60 hover:text-rose-300"
+                    className="flex w-full items-center gap-2 px-3 py-1.5 text-left text-accent-danger hover:bg-rose-950/60"
                   >
                     <Trash2 className="h-3.5 w-3.5" />
-                    {t("measurement.deleteRow")}
+                    {contextRowIds.length > 1
+                      ? t("grid.deleteRows", { count: contextRowIds.length })
+                      : t("grid.deleteRow")}
                   </button>
                 </>
               )}

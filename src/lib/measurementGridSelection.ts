@@ -626,9 +626,10 @@ export function resolveRowIndexFromPointerY(
   scrollTop: number,
   rowHeight: number,
   rowCount: number,
+  summaryHeight = 0,
 ): number {
   if (rowCount <= 0) return 0;
-  const dataY = clientY - containerTop - headerHeight + scrollTop;
+  const dataY = clientY - containerTop - headerHeight - summaryHeight + scrollTop;
   const idx = Math.floor(dataY / Math.max(1, rowHeight));
   return Math.max(0, Math.min(rowCount - 1, idx));
 }

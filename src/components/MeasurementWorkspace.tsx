@@ -2,8 +2,10 @@ import { memo, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   Check,
   Columns3,
+  Copy,
   CopyPlus,
   FileText,
+  ListPlus,
   Lock,
   Network,
   PanelRightClose,
@@ -208,6 +210,11 @@ export const MeasurementWorkspace = memo(function MeasurementWorkspace({
   // Per-dataset undo/redo stacks
   const [undoStack, setUndoStack] = useState<MeasurementDataset[]>([]);
   const [redoStack, setRedoStack] = useState<MeasurementDataset[]>([]);
+  const [gridSelection, setGridSelection] = useState<{
+    selectedRowIds: string[];
+    rowCount: number;
+    colCount: number;
+  }>({ selectedRowIds: [], rowCount: 0, colCount: 0 });
   const [focusColumnKeysRequest, setFocusColumnKeysRequest] = useState<{
     keys: string[];
     key: number;
@@ -252,7 +259,14 @@ export const MeasurementWorkspace = memo(function MeasurementWorkspace({
   useEffect(() => {
     setUndoStack([]);
     setRedoStack([]);
+    setGridSelection({ selectedRowIds: [], rowCount: 0, colCount: 0 });
   }, [activeDatasetId]);
+
+  useEffect(() => {
+    if (activeKindTab === "summary" || activeKindTab === "scope") {
+      setGridSelection({ selectedRowIds: [], rowCount: 0, colCount: 0 });
+    }
+  }, [activeKindTab]);
 
   useEffect(() => {
     if (!isActive) {
@@ -1177,27 +1191,93 @@ export const MeasurementWorkspace = memo(function MeasurementWorkspace({
               </div>
 
               <div className="flex shrink-0 items-center gap-1.5">
-                <IconButton
-                  variant="ghost"
-                  size="xs"
-                  aria-label={t("annotations.undoAria")}
-                  title={t("annotations.undoTitle")}
-                  disabled={undoStack.length === 0}
-                  onClick={handleUndo}
-                >
-                  <Undo2 className="h-3.5 w-3.5" />
-                </IconButton>
-                <IconButton
-                  variant="ghost"
-                  size="xs"
-                  aria-label={t("annotations.redoAria")}
-                  title={t("annotations.redoTitle")}
-                  disabled={redoStack.length === 0}
-                  onClick={handleRedo}
-                >
-                  <Redo2 className="h-3.5 w-3.5" />
-                </IconButton>
-                <div className="mx-0.5 h-3.5 w-px bg-border-subtle" />
+                {!readOnly && (
+                  <>
+                    <IconButton
+                      variant="ghost"
+                      size="xs"
+                      aria-label={t("annotations.undoAria")}
+                      title={t("annotations.undoTitle")}
+                      disabled={undoStack.length === 0}
+                      onClick={handleUndo}
+                    >
+                      <Undo2 className="h-3.5 w-3.5" />
+                    </IconButton>
+                    <IconButton
+                      variant="ghost"
+                      size="xs"
+                      aria-label={t("annotations.redoAria")}
+                      title={t("annotations.redoTitle")}
+                      disabled={redoStack.length === 0}
+                      onClick={handleRedo}
+                    >
+                      <Redo2 className="h-3.5 w-3.5" />
+                    </IconButton>
+                    <div className="mx-1 h-4 w-px bg-border-subtle" />
+                    <Button
+                      variant="primary"
+                      size="xs"
+                      onClick={() => handleInsertRows(null, "below", 1)}
+                    >
+                      <Plus className="h-3.5 w-3.5" />
+                      {t("annotations.addRow")}
+                    </Button>
+                    <Button
+                      variant="secondary"
+                      size="xs"
+                      title={t("annotations.insertRowsTitle")}
+                      disabled={gridSelection.selectedRowIds.length === 0}
+                      onClick={() => {
+                        const ids = gridSelection.selectedRowIds;
+                        if (ids.length === 0) return;
+                        handleInsertRows(
+                          ids[ids.length - 1],
+                          "below",
+                          ids.length,
+                        );
+                      }}
+                    >
+                      <ListPlus className="h-3.5 w-3.5" />
+                      {gridSelection.selectedRowIds.length > 1
+                        ? t("annotations.insertCount", {
+                            count: gridSelection.selectedRowIds.length,
+                          })
+                        : t("annotations.insert")}
+                    </Button>
+                    <Button
+                      variant="secondary"
+                      size="xs"
+                      title={t("annotations.duplicateRowsTitle")}
+                      disabled={gridSelection.selectedRowIds.length === 0}
+                      onClick={() =>
+                        handleDuplicateRows(gridSelection.selectedRowIds)
+                      }
+                    >
+                      <Copy className="h-3.5 w-3.5" />
+                      {gridSelection.selectedRowIds.length > 1
+                        ? t("annotations.duplicateCount", {
+                            count: gridSelection.selectedRowIds.length,
+                          })
+                        : t("annotations.duplicate")}
+                    </Button>
+                    <Button
+                      variant="danger"
+                      size="xs"
+                      disabled={gridSelection.selectedRowIds.length === 0}
+                      onClick={() =>
+                        handleDeleteRows(gridSelection.selectedRowIds)
+                      }
+                    >
+                      <Trash2 className="h-3.5 w-3.5" />
+                      {gridSelection.selectedRowIds.length > 1
+                        ? t("annotations.deleteCount", {
+                            count: gridSelection.selectedRowIds.length,
+                          })
+                        : t("annotations.delete")}
+                    </Button>
+                    <div className="mx-0.5 h-3.5 w-px bg-border-subtle" />
+                  </>
+                )}
                 <IconButton
                   variant="ghost"
                   size="xs"
@@ -1344,9 +1424,10 @@ export const MeasurementWorkspace = memo(function MeasurementWorkspace({
                     onRenameAttributeColumn={handleRenameAttributeColumn}
                     onReorderAttributeColumns={handleReorderAttributeColumns}
                     onDeleteAttributeColumn={handleDeleteAttributeColumn}
-                    onInsertRows={handleInsertRows}
-                    onDuplicateRows={handleDuplicateRows}
-                    onDeleteRows={handleDeleteRows}
+                    onInsertRows={readOnly ? undefined : handleInsertRows}
+                    onDuplicateRows={readOnly ? undefined : handleDuplicateRows}
+                    onDeleteRows={readOnly ? undefined : handleDeleteRows}
+                    onSelectionChange={setGridSelection}
                     onViewInDrawing={handleViewInDrawing}
                     onViewInAnnotations={handleViewInAnnotations}
                     onViewSupplementalPoints={handleViewSupplementalPoints}

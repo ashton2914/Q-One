@@ -417,6 +417,17 @@ describe("measurementGridSelection", () => {
       expect(resolveRowIndexFromPointerY(2000, 100, 66, 0, 28, 20)).toBe(19);
     });
 
+    it("resolves row index from pointer Y accounting for non-zero summaryHeight", () => {
+      // containerTop=100, headerHeight=66, summaryHeight=196 (7 summary rows), scrollTop=0, rowHeight=28, rowCount=20
+      // First data row starts at 100 + 66 + 196 = 362
+      expect(resolveRowIndexFromPointerY(362, 100, 66, 0, 28, 20, 196)).toBe(0);
+      expect(resolveRowIndexFromPointerY(390, 100, 66, 0, 28, 20, 196)).toBe(1);
+      // Pointer over summary rows clamps to 0
+      expect(resolveRowIndexFromPointerY(200, 100, 66, 0, 28, 20, 196)).toBe(0);
+      // With scrollTop=56 (2 rows): 362 + 28 = 390 -> row 3
+      expect(resolveRowIndexFromPointerY(390, 100, 66, 56, 28, 20, 196)).toBe(3);
+    });
+
     it("resolves col index across sticky attributes and scrolled measurement columns", () => {
       // rowHdrWidth=44, attrWidths=[100, 120] -> stickyLeftWidth=264
       // measOffsets=[0, 124, 248, 372] (3 measurement cols of width 124)
