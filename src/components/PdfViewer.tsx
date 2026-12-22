@@ -38,12 +38,18 @@ import {
   ScanText,
   SlidersHorizontal,
   Sparkles,
+  Star,
   TextCursor,
   Trash2,
   X,
   ZoomIn,
   ZoomOut,
 } from "lucide-react";
+import {
+  groupCompareAnnotsetOptions,
+  type CompareAnnotsetOption,
+  type CompareDrawingGroup,
+} from "../lib/annotsetCompare";
 import {
   canUseCompareTool,
   computeAnchoredScroll,
@@ -140,14 +146,7 @@ export interface DrawingSwitchOption {
   label: string;
 }
 
-export interface CompareAnnotsetOption {
-  drawingId: string;
-  annotsetId: string;
-  drawingLabel: string;
-  annotsetLabel: string;
-  annotationCount: number;
-  isSameDrawing: boolean;
-}
+export type { CompareAnnotsetOption, CompareDrawingGroup };
 
 export interface PdfViewerProps {
   isActive?: boolean;
@@ -1117,6 +1116,10 @@ export const PdfViewer = memo(function PdfViewer({
     y: number;
   } | null>(null);
   const compareButtonRef = useRef<HTMLButtonElement | null>(null);
+  const compareDrawingGroups = useMemo<CompareDrawingGroup[]>(
+    () => groupCompareAnnotsetOptions(compareAnnotsetOptions),
+    [compareAnnotsetOptions],
+  );
 
   // Active viewer tool: Hand (pan) vs Text Selection
   const [viewerTool, setViewerTool] = useState<ViewerTool>("hand");
@@ -2934,7 +2937,7 @@ export const PdfViewer = memo(function PdfViewer({
             role="menu"
             aria-label={t("viewer.compareMenuAria")}
             onPointerDown={(e) => e.stopPropagation()}
-            className="w-72 rounded-md border border-neutral-700 bg-neutral-950/95 p-1.5 text-xs text-neutral-200 shadow-2xl backdrop-blur-md"
+            className="w-80 rounded-md border border-neutral-700 bg-neutral-950/95 p-1.5 text-xs text-neutral-200 shadow-2xl backdrop-blur-md"
           >
             <div className="mb-1 flex items-center justify-between border-b border-neutral-800 px-2 py-1.5">
               <span className="text-[10px] font-semibold uppercase tracking-wider text-neutral-400">
@@ -2944,37 +2947,67 @@ export const PdfViewer = memo(function PdfViewer({
                 {compareAnnotsetOptions.length}
               </span>
             </div>
-            {compareAnnotsetOptions.length === 0 ? (
+            {compareDrawingGroups.length === 0 ? (
               <div className="px-2.5 py-3 text-[11px] leading-relaxed text-neutral-500">
                 {t("viewer.compareEmpty")}
               </div>
             ) : (
-              <div className="flex max-h-64 flex-col gap-0.5 overflow-y-auto">
-                {compareAnnotsetOptions.map((opt) => (
-                  <button
-                    key={`${opt.drawingId}:${opt.annotsetId}`}
-                    type="button"
-                    onClick={() => {
-                      setCompareMenuPos(null);
-                      onStartCompare(opt.drawingId, opt.annotsetId);
-                    }}
-                    className="flex w-full items-center justify-between gap-2 rounded px-2 py-1.5 text-left transition-colors hover:bg-neutral-800"
+              <div className="flex max-h-72 flex-col gap-1.5 overflow-y-auto py-0.5">
+                {compareDrawingGroups.map((group) => (
+                  <div
+                    key={group.drawingId}
+                    className="rounded border border-neutral-800/80 bg-neutral-900/40 p-1"
                   >
-                    <div className="min-w-0 flex-1">
-                      <div className="flex items-center gap-1.5">
-                        <span className="truncate font-mono text-[11px] font-medium text-neutral-100">
-                          {opt.drawingLabel}
+                    <div className="px-1.5 py-1">
+                      <div className="flex items-center justify-between gap-1.5">
+                        <span className="min-w-0 truncate font-mono text-[11px] font-semibold text-neutral-100">
+                          {group.versionLabel}
                         </span>
-                        <span className="text-neutral-600">·</span>
-                        <span className="truncate text-[11px] text-neutral-300">
-                          {opt.annotsetLabel}
-                        </span>
+                        <div className="flex shrink-0 items-center gap-1">
+                          {group.isLatestDrawing && (
+                            <span className="inline-flex items-center gap-0.5 rounded-full bg-amber-500/15 px-1.5 py-[1px] text-[9px] font-medium text-amber-300 ring-1 ring-amber-500/40">
+                              <Star className="h-2.5 w-2.5 fill-amber-400 text-amber-400" />
+                              {t("drawings.latest")}
+                            </span>
+                          )}
+                          {group.isCurrentDrawing && (
+                            <span className="inline-flex items-center rounded-full bg-neutral-800 px-1.5 py-[1px] text-[9px] font-medium text-neutral-300 ring-1 ring-neutral-700">
+                              {t("compare.currentLabel")}
+                            </span>
+                          )}
+                        </div>
                       </div>
+                      {group.drawingVersion && (
+                        <div
+                          title={group.filename}
+                          className="mt-0.5 truncate font-mono text-[10px] text-neutral-500"
+                        >
+                          {group.filename}
+                        </div>
+                      )}
                     </div>
-                    <span className="shrink-0 rounded bg-neutral-900 px-1.5 py-0.5 font-mono text-[10px] text-neutral-400 ring-1 ring-neutral-800">
-                      {opt.annotationCount}
-                    </span>
-                  </button>
+                    <div className="mt-0.5 flex flex-col gap-0.5 pl-2">
+                      {group.annotsets.map((opt) => (
+                        <button
+                          key={`${opt.drawingId}:${opt.annotsetId}`}
+                          type="button"
+                          role="menuitem"
+                          onClick={() => {
+                            setCompareMenuPos(null);
+                            onStartCompare(opt.drawingId, opt.annotsetId);
+                          }}
+                          className="flex w-full items-center justify-between gap-2 rounded px-2 py-1.5 text-left transition-colors hover:bg-neutral-800"
+                        >
+                          <span className="min-w-0 flex-1 truncate text-[11px] text-neutral-200">
+                            {opt.annotsetLabel}
+                          </span>
+                          <span className="shrink-0 rounded bg-neutral-900 px-1.5 py-0.5 font-mono text-[10px] text-neutral-400 ring-1 ring-neutral-800">
+                            {opt.annotationCount}
+                          </span>
+                        </button>
+                      ))}
+                    </div>
+                  </div>
                 ))}
               </div>
             )}
