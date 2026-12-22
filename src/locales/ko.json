@@ -1379,5 +1379,16 @@
   "dimensions.filterSelectAll": "전체 선택",
   "dimensions.filterDeselectAll": "전체 해제",
   "dimensions.linkedPointsMore": "더 보기 (+{count})",
-  "dimensions.linkedPointsLess": "접기"
+  "dimensions.linkedPointsLess": "접기",
+  "about.badgeNew": "새 버전",
+  "about.downloadingUpdate": "업데이트 다운로드 중…",
+  "about.downloadingProgress": "다운로드 진행률",
+  "about.readyToInstall": "설치 준비 완료",
+  "about.downloadUpdate": "업데이트 다운로드",
+  "about.restartAndUpdate": "재시작 및 업데이트",
+  "about.installingUpdate": "설치 중…",
+  "about.confirmRestartUnsaved": "저장되지 않은 변경 사항이 있습니다. 업데이트를 설치하기 위해 재시작하면 저장되지 않은 작업이 손실됩니다. 계속하시겠습니까?",
+  "preferences.updates.autoDownloadTitle": "백그라운드 자동 업데이트",
+  "preferences.updates.autoDownloadDesc": "백그라운드에서 새 버전을 조용히 확인하고 다운로드하여 재시작 시 바로 설치할 수 있도록 준비합니다.",
+  "preferences.updates.autoDownloadAria": "백그라운드 자동 업데이트"
 }

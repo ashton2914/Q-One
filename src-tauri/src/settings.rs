@@ -105,6 +105,10 @@ impl Default for SavedServerConnection {
     }
 }
 
+fn default_auto_download_updates() -> bool {
+    true
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 #[serde(rename_all = "camelCase", default)]
 pub struct AppSettings {
@@ -115,6 +119,8 @@ pub struct AppSettings {
     pub auto_save_enabled: bool,
     #[serde(default)]
     pub receive_pre_releases: bool,
+    #[serde(default = "default_auto_download_updates")]
+    pub auto_download_updates: bool,
     #[serde(default = "default_language")]
     pub language: String,
     #[serde(default = "default_ui_zoom")]
@@ -134,6 +140,7 @@ impl Default for AppSettings {
             drawing_sort_mode: default_drawing_sort_mode(),
             auto_save_enabled: false,
             receive_pre_releases: false,
+            auto_download_updates: default_auto_download_updates(),
             language: default_language(),
             ui_zoom: default_ui_zoom(),
             mcp: McpSettings::default(),
@@ -239,6 +246,7 @@ mod tests {
             drawing_sort_mode: "alpha_desc".to_string(),
             auto_save_enabled: true,
             receive_pre_releases: true,
+            auto_download_updates: false,
             language: "zh-CN".to_string(),
             ui_zoom: 1.25,
             mcp: McpSettings::default(),
@@ -288,6 +296,7 @@ mod tests {
         assert_eq!(loaded.mcp, McpSettings::default());
         assert_eq!(loaded.drawing_sort_mode, "alpha_asc");
         assert!(loaded.auto_save_enabled);
+        assert!(loaded.auto_download_updates);
         assert_eq!(loaded.language, "auto");
         assert_eq!(loaded.ui_zoom, DEFAULT_UI_ZOOM);
         let _ = fs::remove_dir_all(path.parent().unwrap().parent().unwrap().parent().unwrap());

@@ -1379,5 +1379,16 @@
   "dimensions.filterSelectAll": "Tout sélectionner",
   "dimensions.filterDeselectAll": "Tout désélectionner",
   "dimensions.linkedPointsMore": "Plus (+{count})",
-  "dimensions.linkedPointsLess": "Réduire"
+  "dimensions.linkedPointsLess": "Réduire",
+  "about.badgeNew": "Nouveau",
+  "about.downloadingUpdate": "Téléchargement de la mise à jour…",
+  "about.downloadingProgress": "Progression du téléchargement",
+  "about.readyToInstall": "Mise à jour prête à installer",
+  "about.downloadUpdate": "Télécharger la mise à jour",
+  "about.restartAndUpdate": "Redémarrer et mettre à jour",
+  "about.installingUpdate": "Installation…",
+  "about.confirmRestartUnsaved": "Vous avez des modifications non enregistrées. Redémarrer pour installer la mise à jour annulera le travail non enregistré. Continuer ?",
+  "preferences.updates.autoDownloadTitle": "Mises à jour automatiques en arrière-plan",
+  "preferences.updates.autoDownloadDesc": "Vérifier et télécharger silencieusement les nouvelles versions en arrière-plan afin qu’elles soient prêtes lors du redémarrage.",
+  "preferences.updates.autoDownloadAria": "Mises à jour automatiques en arrière-plan"
 }

@@ -79,11 +79,20 @@ import {
   type ServerUnitEnvelope,
 } from "./lib/serverSync";
 import {
+  checkForUpdates,
   clearRemoteCachedBlobs,
+  downloadAvailableUpdate,
+  getUpdateState,
+  installDownloadedUpdate,
   loadLocalWorkspaceState,
   saveLocalWorkspaceState,
   setRemoteBlobResolver,
+  subscribeUpdateState,
 } from "./lib/tauriApi";
+import {
+  INITIAL_UPDATE_STATE,
+  type UpdateStateSnapshot,
+} from "./lib/updateState";
 import {
   buildWorkspaceStateKey,
   resolveRestoredPartAndDrawing,
@@ -593,6 +602,7 @@ export default function App() {
     drawingSortMode: "custom",
     autoSaveEnabled: false,
     receivePreReleases: false,
+    autoDownloadUpdates: true,
     language: DEFAULT_LANGUAGE_PREFERENCE,
     uiZoom: DEFAULT_UI_ZOOM,
     mcp: { ...DEFAULT_MCP_SETTINGS },
@@ -605,6 +615,8 @@ export default function App() {
   );
   const t = useMemo(() => createTranslator(activeLocale), [activeLocale]);
   const [mcpStatus, setMcpStatus] = useState<McpServerStatus | null>(null);
+  const [updateState, setUpdateState] =
+    useState<UpdateStateSnapshot>(INITIAL_UPDATE_STATE);
   const [projectDrawingSortMode, setProjectDrawingSortMode] =
     useState<DrawingSortMode>("custom");
   const [expandedDrawingIds, setExpandedDrawingIds] = useState<string[]>([]);
@@ -864,8 +876,26 @@ export default function App() {
         pdfDisplaySaveTimerRef.current = null;
       }
       void saveAppSettings(normalizedPatch);
+      if (
+        normalizedPatch.receivePreReleases !== undefined ||
+        normalizedPatch.autoDownloadUpdates !== undefined
+      ) {
+        const nextPre =
+          normalizedPatch.receivePreReleases ?? appSettings.receivePreReleases;
+        const nextAuto =
+          normalizedPatch.autoDownloadUpdates ?? appSettings.autoDownloadUpdates;
+        void checkForUpdates({
+          includePreReleases: nextPre,
+          autoDownload: nextAuto,
+          silent: true,
+        }).then(setUpdateState).catch(() => {});
+      }
     },
-    [schedulePdfDisplaySave],
+    [
+      appSettings.autoDownloadUpdates,
+      appSettings.receivePreReleases,
+      schedulePdfDisplaySave,
+    ],
   );
 
   useEffect(() => {
@@ -1020,6 +1050,58 @@ export default function App() {
     useState<PointGroupCalibration | null>(null);
   const [focusNameKey, setFocusNameKey] = useState<number>(0);
   const [isDirty, setIsDirty] = useState<boolean>(false);
+
+  useEffect(() => {
+    let disposed = false;
+    let unlisten: (() => void) | undefined;
+    void getUpdateState().then((snapshot) => {
+      if (!disposed) {
+        setUpdateState(snapshot);
+      }
+    });
+    void subscribeUpdateState((snapshot) => {
+      if (!disposed) {
+        setUpdateState(snapshot);
+      }
+    }).then((fn) => {
+      if (disposed) {
+        fn();
+      } else {
+        unlisten = fn;
+      }
+    });
+    return () => {
+      disposed = true;
+      unlisten?.();
+    };
+  }, []);
+
+  const handleCheckForUpdates = useCallback(async () => {
+    const snapshot = await checkForUpdates({
+      includePreReleases: appSettings.receivePreReleases,
+      autoDownload: appSettings.autoDownloadUpdates,
+      silent: false,
+    });
+    setUpdateState(snapshot);
+  }, [appSettings.autoDownloadUpdates, appSettings.receivePreReleases]);
+
+  const handleDownloadUpdate = useCallback(async () => {
+    const snapshot = await downloadAvailableUpdate(
+      appSettings.receivePreReleases,
+    );
+    setUpdateState(snapshot);
+  }, [appSettings.receivePreReleases]);
+
+  const handleInstallUpdate = useCallback(async () => {
+    if (isDirty) {
+      const proceed = await confirmAction(t("about.confirmRestartUnsaved"), {
+        title: t("app.unsavedChangesTitle"),
+        kind: "warning",
+      });
+      if (!proceed) return;
+    }
+    await installDownloadedUpdate();
+  }, [isDirty, t]);
   const [status, setStatus] = useState<StatusMessage | null>(null);
   const [fileDropOverlay, setFileDropOverlay] = useState<Exclude<
     DroppedProjectResolution,
@@ -9061,6 +9143,7 @@ export default function App() {
         onOpenPreferences={() => setPreferencesOpen(true)}
         onOpenAbout={() => setAboutModalMode("about")}
         onCheckUpdates={() => setAboutModalMode("update")}
+        updateState={updateState}
       />
       )}
 
@@ -10022,6 +10105,10 @@ export default function App() {
         open={aboutModalMode !== null}
         initialMode={aboutModalMode ?? "about"}
         receivePreReleases={appSettings.receivePreReleases}
+        updateState={updateState}
+        onCheckForUpdates={handleCheckForUpdates}
+        onDownloadUpdate={handleDownloadUpdate}
+        onInstallUpdate={handleInstallUpdate}
         onOpenPreferences={() => setPreferencesOpen(true)}
         onClose={() => setAboutModalMode(null)}
       />

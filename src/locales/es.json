@@ -1379,5 +1379,16 @@
   "dimensions.filterSelectAll": "Seleccionar todo",
   "dimensions.filterDeselectAll": "Deseleccionar todo",
   "dimensions.linkedPointsMore": "Más (+{count})",
-  "dimensions.linkedPointsLess": "Menos"
+  "dimensions.linkedPointsLess": "Menos",
+  "about.badgeNew": "Nuevo",
+  "about.downloadingUpdate": "Descargando actualización…",
+  "about.downloadingProgress": "Progreso de descarga",
+  "about.readyToInstall": "Actualización lista para instalar",
+  "about.downloadUpdate": "Descargar actualización",
+  "about.restartAndUpdate": "Reiniciar y actualizar",
+  "about.installingUpdate": "Instalando…",
+  "about.confirmRestartUnsaved": "Tienes cambios sin guardar. Reiniciar para instalar la actualización descartará el trabajo no guardado. ¿Continuar?",
+  "preferences.updates.autoDownloadTitle": "Actualizaciones automáticas en segundo plano",
+  "preferences.updates.autoDownloadDesc": "Buscar y descargar nuevas versiones en segundo plano de forma silenciosa para que estén listas al reiniciar.",
+  "preferences.updates.autoDownloadAria": "Actualizaciones automáticas en segundo plano"
 }

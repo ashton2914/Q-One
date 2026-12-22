@@ -1379,5 +1379,16 @@
   "dimensions.filterSelectAll": "Chọn tất cả",
   "dimensions.filterDeselectAll": "Bỏ chọn tất cả",
   "dimensions.linkedPointsMore": "Thêm (+{count})",
-  "dimensions.linkedPointsLess": "Thu gọn"
+  "dimensions.linkedPointsLess": "Thu gọn",
+  "about.badgeNew": "Mới",
+  "about.downloadingUpdate": "Đang tải bản cập nhật…",
+  "about.downloadingProgress": "Tiến trình tải",
+  "about.readyToInstall": "Sẵn sàng cài đặt",
+  "about.downloadUpdate": "Tải bản cập nhật",
+  "about.restartAndUpdate": "Khởi động lại & Cập nhật",
+  "about.installingUpdate": "Đang cài đặt…",
+  "about.confirmRestartUnsaved": "Bạn có thay đổi chưa lưu. Khởi động lại để cài đặt bản cập nhật sẽ làm mất các thay đổi chưa lưu. Tiếp tục?",
+  "preferences.updates.autoDownloadTitle": "Tự động cập nhật nền",
+  "preferences.updates.autoDownloadDesc": "Âm thầm kiểm tra và tải xuống phiên bản mới ở chế độ nền để sẵn sàng cài đặt khi khởi động lại.",
+  "preferences.updates.autoDownloadAria": "Tự động cập nhật nền"
 }

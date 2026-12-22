@@ -1379,5 +1379,16 @@
   "dimensions.filterSelectAll": "すべて選択",
   "dimensions.filterDeselectAll": "すべて解除",
   "dimensions.linkedPointsMore": "他ページ (+{count})",
-  "dimensions.linkedPointsLess": "折りたたむ"
+  "dimensions.linkedPointsLess": "折りたたむ",
+  "about.badgeNew": "新着",
+  "about.downloadingUpdate": "アップデートをダウンロード中…",
+  "about.downloadingProgress": "ダウンロード進捗",
+  "about.readyToInstall": "インストールの準備完了",
+  "about.downloadUpdate": "アップデートをダウンロード",
+  "about.restartAndUpdate": "再起動して更新",
+  "about.installingUpdate": "インストール中…",
+  "about.confirmRestartUnsaved": "未保存の変更があります。更新を適用するため再起動すると未保存の作業が失われます。続行しますか？",
+  "preferences.updates.autoDownloadTitle": "バックグラウンド自動更新",
+  "preferences.updates.autoDownloadDesc": "新しいバージョンをバックグラウンドで静かに確認・ダウンロードし、再起動時にすぐ更新できるようにします。",
+  "preferences.updates.autoDownloadAria": "バックグラウンド自動更新"
 }
