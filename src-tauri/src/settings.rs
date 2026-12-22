@@ -107,6 +107,36 @@ impl Default for SavedServerConnection {
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 #[serde(rename_all = "camelCase", default)]
+pub struct RecentProjectEntry {
+    pub id: String,
+    pub kind: String,
+    pub name: String,
+    pub last_opened_at: String,
+    pub file_path: Option<String>,
+    pub server_id: Option<String>,
+    pub server_label: Option<String>,
+    pub server_url: Option<String>,
+    pub project_id: Option<String>,
+}
+
+impl Default for RecentProjectEntry {
+    fn default() -> Self {
+        Self {
+            id: String::new(),
+            kind: "local".to_string(),
+            name: String::new(),
+            last_opened_at: String::new(),
+            file_path: None,
+            server_id: None,
+            server_label: None,
+            server_url: None,
+            project_id: None,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[serde(rename_all = "camelCase", default)]
 pub struct AppSettings {
     pub pdf_display: PdfDisplaySettings,
     #[serde(default = "default_drawing_sort_mode")]
@@ -124,6 +154,8 @@ pub struct AppSettings {
     #[serde(default)]
     pub saved_servers: Vec<SavedServerConnection>,
     #[serde(default)]
+    pub recent_projects: Vec<RecentProjectEntry>,
+    #[serde(default)]
     pub prefer_high_performance_gpu: bool,
 }
 
@@ -138,6 +170,7 @@ impl Default for AppSettings {
             ui_zoom: default_ui_zoom(),
             mcp: McpSettings::default(),
             saved_servers: Vec::new(),
+            recent_projects: Vec::new(),
             prefer_high_performance_gpu: false,
         }
     }
@@ -201,6 +234,17 @@ pub fn save_app_settings(settings: AppSettings) -> Result<(), String> {
     save_settings_to_path(&path, &settings)
 }
 
+#[tauri::command]
+pub fn check_files_exist(paths: Vec<String>) -> std::collections::HashMap<String, bool> {
+    paths
+        .into_iter()
+        .map(|p| {
+            let exists = Path::new(&p).is_file();
+            (p, exists)
+        })
+        .collect()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -243,6 +287,7 @@ mod tests {
             ui_zoom: 1.25,
             mcp: McpSettings::default(),
             saved_servers: Vec::new(),
+            recent_projects: Vec::new(),
             prefer_high_performance_gpu: false,
         };
         save_settings_to_path(&path, &custom).unwrap();
@@ -358,6 +403,58 @@ mod tests {
         let loaded_gpu = load_settings_from_path(&path).unwrap();
         assert!(loaded_gpu.prefer_high_performance_gpu);
 
+        let _ = fs::remove_dir_all(path.parent().unwrap().parent().unwrap().parent().unwrap());
+    }
+
+    #[test]
+    fn saves_and_loads_recent_projects_round_trip() {
+        let path = unique_temp_settings_path();
+        let mut custom = AppSettings::default();
+        custom.recent_projects = vec![
+            RecentProjectEntry {
+                id: "local:/tmp/demo.qone".to_string(),
+                kind: "local".to_string(),
+                name: "Demo Project".to_string(),
+                last_opened_at: "2026-12-22T09:00:00Z".to_string(),
+                file_path: Some("/tmp/demo.qone".to_string()),
+                server_id: None,
+                server_label: None,
+                server_url: None,
+                project_id: None,
+            },
+            RecentProjectEntry {
+                id: "remote:srv-1:proj-1".to_string(),
+                kind: "remote".to_string(),
+                name: "Remote Project".to_string(),
+                last_opened_at: "2026-12-22T08:30:00Z".to_string(),
+                file_path: None,
+                server_id: Some("srv-1".to_string()),
+                server_label: Some("Lab Server".to_string()),
+                server_url: Some("http://192.168.1.50:8742".to_string()),
+                project_id: Some("proj-1".to_string()),
+            },
+        ];
+        save_settings_to_path(&path, &custom).unwrap();
+        let loaded = load_settings_from_path(&path).unwrap();
+        assert_eq!(loaded.recent_projects, custom.recent_projects);
+        let _ = fs::remove_dir_all(path.parent().unwrap().parent().unwrap().parent().unwrap());
+    }
+
+    #[test]
+    fn check_files_exist_reports_existing_and_missing_files() {
+        let path = unique_temp_settings_path();
+        if let Some(parent) = path.parent() {
+            fs::create_dir_all(parent).unwrap();
+        }
+        fs::write(&path, b"{}").unwrap();
+        let existing_str = path.to_string_lossy().to_string();
+        let missing_str = path
+            .with_file_name("does-not-exist.qone")
+            .to_string_lossy()
+            .to_string();
+        let result = check_files_exist(vec![existing_str.clone(), missing_str.clone()]);
+        assert_eq!(result.get(&existing_str), Some(&true));
+        assert_eq!(result.get(&missing_str), Some(&false));
         let _ = fs::remove_dir_all(path.parent().unwrap().parent().unwrap().parent().unwrap());
     }
 }
