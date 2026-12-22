@@ -30,6 +30,11 @@ import {
   resolvePreviewKeyAction,
   type ViewerPanKey,
 } from "../lib/viewerState";
+import {
+  isWindowsPlatform,
+  shouldSmoothWindowsWheel,
+  stepSmoothScroll,
+} from "../lib/smoothWheel";
 import { getDrawingBytes } from "../lib/tauriApi";
 import { useI18n } from "../contexts/I18nContext";
 import { usePdfDisplay } from "../contexts/PdfDisplayContext";
@@ -85,6 +90,10 @@ export function MeasurementDimensionPdfPreview({
     panX: 0,
     panY: 0,
   });
+  const viewRef = useRef(view);
+  viewRef.current = view;
+  const wheelPanRafRef = useRef<number | null>(null);
+  const wheelPanTargetRef = useRef<{ panX: number; panY: number } | null>(null);
 
   const pdfDocCacheRef = useRef<{
     drawingId: string;
@@ -447,11 +456,48 @@ export function MeasurementDimensionPdfPreview({
     const isMacPlatform =
       typeof navigator !== "undefined" &&
       /mac/i.test(`${navigator.platform ?? ""} ${navigator.userAgent ?? ""}`);
+    const isWinPlatform = isWindowsPlatform();
+
+    const cancelWheelPan = () => {
+      if (wheelPanRafRef.current !== null) {
+        cancelAnimationFrame(wheelPanRafRef.current);
+        wheelPanRafRef.current = null;
+      }
+      wheelPanTargetRef.current = null;
+    };
+
+    const startWheelPanLoop = () => {
+      if (wheelPanRafRef.current !== null) return;
+      let lastTime = performance.now();
+      const tick = (now: number) => {
+        wheelPanRafRef.current = null;
+        const target = wheelPanTargetRef.current;
+        if (!target) return;
+        const dtMs = Math.min(64, Math.max(0, now - lastTime));
+        lastTime = now;
+        const cur = viewRef.current;
+        const nextPanX = stepSmoothScroll(cur.panX, target.panX, dtMs);
+        const nextPanY = stepSmoothScroll(cur.panY, target.panY, dtMs);
+        setView((prev) => {
+          const next = { ...prev, panX: nextPanX, panY: nextPanY };
+          viewRef.current = next;
+          return next;
+        });
+        if (nextPanX === target.panX && nextPanY === target.panY) {
+          wheelPanTargetRef.current = null;
+          return;
+        }
+        wheelPanRafRef.current = requestAnimationFrame(tick);
+      };
+      wheelPanRafRef.current = requestAnimationFrame(tick);
+    };
+
     const onWheel = (e: WheelEvent) => {
       e.preventDefault();
       e.stopPropagation();
 
       if (e.metaKey || e.ctrlKey) {
+        cancelWheelPan();
         const rect = el.getBoundingClientRect();
         const anchorX = e.clientX - rect.left;
         const anchorY = e.clientY - rect.top;
@@ -480,6 +526,18 @@ export function MeasurementDimensionPdfPreview({
 
       const { dx, dy } = computeWheelPanDelta(e, viewportSize);
       if (dx === 0 && dy === 0) return;
+
+      if (shouldSmoothWindowsWheel(e, isWinPlatform)) {
+        const base = wheelPanTargetRef.current ?? viewRef.current;
+        wheelPanTargetRef.current = {
+          panX: base.panX - dx,
+          panY: base.panY - dy,
+        };
+        startWheelPanLoop();
+        return;
+      }
+
+      cancelWheelPan();
       setView((prev) => ({
         ...prev,
         panX: prev.panX - dx,
@@ -487,7 +545,12 @@ export function MeasurementDimensionPdfPreview({
       }));
     };
     el.addEventListener("wheel", onWheel, { passive: false });
-    return () => el.removeEventListener("wheel", onWheel);
+    el.addEventListener("pointerdown", cancelWheelPan, { passive: true });
+    return () => {
+      el.removeEventListener("wheel", onWheel);
+      el.removeEventListener("pointerdown", cancelWheelPan);
+      cancelWheelPan();
+    };
   }, [baseScale, firstMarker, viewportSize]);
 
   useEffect(() => {

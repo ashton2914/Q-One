@@ -1,4 +1,5 @@
 import { resolveMenuBarBreadcrumb } from "./lib/menuBreadcrumb";
+import { installWindowsSmoothWheel } from "./lib/smoothWheel";
 import { resolveWindowTitleLabel } from "./lib/windowTitle";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Util, getDocument, type PDFDocumentProxy } from "pdfjs-dist";
@@ -922,6 +923,8 @@ export default function App() {
   useEffect(() => {
     void applyUiZoom(appSettings.uiZoom);
   }, [appSettings.uiZoom]);
+
+  useEffect(() => installWindowsSmoothWheel(), []);
 
   useEffect(() => {
     let cancelled = false;

@@ -77,6 +77,11 @@ import {
   type ViewerPanKey,
   type ViewerTool,
 } from "../lib/viewerState";
+import {
+  isWindowsPlatform,
+  shouldSmoothWindowsWheel,
+  stepSmoothScroll,
+} from "../lib/smoothWheel";
 import { BalloonOverlay } from "./BalloonOverlay";
 import { GridOverlay } from "./GridOverlay";
 import { FloatingMenu } from "./ui";
@@ -1385,6 +1390,15 @@ export const PdfViewer = memo(function PdfViewer({
   const [isPanning, setIsPanning] = useState<boolean>(false);
   const panRef = useRef<PanState | null>(null);
   const panRafRef = useRef<number | null>(null);
+  const wheelPanRafRef = useRef<number | null>(null);
+  const wheelPanTargetRef = useRef<{ left: number; top: number } | null>(null);
+  const cancelWheelPanAnimation = useCallback(() => {
+    if (wheelPanRafRef.current !== null) {
+      window.cancelAnimationFrame(wheelPanRafRef.current);
+      wheelPanRafRef.current = null;
+    }
+    wheelPanTargetRef.current = null;
+  }, []);
   const emptyClickRef = useRef<{
     pointerId: number;
     startX: number;
@@ -1607,6 +1621,7 @@ export const PdfViewer = memo(function PdfViewer({
   );
 
   const startSmoothZoomAnimation = useCallback(() => {
+    cancelWheelPanAnimation();
     if (zoomRafRef.current !== null) return;
 
     const step = () => {
@@ -2280,11 +2295,12 @@ export const PdfViewer = memo(function PdfViewer({
   }, [fitRequestKey, firstPageSize, pageSizes, onZoomChange]);
 
   const scrollToPage = useCallback((targetPage: number) => {
+    cancelWheelPanAnimation();
     const el = pageElsRef.current.get(targetPage);
     if (el) {
       el.scrollIntoView({ behavior: "smooth", block: "start" });
     }
-  }, []);
+  }, [cancelWheelPanAnimation]);
 
   // Respond to external scroll requests (e.g. clicking a dimension in the sidebar -> auto-zoom if needed & center union region)
   useEffect(() => {
@@ -2411,6 +2427,7 @@ export const PdfViewer = memo(function PdfViewer({
         window.cancelAnimationFrame(panRafRef.current);
         panRafRef.current = null;
       }
+      cancelWheelPanAnimation();
       pendingCenterRegionRef.current = null;
       centerRegionNow(wasActive ? "smooth" : "auto");
       return;
@@ -2487,12 +2504,36 @@ export const PdfViewer = memo(function PdfViewer({
   // - Cmd/Ctrl + wheel (or macOS trackpad pinch) zooms smoothly around cursor
   // - Plain 2-finger trackpad / wheel pans freely in 2D (no macOS axis-locking)
   const wheelPanRemainderRef = useRef({ x: 0, y: 0, lastTime: 0 });
+
   useEffect(() => {
     const el = containerRef.current;
     if (!el) return;
     const isMacPlatform =
       typeof navigator !== "undefined" &&
       /mac/i.test(`${navigator.platform ?? ""} ${navigator.userAgent ?? ""}`);
+    const isWinPlatform = isWindowsPlatform();
+    const startWheelPanLoop = () => {
+      if (wheelPanRafRef.current !== null) return;
+      let lastTime = performance.now();
+      const tick = (now: number) => {
+        wheelPanRafRef.current = null;
+        const target = wheelPanTargetRef.current;
+        if (!target) return;
+        const dtMs = Math.min(64, Math.max(0, now - lastTime));
+        lastTime = now;
+        const nextLeft = stepSmoothScroll(el.scrollLeft, target.left, dtMs);
+        const nextTop = stepSmoothScroll(el.scrollTop, target.top, dtMs);
+        el.scrollLeft = nextLeft;
+        el.scrollTop = nextTop;
+        if (nextLeft === target.left && nextTop === target.top) {
+          wheelPanTargetRef.current = null;
+          return;
+        }
+        wheelPanRafRef.current = window.requestAnimationFrame(tick);
+      };
+      wheelPanRafRef.current = window.requestAnimationFrame(tick);
+    };
+
     const handleWheel = (e: WheelEvent) => {
       if ((e.target as HTMLElement | null)?.closest?.("[data-floating-menu='true']")) {
         return;
@@ -2500,6 +2541,7 @@ export const PdfViewer = memo(function PdfViewer({
       e.preventDefault();
 
       if (e.metaKey || e.ctrlKey) {
+        cancelWheelPanAnimation();
         pendingCenterRegionRef.current = null;
         zoomAnchorRef.current = captureZoomAnchor(e.clientX, e.clientY);
         const inputMode = detectWheelZoomInputMode(e, isMacPlatform);
@@ -2521,6 +2563,25 @@ export const PdfViewer = memo(function PdfViewer({
       });
       if (dx === 0 && dy === 0) return;
 
+      const maxScrollLeft = Math.max(0, el.scrollWidth - el.clientWidth);
+      const maxScrollTop = Math.max(0, el.scrollHeight - el.clientHeight);
+
+      if (shouldSmoothWindowsWheel(e, isWinPlatform)) {
+        const baseLeft = wheelPanTargetRef.current
+          ? wheelPanTargetRef.current.left
+          : el.scrollLeft;
+        const baseTop = wheelPanTargetRef.current
+          ? wheelPanTargetRef.current.top
+          : el.scrollTop;
+        wheelPanTargetRef.current = {
+          left: Math.max(0, Math.min(maxScrollLeft, baseLeft + dx)),
+          top: Math.max(0, Math.min(maxScrollTop, baseTop + dy)),
+        };
+        startWheelPanLoop();
+        return;
+      }
+
+      cancelWheelPanAnimation();
       const now = performance.now();
       const rem = wheelPanRemainderRef.current;
       if (now - rem.lastTime > 120) {
@@ -2531,8 +2592,6 @@ export const PdfViewer = memo(function PdfViewer({
 
       const totalDx = dx + rem.x;
       const totalDy = dy + rem.y;
-      const maxScrollLeft = Math.max(0, el.scrollWidth - el.clientWidth);
-      const maxScrollTop = Math.max(0, el.scrollHeight - el.clientHeight);
       const prevLeft = el.scrollLeft;
       const prevTop = el.scrollTop;
       const targetLeft = Math.max(0, Math.min(maxScrollLeft, prevLeft + totalDx));
@@ -2547,8 +2606,11 @@ export const PdfViewer = memo(function PdfViewer({
       rem.y = targetTop <= 0 || targetTop >= maxScrollTop ? 0 : totalDy - appliedDy;
     };
     el.addEventListener("wheel", handleWheel, { passive: false });
-    return () => el.removeEventListener("wheel", handleWheel);
-  }, [captureZoomAnchor, startSmoothZoomAnimation]);
+    return () => {
+      el.removeEventListener("wheel", handleWheel);
+      cancelWheelPanAnimation();
+    };
+  }, [cancelWheelPanAnimation, captureZoomAnchor, startSmoothZoomAnimation]);
 
   // Smooth click-and-drag panning on the PDF viewport
   const runSmoothPan = useCallback(() => {
@@ -2577,6 +2639,7 @@ export const PdfViewer = memo(function PdfViewer({
     clientX: number,
     clientY: number,
   ) => {
+    cancelWheelPanAnimation();
     el.setPointerCapture(pointerId);
     panRef.current = {
       pointerId,
