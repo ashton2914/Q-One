@@ -57,6 +57,7 @@ import {
   updateMetrologyDimensionEntry,
   type MetrologyFilterStatus,
 } from "../lib/metrology";
+import { findFirstVisibleFigureForCoords } from "../lib/metrologyGeometry";
 import {
   buildMetrologyVerifyColumns,
   generateVerifyStudyRows,
@@ -849,11 +850,70 @@ export const MetrologyWorkspace = memo(function MetrologyWorkspace({
 
   const handleClickMtdMention = (
     candidate: Extract<MetrologyMentionCandidate, { group: "mtd" }>,
+    clickedMode: "lab" | "gage",
   ) => {
+    const labFigs =
+      currentEntry && activeDesign
+        ? ensureDefaultLabDrawingFigures({
+            figures: currentEntry.labFigures,
+            dimension: activeDimension,
+            boundDrawingId: activeDesign.drawingId,
+          })
+        : [];
+    const gageFigs = currentEntry?.gageFigures ?? [];
+    const ordered =
+      clickedMode === "lab"
+        ? [
+            ...labFigs.map((fig) => ({ mode: "lab" as const, fig })),
+            ...gageFigs.map((fig) => ({ mode: "gage" as const, fig })),
+          ]
+        : [
+            ...gageFigs.map((fig) => ({ mode: "gage" as const, fig })),
+            ...labFigs.map((fig) => ({ mode: "lab" as const, fig })),
+          ];
+
+    const getCoordsForFigure = (fig: (typeof ordered)[number]["fig"]) => {
+      const coords: Array<{ x: number; y: number }> = [];
+      if (candidate.elementKind === "point") {
+        for (const p of fig.points) {
+          if (
+            p.id === candidate.elementId ||
+            p.refPointId === candidate.elementId
+          ) {
+            coords.push({ x: p.x, y: p.y });
+          }
+        }
+      } else if (candidate.elementKind === "line") {
+        const ln = fig.lines.find((l) => l.id === candidate.elementId);
+        if (ln) {
+          coords.push({ x: ln.x1, y: ln.y1 }, { x: ln.x2, y: ln.y2 });
+        }
+      } else if (candidate.elementKind === "circle") {
+        const cir = (fig.circles ?? []).find(
+          (c) => c.id === candidate.elementId,
+        );
+        if (cir) coords.push({ x: cir.cx, y: cir.cy });
+      } else if (candidate.elementKind === "ellipse") {
+        const el = (fig.ellipses ?? []).find(
+          (e) => e.id === candidate.elementId,
+        );
+        if (el) coords.push({ x: el.cx, y: el.cy });
+      }
+      return coords;
+    };
+
+    const visibleFig = findFirstVisibleFigureForCoords(
+      ordered.map((o) => o.fig),
+      getCoordsForFigure,
+    );
+    const matched = visibleFig
+      ? ordered.find((o) => o.fig.id === visibleFig.id)
+      : undefined;
+
     setHighlightState((prev) => ({
-      figureMode: candidate.figureMode,
+      figureMode: matched ? matched.mode : candidate.figureMode,
       request: {
-        figureId: candidate.figureId,
+        figureId: matched ? matched.fig.id : candidate.figureId,
         elementKind: candidate.elementKind,
         elementId: candidate.elementId,
         key: (prev?.request.key ?? 0) + 1,
@@ -864,6 +924,7 @@ export const MetrologyWorkspace = memo(function MetrologyWorkspace({
 
   const handleClickAnnotMention = (
     candidate: Extract<MetrologyMentionCandidate, { group: "annot" }>,
+    clickedMode: "lab" | "gage",
   ) => {
     if (
       candidate.annotTargetKind === "point" ||
@@ -898,20 +959,70 @@ export const MetrologyWorkspace = memo(function MetrologyWorkspace({
           })
         : [];
       const gageFigs = currentEntry?.gageFigures ?? [];
-      const matchesPage = (f: { sourceKind: string; drawingId?: string | null; page?: number | null }) =>
+      const ordered =
+        clickedMode === "lab"
+          ? [
+              ...labFigs.map((fig) => ({ mode: "lab" as const, fig })),
+              ...gageFigs.map((fig) => ({ mode: "gage" as const, fig })),
+            ]
+          : [
+              ...gageFigs.map((fig) => ({ mode: "gage" as const, fig })),
+              ...labFigs.map((fig) => ({ mode: "lab" as const, fig })),
+            ];
+
+      const idSet = new Set(targetPointIds);
+      const getCoordsForFigure = (fig: (typeof ordered)[number]["fig"]) => {
+        const coords: Array<{ x: number; y: number }> = [];
+        const figPage = fig.page ?? 1;
+        if (
+          fig.sourceKind === "pdf" &&
+          fig.drawingId === activeDesign.drawingId &&
+          (targetPage === null || figPage === targetPage)
+        ) {
+          for (const pt of activeDrawingPoints) {
+            if (
+              idSet.has(pt.id) &&
+              pt.marker &&
+              pt.marker.drawingId === fig.drawingId &&
+              pt.marker.page === figPage
+            ) {
+              coords.push({ x: pt.marker.x, y: pt.marker.y });
+            }
+          }
+        }
+        for (const pt of fig.points) {
+          if (pt.refDrawingPointId && idSet.has(pt.refDrawingPointId)) {
+            coords.push({ x: pt.x, y: pt.y });
+          }
+        }
+        return coords;
+      };
+
+      const visibleFig = findFirstVisibleFigureForCoords(
+        ordered.map((o) => o.fig),
+        getCoordsForFigure,
+      );
+      const matchedVisible = visibleFig
+        ? ordered.find((o) => o.fig.id === visibleFig.id)
+        : undefined;
+
+      const matchesPage = (f: {
+        sourceKind: string;
+        drawingId?: string | null;
+        page?: number | null;
+      }) =>
         f.sourceKind === "pdf" &&
         f.drawingId === activeDesign.drawingId &&
         (targetPage === null || (f.page ?? 1) === targetPage);
 
-      const labMatch = labFigs.find(matchesPage);
-      const gageMatch = gageFigs.find(matchesPage);
-      const targetFig = labMatch ?? gageMatch;
-      if (!targetFig) return;
+      const fallbackMatch = ordered.find((o) => matchesPage(o.fig));
+      const target = matchedVisible ?? fallbackMatch;
+      if (!target) return;
 
       setHighlightState((prev) => ({
-        figureMode: labMatch ? "lab" : "gage",
+        figureMode: target.mode,
         request: {
-          figureId: targetFig.id,
+          figureId: target.fig.id,
           drawingPointIds: targetPointIds,
           key: (prev?.request.key ?? 0) + 1,
         },
@@ -1755,8 +1866,8 @@ export const MetrologyWorkspace = memo(function MetrologyWorkspace({
                   plans={resolveLabPlans(currentEntry)}
                   mentionCandidates={mentionCandidates}
                   onStepEditingChange={handleLabStepEditingChange}
-                  onClickMtdMention={handleClickMtdMention}
-                  onClickAnnotMention={handleClickAnnotMention}
+                  onClickMtdMention={(c) => handleClickMtdMention(c, "lab")}
+                  onClickAnnotMention={(c) => handleClickAnnotMention(c, "lab")}
                   onChangePlans={(nextPlans) =>
                     handleUpdateCurrentEntry((e) => applyLabPlans(e, nextPlans))
                   }
@@ -1771,8 +1882,8 @@ export const MetrologyWorkspace = memo(function MetrologyWorkspace({
                   plans={resolveGagePlans(currentEntry)}
                   mentionCandidates={mentionCandidates}
                   onStepEditingChange={handleGageStepEditingChange}
-                  onClickMtdMention={handleClickMtdMention}
-                  onClickAnnotMention={handleClickAnnotMention}
+                  onClickMtdMention={(c) => handleClickMtdMention(c, "gage")}
+                  onClickAnnotMention={(c) => handleClickAnnotMention(c, "gage")}
                   onChangePlans={(nextPlans) =>
                     handleUpdateCurrentEntry((e) => applyGagePlans(e, nextPlans))
                   }

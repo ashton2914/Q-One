@@ -107,9 +107,11 @@ export function MetrologyFigureQuadrant({
   const [renamingId, setRenamingId] = useState<string | null>(null);
   const [renameValue, setRenameValue] = useState("");
   const [draggingFigureId, setDraggingFigureId] = useState<string | null>(null);
-  const [addImageMenu, setAddImageMenu] = useState<{
+  const [imageMenu, setImageMenu] = useState<{
     x: number;
     y: number;
+    mode: "add" | "replace";
+    targetFigureId?: string;
   } | null>(null);
   const dragOriginRef = useRef<{
     figureId: string;
@@ -126,20 +128,20 @@ export function MetrologyFigureQuadrant({
   const firstEffectiveFigureId = effectiveFigures[0]?.id ?? null;
 
   useEffect(() => {
-    if (!addImageMenu) return;
+    if (!imageMenu) return;
     const handlePointerDown = (e: PointerEvent) => {
       const target = e.target as HTMLElement | null;
       if (target?.closest("[data-floating-menu='true']")) return;
-      if (target?.closest("[data-add-image-trigger='true']")) return;
-      setAddImageMenu(null);
+      if (target?.closest("[data-image-menu-trigger='true']")) return;
+      setImageMenu(null);
     };
     const handleKeyDown = (e: KeyboardEvent) => {
       if (e.isComposing) return;
       if (e.key === "Escape") {
-        setAddImageMenu(null);
+        setImageMenu(null);
       }
     };
-    const handleWindowClose = () => setAddImageMenu(null);
+    const handleWindowClose = () => setImageMenu(null);
     window.addEventListener("pointerdown", handlePointerDown);
     window.addEventListener("keydown", handleKeyDown);
     window.addEventListener("blur", handleWindowClose);
@@ -150,7 +152,7 @@ export function MetrologyFigureQuadrant({
       window.removeEventListener("blur", handleWindowClose);
       window.removeEventListener("resize", handleWindowClose);
     };
-  }, [addImageMenu]);
+  }, [imageMenu]);
 
   useEffect(() => {
     const handlePointerMove = (e: PointerEvent) => {
@@ -322,20 +324,44 @@ export function MetrologyFigureQuadrant({
   const openAddImageMenu = (e: React.MouseEvent<HTMLButtonElement>) => {
     e.stopPropagation();
     if (readOnly) return;
-    if (addImageMenu) {
-      setAddImageMenu(null);
+    if (imageMenu?.mode === "add") {
+      setImageMenu(null);
       return;
     }
     const rect = e.currentTarget.getBoundingClientRect();
-    setAddImageMenu({ x: rect.left, y: rect.bottom + 4 });
+    setImageMenu({ x: rect.left, y: rect.bottom + 4, mode: "add" });
+  };
+
+  const openReplaceImageMenu = (
+    e: React.MouseEvent<HTMLButtonElement>,
+    targetFigureId: string,
+  ) => {
+    e.stopPropagation();
+    if (readOnly) return;
+    if (imageMenu?.mode === "replace" && imageMenu.targetFigureId === targetFigureId) {
+      setImageMenu(null);
+      return;
+    }
+    const rect = e.currentTarget.getBoundingClientRect();
+    setImageMenu({
+      x: rect.left,
+      y: rect.bottom + 4,
+      mode: "replace",
+      targetFigureId,
+    });
   };
 
   const handlePasteFromClipboard = async () => {
-    setAddImageMenu(null);
+    const activeMenu = imageMenu;
+    setImageMenu(null);
     if (readOnly) return;
     const result = await readImageFileFromClipboard();
     if (result.ok) {
-      await handleImportImage(result.file);
+      if (activeMenu?.mode === "replace" && activeMenu.targetFigureId) {
+        await handleReplaceImage(activeMenu.targetFigureId, result.file);
+      } else {
+        await handleImportImage(result.file);
+      }
       return;
     }
     if (result.reason === "empty") {
@@ -513,16 +539,18 @@ export function MetrologyFigureQuadrant({
           <div className="flex shrink-0 items-center gap-1">
             {activeFigure?.sourceKind === "image" && (
               <Button
-                variant="ghost"
+                variant="secondary"
                 size="xs"
-                onClick={() => {
-                  replaceTargetFigureIdRef.current = activeFigure.id;
-                  replaceFileInputRef.current?.click();
-                }}
+                disabled={activeFigure.locked}
+                data-image-menu-trigger="true"
+                aria-haspopup="menu"
+                aria-expanded={imageMenu?.mode === "replace"}
+                onClick={(e) => openReplaceImageMenu(e, activeFigure.id)}
                 title={t("metrology.replaceImage")}
                 aria-label={t("metrology.replaceImage")}
               >
                 <ImageUp className="h-3 w-3" />
+                <span>{t("metrology.replaceImage")}</span>
               </Button>
             )}
             <Button
@@ -537,9 +565,9 @@ export function MetrologyFigureQuadrant({
             <Button
               variant="ghost"
               size="xs"
-              data-add-image-trigger="true"
+              data-image-menu-trigger="true"
               aria-haspopup="menu"
-              aria-expanded={addImageMenu !== null}
+              aria-expanded={imageMenu?.mode === "add"}
               onClick={openAddImageMenu}
               title={t("metrology.addImage")}
             >
@@ -612,9 +640,9 @@ export function MetrologyFigureQuadrant({
                       <Button
                         variant="secondary"
                         size="xs"
-                        data-add-image-trigger="true"
+                        data-image-menu-trigger="true"
                         aria-haspopup="menu"
-                        aria-expanded={addImageMenu !== null}
+                        aria-expanded={imageMenu?.mode === "add"}
                         onClick={openAddImageMenu}
                       >
                         <ImagePlus className="h-3.5 w-3.5" />
@@ -626,9 +654,9 @@ export function MetrologyFigureQuadrant({
                       <Button
                         variant="primary"
                         size="xs"
-                        data-add-image-trigger="true"
+                        data-image-menu-trigger="true"
                         aria-haspopup="menu"
-                        aria-expanded={addImageMenu !== null}
+                        aria-expanded={imageMenu?.mode === "add"}
                         onClick={openAddImageMenu}
                       >
                         <ImagePlus className="h-3.5 w-3.5" />
@@ -650,10 +678,10 @@ export function MetrologyFigureQuadrant({
           </div>
         )}
       </div>
-      {addImageMenu && !readOnly && (
+      {imageMenu && !readOnly && (
         <FloatingMenu
-          x={addImageMenu.x}
-          y={addImageMenu.y}
+          x={imageMenu.x}
+          y={imageMenu.y}
           role="menu"
           onPointerDown={(e) => e.stopPropagation()}
           className="w-48 rounded-md border border-border-control bg-surface-chrome py-1 shadow-2xl"
@@ -671,8 +699,15 @@ export function MetrologyFigureQuadrant({
             type="button"
             role="menuitem"
             onClick={() => {
-              setAddImageMenu(null);
-              fileInputRef.current?.click();
+              const targetMode = imageMenu.mode;
+              const targetId = imageMenu.targetFigureId;
+              setImageMenu(null);
+              if (targetMode === "replace" && targetId) {
+                replaceTargetFigureIdRef.current = targetId;
+                replaceFileInputRef.current?.click();
+              } else {
+                fileInputRef.current?.click();
+              }
             }}
             className="flex w-full items-center gap-2 px-3 py-1.5 text-left text-xs text-ink-primary hover:bg-surface-hover"
           >

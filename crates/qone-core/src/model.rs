@@ -448,6 +448,12 @@ pub struct MetrologyFigureView {
     pub zoom_factor: f64,
     pub pan_x: f64,
     pub pan_y: f64,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub pan_x_norm: Option<f64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub pan_y_norm: Option<f64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub content_aspect: Option<f64>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
