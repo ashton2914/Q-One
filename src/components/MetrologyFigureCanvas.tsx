@@ -92,6 +92,11 @@ import {
   isMiddleMouseButton,
 } from "../lib/viewerState";
 import {
+  isWindowsPlatform,
+  shouldSmoothWindowsWheel,
+  stepSmoothScroll,
+} from "../lib/smoothWheel";
+import {
   getDrawingBytes,
   getProjectAssetBytes,
 } from "../lib/tauriApi";
@@ -1224,6 +1229,45 @@ export function MetrologyFigureCanvas({
   useEffect(() => {
     const el = viewportRef.current;
     if (!el) return;
+    const isWinPlatform = isWindowsPlatform();
+    let wheelPanRafId: number | null = null;
+    let wheelPanTarget: { panX: number; panY: number } | null = null;
+
+    const cancelWheelPan = () => {
+      if (wheelPanRafId !== null) {
+        window.cancelAnimationFrame(wheelPanRafId);
+        wheelPanRafId = null;
+      }
+      wheelPanTarget = null;
+    };
+
+    const startWheelPanLoop = () => {
+      if (wheelPanRafId !== null) return;
+      let lastTime = performance.now();
+      const tick = (now: number) => {
+        wheelPanRafId = null;
+        if (!wheelPanTarget) return;
+        const dtMs = Math.min(64, Math.max(0, now - lastTime));
+        lastTime = now;
+        const curView = pendingPanViewRef.current ?? resolvedViewRef.current;
+        const nextPanX = stepSmoothScroll(curView.panX, wheelPanTarget.panX, dtMs);
+        const nextPanY = stepSmoothScroll(curView.panY, wheelPanTarget.panY, dtMs);
+        scheduleWheelPanCommit(
+          withStageNormalizedView({
+            ...curView,
+            panX: nextPanX,
+            panY: nextPanY,
+          }),
+        );
+        if (nextPanX === wheelPanTarget.panX && nextPanY === wheelPanTarget.panY) {
+          wheelPanTarget = null;
+          return;
+        }
+        wheelPanRafId = window.requestAnimationFrame(tick);
+      };
+      wheelPanRafId = window.requestAnimationFrame(tick);
+    };
+
     const onWheel = (e: WheelEvent) => {
       if (figureRef.current.locked) return;
       e.preventDefault();
@@ -1234,6 +1278,7 @@ export function MetrologyFigureCanvas({
         navigator.platform.toUpperCase().includes("MAC");
       const shouldZoom = e.ctrlKey || e.metaKey;
       if (shouldZoom) {
+        cancelWheelPan();
         const mode = detectWheelZoomInputMode(
           {
             ctrlKey: e.ctrlKey,
@@ -1264,6 +1309,20 @@ export function MetrologyFigureCanvas({
           },
           { width: el.clientWidth, height: el.clientHeight },
         );
+        if (delta.dx === 0 && delta.dy === 0) return;
+
+        if (shouldSmoothWindowsWheel(e, isWinPlatform)) {
+          const curView = pendingPanViewRef.current ?? resolvedViewRef.current;
+          const base = wheelPanTarget ?? { panX: curView.panX, panY: curView.panY };
+          wheelPanTarget = {
+            panX: base.panX - delta.dx,
+            panY: base.panY - delta.dy,
+          };
+          startWheelPanLoop();
+          return;
+        }
+
+        cancelWheelPan();
         const prev = resolvedViewRef.current;
         scheduleWheelPanCommit({
           ...prev,
@@ -1273,8 +1332,13 @@ export function MetrologyFigureCanvas({
       }
     };
     el.addEventListener("wheel", onWheel, { passive: false });
-    return () => el.removeEventListener("wheel", onWheel);
-  }, [applyZoomAtPoint, cancelPendingDetailRender, cancelPendingViewPersist, scheduleWheelPanCommit]);
+    el.addEventListener("pointerdown", cancelWheelPan, { passive: true });
+    return () => {
+      el.removeEventListener("wheel", onWheel);
+      el.removeEventListener("pointerdown", cancelWheelPan);
+      cancelWheelPan();
+    };
+  }, [applyZoomAtPoint, cancelPendingDetailRender, cancelPendingViewPersist, scheduleWheelPanCommit, withStageNormalizedView]);
 
   const clientToNormalized = useCallback(
     (clientX: number, clientY: number): { x: number; y: number } | null => {
