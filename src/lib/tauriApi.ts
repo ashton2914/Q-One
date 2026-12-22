@@ -32,6 +32,11 @@ import type {
 import type { GithubReleaseItem } from "./releaseVersion";
 import { openExternalUrlWithAdapter } from "./externalUrl";
 import { DEFAULT_UI_ZOOM, normalizeUiZoom } from "./uiZoom";
+import {
+  normalizeRecentProjects,
+  type RecentProjectEntry,
+} from "./recentProjects";
+export type { RecentProjectEntry };
 
 export interface SavedServerConnection {
   id: string;
@@ -50,6 +55,7 @@ export interface AppSettings {
   uiZoom: number;
   mcp: McpSettings;
   savedServers: SavedServerConnection[];
+  recentProjects: RecentProjectEntry[];
   preferHighPerformanceGpu: boolean;
 }
 
@@ -651,6 +657,7 @@ export async function loadAppSettings(): Promise<AppSettings> {
       uiZoom: normalizeUiZoom(raw?.uiZoom),
       mcp: normalizeMcpSettings(raw?.mcp),
       savedServers: normalizeSavedServers(raw?.savedServers),
+      recentProjects: normalizeRecentProjects(raw?.recentProjects),
       preferHighPerformanceGpu: Boolean(raw?.preferHighPerformanceGpu),
     };
   } catch {
@@ -667,6 +674,7 @@ export async function loadAppSettings(): Promise<AppSettings> {
           uiZoom: normalizeUiZoom(parsed?.uiZoom),
           mcp: normalizeMcpSettings(parsed?.mcp),
           savedServers: normalizeSavedServers(parsed?.savedServers),
+          recentProjects: normalizeRecentProjects(parsed?.recentProjects),
           preferHighPerformanceGpu: Boolean(parsed?.preferHighPerformanceGpu),
         };
       }
@@ -682,8 +690,20 @@ export async function loadAppSettings(): Promise<AppSettings> {
       uiZoom: DEFAULT_UI_ZOOM,
       mcp: { ...DEFAULT_MCP_SETTINGS },
       savedServers: [],
+      recentProjects: [],
       preferHighPerformanceGpu: false,
     };
+  }
+}
+
+export async function checkFilesExist(
+  paths: string[],
+): Promise<Record<string, boolean>> {
+  if (!isTauriRuntime() || paths.length === 0) return {};
+  try {
+    return await invoke<Record<string, boolean>>("check_files_exist", { paths });
+  } catch {
+    return {};
   }
 }
 
@@ -723,6 +743,10 @@ export async function saveAppSettings(
       patch.savedServers !== undefined
         ? normalizeSavedServers(patch.savedServers)
         : existing.savedServers,
+    recentProjects:
+      patch.recentProjects !== undefined
+        ? normalizeRecentProjects(patch.recentProjects)
+        : existing.recentProjects,
     preferHighPerformanceGpu:
       patch.preferHighPerformanceGpu !== undefined
         ? Boolean(patch.preferHighPerformanceGpu)

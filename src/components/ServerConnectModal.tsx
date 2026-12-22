@@ -45,6 +45,114 @@ interface CachedServerSession {
 const sessionCache = new Map<string, CachedServerSession>();
 const clientPool = new Map<string, QOneServerClient>();
 
+export async function probeServerConnectionStatus(
+  conn: SavedServerConnection,
+): Promise<boolean> {
+  const cleanUrl = conn.url.trim().replace(/\/$/, "");
+  if (!cleanUrl) return false;
+
+  const hasSessionOrToken =
+    sessionCache.has(conn.id) ||
+    Boolean(await loadServerSessionToken(conn.id).catch(() => null));
+  if (!hasSessionOrToken) return false;
+
+  const controller = new AbortController();
+  const timer = window.setTimeout(() => controller.abort(), 2500);
+  try {
+    const res = await fetch(`${cleanUrl}/api/v1/health`, {
+      method: "GET",
+      signal: controller.signal,
+    });
+    return res.ok;
+  } catch {
+    return false;
+  } finally {
+    window.clearTimeout(timer);
+  }
+}
+
+export async function connectAndResolveRemoteProject(
+  conn: SavedServerConnection,
+  projectId: string,
+): Promise<ConnectedServerContext> {
+  let c: QOneServerClient | null = null;
+  let info: ServerInfo | null = null;
+  let loggedUser: ServerUser | null = null;
+
+  const cached = sessionCache.get(conn.id);
+  if (cached) {
+    const meRes = await cached.client.call<ServerUser>("auth.me");
+    if (meRes.status === 200 && meRes.result) {
+      cached.user = meRes.result;
+      c = cached.client;
+      info = cached.serverInfo;
+      loggedUser = meRes.result;
+    } else {
+      sessionCache.delete(conn.id);
+    }
+  }
+
+  if (!c || !info || !loggedUser) {
+    const cleanUrl = conn.url.trim().replace(/\/$/, "");
+    let pooled = clientPool.get(conn.id);
+    if (!pooled || pooled.baseUrl !== cleanUrl) {
+      pooled = new QOneServerClient(conn.url, conn.pinnedFingerprint ?? null);
+      clientPool.set(conn.id, pooled);
+    }
+    await pooled.ensureConnected(conn.pinnedFingerprint ?? null);
+    const infoRes = await pooled.call<ServerInfo>("server.info");
+    if (infoRes.status !== 200 || !infoRes.result) {
+      throw new Error(infoRes.error ?? "Failed to read server info.");
+    }
+    if (!conn.pinnedFingerprint) {
+      throw new Error("Server fingerprint is not verified yet.");
+    }
+    if (infoRes.result.serverLocked) {
+      throw new Error("Server is locked.");
+    }
+    const savedToken = await loadServerSessionToken(conn.id).catch(() => null);
+    if (!savedToken) {
+      throw new Error("No saved session for this server.");
+    }
+    pooled.authToken = savedToken;
+    const meRes = await pooled.call<ServerUser>("auth.me");
+    if (meRes.status !== 200 || !meRes.result) {
+      pooled.authToken = null;
+      await deleteServerSessionToken(conn.id).catch(() => undefined);
+      throw new Error(meRes.error ?? "Saved session expired.");
+    }
+    sessionCache.set(conn.id, {
+      client: pooled,
+      serverInfo: infoRes.result,
+      user: meRes.result,
+    });
+    c = pooled;
+    info = infoRes.result;
+    loggedUser = meRes.result;
+  }
+
+  if (loggedUser.mustChangePassword) {
+    throw new Error("Password change required.");
+  }
+
+  const pRes = await c.call<ServerProjectSummary[]>("project.list");
+  if (pRes.status !== 200 || !pRes.result) {
+    throw new Error(pRes.error ?? "Failed to load server projects.");
+  }
+  const projectSummary = pRes.result.find((p) => p.id === projectId);
+  if (!projectSummary) {
+    throw new Error("Remote project not found on server.");
+  }
+
+  return {
+    connection: conn,
+    client: c,
+    serverInfo: info,
+    user: loggedUser,
+    projectSummary,
+  };
+}
+
 type ModalStep = "servers" | "add" | "tofu" | "unlock" | "auth" | "changePw" | "projects";
 
 function formatBytes(bytes: number): string {

@@ -10,7 +10,6 @@ import {
   FilePlus2,
   FileWarning,
   FolderOpen,
-  FolderPlus,
   History,
   Minimize2,
   Network,
@@ -58,8 +57,10 @@ import {
 } from "./components/ProjectPasswordModal";
 import {
   ServerConnectModal,
+  connectAndResolveRemoteProject,
   type ConnectedServerContext,
 } from "./components/ServerConnectModal";
+import { WelcomeScreen } from "./components/WelcomeScreen";
 import {
   AuditHistoryModal,
   RemoteExportModal,
@@ -101,6 +102,12 @@ import {
 } from "./lib/i18n";
 import { QOneLogo } from "./components/QOneLogo";
 import { WelcomeBlueprintBackdrop } from "./components/WelcomeBlueprintBackdrop";
+import {
+  removeRecentProject,
+  upsertLocalRecentProject,
+  upsertRemoteRecentProject,
+  type RecentProjectEntry,
+} from "./lib/recentProjects";
 import { Badge, Button, EmptyState } from "./components/ui";
 import { confirmAction } from "./lib/confirm";
 import {
@@ -597,6 +604,7 @@ export default function App() {
     uiZoom: DEFAULT_UI_ZOOM,
     mcp: { ...DEFAULT_MCP_SETTINGS },
     savedServers: [],
+    recentProjects: [],
     preferHighPerformanceGpu: false,
   });
   const activeLocale = useMemo(
@@ -1639,6 +1647,25 @@ export default function App() {
     showStatus("info", t("app.statusCreatedProject"));
   }, [confirmDiscardIfDirty, showStatus, t]);
 
+  const recordRecentProject = useCallback(
+    (updater: (prev: RecentProjectEntry[]) => RecentProjectEntry[]) => {
+      setAppSettings((prev) => {
+        const nextRecent = updater(prev.recentProjects);
+        void saveAppSettings({ recentProjects: nextRecent });
+        return { ...prev, recentProjects: nextRecent };
+      });
+    },
+    [],
+  );
+
+  const handleRemoveRecentProject = useCallback((id: string) => {
+    setAppSettings((prev) => {
+      const nextRecent = removeRecentProject(prev.recentProjects, id);
+      void saveAppSettings({ recentProjects: nextRecent });
+      return { ...prev, recentProjects: nextRecent };
+    });
+  }, []);
+
   const openProjectFromPath = useCallback(
     async (
       path: string,
@@ -1799,6 +1826,12 @@ export default function App() {
       setAutoEditDrawingVersionRequest(null);
       setIsDirty(false);
       setActiveModule(restoredModule);
+      recordRecentProject((prev) =>
+        upsertLocalRecentProject(prev, {
+          name: normalized.name,
+          filePath: path,
+        }),
+      );
 
       // Seed snapshot ref with restored values so saving immediately without scrolling preserves them
       viewportSnapshotRef.current = {
@@ -2259,6 +2292,12 @@ export default function App() {
           workspaceState: undefined,
         };
         await saveProject(targetPath, snapshot);
+        recordRecentProject((prev) =>
+          upsertLocalRecentProject(prev, {
+            name: resolvedProjectName,
+            filePath: targetPath,
+          }),
+        );
         void saveLocalWorkspaceState(
           buildWorkspaceStateKey({ projectId: project.projectId }),
           { ...workspaceState, selectedPartId },
@@ -2848,6 +2887,15 @@ export default function App() {
       setActiveModule(restoredMod);
       setPdfBytes(null);
       setIsDirty(false);
+      recordRecentProject((prev) =>
+        upsertRemoteRecentProject(prev, {
+          name: assembled.name || ctx.projectSummary.name,
+          serverId: ctx.connection.id,
+          serverLabel: ctx.connection.label,
+          serverUrl: ctx.connection.url,
+          projectId: ctx.projectSummary.id,
+        }),
+      );
       if (remoteWs?.multiWindow?.hostBounds) {
         void applyWindowBounds(remoteWs.multiWindow.hostBounds);
       }
@@ -9221,39 +9269,41 @@ export default function App() {
         {!project ? (
           <main className="relative flex flex-1 items-center justify-center overflow-hidden bg-surface-canvas p-8">
             <WelcomeBlueprintBackdrop />
-            <EmptyState
-              size="lg"
-              className="relative z-10 bg-surface-chrome/95 backdrop-blur-[2px]"
-              icon={<QOneLogo className="h-7 w-7 text-ink-primary" />}
-              title="Q-One"
-              actions={
-                <>
-                  <Button
-                    variant="primary"
-                    size="md"
-                    onClick={() => void handleNewProject()}
-                  >
-                    <FolderPlus className="h-4 w-4" />
-                    {t("app.newProject")}
-                  </Button>
-                  <Button
-                    variant="secondary"
-                    size="md"
-                    onClick={() => void handleOpenProject()}
-                  >
-                    <FolderOpen className="h-4 w-4 text-accent-warning" />
-                    {t("app.openProjectFile")}
-                  </Button>
-                  <Button
-                    variant="secondary"
-                    size="md"
-                    onClick={() => setServerConnectOpen(true)}
-                  >
-                    <Server className="h-4 w-4 text-accent-active" />
-                    {t("menu.connectServer")}
-                  </Button>
-                </>
-              }
+            <WelcomeScreen
+              recentProjects={appSettings.recentProjects}
+              savedServers={appSettings.savedServers}
+              serverConnectOpen={serverConnectOpen}
+              onNewProject={() => void handleNewProject()}
+              onOpenProject={() => void handleOpenProject()}
+              onOpenServerManager={() => setServerConnectOpen(true)}
+              onOpenRecentLocal={async (entry) => {
+                if (!entry.filePath) return;
+                await openProjectFromPath(entry.filePath);
+              }}
+              onOpenRecentRemote={async (entry) => {
+                if (!entry.serverId || !entry.projectId) return;
+                const conn = appSettings.savedServers.find(
+                  (s) => s.id === entry.serverId,
+                );
+                if (!conn) {
+                  showStatus("error", t("app.recentServerDisconnected"));
+                  return;
+                }
+                try {
+                  const ctx = await connectAndResolveRemoteProject(
+                    conn,
+                    entry.projectId,
+                  );
+                  await handleOpenRemoteProject(ctx);
+                } catch (err) {
+                  const msg = err instanceof Error ? err.message : String(err);
+                  showStatus(
+                    "error",
+                    t("app.recentRemoteOpenFailed", { error: msg }),
+                  );
+                }
+              }}
+              onRemoveRecent={handleRemoveRecentProject}
             />
           </main>
         ) : (
