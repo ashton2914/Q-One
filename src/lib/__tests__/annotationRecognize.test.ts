@@ -41,7 +41,6 @@ describe("annotationRecognize", () => {
       parseAnnotationFromRegionText("datum", ["DATUM B PRIMARY PLANE"]),
     ).toEqual({
       name: "B",
-      notes: "PRIMARY PLANE",
     });
   });
 
@@ -67,8 +66,8 @@ describe("annotationRecognize", () => {
       upperTol: "0.10",
       lowerTol: "0.10",
       name: "306",
-      notes: "TOUCHPAD",
     });
+    expect(sym?.notes).toBeUndefined();
 
     const asym = parseAnnotationFromRegionText("linear", [
       "0.15 +0.10 -0.05 mm",
@@ -90,8 +89,8 @@ describe("annotationRecognize", () => {
       nominal: "1.60",
       upperTol: "0.10",
       lowerTol: "0.10",
-      notes: "C COVER",
     });
+    expect(vectorPmLeadingId?.notes).toBeUndefined();
 
     // Trailing balloon ID + vector-drawn "±"
     const vectorPmTrailingId = parseAnnotationFromRegionText("linear", [
@@ -104,8 +103,8 @@ describe("annotationRecognize", () => {
       nominal: "213.55",
       upperTol: "0.15",
       lowerTol: "0.15",
-      notes: "C COVER",
     });
+    expect(vectorPmTrailingId?.notes).toBeUndefined();
 
     // Leading balloon ID + single decimal basic dimension (no tolerance)
     const basicWithId = parseAnnotationFromRegionText("linear", [
@@ -131,8 +130,8 @@ describe("annotationRecognize", () => {
       nominal: "0.00",
       upperTol: "0.35",
       lowerTol: "0.20",
-      notes: "HINGE CAP TO C-COVER @ X2, X3",
     });
+    expect(stackedAsym?.notes).toBeUndefined();
 
     // No space between qty and nominal (4X0.10) + alphanumeric balloon ID (511C)
     const compactQtyStacked = parseAnnotationFromRegionText("linear", [
@@ -205,7 +204,7 @@ describe("annotationRecognize", () => {
     expect(profileWithQty?.name).toBe("309");
     expect(profileWithQty?.gdt?.symbol).toBe("profile_line");
     expect(profileWithQty?.gdt?.tolerance).toBe("0.1");
-    expect(profileWithQty?.notes).toBe("AT LEFT AND RIGHT");
+    expect(profileWithQty?.notes).toBeUndefined();
 
     // Flatness should sanitize out datums & diameter zone
     const flat = parseAnnotationFromRegionText("gdt", ["⏥ 0.8"]);
@@ -225,7 +224,7 @@ describe("annotationRecognize", () => {
     ]);
     expect(leadingIdGdt?.name).toBe("404");
     expect(leadingIdGdt?.gdt?.tolerance).toBe("0.8");
-    expect(leadingIdGdt?.notes).toBe("E1 E16");
+    expect(leadingIdGdt?.notes).toBeUndefined();
   });
 
   it("returns null for single-box point annotations", () => {
@@ -279,8 +278,8 @@ describe("annotationRecognize", () => {
       upperTol: "0.15",
       lowerTol: "0.15",
       name: "518",
-      notes: "P4,P5,P6 A-COVER INSIDE TO STIFNESS BAR",
     });
+    expect(doublePm?.notes).toBeUndefined();
 
     const detachedPm = parseAnnotationFromRegionText("linear", [
       "3X 2.25 518",
@@ -293,8 +292,8 @@ describe("annotationRecognize", () => {
       upperTol: "0.15",
       lowerTol: "0.15",
       name: "518",
-      notes: "P4,P5,P6",
     });
+    expect(detachedPm?.notes).toBeUndefined();
   });
 
   it("does not insert ± between bare integer balloon ID and revision delta, and parses tight bilateral tolerances like 2.4+0.15-0.20", () => {
@@ -314,8 +313,7 @@ describe("annotationRecognize", () => {
       upperTol: "0.15",
       lowerTol: "0.20",
     });
-    expect(parsed?.notes).toContain("TOP SURFACE OF BKT TO A-COVER SURFACE");
-    expect(parsed?.notes).not.toContain("2.4+0.15-0.20");
+    expect(parsed?.notes).toBeUndefined();
   });
 
   it("reconstructs vertical (90° CCW and 90° CW) dimension and tolerance lines including mixed horizontal balloon IDs", () => {
