@@ -92,7 +92,6 @@ import { AnnotsetModeMenu } from "./AnnotsetModeMenu";
 import type {
   AnnotationKind,
   Dimension,
-  DimensionUnit,
   DrawingAnnotsetMode,
   GdtDatumRef,
   GdtSpec,
@@ -103,16 +102,6 @@ import type {
   PointGroup,
   PointSpec,
 } from "../types/project";
-
-const DIMENSION_UNIT_OPTIONS: ReadonlyArray<{
-  value: DimensionUnit;
-  label: string;
-}> = [
-  { value: "", label: "—" },
-  { value: "mm", label: "mm" },
-  { value: "in", label: "in" },
-  { value: "deg", label: "deg" },
-];
 
 export interface DimensionSidebarProps {
   isActive?: boolean;
@@ -1199,22 +1188,16 @@ function InlineEditCard({
                 <label className="mb-1 block text-[11px] text-neutral-400">
                   {t("dimensions.fieldUnit")}
                 </label>
-                <select
+                <input
+                  type="text"
                   aria-label={t("dimensions.fieldUnit")}
                   value={dimension.unit}
+                  placeholder="mm"
                   onChange={(e) =>
-                    onUpdate(dimension.id, {
-                      unit: e.target.value as DimensionUnit,
-                    })
+                    onUpdate(dimension.id, { unit: e.target.value })
                   }
-                  className="w-full rounded border border-neutral-700 bg-neutral-950 px-1.5 py-1 font-mono text-xs text-neutral-100 focus:border-neutral-400 focus:outline-none"
-                >
-                  {DIMENSION_UNIT_OPTIONS.map((opt) => (
-                    <option key={opt.value || "none"} value={opt.value}>
-                      {opt.label}
-                    </option>
-                  ))}
-                </select>
+                  className="w-full rounded border border-neutral-700 bg-neutral-950 px-2 py-1 font-mono text-xs text-neutral-100 placeholder:text-neutral-600 focus:border-neutral-400 focus:outline-none"
+                />
               </div>
               <div>
                 <label className="mb-1 block text-[11px] text-neutral-400">
@@ -1455,22 +1438,16 @@ function InlineEditCard({
                 <label className="mb-1 block text-[11px] text-neutral-400">
                   {t("dimensions.fieldUnit")}
                 </label>
-                <select
+                <input
+                  type="text"
                   aria-label={t("dimensions.fieldUnit")}
                   value={dimension.unit}
+                  placeholder="mm"
                   onChange={(e) =>
-                    onUpdate(dimension.id, {
-                      unit: e.target.value as DimensionUnit,
-                    })
+                    onUpdate(dimension.id, { unit: e.target.value })
                   }
-                  className="w-full rounded border border-neutral-700 bg-neutral-950 px-1.5 py-1 font-mono text-xs text-neutral-100 focus:border-neutral-400 focus:outline-none"
-                >
-                  {DIMENSION_UNIT_OPTIONS.map((opt) => (
-                    <option key={opt.value || "none"} value={opt.value}>
-                      {opt.label}
-                    </option>
-                  ))}
-                </select>
+                  className="w-full rounded border border-neutral-700 bg-neutral-950 px-2 py-1 font-mono text-xs text-neutral-100 placeholder:text-neutral-600 focus:border-neutral-400 focus:outline-none"
+                />
               </div>
               <div>
                 <label className="mb-1 block text-[11px] text-neutral-400">
@@ -4303,7 +4280,7 @@ export const DimensionSidebar = memo(function DimensionSidebar({
                                   {dim.quantity > 1 ? `${dim.quantity}X ` : ""}
                                   {dim.nominal.trim()}
                                   {tol ? ` ${tol}` : ""}
-                                  {dim.unit ? ` ${dim.unit}` : ""}
+                                  {dim.unit.trim() ? ` ${dim.unit.trim()}` : ""}
                                 </span>
                               ) : (
                                 <span className="italic text-neutral-500">
@@ -5367,7 +5344,7 @@ export const DimensionSidebar = memo(function DimensionSidebar({
                   const tolText = formatTolerance(dim.upperTol, dim.lowerTol);
                   const nom = dim.nominal.trim();
                   if (nom) {
-                    summaryText = `${nom}${tolText ? ` ${tolText}` : ""}${dim.unit ? ` ${dim.unit}` : ""}`;
+                    summaryText = `${nom}${tolText ? ` ${tolText}` : ""}${dim.unit.trim() ? ` ${dim.unit.trim()}` : ""}`;
                   }
                 } else if (kind === "gdt" && dim.gdt) {
                   const glyph = getGdtSymbolGlyph(dim.gdt.symbol);

@@ -573,4 +573,32 @@ describe("annotationTable", () => {
       },
     ]);
   });
+
+  it("accepts free-text custom units and empty unit values in UNIT_COL", () => {
+    const d1 = makeDim({ id: "d1", kind: "linear", unit: "mm" });
+    const cols = getColumnsForKind("linear");
+    const unitCol = cols.findIndex((c) => c.key === "unit");
+    expect(unitCol).toBeGreaterThanOrEqual(0);
+    expect(cols[unitCol].editorType).toBe("text");
+
+    const custom = applyTableCellEdits(
+      [d1],
+      [d1],
+      cols,
+      [{ row: 0, col: unitCol, value: " um " }],
+      [],
+      1,
+    );
+    expect(custom.updatedDimensions[0].unit).toBe("um");
+
+    const cleared = applyTableCellEdits(
+      custom.updatedDimensions,
+      custom.updatedDimensions,
+      cols,
+      [{ row: 0, col: unitCol, value: "" }],
+      [],
+      1,
+    );
+    expect(cleared.updatedDimensions[0].unit).toBe("");
+  });
 });
