@@ -586,6 +586,7 @@
   "dimensions.fieldUpperTol": "+公差",
   "dimensions.fieldLowerTol": "-公差",
   "dimensions.formulaTip": "ヒント: =数式 と入力してEnterを押し計算",
+  "dimensions.fieldUnit": "単位",
   "dimensions.fieldDescription": "説明",
   "dimensions.linearDescriptionPlaceholder": "寸法説明 (例: Aカバー幅)",
   "dimensions.gdtQuantityAria": "GD&T数量",

@@ -586,6 +586,7 @@
   "dimensions.fieldUpperTol": "+公差",
   "dimensions.fieldLowerTol": "-公差",
   "dimensions.formulaTip": "提示：输入 =公式 并按回车计算",
+  "dimensions.fieldUnit": "单位",
   "dimensions.fieldDescription": "描述",
   "dimensions.linearDescriptionPlaceholder": "尺寸描述（例如：A 盖宽度）",
   "dimensions.gdtQuantityAria": "GD&T 数量",

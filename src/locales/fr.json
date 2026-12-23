@@ -586,6 +586,7 @@
   "dimensions.fieldUpperTol": "+Tol",
   "dimensions.fieldLowerTol": "-Tol",
   "dimensions.formulaTip": "Astuce : tapez =formule et appuyez sur Entrée pour calculer",
+  "dimensions.fieldUnit": "Unité",
   "dimensions.fieldDescription": "Description",
   "dimensions.linearDescriptionPlaceholder": "Description de la cote (ex. Largeur du capot A)",
   "dimensions.gdtQuantityAria": "Quantité GD&T",

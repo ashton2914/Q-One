@@ -586,6 +586,7 @@
   "dimensions.fieldUpperTol": "+Tol",
   "dimensions.fieldLowerTol": "-Tol",
   "dimensions.formulaTip": "Tipp: =Formel eingeben und Enter drücken zum Berechnen",
+  "dimensions.fieldUnit": "Einheit",
   "dimensions.fieldDescription": "Beschreibung",
   "dimensions.linearDescriptionPlaceholder": "Maßbeschreibung (z. B. A-Abdeckungsbreite)",
   "dimensions.gdtQuantityAria": "GD&T-Menge",

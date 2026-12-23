@@ -586,6 +586,7 @@
   "dimensions.fieldUpperTol": "+Tol",
   "dimensions.fieldLowerTol": "-Tol",
   "dimensions.formulaTip": "Sugerencia: escribe =fórmula y presiona Intro para calcular",
+  "dimensions.fieldUnit": "Unidad",
   "dimensions.fieldDescription": "Descripción",
   "dimensions.linearDescriptionPlaceholder": "Descripción de la cota (ej. Ancho de cubierta A)",
   "dimensions.gdtQuantityAria": "Cantidad GD&T",

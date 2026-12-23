@@ -586,6 +586,7 @@
   "dimensions.fieldUpperTol": "+Tol",
   "dimensions.fieldLowerTol": "-Tol",
   "dimensions.formulaTip": "Tip: type =formula and press Enter to calculate",
+  "dimensions.fieldUnit": "Unit",
   "dimensions.fieldDescription": "Description",
   "dimensions.linearDescriptionPlaceholder": "Dimension description (e.g. A Cover Width)",
   "dimensions.gdtQuantityAria": "GD&T quantity",

@@ -586,6 +586,7 @@
   "dimensions.fieldUpperTol": "Dung sai +",
   "dimensions.fieldLowerTol": "Dung sai -",
   "dimensions.formulaTip": "Mẹo: nhập =công thức và nhấn Enter để tính toán",
+  "dimensions.fieldUnit": "Đơn vị",
   "dimensions.fieldDescription": "Mô tả",
   "dimensions.linearDescriptionPlaceholder": "Mô tả kích thước (ví dụ: Chiều rộng vỏ A)",
   "dimensions.gdtQuantityAria": "Số lượng GD&T",
