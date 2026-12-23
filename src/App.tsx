@@ -5167,7 +5167,7 @@ export default function App() {
       if (targets.length === 0) {
         showStatus(
           "info",
-          "No eligible placed annotations to review (Points & Datums are skipped)",
+          "No eligible placed annotations to check (Points & Datums are skipped)",
         );
         return;
       }
@@ -5232,13 +5232,13 @@ export default function App() {
         showStatus(
           "info",
           suspiciousCount > 0
-            ? `Auto-reviewed ${targets.length}: ${suspiciousCount} suspicious (${verifiedCount} OK)`
-            : `Auto-reviewed ${targets.length}: all matched`,
+            ? `Auto-checked ${targets.length}: ${suspiciousCount} suspicious (${verifiedCount} OK)`
+            : `Auto-checked ${targets.length}: all matched`,
         );
       } catch (err) {
         showStatus(
           "error",
-          err instanceof Error ? err.message : "Review failed",
+          err instanceof Error ? err.message : "Check failed",
         );
       } finally {
         setReviewRunning(false);
@@ -5287,7 +5287,7 @@ export default function App() {
       markDirty();
       showStatus(
         "info",
-        `Added manual review to ${dimensionIds.length} annotation${dimensionIds.length === 1 ? "" : "s"}`,
+        `Added manual check to ${dimensionIds.length} annotation${dimensionIds.length === 1 ? "" : "s"}`,
       );
     },
     [activeDrawingId, resolvedActiveRevisionId, markDirty, showStatus],
@@ -5304,8 +5304,8 @@ export default function App() {
     ).length;
     if (flaggedCount > 0) {
       const ok = await confirmAction(
-        `Clear all ${autoEntries.length} auto-review banners (including ${flaggedCount} flagged issue${flaggedCount === 1 ? "" : "s"})? Manual reviews will be kept.`,
-        { title: "Clear Auto-Review Results", kind: "warning" },
+        `Clear all ${autoEntries.length} auto-check banners (including ${flaggedCount} flagged issue${flaggedCount === 1 ? "" : "s"})? Manual checks will be kept.`,
+        { title: "Clear Auto-Check Results", kind: "warning" },
       );
       if (!ok) return;
     }
@@ -5333,7 +5333,7 @@ export default function App() {
         : prev,
     );
     markDirty();
-    showStatus("info", "Cleared auto-review results");
+    showStatus("info", "Cleared auto-check results");
   }, [
     activeDrawingId,
     resolvedActiveRevisionId,
