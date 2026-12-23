@@ -15,6 +15,7 @@ import {
 import { getAnnotationKind } from "../lib/annotations";
 import { formatTolerance } from "../lib/dimensions";
 import {
+  canScaleGroupBounds,
   computeDrawingGroupBounds,
   scaleDrawingMarkers,
   translateDrawingMarkers,
@@ -1360,55 +1361,61 @@ export const BalloonOverlay = memo(function BalloonOverlay({
         />
       )}
 
-      {effectiveGroupBounds && isBatchMoving && onBatchMoveMarkers && (
-        <div
-          data-group-transform-box="true"
-          style={{
-            left: `${effectiveGroupBounds.x * 100}%`,
-            top: `${effectiveGroupBounds.y * 100}%`,
-            width: `${effectiveGroupBounds.width * 100}%`,
-            height: `${effectiveGroupBounds.height * 100}%`,
-            minWidth: 16,
-            minHeight: 16,
-          }}
-          onPointerDown={(e) => startGroupTransformDrag(e, "move")}
-          onPointerMove={handleGroupTransformPointerMove}
-          onPointerUp={handleGroupTransformPointerUp}
-          onPointerCancel={handleGroupTransformPointerCancel}
-          className="pointer-events-auto absolute z-35 cursor-move rounded-[2px] border-[1.5px] border-dashed border-blue-400 bg-blue-500/5"
-        >
-          {(
-            [
-              {
-                handle: "nw" as ScaleHandle,
-                posClass: "-left-1.5 -top-1.5 cursor-nwse-resize",
-              },
-              {
-                handle: "ne" as ScaleHandle,
-                posClass: "-right-1.5 -top-1.5 cursor-nesw-resize",
-              },
-              {
-                handle: "sw" as ScaleHandle,
-                posClass: "-bottom-1.5 -left-1.5 cursor-nesw-resize",
-              },
-              {
-                handle: "se" as ScaleHandle,
-                posClass: "-bottom-1.5 -right-1.5 cursor-nwse-resize",
-              },
-            ] as const
-          ).map(({ handle, posClass }) => (
-            <div
-              key={handle}
-              data-scale-handle={handle}
-              onPointerDown={(e) => startGroupTransformDrag(e, "scale", handle)}
-              onPointerMove={handleGroupTransformPointerMove}
-              onPointerUp={handleGroupTransformPointerUp}
-              onPointerCancel={handleGroupTransformPointerCancel}
-              className={`absolute h-3 w-3 rounded-[2px] border border-white bg-blue-500 shadow-sm hover:scale-110 ${posClass}`}
-            />
-          ))}
-        </div>
-      )}
+      {effectiveGroupBounds && isBatchMoving && onBatchMoveMarkers && (() => {
+        const isScalable = canScaleGroupBounds(effectiveGroupBounds);
+        return (
+          <div
+            data-group-transform-box="true"
+            style={{
+              left: `${effectiveGroupBounds.x * 100}%`,
+              top: `${effectiveGroupBounds.y * 100}%`,
+              width: `${effectiveGroupBounds.width * 100}%`,
+              height: `${effectiveGroupBounds.height * 100}%`,
+              minWidth: isScalable ? 16 : 24,
+              minHeight: isScalable ? 16 : 24,
+            }}
+            onPointerDown={(e) => startGroupTransformDrag(e, "move")}
+            onPointerMove={handleGroupTransformPointerMove}
+            onPointerUp={handleGroupTransformPointerUp}
+            onPointerCancel={handleGroupTransformPointerCancel}
+            className={`pointer-events-auto absolute z-35 cursor-move rounded-[2px] border-[1.5px] border-dashed border-blue-400 bg-blue-500/5 ${
+              isScalable ? "" : "-translate-x-1/2 -translate-y-1/2"
+            }`}
+          >
+            {isScalable &&
+              (
+                [
+                  {
+                    handle: "nw" as ScaleHandle,
+                    posClass: "-left-1.5 -top-1.5 cursor-nwse-resize",
+                  },
+                  {
+                    handle: "ne" as ScaleHandle,
+                    posClass: "-right-1.5 -top-1.5 cursor-nesw-resize",
+                  },
+                  {
+                    handle: "sw" as ScaleHandle,
+                    posClass: "-bottom-1.5 -left-1.5 cursor-nesw-resize",
+                  },
+                  {
+                    handle: "se" as ScaleHandle,
+                    posClass: "-bottom-1.5 -right-1.5 cursor-nwse-resize",
+                  },
+                ] as const
+              ).map(({ handle, posClass }) => (
+                <div
+                  key={handle}
+                  data-scale-handle={handle}
+                  onPointerDown={(e) => startGroupTransformDrag(e, "scale", handle)}
+                  onPointerMove={handleGroupTransformPointerMove}
+                  onPointerUp={handleGroupTransformPointerUp}
+                  onPointerCancel={handleGroupTransformPointerCancel}
+                  className={`absolute h-3 w-3 rounded-[2px] border border-white bg-blue-500 shadow-sm hover:scale-110 ${posClass}`}
+                />
+              ))}
+          </div>
+        );
+      })()}
 
       {overlapPicker && (
         <FloatingMenu
