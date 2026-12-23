@@ -1183,19 +1183,36 @@ function InlineEditCard({
               </div>
             </div>
 
-            <div>
-              <label className="mb-1 block text-[11px] text-neutral-400">
-                {t("dimensions.fieldDescription")}
-              </label>
-              <input
-                type="text"
-                value={dimension.notes}
-                placeholder={t("dimensions.linearDescriptionPlaceholder")}
-                onChange={(e) =>
-                  onUpdate(dimension.id, { notes: e.target.value })
-                }
-                className="w-full rounded border border-neutral-700 bg-neutral-950 px-2 py-1 text-xs text-neutral-100 placeholder:text-neutral-600 focus:border-neutral-400 focus:outline-none"
-              />
+            <div className="grid grid-cols-[76px_1fr] gap-1.5">
+              <div>
+                <label className="mb-1 block text-[11px] text-neutral-400">
+                  {t("dimensions.fieldUnit")}
+                </label>
+                <input
+                  type="text"
+                  aria-label={t("dimensions.fieldUnit")}
+                  value={dimension.unit}
+                  placeholder="mm"
+                  onChange={(e) =>
+                    onUpdate(dimension.id, { unit: e.target.value })
+                  }
+                  className="w-full rounded border border-neutral-700 bg-neutral-950 px-2 py-1 font-mono text-xs text-neutral-100 placeholder:text-neutral-600 focus:border-neutral-400 focus:outline-none"
+                />
+              </div>
+              <div>
+                <label className="mb-1 block text-[11px] text-neutral-400">
+                  {t("dimensions.fieldDescription")}
+                </label>
+                <input
+                  type="text"
+                  value={dimension.notes}
+                  placeholder={t("dimensions.linearDescriptionPlaceholder")}
+                  onChange={(e) =>
+                    onUpdate(dimension.id, { notes: e.target.value })
+                  }
+                  className="w-full rounded border border-neutral-700 bg-neutral-950 px-2 py-1 text-xs text-neutral-100 placeholder:text-neutral-600 focus:border-neutral-400 focus:outline-none"
+                />
+              </div>
             </div>
           </>
         )}
@@ -1416,19 +1433,36 @@ function InlineEditCard({
               </div>
             </div>
 
-            <div>
-              <label className="mb-1 block text-[11px] text-neutral-400">
-                {t("dimensions.fieldDescription")}
-              </label>
-              <input
-                type="text"
-                value={dimension.notes}
-                placeholder={t("dimensions.gdtDescriptionPlaceholder")}
-                onChange={(e) =>
-                  onUpdate(dimension.id, { notes: e.target.value })
-                }
-                className="w-full rounded border border-neutral-700 bg-neutral-950 px-2 py-1 text-xs text-neutral-100 placeholder:text-neutral-600 focus:border-neutral-400 focus:outline-none"
-              />
+            <div className="grid grid-cols-[76px_1fr] gap-1.5">
+              <div>
+                <label className="mb-1 block text-[11px] text-neutral-400">
+                  {t("dimensions.fieldUnit")}
+                </label>
+                <input
+                  type="text"
+                  aria-label={t("dimensions.fieldUnit")}
+                  value={dimension.unit}
+                  placeholder="mm"
+                  onChange={(e) =>
+                    onUpdate(dimension.id, { unit: e.target.value })
+                  }
+                  className="w-full rounded border border-neutral-700 bg-neutral-950 px-2 py-1 font-mono text-xs text-neutral-100 placeholder:text-neutral-600 focus:border-neutral-400 focus:outline-none"
+                />
+              </div>
+              <div>
+                <label className="mb-1 block text-[11px] text-neutral-400">
+                  {t("dimensions.fieldDescription")}
+                </label>
+                <input
+                  type="text"
+                  value={dimension.notes}
+                  placeholder={t("dimensions.gdtDescriptionPlaceholder")}
+                  onChange={(e) =>
+                    onUpdate(dimension.id, { notes: e.target.value })
+                  }
+                  className="w-full rounded border border-neutral-700 bg-neutral-950 px-2 py-1 text-xs text-neutral-100 placeholder:text-neutral-600 focus:border-neutral-400 focus:outline-none"
+                />
+              </div>
             </div>
           </>
         )}
@@ -4245,7 +4279,8 @@ export const DimensionSidebar = memo(function DimensionSidebar({
                                 <span className="font-mono text-neutral-300">
                                   {dim.quantity > 1 ? `${dim.quantity}X ` : ""}
                                   {dim.nominal.trim()}
-                                  {tol ? ` ${tol}` : ""} {dim.unit}
+                                  {tol ? ` ${tol}` : ""}
+                                  {dim.unit.trim() ? ` ${dim.unit.trim()}` : ""}
                                 </span>
                               ) : (
                                 <span className="italic text-neutral-500">
@@ -5309,7 +5344,7 @@ export const DimensionSidebar = memo(function DimensionSidebar({
                   const tolText = formatTolerance(dim.upperTol, dim.lowerTol);
                   const nom = dim.nominal.trim();
                   if (nom) {
-                    summaryText = `${nom}${tolText ? ` ${tolText}` : ""} ${dim.unit}`;
+                    summaryText = `${nom}${tolText ? ` ${tolText}` : ""}${dim.unit.trim() ? ` ${dim.unit.trim()}` : ""}`;
                   }
                 } else if (kind === "gdt" && dim.gdt) {
                   const glyph = getGdtSymbolGlyph(dim.gdt.symbol);

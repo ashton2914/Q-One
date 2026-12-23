@@ -584,6 +584,7 @@
   "dimensions.fieldUpperTol": "+공차",
   "dimensions.fieldLowerTol": "-공차",
   "dimensions.formulaTip": "팁: 계산하려면 =formula를 입력하고 Enter 누르기",
+  "dimensions.fieldUnit": "단위",
   "dimensions.fieldDescription": "설명",
   "dimensions.linearDescriptionPlaceholder": "치수 설명 (예: A 커버 너비)",
   "dimensions.gdtQuantityAria": "기하공차 수량",

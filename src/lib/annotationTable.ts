@@ -95,13 +95,6 @@ export interface CellEdit {
   value: string;
 }
 
-const UNIT_OPTIONS: readonly GridSelectOption[] = [
-  { value: "", label: "—" },
-  { value: "mm", label: "mm" },
-  { value: "in", label: "in" },
-  { value: "deg", label: "deg" },
-];
-
 const GDT_SELECT_OPTIONS: readonly GridSelectOption[] = GDT_SYMBOL_OPTIONS.map(
   (opt) => ({
     value: opt.value,
@@ -145,11 +138,9 @@ function parseOptionalPositiveInt(raw: string, fallback: number): number {
   return parsed;
 }
 
-function parseUnit(raw: string, fallback: DimensionUnit): DimensionUnit {
-  const lower = raw.trim().toLowerCase();
-  if (!lower || lower === "—") return "";
-  if (lower === "mm" || lower === "in" || lower === "deg") return lower;
-  return fallback;
+function parseUnit(raw: string): DimensionUnit {
+  const trimmed = raw.trim();
+  return trimmed === "—" ? "" : trimmed;
 }
 
 function parseGdtSymbol(raw: string, fallback: GdtSymbol): GdtSymbol {
@@ -657,12 +648,11 @@ const UNIT_COL: AnnotationColumnDef = {
   mono: true,
   align: "center",
   editable: true,
-  editorType: "select",
-  options: UNIT_OPTIONS,
+  editorType: "text",
   getValue: (dim) => dim.unit,
   applyValue: (dim, raw) => ({
     ...dim,
-    unit: parseUnit(raw, dim.unit),
+    unit: parseUnit(raw),
   }),
 };
 

@@ -1,4 +1,4 @@
-export type DimensionUnit = "" | "mm" | "in" | "deg";
+export type DimensionUnit = string;
 
 export type ActiveModule =
   | "project"
