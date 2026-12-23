@@ -1235,7 +1235,7 @@ export const BalloonOverlay = memo(function BalloonOverlay({
             } ${
               isDimmed ? "opacity-35 hover:opacity-85" : "opacity-100"
             } ${
-              isBatchMoving || placingDimensionId || passthroughMarkers || isPanning
+              isDrawActive || passthroughMarkers || isPanning
                 ? "pointer-events-none"
                 : !isEditing
                   ? "pointer-events-auto cursor-pointer"
@@ -1268,7 +1268,7 @@ export const BalloonOverlay = memo(function BalloonOverlay({
               {label}
             </span>
 
-            {isEditing && !placingDimensionId && !passthroughMarkers && (
+            {isEditing && !isDrawActive && !passthroughMarkers && (
               <div
                 onMouseDown={(e) => e.preventDefault()}
                 onPointerDown={(e) => startBoxDrag(e, dim, "resize")}
