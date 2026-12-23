@@ -150,4 +150,18 @@ describe("Windows per-user installer configuration", () => {
     expect(wxs).not.toContain('Type="CheckBox"');
     expect(wxs).not.toContain("LicenseAccepted");
   });
+
+  it("bundles terms in WiX with an HKCU RegistryValue KeyPath instead of {{resources}} to satisfy ICE38", () => {
+    const wxsPath = path.resolve(TAURI_DIR, "./windows/main.wxs");
+    const wxs = fs.readFileSync(wxsPath, "utf8");
+
+    expect(wxs).not.toContain("{{resources}}");
+    expect(wxs).not.toContain("resource_file_ids");
+    expect(wxs).toContain('<Component Id="TermsAndLicense" Guid="*" Win64="$(var.Win64)">');
+    expect(wxs).toContain(
+      '<File Id="TermsAndLicense" Source="{{license}}" Name="TERMS-AND-LICENSE.rtf" />',
+    );
+    expect(wxs).toContain('Name="TermsAndLicense" Type="integer" Value="1" KeyPath="yes"');
+    expect(wxs).toContain('<ComponentRef Id="TermsAndLicense"/>');
+  });
 });

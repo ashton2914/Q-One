@@ -227,7 +227,15 @@
                 <File Id="UpdateTaskUninstaller" Source="uninstall-task.ps1" KeyPath="yes" Checksum="yes"/>
             </Component>
             {{/if}}
-            {{resources}}
+            <!-- tauri-bundler's resources placeholder emits <Component ... KeyPath="yes"><File .../></Component>,
+                 which fails WiX ICE38 under InstallScope="perUser" (LocalAppDataFolder).
+                 Bundle the generated license RTF with an HKCU RegistryValue KeyPath instead. -->
+            {{#if license}}
+            <Component Id="TermsAndLicense" Guid="*" Win64="$(var.Win64)">
+                <File Id="TermsAndLicense" Source="{{license}}" Name="TERMS-AND-LICENSE.rtf" />
+                <RegistryValue Root="HKCU" Key="Software\\{{manufacturer}}\\{{product_name}}" Name="TermsAndLicense" Type="integer" Value="1" KeyPath="yes" />
+            </Component>
+            {{/if}}
             <Component Id="CMP_UninstallShortcut" Guid="*">
 
                 <Shortcut Id="UninstallShortcut"
@@ -286,9 +294,9 @@
 
             <ComponentRef Id="RegistryEntries"/>
 
-            {{#each resource_file_ids as |resource_file_id| ~}}
-                <ComponentRef Id="{{ resource_file_id }}"/>
-            {{/each~}}
+            {{#if license}}
+                <ComponentRef Id="TermsAndLicense"/>
+            {{/if}}
 
             {{#if enable_elevated_update_task}}
                 <ComponentRef Id="UpdateTask" />
