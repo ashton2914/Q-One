@@ -157,7 +157,10 @@ describe("Windows per-user installer configuration", () => {
 
     expect(wxs).not.toContain("{{resources}}");
     expect(wxs).not.toContain("resource_file_ids");
-    expect(wxs).toContain('<Component Id="TermsAndLicense" Guid="*" Win64="$(var.Win64)">');
+    expect(wxs).toContain(
+      '<Component Id="TermsAndLicense" Guid="7E6A9B2D-4C1F-4E8A-9B3D-2F6A8C1E5D40" Win64="$(var.Win64)">',
+    );
+    expect(wxs).not.toContain('<Component Id="TermsAndLicense" Guid="*"');
     expect(wxs).toContain(
       '<File Id="TermsAndLicense" Source="{{license}}" Name="TERMS-AND-LICENSE.rtf" />',
     );
