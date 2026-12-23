@@ -789,19 +789,20 @@ export function MeasurementDimensionPdfPreview({
                 <Plus className="h-3 w-3" />
               </IconButton>
               {focusTargets.length > 0 && (
-                <IconButton
-                  variant="ghost"
-                  size="xs"
+                <button
+                  type="button"
                   aria-label={`${t("measurement.detailSidebar.cycleFocus")} (F)`}
                   title={`${t("measurement.detailSidebar.cycleFocus")} (F)`}
                   onClick={handleCycleFocus}
+                  className="inline-flex items-center gap-0.5 rounded px-1.5 py-0.5 text-ink-muted transition-colors hover:bg-surface-raised hover:text-ink-primary"
                 >
                   <Focus
                     className={`h-3 w-3 ${
                       focusIndex !== null ? "text-blue-400" : ""
                     }`}
                   />
-                </IconButton>
+                  <span className="font-mono text-[9px] text-ink-subtle">F</span>
+                </button>
               )}
               <IconButton
                 variant="ghost"

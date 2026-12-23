@@ -262,16 +262,49 @@ describe("buildPreviewFocusTargets & computeFocusTargetRegion", () => {
       ["note", "N1", 2],
     ]);
 
-    const groupTargets = buildPreviewFocusTargets({
+    const ungroupedTargets = buildPreviewFocusTargets({
       dimension: dim,
       allDimensions: [dim, pt1, pt2, note],
       linkedPointIds: ["pt-1", "pt-2"],
     });
-    expect(groupTargets.map((t) => [t.kind, t.label, t.page])).toEqual([
+    expect(ungroupedTargets.map((t) => [t.kind, t.label, t.page])).toEqual([
       ["dimension", "515", 1],
-      ["pointGroup", "A1, A2", 1],
+      ["point", "A1", 1],
+      ["point", "A2", 1],
       ["note", "N1", 2],
     ]);
+
+    const pt3 = makeDim({
+      id: "pt-3",
+      kind: "point",
+      name: "B1",
+      balloonNumber: 4,
+      marker: { drawingId: "drw-1", page: 1, x: 0.6, y: 0.5, width: 0, height: 0 },
+    });
+    const jointDim = makeDim({
+      ...dim,
+      linkedPointIds: ["pt-1", "pt-2", "pt-3"],
+      linkedPointSets: [
+        { id: "set-unnamed", pointIds: ["pt-1", "pt-2"] },
+        { id: "set-named", name: "Plane A", pointIds: ["pt-3"] },
+      ],
+    });
+    const jointTargets = buildPreviewFocusTargets({
+      dimension: jointDim,
+      allDimensions: [jointDim, pt1, pt2, pt3, note],
+    });
+    expect(jointTargets.map((t) => [t.kind, t.label, t.page])).toEqual([
+      ["dimension", "515", 1],
+      ["pointGroup", "A1, A2", 1],
+      ["point", "Plane A", 1],
+      ["note", "N1", 2],
+    ]);
+
+    const jointRegion = computeFocusTargetRegion(jointTargets[1]);
+    expect(jointRegion.x).toBeLessThan(0.4);
+    expect(jointRegion.x + jointRegion.width).toBeGreaterThan(0.45);
+    expect(jointRegion.y).toBeLessThan(0.4);
+    expect(jointRegion.y + jointRegion.height).toBeGreaterThan(0.42);
 
     const ptRegion = computeFocusTargetRegion(singleTargets[1]);
     expect(ptRegion.width).toBeCloseTo(0.08, 6);
@@ -524,5 +557,83 @@ describe("normalization, box plots, multi-distribution & multi-focus", () => {
         page: 1,
       }),
     ).toEqual([]);
+  });
+
+  it("buildMultiPreviewFocusTargets and buildFigureFocusTargets group joint definition sets", () => {
+    const pt1 = makeDim({
+      id: "pt-1",
+      kind: "point",
+      name: "P1",
+      balloonNumber: 1,
+      marker: { drawingId: "drw-1", page: 1, x: 0.2, y: 0.3, width: 0, height: 0 },
+    });
+    const pt2 = makeDim({
+      id: "pt-2",
+      kind: "point",
+      name: "P2",
+      balloonNumber: 2,
+      marker: { drawingId: "drw-1", page: 1, x: 0.35, y: 0.4, width: 0, height: 0 },
+    });
+    const pt3 = makeDim({
+      id: "pt-3",
+      kind: "point",
+      name: "P3",
+      balloonNumber: 3,
+      marker: { drawingId: "drw-1", page: 1, x: 0.7, y: 0.7, width: 0, height: 0 },
+    });
+    const dim = makeDim({
+      id: "dim-j",
+      kind: "gdt",
+      name: "Flatness",
+      balloonNumber: 401,
+      linkedPointIds: ["pt-1", "pt-2", "pt-3"],
+      linkedPointSets: [{ id: "set-plane", name: "Datum Plane", pointIds: ["pt-1", "pt-2"] }],
+      marker: { drawingId: "drw-1", page: 1, x: 0.1, y: 0.1, width: 0.05, height: 0.03 },
+    });
+
+    const colSet: MeasurementColumnSpec = {
+      key: "dim-j#set-plane",
+      dimensionId: "dim-j",
+      kind: "gdt",
+      headerId: "401-Plane",
+      instanceLabel: "Datum Plane",
+      dimensionType: "SPC",
+      specPrimary: "0.05",
+      specSecondary: "",
+      unit: "mm",
+      isNumeric: true,
+      linkedPointIds: ["pt-1", "pt-2"],
+      dimension: dim,
+    };
+    const colSingle: MeasurementColumnSpec = {
+      ...colSet,
+      key: "dim-j#pt-3",
+      headerId: "401-P3",
+      instanceLabel: "P3",
+      linkedPointIds: ["pt-3"],
+    };
+
+    const multiTargets = buildMultiPreviewFocusTargets(
+      [colSet, colSingle],
+      [dim, pt1, pt2, pt3],
+    );
+    expect(multiTargets.map((t) => [t.kind, t.label])).toEqual([
+      ["dimension", "Flatness"],
+      ["pointGroup", "Datum Plane"],
+      ["point", "P3"],
+    ]);
+
+    const figTargets = buildFigureFocusTargets({
+      dimension: dim,
+      linkedPoints: [pt1, pt2, pt3],
+      linkedNotes: [],
+      drawingId: "drw-1",
+      page: 1,
+    });
+    expect(figTargets.map((t) => [t.kind, t.label])).toEqual([
+      ["dimension", "Flatness"],
+      ["pointGroup", "Datum Plane"],
+      ["point", "P3"],
+    ]);
   });
 });

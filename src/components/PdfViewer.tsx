@@ -3102,7 +3102,7 @@ export const PdfViewer = memo(function PdfViewer({
             </button>
           </div>
 
-          {activeFocusTarget && focusTargets.length > 1 && (
+          {activeFocusTarget && (
             <span className="max-w-[140px] truncate rounded border border-blue-500/40 bg-blue-500/10 px-1.5 py-0.5 font-mono text-[10px] text-blue-300">
               {((focusIndex ?? 0) % focusTargets.length) + 1}/{focusTargets.length}
               {" · "}

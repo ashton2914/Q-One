@@ -328,9 +328,22 @@ export interface PreviewFocusTarget {
   markers: MarkerPosition[];
 }
 
+function formatPointGroupLabel(
+  pts: ReadonlyArray<{ label: string }>,
+  customName?: string,
+): string {
+  const trimmed = customName?.trim();
+  if (trimmed) return trimmed;
+  if (pts.length <= 2) {
+    return pts.map((p) => p.label).join(", ");
+  }
+  return `${pts[0].label}…+${pts.length - 1}`;
+}
+
 /**
  * Builds the ordered list of focusable targets for the Drawing Preview focus
- * cycle button: primary dimension -> linked point(s) (grouped by page) -> linked note(s).
+ * cycle button: primary dimension -> joint definition sets -> ungrouped linked
+ * points -> linked notes.
  */
 export function buildPreviewFocusTargets(params: {
   dimension: Dimension;
@@ -353,48 +366,55 @@ export function buildPreviewFocusTargets(params: {
   }
 
   const drawingId = dimension.marker?.drawingId ?? dimension.drawingId;
-  const pointIds = linkedPointIds ?? dimension.linkedPointIds ?? [];
-  const pointsByPage = new Map<
-    number,
-    Array<{ id: string; label: string; marker: MarkerPosition }>
-  >();
+  const allowedPointIds = linkedPointIds ? new Set(linkedPointIds) : null;
+  const seenPointIds = new Set<string>();
 
-  for (const pid of pointIds) {
-    if (pid === dimension.id) continue;
-    const pt = dimsById.get(pid);
-    if (!pt || getAnnotationKind(pt) !== "point" || !pt.marker) continue;
-    if (drawingId && pt.marker.drawingId !== drawingId) continue;
-    const list = pointsByPage.get(pt.marker.page) ?? [];
-    list.push({
-      id: pt.id,
-      label: pt.name.trim() || `#${pt.balloonNumber}`,
-      marker: pt.marker,
-    });
-    pointsByPage.set(pt.marker.page, list);
-  }
-
-  for (const [page, pts] of pointsByPage.entries()) {
-    if (pts.length === 1) {
-      targets.push({
-        id: `pt:${pts[0].id}`,
-        kind: "point",
-        label: pts[0].label,
-        page,
-        markers: [pts[0].marker],
+  for (const set of dimension.linkedPointSets ?? []) {
+    if (set.pointIds.length === 0) continue;
+    const ptsByPage = new Map<
+      number,
+      Array<{ id: string; label: string; marker: MarkerPosition }>
+    >();
+    for (const pid of set.pointIds) {
+      if (pid === dimension.id) continue;
+      if (allowedPointIds && !allowedPointIds.has(pid)) continue;
+      const pt = dimsById.get(pid);
+      if (!pt || getAnnotationKind(pt) !== "point" || !pt.marker) continue;
+      if (drawingId && pt.marker.drawingId !== drawingId) continue;
+      seenPointIds.add(pid);
+      const list = ptsByPage.get(pt.marker.page) ?? [];
+      list.push({
+        id: pt.id,
+        label: pt.name.trim() || `#${pt.balloonNumber}`,
+        marker: pt.marker,
       });
-    } else if (pts.length > 1) {
-      const label =
-        pts.length <= 2
-          ? pts.map((p) => p.label).join(", ")
-          : `${pts[0].label}…+${pts.length - 1}`;
+      ptsByPage.set(pt.marker.page, list);
+    }
+    for (const [page, pts] of ptsByPage.entries()) {
       targets.push({
-        id: `pg:${page}:${pts.map((p) => p.id).join(",")}`,
-        kind: "pointGroup",
-        label,
+        id: `set:${set.id}:${page}`,
+        kind: pts.length > 1 ? "pointGroup" : "point",
+        label: formatPointGroupLabel(pts, set.name),
         page,
         markers: pts.map((p) => p.marker),
       });
     }
+  }
+
+  const pointIds = linkedPointIds ?? dimension.linkedPointIds ?? [];
+  for (const pid of pointIds) {
+    if (pid === dimension.id || seenPointIds.has(pid)) continue;
+    const pt = dimsById.get(pid);
+    if (!pt || getAnnotationKind(pt) !== "point" || !pt.marker) continue;
+    if (drawingId && pt.marker.drawingId !== drawingId) continue;
+    seenPointIds.add(pid);
+    targets.push({
+      id: `pt:${pt.id}`,
+      kind: "point",
+      label: pt.name.trim() || `#${pt.balloonNumber}`,
+      page: pt.marker.page,
+      markers: [pt.marker],
+    });
   }
 
   for (const nid of dimension.linkedNoteIds ?? []) {
@@ -961,7 +981,8 @@ export function computeMultiCpkDistributions(
 
 /**
  * Builds deduplicated focus targets across multiple selected measurement columns
- * in order: parent dimension spec markers -> individual linked points -> linked notes.
+ * in order: parent dimension spec markers -> joint definition sets -> ungrouped
+ * linked points -> linked notes.
  */
 export function buildMultiPreviewFocusTargets(
   columns: readonly MeasurementColumnSpec[],
@@ -970,6 +991,7 @@ export function buildMultiPreviewFocusTargets(
   const dimsById = new Map(allDimensions.map((d) => [d.id, d]));
   const targets: PreviewFocusTarget[] = [];
   const seenDimIds = new Set<string>();
+  const seenSetKeys = new Set<string>();
   const seenPointIds = new Set<string>();
   const seenNoteIds = new Set<string>();
 
@@ -986,6 +1008,48 @@ export function buildMultiPreviewFocusTargets(
       page: dim.marker.page,
       markers: [dim.marker],
     });
+  }
+
+  for (const col of columns) {
+    const dim = col.dimension;
+    const drawingId = dim.marker?.drawingId ?? dim.drawingId;
+    const allowedPointIds = col.linkedPointIds
+      ? new Set(col.linkedPointIds)
+      : null;
+    for (const set of dim.linkedPointSets ?? []) {
+      if (set.pointIds.length === 0) continue;
+      const ptsByPage = new Map<
+        number,
+        Array<{ id: string; label: string; marker: MarkerPosition }>
+      >();
+      for (const pid of set.pointIds) {
+        if (pid === dim.id) continue;
+        if (allowedPointIds && !allowedPointIds.has(pid)) continue;
+        const pt = dimsById.get(pid);
+        if (!pt || getAnnotationKind(pt) !== "point" || !pt.marker) continue;
+        if (drawingId && pt.marker.drawingId !== drawingId) continue;
+        seenPointIds.add(pid);
+        const list = ptsByPage.get(pt.marker.page) ?? [];
+        list.push({
+          id: pt.id,
+          label: pt.name.trim() || `#${pt.balloonNumber}`,
+          marker: pt.marker,
+        });
+        ptsByPage.set(pt.marker.page, list);
+      }
+      for (const [page, pts] of ptsByPage.entries()) {
+        const setKey = `${set.id}:${page}`;
+        if (seenSetKeys.has(setKey)) continue;
+        seenSetKeys.add(setKey);
+        targets.push({
+          id: `set:${set.id}:${page}`,
+          kind: pts.length > 1 ? "pointGroup" : "point",
+          label: formatPointGroupLabel(pts, set.name),
+          page,
+          markers: pts.map((p) => p.marker),
+        });
+      }
+    }
   }
 
   for (const col of columns) {
@@ -1032,8 +1096,8 @@ export function buildMultiPreviewFocusTargets(
 
 /**
  * Builds deduplicated focus targets for a single MTD PDF figure (filtered to
- * `drawingId` and `page`) in order: primary dimension marker -> individual
- * linked points -> individual linked notes.
+ * `drawingId` and `page`) in order: primary dimension marker -> joint definition
+ * sets -> ungrouped linked points -> linked notes.
  */
 export function buildFigureFocusTargets(params: {
   dimension: Dimension | null;
@@ -1066,6 +1130,40 @@ export function buildFigureFocusTargets(params: {
       page: dimension.marker.page,
       markers: [dimension.marker],
     });
+  }
+
+  const linkedPointsById = new Map<string, Dimension>();
+  for (const pt of linkedPoints) {
+    if (getAnnotationKind(pt) !== "point" || !matchesFigure(pt.marker)) {
+      continue;
+    }
+    linkedPointsById.set(pt.id, pt);
+  }
+
+  for (const set of dimension?.linkedPointSets ?? []) {
+    if (set.pointIds.length === 0) continue;
+    const pts: Array<{ id: string; label: string; marker: MarkerPosition }> =
+      [];
+    for (const pid of set.pointIds) {
+      if (seenIds.has(pid)) continue;
+      const pt = linkedPointsById.get(pid);
+      if (!pt || !pt.marker) continue;
+      seenIds.add(pid);
+      pts.push({
+        id: pt.id,
+        label: pt.name.trim() || `#${pt.balloonNumber}`,
+        marker: pt.marker,
+      });
+    }
+    if (pts.length > 0) {
+      targets.push({
+        id: `set:${set.id}:${targetPage}`,
+        kind: pts.length > 1 ? "pointGroup" : "point",
+        label: formatPointGroupLabel(pts, set.name),
+        page: targetPage,
+        markers: pts.map((p) => p.marker),
+      });
+    }
   }
 
   for (const pt of linkedPoints) {
