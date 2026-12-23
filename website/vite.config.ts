@@ -2,6 +2,7 @@ import { execFileSync } from "node:child_process";
 import { defineConfig } from "vite";
 import react from "@vitejs/plugin-react";
 import tailwindcss from "@tailwindcss/vite";
+import { compareReleaseTags, pickLatestRelease } from "./src/lib/releases";
 
 interface MinimalAsset {
   name: string;
@@ -51,8 +52,14 @@ function readGitTagFallback(): {
       .map((t) => t.trim())
       .filter(Boolean);
 
-    const stableTag = tags.find((t) => /^v\d+\.\d+\.\d+$/.test(t));
-    const prereleaseTag = tags.find((t) => /^v\d+\.\d+\.\d+-.+$/.test(t));
+    const stableTag =
+      tags
+        .filter((t) => /^v\d+\.\d+\.\d+$/.test(t))
+        .sort((a, b) => compareReleaseTags(b, a))[0] ?? null;
+    const prereleaseTag =
+      tags
+        .filter((t) => /^v\d+\.\d+\.\d+-.+$/.test(t))
+        .sort((a, b) => compareReleaseTags(b, a))[0] ?? null;
 
     return {
       stable: stableTag
@@ -124,11 +131,11 @@ async function resolveBuildTimeReleases(): Promise<{
       if (Array.isArray(list)) {
         if (!stable) {
           stable = toMinimalRelease(
-            list.find((r) => !r.draft && !r.prerelease) ?? null,
+            pickLatestRelease(list, (r) => !r.draft && !r.prerelease),
           );
         }
         prerelease = toMinimalRelease(
-          list.find((r) => !r.draft && r.prerelease) ?? null,
+          pickLatestRelease(list, (r) => !r.draft && Boolean(r.prerelease)),
         );
       }
     }

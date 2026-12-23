@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import {
   LATEST_RELEASE_PAGE_URL,
   RELEASES_PAGE_URL,
+  compareReleaseTags,
   detectPlatform,
   selectReleaseChannels,
   selectReleaseDownload,
@@ -123,5 +124,52 @@ describe("releases", () => {
       platformLabel: "Download for macOS",
       assetName: null,
     });
+  });
+
+  it("compares SemVer tags numerically across pre-release and stable channels", () => {
+    expect(compareReleaseTags("v0.2.0-beta.10", "v0.2.0-beta.9")).toBeGreaterThan(0);
+    expect(compareReleaseTags("v0.2.0-beta.9", "v0.2.0-beta.10")).toBeLessThan(0);
+    expect(compareReleaseTags("v0.2.0", "v0.2.0-beta.10")).toBeGreaterThan(0);
+    expect(compareReleaseTags("v0.2.0-beta.1", "v0.2.0-alpha.10")).toBeGreaterThan(0);
+    expect(compareReleaseTags("v0.2.0-rc.1", "v0.2.0-beta.10")).toBeGreaterThan(0);
+    expect(compareReleaseTags("v1.0.0", "v0.9.9")).toBeGreaterThan(0);
+  });
+
+  it("picks v0.2.0-beta.10 over v0.2.0-beta.9 even when GitHub returns lexicographical order", () => {
+    const recent: GitHubRelease[] = [
+      {
+        tag_name: "v0.2.0-beta.9",
+        html_url: "https://github.com/ashton2914/Q-One/releases/tag/v0.2.0-beta.9",
+        prerelease: true,
+        assets: [
+          {
+            name: "Q-One_0.2.0-beta.9_aarch64.dmg",
+            browser_download_url: "https://example.com/Q-One-0.2.0-beta.9.dmg",
+          },
+        ],
+      },
+      {
+        tag_name: "v0.2.0-beta.10",
+        html_url: "https://github.com/ashton2914/Q-One/releases/tag/v0.2.0-beta.10",
+        prerelease: true,
+        assets: [
+          {
+            name: "Q-One_0.2.0-beta.10_aarch64.dmg",
+            browser_download_url: "https://example.com/Q-One-0.2.0-beta.10.dmg",
+          },
+        ],
+      },
+      {
+        tag_name: "v0.2.0-beta.8",
+        html_url: "https://github.com/ashton2914/Q-One/releases/tag/v0.2.0-beta.8",
+        prerelease: true,
+        assets: [],
+      },
+    ];
+
+    const channels = selectReleaseChannels(null, recent, "macos");
+    expect(channels.prerelease.versionLabel).toBe("v0.2.0-beta.10");
+    expect(channels.prerelease.url).toBe("https://example.com/Q-One-0.2.0-beta.10.dmg");
+    expect(channels.prerelease.assetName).toBe("Q-One_0.2.0-beta.10_aarch64.dmg");
   });
 });
