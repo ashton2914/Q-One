@@ -105,6 +105,10 @@ jobs:
           TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
         run: npx tauri build --target ${{ matrix.target }}
 
+      - name: Include terms and license in macOS DMG
+        if: matrix.platform == 'macos-arm64'
+        run: node scripts/inject-dmg-terms.mjs --dmg-dir "target/${{ matrix.target }}/release/bundle/dmg"
+
       - name: Collect release artifacts
         shell: bash
         run: |

@@ -1,0 +1,75 @@
+Q-One Desktop -- Terms of Use and MIT License
+Copyright (c) 2026 Ashton (Q-One)
+
+1. Scope and Free Software Grant
+These Terms of Use and the accompanying MIT License apply to the Q-One Desktop
+application ("Q-One Desktop"), including its desktop binaries, installers, and
+bundled documentation. Q-One Desktop is free and open-source software licensed
+under the MIT License. The source code and release information are maintained at:
+https://github.com/ashton2914/Q-One
+
+2. Copyright and Attribution
+Copyright (c) 2026 Ashton (Q-One) and contributors. All rights reserved under
+the terms of the MIT License. Any redistribution of Q-One Desktop or derivative
+works, in source or binary form, must retain the copyright notice and the MIT
+License permission notice below.
+
+3. Engineering and Quality Management Disclaimer
+Q-One Desktop is an inspection, annotation, and quality documentation tool
+provided "AS IS" to assist engineering and quality workflows. It does not
+replace certified metrology instruments, formal quality management audits, or
+professional engineering judgment. You are solely responsible for independently
+verifying all dimensions, tolerances, balloon annotations, statistical
+calculations, and exported reports before relying on them for manufacturing,
+regulatory compliance, or safety-critical decisions.
+
+4. Local Data Processing and Network Access
+By default, Q-One Desktop processes and stores project archives (.qone) and
+application preferences locally on your device.
+- Update Checks: If enabled, Q-One Desktop queries GitHub Releases to check for
+  and download application updates.
+- Collaboration Server: Optional server sync or collaboration features connect
+  only to server endpoints that you explicitly configure.
+You are responsible for backing up your project files and complying with any
+applicable export, confidentiality, or organizational policies for your drawings
+and inspection data.
+
+5. Third-Party Open-Source Software
+Q-One Desktop incorporates third-party open-source libraries and runtime
+components (including Tauri, React, PDF.js, and Rust ecosystem crates). Each
+third-party component remains subject to its own applicable open-source license.
+
+6. No Warranty and Limitation of Liability
+Consistent with the MIT License, Q-One Desktop is provided without warranty of
+any kind, express or implied, including but not limited to merchantability,
+fitness for a particular purpose, accuracy, or non-infringement. In no event
+shall the authors or copyright holders be liable for any claim, damages, or
+other liability arising from the use of Q-One Desktop.
+
+7. Updates to These Terms
+Future releases of Q-One Desktop may update these accompanying terms. Continued
+use of a new release is subject to the terms bundled with that release.
+
+================================================================================
+MIT License (Full Text)
+================================================================================
+
+Copyright (c) 2026 Ashton (Q-One)
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.
