@@ -1390,12 +1390,20 @@ export const MetrologyWorkspace = memo(function MetrologyWorkspace({
                                 activeChannel,
                               );
                               return (
-                                <div
+                                <button
                                   key={dim.id}
+                                  type="button"
+                                  onClick={(e) => {
+                                    if (activeSubModule === "design") {
+                                      handleSidebarDimClick(e, dim.id);
+                                    } else {
+                                      onSelectDimension(dim.id);
+                                    }
+                                  }}
                                   onContextMenu={(e) => {
                                     handleSidebarDimContextMenu(e, dim.id);
                                   }}
-                                  className={`group flex items-center justify-between gap-1.5 rounded-md border px-2.5 py-2 transition-colors ${
+                                  className={`group flex w-full cursor-pointer select-none items-center justify-between gap-1.5 rounded-md border px-2.5 py-2 text-left transition-colors ${
                                     isSel
                                       ? "border-blue-500/60 bg-surface-raised text-ink-primary"
                                       : isMultiSelected
@@ -1403,34 +1411,22 @@ export const MetrologyWorkspace = memo(function MetrologyWorkspace({
                                         : "border-border-subtle bg-surface-canvas/60 text-ink-secondary hover:border-border-control hover:bg-surface-raised/60"
                                   }`}
                                 >
-                                  <button
-                                    type="button"
-                                    onClick={(e) => {
-                                      if (activeSubModule === "design") {
-                                        handleSidebarDimClick(e, dim.id);
-                                      } else {
-                                        onSelectDimension(dim.id);
-                                      }
-                                    }}
-                                    className="flex min-w-0 flex-1 items-center gap-2 text-left"
-                                  >
-                                    <div className="min-w-0 flex-1">
-                                      <div className="truncate font-mono text-xs font-medium">
-                                        {dim.name.trim() ||
-                                          dim.nominal ||
-                                          `Dim #${dim.balloonNumber}`}
-                                      </div>
-                                      <div className="flex items-center gap-1.5 font-mono text-[10px] text-ink-subtle">
-                                        <span className="uppercase">{kind}</span>
-                                        {dim.nominal && (
-                                          <span>
-                                            {dim.nominal}
-                                            {dim.unit}
-                                          </span>
-                                        )}
-                                      </div>
+                                  <div className="min-w-0 flex-1">
+                                    <div className="truncate font-mono text-xs font-medium">
+                                      {dim.name.trim() ||
+                                        dim.nominal ||
+                                        `Dim #${dim.balloonNumber}`}
                                     </div>
-                                  </button>
+                                    <div className="flex items-center gap-1.5 font-mono text-[10px] text-ink-subtle">
+                                      <span className="uppercase">{kind}</span>
+                                      {dim.nominal && (
+                                        <span>
+                                          {dim.nominal}
+                                          {dim.unit}
+                                        </span>
+                                      )}
+                                    </div>
+                                  </div>
 
                                   <div className="flex shrink-0 items-center gap-1">
                                     {activeSubModule === "analyze" ? (
@@ -1467,7 +1463,7 @@ export const MetrologyWorkspace = memo(function MetrologyWorkspace({
                                       </>
                                     )}
                                   </div>
-                                </div>
+                                </button>
                               );
                             })
                           )}
