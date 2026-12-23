@@ -67,6 +67,14 @@ export function computeDrawingGroupBounds(
 }
 
 /**
+ * Returns true when a group's bounding box has non-zero extent on at least one
+ * axis, meaning corner scale handles can meaningfully resize it.
+ */
+export function canScaleGroupBounds(bounds: GroupBounds): boolean {
+  return bounds.width > 1e-6 || bounds.height > 1e-6;
+}
+
+/**
  * Translates a group of Drawing markers by (dx, dy) while clamping all
  * markers to [0, 1] page bounds and preserving relative offsets.
  */

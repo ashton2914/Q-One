@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import type { MarkerPosition, MetrologyFigure } from "../../types/project";
 import {
+  canScaleGroupBounds,
   computeDrawingGroupBounds,
   computeMetrologyGroupBounds,
   scaleDrawingMarkers,
@@ -164,5 +165,20 @@ describe("groupTransform - MTD Figure", () => {
     expect(scaled.lines[1].x2).toBeCloseTo(0.5);
     expect(scaled.circles![0].cx).toBeCloseTo(0.4);
     expect(scaled.circles![0].rx).toBeCloseTo(0.1);
+  });
+
+  it("reports whether group bounds can be scaled (false for zero-area point selections)", () => {
+    expect(
+      canScaleGroupBounds({ x: 0.4, y: 0.6, width: 0, height: 0 }),
+    ).toBe(false);
+    expect(
+      canScaleGroupBounds({ x: 0.4, y: 0.6, width: 0.05, height: 0 }),
+    ).toBe(true);
+    expect(
+      canScaleGroupBounds({ x: 0.4, y: 0.6, width: 0, height: 0.05 }),
+    ).toBe(true);
+    expect(
+      canScaleGroupBounds({ x: 0.4, y: 0.6, width: 0.1, height: 0.1 }),
+    ).toBe(true);
   });
 });
