@@ -1667,6 +1667,7 @@ mod tests {
                         pan_x_norm: None,
                         pan_y_norm: None,
                         content_aspect: None,
+                        frame: None,
                     },
                     points: vec![MetrologyPoint {
                         id: "pt-1".to_string(),
@@ -1725,6 +1726,7 @@ mod tests {
                         pan_x_norm: None,
                         pan_y_norm: None,
                         content_aspect: None,
+                        frame: None,
                     },
                     points: vec![],
                     lines: vec![],

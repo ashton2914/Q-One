@@ -38,6 +38,17 @@ export interface MetrologyStep {
   mentions?: MetrologyStepMention[];
 }
 
+export interface MetrologyFigureFrame {
+  /** Normalized [0..1] left X coordinate of the visible content region (may be <0 when zoomed out) */
+  x0: number;
+  /** Normalized [0..1] top Y coordinate of the visible content region (may be <0 when zoomed out) */
+  y0: number;
+  /** Normalized [0..1] right X coordinate of the visible content region (may be >1 when zoomed out) */
+  x1: number;
+  /** Normalized [0..1] bottom Y coordinate of the visible content region (may be >1 when zoomed out) */
+  y1: number;
+}
+
 export interface MetrologyFigureView {
   zoomFactor: number;
   panX: number;
@@ -48,6 +59,8 @@ export interface MetrologyFigureView {
   panYNorm?: number;
   /** Cached content aspect ratio (contentWidth / contentHeight) for viewport visibility checks */
   contentAspect?: number;
+  /** Canonical normalized content bounds visible inside the stage for resize/UI-invariant framing */
+  frame?: MetrologyFigureFrame;
 }
 
 export interface MetrologyPoint {

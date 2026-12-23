@@ -3,6 +3,7 @@ import type {
   MetrologyCircle,
   MetrologyEllipse,
   MetrologyFigure,
+  MetrologyFigureFrame,
   MetrologyFigureView,
   MetrologyPoint,
 } from "../types/project";
@@ -955,6 +956,123 @@ export function resolveNormalizedFigurePan(
 }
 
 /**
+ * Returns true when `frame` has finite coordinates with positive width and height.
+ */
+export function isValidMetrologyFigureFrame(
+  frame: MetrologyFigureFrame | null | undefined,
+): frame is MetrologyFigureFrame {
+  if (!frame) return false;
+  return (
+    Number.isFinite(frame.x0) &&
+    Number.isFinite(frame.y0) &&
+    Number.isFinite(frame.x1) &&
+    Number.isFinite(frame.y1) &&
+    frame.x1 > frame.x0 + 1e-6 &&
+    frame.y1 > frame.y0 + 1e-6
+  );
+}
+
+/**
+ * Computes the normalized content frame `[x0, y0, x1, y1]` currently visible
+ * inside `(stageSize.width, stageSize.height)` for the given pixel view.
+ */
+export function computeContentFrameFromView(params: {
+  view: { zoomFactor: number; panX: number; panY: number };
+  contentSize: { width: number; height: number };
+  stageSize: { width: number; height: number };
+  baseScale: number;
+}): MetrologyFigureFrame | null {
+  const { view, contentSize, stageSize, baseScale } = params;
+  if (
+    contentSize.width <= 0 ||
+    contentSize.height <= 0 ||
+    stageSize.width <= 0 ||
+    stageSize.height <= 0 ||
+    baseScale <= 0 ||
+    !Number.isFinite(view.zoomFactor) ||
+    view.zoomFactor <= 0 ||
+    !Number.isFinite(view.panX) ||
+    !Number.isFinite(view.panY)
+  ) {
+    return null;
+  }
+  const eff = baseScale * view.zoomFactor;
+  const x0 = -view.panX / (contentSize.width * eff);
+  const y0 = -view.panY / (contentSize.height * eff);
+  const x1 = (stageSize.width - view.panX) / (contentSize.width * eff);
+  const y1 = (stageSize.height - view.panY) / (contentSize.height * eff);
+  const frame: MetrologyFigureFrame = { x0, y0, x1, y1 };
+  return isValidMetrologyFigureFrame(frame) ? frame : null;
+}
+
+/**
+ * Resolves pixel `(zoomFactor, panX, panY)` and stage-normalized `(panXNorm, panYNorm)`
+ * from a canonical normalized content `frame` so the entire `[x0, x1] × [y0, y1]`
+ * region remains identically framed regardless of stage pixel size or UI scale.
+ */
+export function computeViewFromContentFrame(params: {
+  frame: MetrologyFigureFrame;
+  contentSize: { width: number; height: number };
+  stageSize: { width: number; height: number };
+  baseScale: number;
+}): {
+  zoomFactor: number;
+  panX: number;
+  panY: number;
+  panXNorm: number;
+  panYNorm: number;
+} | null {
+  const { frame, contentSize, stageSize, baseScale } = params;
+  if (
+    !isValidMetrologyFigureFrame(frame) ||
+    contentSize.width <= 0 ||
+    contentSize.height <= 0 ||
+    stageSize.width <= 0 ||
+    stageSize.height <= 0 ||
+    baseScale <= 0
+  ) {
+    return null;
+  }
+  const spanW = (frame.x1 - frame.x0) * contentSize.width;
+  const spanH = (frame.y1 - frame.y0) * contentSize.height;
+  const eff = Math.min(stageSize.width / spanW, stageSize.height / spanH);
+  const zoomFactor = eff / baseScale;
+  const cx = ((frame.x0 + frame.x1) / 2) * contentSize.width;
+  const cy = ((frame.y0 + frame.y1) / 2) * contentSize.height;
+  const panX = stageSize.width / 2 - cx * eff;
+  const panY = stageSize.height / 2 - cy * eff;
+  return {
+    zoomFactor,
+    panX,
+    panY,
+    panXNorm: panX / stageSize.width,
+    panYNorm: panY / stageSize.height,
+  };
+}
+
+/**
+ * Computes the canonical normalized content frame for an untouched default-fit
+ * figure centered at `STAGE_FIT_RATIO` inside `stageAspect`.
+ */
+export function computeDefaultFitFrame(
+  contentAspect: number,
+  stageAspect = METROLOGY_FIGURE_ASPECT_RATIO,
+): MetrologyFigureFrame {
+  const { fitWidthFrac, fitHeightFrac } = computeFigureFitFractions(
+    contentAspect,
+    stageAspect,
+  );
+  const panXNorm = (1 - fitWidthFrac) / 2;
+  const panYNorm = (1 - fitHeightFrac) / 2;
+  return {
+    x0: -panXNorm / fitWidthFrac,
+    y0: -panYNorm / fitHeightFrac,
+    x1: (1 - panXNorm) / fitWidthFrac,
+    y1: (1 - panYNorm) / fitHeightFrac,
+  };
+}
+
+/**
  * Checks whether a normalized content coordinate `(nx, ny)` in `[0, 1]^2`
  * falls inside the current `[0, 1]^2` viewport bounds of the figure's
  * fixed-aspect stage.
@@ -967,6 +1085,15 @@ export function isNormalizedPointVisibleInFigure(
   stageAspect = METROLOGY_FIGURE_ASPECT_RATIO,
 ): boolean {
   if (!Number.isFinite(nx) || !Number.isFinite(ny)) return false;
+  const eps = 1e-4;
+  if (isValidMetrologyFigureFrame(view.frame)) {
+    return (
+      nx >= view.frame.x0 - eps &&
+      nx <= view.frame.x1 + eps &&
+      ny >= view.frame.y0 - eps &&
+      ny <= view.frame.y1 + eps
+    );
+  }
   const zoom =
     Number.isFinite(view.zoomFactor) && view.zoomFactor > 0
       ? view.zoomFactor
@@ -992,7 +1119,6 @@ export function isNormalizedPointVisibleInFigure(
 
   const sx = panXNorm + nx * fitWidthFrac * zoom;
   const sy = panYNorm + ny * fitHeightFrac * zoom;
-  const eps = 1e-4;
   return sx >= -eps && sx <= 1 + eps && sy >= -eps && sy <= 1 + eps;
 }
 

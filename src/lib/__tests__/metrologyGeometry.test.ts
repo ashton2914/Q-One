@@ -3,10 +3,13 @@ import type { MetrologyFigure } from "../../types/project";
 import {
   METROLOGY_FIGURE_ASPECT_RATIO,
   adjustMidlineEndpointOffset,
+  computeContentFrameFromView,
+  computeDefaultFitFrame,
   computeFigureFitFractions,
   computeFixedAspectStageSize,
   computeFocusViewForNormalizedPoints,
   computeFocusViewForNormalizedRegion,
+  computeViewFromContentFrame,
   constructMidlineFromLines,
   constructMidlineFromPoints,
   findFirstVisibleFigureForCoords,
@@ -14,6 +17,7 @@ import {
   fitEllipseFromPoints,
   fitLineFromPoints,
   isNormalizedPointVisibleInFigure,
+  isValidMetrologyFigureFrame,
   recomputeAssociatedGeometry,
   resolveNormalizedFigurePan,
   translateFigureSelection,
@@ -578,5 +582,113 @@ describe("metrology CAD geometry engine", () => {
         contentAspect,
       ),
     ).toBeNull();
+  });
+
+  it("preserves exact visible content frame across arbitrary stage sizes and content aspects", () => {
+    const contentCases = [
+      { label: "landscape PDF", width: 2000, height: 1414 },
+      { label: "portrait PDF", width: 1200, height: 1697 },
+      { label: "square photo", width: 1000, height: 1000 },
+      { label: "ultrawide photo", width: 1920, height: 640 },
+    ];
+    const stageSizes = [
+      { width: 400, height: 250 },
+      { width: 800, height: 500 },
+      { width: 1440, height: 900 },
+      { width: 633.6, height: 396 },
+    ];
+
+    for (const content of contentCases) {
+      const refStage = stageSizes[1];
+      const refBaseScale =
+        Math.min(
+          refStage.width / content.width,
+          refStage.height / content.height,
+        ) * 0.94;
+      const initialView = { zoomFactor: 2.35, panX: -410, panY: -220 };
+      const frame = computeContentFrameFromView({
+        view: initialView,
+        contentSize: content,
+        stageSize: refStage,
+        baseScale: refBaseScale,
+      });
+      expect(isValidMetrologyFigureFrame(frame)).toBe(true);
+
+      const samplePt = { x: 0.37, y: 0.64 };
+      const refEff = refBaseScale * initialView.zoomFactor;
+      const refNormX =
+        (initialView.panX + samplePt.x * content.width * refEff) /
+        refStage.width;
+      const refNormY =
+        (initialView.panY + samplePt.y * content.height * refEff) /
+        refStage.height;
+
+      for (const stage of stageSizes) {
+        const baseScale =
+          Math.min(stage.width / content.width, stage.height / content.height) *
+          0.94;
+        const resolved = computeViewFromContentFrame({
+          frame: frame!,
+          contentSize: content,
+          stageSize: stage,
+          baseScale,
+        });
+        expect(resolved).not.toBeNull();
+        const eff = baseScale * resolved!.zoomFactor;
+        const stageNormX =
+          (resolved!.panX + samplePt.x * content.width * eff) / stage.width;
+        const stageNormY =
+          (resolved!.panY + samplePt.y * content.height * eff) / stage.height;
+
+        expect(stageNormX).toBeCloseTo(refNormX, 9);
+        expect(stageNormY).toBeCloseTo(refNormY, 9);
+      }
+    }
+  });
+
+  it("never clips the recorded frame when content aspect shifts slightly and checks frame visibility", () => {
+    const frame = { x0: 0.2, y0: 0.25, x1: 0.7, y1: 0.75 };
+    const stage = { width: 800, height: 500 };
+    const shiftedContent = { width: 1400, height: 1200 };
+    const baseScale =
+      Math.min(
+        stage.width / shiftedContent.width,
+        stage.height / shiftedContent.height,
+      ) * 0.94;
+
+    const resolved = computeViewFromContentFrame({
+      frame,
+      contentSize: shiftedContent,
+      stageSize: stage,
+      baseScale,
+    });
+    expect(resolved).not.toBeNull();
+    const eff = baseScale * resolved!.zoomFactor;
+    const leftPx = resolved!.panX + frame.x0 * shiftedContent.width * eff;
+    const rightPx = resolved!.panX + frame.x1 * shiftedContent.width * eff;
+    const topPx = resolved!.panY + frame.y0 * shiftedContent.height * eff;
+    const bottomPx = resolved!.panY + frame.y1 * shiftedContent.height * eff;
+
+    expect(leftPx).toBeGreaterThanOrEqual(-1e-9);
+    expect(rightPx).toBeLessThanOrEqual(stage.width + 1e-9);
+    expect(topPx).toBeGreaterThanOrEqual(-1e-9);
+    expect(bottomPx).toBeLessThanOrEqual(stage.height + 1e-9);
+
+    const viewWithFrame = {
+      zoomFactor: resolved!.zoomFactor,
+      panX: resolved!.panX,
+      panY: resolved!.panY,
+      frame,
+    };
+    expect(isNormalizedPointVisibleInFigure(0.2, 0.25, viewWithFrame, 1)).toBe(true);
+    expect(isNormalizedPointVisibleInFigure(0.7, 0.75, viewWithFrame, 1)).toBe(true);
+    expect(isNormalizedPointVisibleInFigure(0.19, 0.5, viewWithFrame, 1)).toBe(false);
+    expect(isNormalizedPointVisibleInFigure(0.5, 0.76, viewWithFrame, 1)).toBe(false);
+
+    const defaultFrame = computeDefaultFitFrame(16 / 10);
+    expect(defaultFrame.x0).toBeLessThan(0);
+    expect(defaultFrame.x1).toBeGreaterThan(1);
+    expect(defaultFrame.y0).toBeLessThan(0);
+    expect(defaultFrame.y1).toBeGreaterThan(1);
   });
 });

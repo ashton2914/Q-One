@@ -444,6 +444,15 @@ pub struct MetrologyStep {
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 #[serde(rename_all = "camelCase")]
+pub struct MetrologyFigureFrame {
+    pub x0: f64,
+    pub y0: f64,
+    pub x1: f64,
+    pub y1: f64,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
 pub struct MetrologyFigureView {
     pub zoom_factor: f64,
     pub pan_x: f64,
@@ -454,6 +463,8 @@ pub struct MetrologyFigureView {
     pub pan_y_norm: Option<f64>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub content_aspect: Option<f64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub frame: Option<MetrologyFigureFrame>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
