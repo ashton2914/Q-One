@@ -28,6 +28,12 @@
     "active": true,
     "targets": "all",
     "createUpdaterArtifacts": true,
+    "copyright": "Copyright (c) 2026 Ashton (Q-One)",
+    "license": "MIT",
+    "licenseFile": "../TERMS-AND-LICENSE.txt",
+    "resources": {
+      "../TERMS-AND-LICENSE.txt": "TERMS-AND-LICENSE.txt"
+    },
     "fileAssociations": [
       {
         "ext": ["qone"],

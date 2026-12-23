@@ -111,4 +111,43 @@ describe("Windows per-user installer configuration", () => {
     // Uninstall never deletes user settings under ~/.config
     expect(nsi).not.toContain(".config");
   });
+
+  it("bundles TERMS-AND-LICENSE.txt with MIT license and copyright in tauri.conf.json", () => {
+    const bundle = tauriConf.bundle;
+    expect(bundle?.license).toBe("MIT");
+    expect(bundle?.copyright).toBe("Copyright (c) 2026 Ashton (Q-One)");
+    expect(bundle?.licenseFile).toBe("../TERMS-AND-LICENSE.txt");
+    expect(bundle?.resources).toEqual({
+      "../TERMS-AND-LICENSE.txt": "TERMS-AND-LICENSE.txt",
+    });
+
+    const termsPath = path.resolve(TAURI_DIR, bundle.licenseFile);
+    expect(fs.existsSync(termsPath)).toBe(true);
+
+    const terms = fs.readFileSync(termsPath, "utf8");
+    expect(terms).toContain("Q-One Desktop");
+    expect(terms).toContain("MIT License");
+    expect(terms).toContain("Copyright (c) 2026 Ashton (Q-One)");
+    expect(terms).toContain('provided "AS IS"');
+    expect(terms).toContain("Local Data Processing and Network Access");
+    expect(terms).toContain("Third-Party Open-Source Software");
+  });
+
+  it("displays terms in NSIS and WiX installers without requiring a checkbox", () => {
+    const nsiPath = path.resolve(TAURI_DIR, "./windows/installer.nsi");
+    const nsi = fs.readFileSync(nsiPath, "utf8");
+    expect(nsi).toContain('!insertmacro MUI_PAGE_LICENSE "${LICENSE}"');
+    expect(nsi).toContain("!define MUI_PAGE_CUSTOMFUNCTION_PRE SkipIfPassive");
+    expect(nsi).not.toContain("MUI_LICENSEPAGE_CHECKBOX");
+    expect(nsi).not.toContain("MUI_LICENSEPAGE_RADIOBUTTONS");
+
+    const wxsPath = path.resolve(TAURI_DIR, "./windows/main.wxs");
+    const wxs = fs.readFileSync(wxsPath, "utf8");
+    expect(wxs).toContain('<Dialog Id="QOneLicenseDlg"');
+    expect(wxs).toContain('<Text SourceFile="!(wix.WixUILicenseRtf)" />');
+    expect(wxs).toContain('Value="QOneLicenseDlg"');
+    expect(wxs).toContain('Text="I &amp;Agree"');
+    expect(wxs).not.toContain('Type="CheckBox"');
+    expect(wxs).not.toContain("LicenseAccepted");
+  });
 });

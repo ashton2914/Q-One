@@ -104,6 +104,10 @@ if (!skipTests) {
 
 run(`npx tauri build --target ${target.triple}`);
 
+if (target.hostPlatform === "darwin") {
+  run(`node scripts/inject-dmg-terms.mjs --dmg-dir "${path.join(target.bundleDir, "dmg")}"`);
+}
+
 console.log(
   `\n[build-release] Build complete for ${target.label} (${validated.tag})!\n` +
     `Artifacts directory: ${path.join(ROOT, target.bundleDir)}`,
