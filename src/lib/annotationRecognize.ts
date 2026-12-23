@@ -359,10 +359,7 @@ function parseDatumFromLines(lines: readonly string[]): Partial<Dimension> {
   );
   if (explicit) {
     const datumName = explicit[1].toUpperCase();
-    const rest = explicit[2].replace(/^[:\-–—\s]+/, "").trim();
-    const patch: Partial<Dimension> = { name: datumName };
-    if (rest) patch.notes = rest;
-    return patch;
+    return { name: datumName };
   }
 
   return { name: fullText.toUpperCase() };
@@ -695,13 +692,6 @@ function parseLinearFromLines(lines: readonly string[]): Partial<Dimension> {
   const idMatch = working.match(/(?:^|\s)\(?(\d{2,4}[A-Z]?)\)?(?=\s|$)/);
   if (idMatch) {
     patch.name = idMatch[1];
-    working = working.replace(idMatch[0], " ").replace(/\s+/g, " ").trim();
-  }
-
-  // Clean stray punctuation from remaining description
-  const desc = working.replace(/^[()[\],.;:/°\s]+|[()[\],.;:/°\s]+$/g, "").trim();
-  if (desc) {
-    patch.notes = desc;
   }
 
   return patch;
@@ -835,11 +825,6 @@ function parseGdtFromLines(
   const idMatch = remainder.match(/(?:^|\s)\(?(\d{2,4}[A-Z]?)\)?(?=\s|$)/);
   if (idMatch) {
     patch.name = idMatch[1];
-    remainder = remainder.replace(idMatch[0], " ").replace(/\s+/g, " ").trim();
-  }
-
-  if (remainder) {
-    patch.notes = remainder;
   }
 
   return patch;
