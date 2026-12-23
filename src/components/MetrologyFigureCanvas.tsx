@@ -1144,6 +1144,10 @@ export function MetrologyFigureCanvas({
     if (!contentSize || viewportSize.width <= 0 || viewportSize.height <= 0) {
       return;
     }
+    if (figureRef.current.locked) {
+      setTransientFocusView(null);
+      return;
+    }
     const scaledW = contentSize.width * baseScale;
     const scaledH = contentSize.height * baseScale;
     updateView({
@@ -2283,6 +2287,19 @@ export function MetrologyFigureCanvas({
       e.preventDefault();
       finishCurrentDraft();
       return;
+    }
+    if (!e.metaKey && !e.ctrlKey && !e.altKey) {
+      const lower = e.key.toLowerCase();
+      if (lower === "f") {
+        e.preventDefault();
+        handleFocusDimension();
+        return;
+      }
+      if (lower === "r") {
+        e.preventDefault();
+        handleResetView();
+        return;
+      }
     }
     if (!figure.locked && !e.metaKey && !e.ctrlKey && !e.altKey) {
       const lower = e.key.toLowerCase();
@@ -4255,7 +4272,7 @@ export function MetrologyFigureCanvas({
           <div className="flex items-center gap-0.5">
             {figure.sourceKind === "pdf" && focusTargets.length > 0 && (
               <>
-                {activeFocusTarget && focusTargets.length > 1 && (
+                {activeFocusTarget && (
                   <span className="max-w-[110px] truncate rounded border border-blue-500/40 bg-blue-500/10 px-1.5 py-0.5 font-mono text-[10px] text-blue-300">
                     {((focusIndex ?? 0) % focusTargets.length) + 1}/
                     {focusTargets.length}
