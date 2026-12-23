@@ -196,8 +196,6 @@
   "project.partNamePlaceholder": "例: メタルCカバー",
   "project.partNumberLabel": "パーツ番号",
   "project.partNumberPlaceholder": "例: M1292339",
-  "project.revisionLabel": "リビジョン",
-  "project.revisionPlaceholder": "例: Rev B",
   "project.notesLabel": "備考",
   "project.notesPlaceholder": "材料、工程、サプライヤーの備考...",
   "project.drawingsHeading": "図面 ({count})",

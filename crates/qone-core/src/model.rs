@@ -127,8 +127,6 @@ pub struct Part {
     #[serde(default)]
     pub part_number: String,
     #[serde(default)]
-    pub revision: String,
-    #[serde(default)]
     pub notes: String,
     #[serde(default)]
     pub drawing_ids: Vec<String>,

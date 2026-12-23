@@ -196,8 +196,6 @@
   "project.partNamePlaceholder": "ej. Tapa C metálica",
   "project.partNumberLabel": "Número de pieza",
   "project.partNumberPlaceholder": "ej. M1292339",
-  "project.revisionLabel": "Revisión",
-  "project.revisionPlaceholder": "ej. Rev B",
   "project.notesLabel": "Notas",
   "project.notesPlaceholder": "Notas de material, proceso, proveedor...",
   "project.drawingsHeading": "Planos ({count})",

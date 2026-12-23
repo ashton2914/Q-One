@@ -766,7 +766,6 @@ export function createProjectFromPdf(
         parentId: null,
         name: baseName,
         partNumber: "",
-        revision: "",
         notes: "",
         drawingIds: [drawingId],
       },

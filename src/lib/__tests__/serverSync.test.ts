@@ -96,7 +96,6 @@ describe("serverClient & serverSync", () => {
           id: "part-1",
           partNumber: "P-1",
           name: "Bracket",
-          revision: "A",
           notes: "",
           parentId: null,
           drawingIds: ["drw-1"],

@@ -667,22 +667,13 @@ export function PartTreeCanvas({
                           className="w-full rounded border border-border-strong bg-surface-input px-2 py-1 text-xs font-semibold text-ink-primary focus:outline-none"
                           placeholder="Part name"
                         />
-                        <div className="flex items-center gap-1.5">
-                          <input
-                            type="text"
-                            value={part.partNumber}
-                            onChange={(e) => onUpdatePart(part.id, { partNumber: e.target.value })}
-                            placeholder="Part #"
-                            className="w-2/3 rounded border border-border-subtle bg-surface-input px-2 py-0.5 font-mono text-[11px] text-ink-secondary focus:outline-none"
-                          />
-                          <input
-                            type="text"
-                            value={part.revision}
-                            onChange={(e) => onUpdatePart(part.id, { revision: e.target.value })}
-                            placeholder="Rev"
-                            className="w-1/3 rounded border border-border-subtle bg-surface-input px-2 py-0.5 font-mono text-[11px] text-ink-secondary focus:outline-none"
-                          />
-                        </div>
+                        <input
+                          type="text"
+                          value={part.partNumber}
+                          onChange={(e) => onUpdatePart(part.id, { partNumber: e.target.value })}
+                          placeholder="Part #"
+                          className="w-full rounded border border-border-subtle bg-surface-input px-2 py-0.5 font-mono text-[11px] text-ink-secondary focus:outline-none"
+                        />
                         <div className="flex justify-end">
                           <button
                             type="button"
@@ -704,7 +695,7 @@ export function PartTreeCanvas({
                               </span>
                             </div>
                             <div className="mt-0.5 truncate font-mono text-[11px] text-ink-muted">
-                              {part.partNumber ? `${part.partNumber} · Rev ${part.revision}` : "—"}
+                              {part.partNumber || "—"}
                             </div>
                           </div>
 

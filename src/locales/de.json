@@ -196,8 +196,6 @@
   "project.partNamePlaceholder": "z. B. Metall-C-Abdeckung",
   "project.partNumberLabel": "Teilnummer",
   "project.partNumberPlaceholder": "z. B. M1292339",
-  "project.revisionLabel": "Revision",
-  "project.revisionPlaceholder": "z. B. Rev B",
   "project.notesLabel": "Notizen",
   "project.notesPlaceholder": "Material-, Prozess-, Lieferantennotizen...",
   "project.drawingsHeading": "Zeichnungen ({count})",

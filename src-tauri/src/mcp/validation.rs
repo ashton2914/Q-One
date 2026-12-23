@@ -988,7 +988,6 @@ mod tests {
                 parent_id: None,
                 name: "Housing".to_string(),
                 part_number: "PN-100".to_string(),
-                revision: "A".to_string(),
                 notes: String::new(),
                 drawing_ids: vec!["drw-1".to_string()],
                 latest_drawing_id: Some("drw-1".to_string()),
