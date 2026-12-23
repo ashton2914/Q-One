@@ -196,8 +196,6 @@
   "project.partNamePlaceholder": "예: Metal C-Cover",
   "project.partNumberLabel": "부품 번호",
   "project.partNumberPlaceholder": "예: M1292339",
-  "project.revisionLabel": "리비전",
-  "project.revisionPlaceholder": "예: Rev B",
   "project.notesLabel": "노트",
   "project.notesPlaceholder": "재질, 공정, 공급업체 노트...",
   "project.drawingsHeading": "도면 ({count})",

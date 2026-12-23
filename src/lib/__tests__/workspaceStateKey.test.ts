@@ -10,7 +10,6 @@ function makePart(id: string, drawingIds: string[], latestDrawingId?: string | n
     id,
     name: id,
     partNumber: "",
-    revision: "",
     notes: "",
     parentId: null,
     drawingIds,

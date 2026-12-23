@@ -45,7 +45,6 @@ export function createPart(
     parentId,
     name,
     partNumber: "",
-    revision: "",
     notes: "",
     drawingIds: [],
     latestDrawingId: null,
@@ -392,7 +391,14 @@ export function normalizeLoadedProject(project: ProjectData): ProjectData {
     }
   }
 
-  let parts = Array.isArray(project.parts) ? [...project.parts] : [];
+  let parts: Part[] = Array.isArray(project.parts)
+    ? project.parts.map((p) => {
+        const { revision: _legacyRevision, ...rest } = p as Part & {
+          revision?: unknown;
+        };
+        return rest;
+      })
+    : [];
   if (parts.length === 0 && drawings.length > 0) {
     parts = [
       {
@@ -400,7 +406,6 @@ export function normalizeLoadedProject(project: ProjectData): ProjectData {
         parentId: null,
         name: project.name || "Main Assembly",
         partNumber: "",
-        revision: "",
         notes: "",
         drawingIds: drawings.map((d) => d.id),
       },

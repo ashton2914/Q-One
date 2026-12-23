@@ -196,8 +196,6 @@
   "project.partNamePlaceholder": "e.g. Metal C-Cover",
   "project.partNumberLabel": "Part Number",
   "project.partNumberPlaceholder": "e.g. M1292339",
-  "project.revisionLabel": "Revision",
-  "project.revisionPlaceholder": "e.g. Rev B",
   "project.notesLabel": "Notes",
   "project.notesPlaceholder": "Material, process, supplier notes...",
   "project.drawingsHeading": "Drawings ({count})",

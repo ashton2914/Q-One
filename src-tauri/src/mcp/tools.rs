@@ -1552,7 +1552,6 @@ mod tests {
                 parent_id: None,
                 name: "Bracket".to_string(),
                 part_number: "BR-01".to_string(),
-                revision: "A".to_string(),
                 notes: String::new(),
                 drawing_ids: vec!["drw-1".to_string(), "drw-legacy".to_string()],
                 latest_drawing_id: Some("drw-1".to_string()),

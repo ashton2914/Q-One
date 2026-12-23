@@ -21,7 +21,6 @@ describe("partTree", () => {
       parentId: null,
       name: "Assembly A",
       partNumber: "A-001",
-      revision: "Rev B",
       notes: "",
       drawingIds: ["d-1"],
     },
@@ -30,7 +29,6 @@ describe("partTree", () => {
       parentId: "root-a",
       name: "Sub-part 1",
       partNumber: "A-101",
-      revision: "Rev A",
       notes: "",
       drawingIds: ["d-2"],
     },
@@ -39,7 +37,6 @@ describe("partTree", () => {
       parentId: "child-1",
       name: "Leaf Part",
       partNumber: "",
-      revision: "",
       notes: "",
       drawingIds: ["d-3"],
     },
@@ -48,7 +45,6 @@ describe("partTree", () => {
       parentId: null,
       name: "Assembly B",
       partNumber: "B-001",
-      revision: "",
       notes: "",
       drawingIds: [],
     },
@@ -96,7 +92,6 @@ describe("partTree", () => {
         parentId: "root-a",
         name: "Sub-part 2",
         partNumber: "A-102",
-        revision: "",
         notes: "",
         drawingIds: ["d-4"],
       },
@@ -422,5 +417,22 @@ describe("shouldStartCanvasPan", () => {
 
   it("returns true when parts exist and target is the open canvas background", () => {
     expect(shouldStartCanvasPan(makeTarget([]), 1)).toBe(true);
+  });
+
+  it("creates parts without revision and strips legacy revision on normalizeLoadedProject", () => {
+    const created = createPart(null, "Bracket");
+    expect("revision" in created).toBe(false);
+
+    const legacyProject = createEmptyProject("Legacy");
+    legacyProject.parts = [
+      {
+        ...(created as Part),
+        revision: "Rev B",
+      } as unknown as Part,
+    ];
+    const normalized = normalizeLoadedProject(legacyProject);
+    expect(normalized.parts).toHaveLength(1);
+    expect("revision" in normalized.parts[0]).toBe(false);
+    expect(normalized.parts[0].name).toBe("Bracket");
   });
 });

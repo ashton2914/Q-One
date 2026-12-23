@@ -196,8 +196,6 @@
   "project.partNamePlaceholder": "ex. Capot en C métallique",
   "project.partNumberLabel": "Numéro de pièce",
   "project.partNumberPlaceholder": "ex. M1292339",
-  "project.revisionLabel": "Révision",
-  "project.revisionPlaceholder": "ex. Rév B",
   "project.notesLabel": "Notes",
   "project.notesPlaceholder": "Notes sur les matériaux, procédés, fournisseurs...",
   "project.drawingsHeading": "Dessins ({count})",

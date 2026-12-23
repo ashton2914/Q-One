@@ -196,8 +196,6 @@
   "project.partNamePlaceholder": "ví dụ: Vỏ C kim loại",
   "project.partNumberLabel": "Mã chi tiết",
   "project.partNumberPlaceholder": "ví dụ: M1292339",
-  "project.revisionLabel": "Phiên bản sửa đổi",
-  "project.revisionPlaceholder": "ví dụ: Rev B",
   "project.notesLabel": "Ghi chú",
   "project.notesPlaceholder": "Ghi chú vật liệu, quy trình, nhà cung cấp...",
   "project.drawingsHeading": "Bản vẽ ({count})",

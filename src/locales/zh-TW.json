@@ -196,8 +196,6 @@
   "project.partNamePlaceholder": "例如：金屬 C 蓋",
   "project.partNumberLabel": "零件編號",
   "project.partNumberPlaceholder": "例如：M1292339",
-  "project.revisionLabel": "版次",
-  "project.revisionPlaceholder": "例如：Rev B",
   "project.notesLabel": "備註",
   "project.notesPlaceholder": "材質、製程、供應商備註…",
   "project.drawingsHeading": "圖面 ({count})",

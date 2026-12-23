@@ -401,7 +401,6 @@ export interface Part {
   parentId: string | null;
   name: string;
   partNumber: string;
-  revision: string;
   notes: string;
   drawingIds: string[];
   latestDrawingId?: string | null;
