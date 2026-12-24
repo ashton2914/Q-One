@@ -64,6 +64,9 @@ export function App() {
       } else {
         setRoute(parseHashRoute(nextHash));
       }
+      if (typeof window !== "undefined") {
+        window.scrollTo(0, 0);
+      }
     },
     [locale],
   );
@@ -121,6 +124,7 @@ export function App() {
             locale={locale}
             deploymentDocSlug={deploymentDocSlug}
             onOpenDeploymentDoc={() => navigate("doc", deploymentDocSlug)}
+            onOpenServer={() => navigate("server")}
           />
         )}
       </main>

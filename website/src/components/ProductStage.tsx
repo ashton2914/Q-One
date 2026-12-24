@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import {
   ArrowUpRight,
   BookOpen,
@@ -25,6 +25,13 @@ import {
   type SiteLocale,
   type SiteMessages,
 } from "../lib/i18n";
+import {
+  getDesktopChapters,
+  getDesktopTeamCard,
+  getServerChapters,
+} from "../lib/desktopChapters";
+import { useChapterScroll } from "../hooks/useChapterScroll";
+import { DesktopShowcase, HeroChapterSelector } from "./DesktopShowcase";
 
 export type ProductTab = BrandVariant;
 
@@ -33,6 +40,7 @@ interface ProductStageProps {
   locale: SiteLocale;
   deploymentDocSlug: string;
   onOpenDeploymentDoc: () => void;
+  onOpenServer: () => void;
 }
 
 const PRODUCT_TITLES: Record<ProductTab, string> = {
@@ -403,6 +411,7 @@ export function ProductStage({
   locale,
   deploymentDocSlug,
   onOpenDeploymentDoc,
+  onOpenServer,
 }: ProductStageProps) {
   const messages = getSiteMessages(locale);
   const title = PRODUCT_TITLES[tab];
@@ -412,6 +421,92 @@ export function ProductStage({
       : tab === "server"
         ? messages.serverDescription
         : messages.sfcDescription;
+
+  const desktopChapters = useMemo(() => getDesktopChapters(locale), [locale]);
+  const serverChapters = useMemo(() => getServerChapters(locale), [locale]);
+  const activeChapters = tab === "server" ? serverChapters : desktopChapters;
+  const activeChapterIds = useMemo(
+    () => activeChapters.map((ch) => ch.id),
+    [activeChapters],
+  );
+  const teamCard = getDesktopTeamCard(locale);
+
+  const {
+    state: scrollState,
+    registerSection,
+    registerWalkthrough,
+    registerBeat,
+    jumpToSection,
+    selectBeat,
+  } = useChapterScroll(tab === "desktop" || tab === "server", activeChapterIds);
+
+  if (tab === "desktop" || tab === "server") {
+    return (
+      <div className="relative">
+        <section
+          ref={registerSection("hero")}
+          className="mx-auto flex min-h-[calc(100vh-3.5rem)] max-w-4xl flex-col items-center px-6 pt-24 pb-10 text-center sm:pt-32"
+        >
+          <BrandIcon variant={tab} className="h-24 w-24 shrink-0" />
+
+          <h1
+            key={`title-${tab}-${locale}`}
+            className="qone-fade-enter mt-7 text-3xl font-semibold tracking-tight text-ink-primary sm:text-5xl"
+          >
+            {title}
+          </h1>
+
+          <p
+            key={`desc-${tab}-${locale}`}
+            className="qone-fade-enter mt-4 flex min-h-[3.25rem] max-w-xl items-start justify-center text-sm leading-relaxed text-ink-muted sm:text-base"
+          >
+            {description}
+          </p>
+
+          <div
+            key={`action-${tab}-${locale}`}
+            className="qone-fade-enter mt-9 flex w-full flex-col items-center"
+          >
+            {tab === "desktop" ? (
+              <DesktopAction messages={messages} />
+            ) : (
+              <ServerAction
+                messages={messages}
+                deploymentDocSlug={deploymentDocSlug}
+                onOpenDeploymentDoc={onOpenDeploymentDoc}
+              />
+            )}
+          </div>
+
+          <HeroChapterSelector
+            chapters={activeChapters}
+            onJump={jumpToSection}
+            externalCard={
+              tab === "desktop"
+                ? {
+                    label: teamCard.label,
+                    tagline: teamCard.tagline,
+                    onClick: onOpenServer,
+                  }
+                : undefined
+            }
+          />
+        </section>
+
+        <DesktopShowcase
+          locale={locale}
+          chapters={activeChapters}
+          heroTickLabel={tab === "server" ? "Server" : undefined}
+          scrollState={scrollState}
+          registerSection={registerSection}
+          registerWalkthrough={registerWalkthrough}
+          registerBeat={registerBeat}
+          jumpToSection={jumpToSection}
+          selectBeat={selectBeat}
+        />
+      </div>
+    );
+  }
 
   return (
     <section className="mx-auto flex max-w-4xl flex-col items-center px-6 pt-24 pb-32 text-center sm:pt-32">
@@ -435,15 +530,7 @@ export function ProductStage({
         key={`action-${tab}-${locale}`}
         className="qone-fade-enter mt-9 flex w-full flex-col items-center"
       >
-        {tab === "desktop" && <DesktopAction messages={messages} />}
-        {tab === "server" && (
-          <ServerAction
-            messages={messages}
-            deploymentDocSlug={deploymentDocSlug}
-            onOpenDeploymentDoc={onOpenDeploymentDoc}
-          />
-        )}
-        {tab === "sfc" && <SfcAction messages={messages} />}
+        <SfcAction messages={messages} />
       </div>
     </section>
   );
