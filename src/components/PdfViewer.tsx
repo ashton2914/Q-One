@@ -64,6 +64,7 @@ import {
   detectWheelZoomInputMode,
   findMostVisiblePage,
   isMiddleMouseButton,
+  resolveDrawingToolbarCompact,
   resolvePdfViewportCursorClass,
   resolveViewerKeyAction,
   scaleCropToRenderZoom,
@@ -1168,6 +1169,20 @@ export const PdfViewer = memo(function PdfViewer({
     x: number;
     y: number;
   } | null>(null);
+  const toolbarRef = useRef<HTMLDivElement | null>(null);
+  const [toolbarWidth, setToolbarWidth] = useState<number>(0);
+
+  useEffect(() => {
+    const el = toolbarRef.current;
+    if (!el || typeof ResizeObserver === "undefined") return;
+    const ro = new ResizeObserver((entries) => {
+      const entry = entries[0];
+      if (!entry) return;
+      setToolbarWidth(entry.contentRect.width);
+    });
+    ro.observe(el);
+    return () => ro.disconnect();
+  }, []);
 
   useEffect(() => {
     if (!displayMenuPos) return;
@@ -2750,9 +2765,27 @@ export const PdfViewer = memo(function PdfViewer({
     scrollToPage(clamped);
   };
 
+  const visibleToolCount =
+    2 +
+    (annotsetMode === "grid" && !readOnly ? 1 : 0) +
+    (annotsetMode === "annotation" && !readOnly && onTogglePointEntry ? 1 : 0) +
+    (annotsetMode === "annotation" && !readOnly && onBatchMoveMarkers ? 1 : 0) +
+    (annotsetMode === "annotation" && !readOnly && onRunReview ? 1 : 0) +
+    (canUseCompare ? 1 : 0);
+  const isToolbarCompact = resolveDrawingToolbarCompact({
+    toolbarWidth,
+    visibleToolCount,
+    hasFocusPill: Boolean(activeFocusTarget),
+  });
+
   return (
     <div className="relative flex flex-1 flex-col overflow-hidden bg-neutral-900">
-      <div className="flex h-10 shrink-0 items-center justify-between gap-2 border-b border-neutral-800 bg-neutral-950/90 px-3 text-xs text-neutral-300">
+      <div
+        ref={toolbarRef}
+        className={`flex h-10 min-w-0 shrink-0 items-center justify-between overflow-hidden border-b border-neutral-800 bg-neutral-950/90 text-xs text-neutral-300 ${
+          isToolbarCompact ? "gap-1 px-2" : "gap-2 px-3"
+        }`}
+      >
         <button
           type="button"
           onPointerDown={(e) => e.stopPropagation()}
@@ -2767,14 +2800,16 @@ export const PdfViewer = memo(function PdfViewer({
           aria-label={t("viewer.displaySettingsAria")}
           aria-expanded={Boolean(displayMenuPos)}
           title={t("viewer.displaySettingsTitle")}
-          className={`relative inline-flex items-center gap-1.5 rounded border px-2 py-1 text-[11px] font-medium transition-colors ${
+          className={`relative inline-flex shrink-0 items-center gap-1.5 rounded border py-1 text-[11px] font-medium transition-colors ${
+            isToolbarCompact ? "px-1.5" : "px-2"
+          } ${
             displayMenuPos || hasCustomPdfDisplaySettings(displaySettings)
               ? "border-neutral-600 bg-neutral-800 text-neutral-100"
               : "border-neutral-800 bg-neutral-900 text-neutral-300 hover:border-neutral-700 hover:bg-neutral-800 hover:text-white"
           }`}
         >
           <SlidersHorizontal className="h-3.5 w-3.5" />
-          <span>{t("viewer.display")}</span>
+          {!isToolbarCompact && <span>{t("viewer.display")}</span>}
         </button>
 
         {displayMenuPos && (
@@ -2813,7 +2848,7 @@ export const PdfViewer = memo(function PdfViewer({
         <div
           role="group"
           aria-label={t("viewer.toolsGroupAria")}
-          className="flex items-center gap-0.5 rounded bg-neutral-900 p-0.5 ring-1 ring-neutral-800"
+          className="flex shrink-0 items-center gap-0.5 rounded bg-neutral-900 p-0.5 ring-1 ring-neutral-800"
         >
           <button
             type="button"
@@ -2832,7 +2867,9 @@ export const PdfViewer = memo(function PdfViewer({
               !reviewSession
             }
             title={t("viewer.toolPanTitle")}
-            className={`inline-flex items-center gap-1 rounded px-2 py-1 text-[11px] transition-colors ${
+            className={`inline-flex items-center gap-1 rounded py-1 text-[11px] transition-colors ${
+              isToolbarCompact ? "px-1.5" : "px-2"
+            } ${
               viewerTool === "hand" &&
               !gridToolOpen &&
               !gridAddAxis &&
@@ -2844,8 +2881,12 @@ export const PdfViewer = memo(function PdfViewer({
             }`}
           >
             <Hand className="h-3.5 w-3.5" />
-            <span className="font-medium">{t("viewer.toolPan")}</span>
-            <span className="font-mono text-[10px] opacity-65">C</span>
+            {!isToolbarCompact && (
+              <>
+                <span className="font-medium">{t("viewer.toolPan")}</span>
+                <span className="font-mono text-[10px] opacity-65">C</span>
+              </>
+            )}
           </button>
           <button
             type="button"
@@ -2864,7 +2905,9 @@ export const PdfViewer = memo(function PdfViewer({
               !reviewSession
             }
             title={t("viewer.toolTextTitle")}
-            className={`inline-flex items-center gap-1 rounded px-2 py-1 text-[11px] transition-colors ${
+            className={`inline-flex items-center gap-1 rounded py-1 text-[11px] transition-colors ${
+              isToolbarCompact ? "px-1.5" : "px-2"
+            } ${
               viewerTool === "text" &&
               !gridToolOpen &&
               !gridAddAxis &&
@@ -2876,8 +2919,12 @@ export const PdfViewer = memo(function PdfViewer({
             }`}
           >
             <TextCursor className="h-3.5 w-3.5" />
-            <span className="font-medium">{t("viewer.toolText")}</span>
-            <span className="font-mono text-[10px] opacity-65">V</span>
+            {!isToolbarCompact && (
+              <>
+                <span className="font-medium">{t("viewer.toolText")}</span>
+                <span className="font-mono text-[10px] opacity-65">V</span>
+              </>
+            )}
           </button>
 
           {/* Grid Mode Tool (opens floating Grid sub-toolbar like Points tool) */}
@@ -2893,14 +2940,18 @@ export const PdfViewer = memo(function PdfViewer({
               }}
               aria-pressed={gridToolOpen}
               title={t("annotsetModes.grid")}
-              className={`inline-flex items-center gap-1 rounded px-2 py-1 text-[11px] transition-colors ${
+              className={`inline-flex items-center gap-1 rounded py-1 text-[11px] transition-colors ${
+                isToolbarCompact ? "px-1.5" : "px-2"
+              } ${
                 gridToolOpen
                   ? "bg-amber-500/20 text-amber-200 ring-1 ring-amber-400/60"
                   : "text-neutral-400 hover:bg-neutral-800 hover:text-neutral-200"
               }`}
             >
               <Grid3X3 className="h-3.5 w-3.5" />
-              <span className="font-medium">{t("annotsetModes.grid")}</span>
+              {!isToolbarCompact && (
+                <span className="font-medium">{t("annotsetModes.grid")}</span>
+              )}
             </button>
           )}
 
@@ -2912,15 +2963,21 @@ export const PdfViewer = memo(function PdfViewer({
               aria-label={t("viewer.toolPointsAria")}
               aria-pressed={Boolean(pointEntrySession)}
               title={t("viewer.toolPointsTitle")}
-              className={`inline-flex items-center gap-1 rounded px-2 py-1 text-[11px] transition-colors ${
+              className={`inline-flex items-center gap-1 rounded py-1 text-[11px] transition-colors ${
+                isToolbarCompact ? "px-1.5" : "px-2"
+              } ${
                 pointEntrySession
                   ? "bg-purple-600/30 text-purple-200 ring-1 ring-purple-400/60"
                   : "text-neutral-400 hover:bg-neutral-800 hover:text-neutral-200"
               }`}
             >
               <LocateFixed className="h-3.5 w-3.5" />
-              <span className="font-medium">{t("viewer.toolPoints")}</span>
-              <span className="font-mono text-[10px] opacity-65">P</span>
+              {!isToolbarCompact && (
+                <>
+                  <span className="font-medium">{t("viewer.toolPoints")}</span>
+                  <span className="font-mono text-[10px] opacity-65">P</span>
+                </>
+              )}
             </button>
           )}
           {annotsetMode === "annotation" && !readOnly && onBatchMoveMarkers && (
@@ -2930,15 +2987,21 @@ export const PdfViewer = memo(function PdfViewer({
               aria-label={t("viewer.toolMoveAria")}
               aria-pressed={Boolean(batchMoveSession)}
               title={t("viewer.toolMoveTitle")}
-              className={`inline-flex items-center gap-1 rounded px-2 py-1 text-[11px] transition-colors ${
+              className={`inline-flex items-center gap-1 rounded py-1 text-[11px] transition-colors ${
+                isToolbarCompact ? "px-1.5" : "px-2"
+              } ${
                 batchMoveSession
                   ? "bg-blue-600/30 text-blue-200 ring-1 ring-blue-400/60"
                   : "text-neutral-400 hover:bg-neutral-800 hover:text-neutral-200"
               }`}
             >
               <Move className="h-3.5 w-3.5" />
-              <span className="font-medium">{t("viewer.toolMove")}</span>
-              <span className="font-mono text-[10px] opacity-65">M</span>
+              {!isToolbarCompact && (
+                <>
+                  <span className="font-medium">{t("viewer.toolMove")}</span>
+                  <span className="font-mono text-[10px] opacity-65">M</span>
+                </>
+              )}
             </button>
           )}
           {annotsetMode === "annotation" && !readOnly && onRunReview && (
@@ -2948,20 +3011,26 @@ export const PdfViewer = memo(function PdfViewer({
               aria-label={t("viewer.toolReviewAria")}
               aria-pressed={Boolean(reviewSession)}
               title={t("viewer.toolReviewTitle")}
-              className={`inline-flex items-center gap-1 rounded px-2 py-1 text-[11px] transition-colors ${
+              className={`inline-flex items-center gap-1 rounded py-1 text-[11px] transition-colors ${
+                isToolbarCompact ? "px-1.5" : "px-2"
+              } ${
                 reviewSession
                   ? "bg-amber-500/20 text-amber-200 ring-1 ring-amber-400/60"
                   : "text-neutral-400 hover:bg-neutral-800 hover:text-neutral-200"
               }`}
             >
               <ScanSearch className="h-3.5 w-3.5" />
-              <span className="font-medium">{t("viewer.toolReview")}</span>
+              {!isToolbarCompact && (
+                <span className="font-medium">{t("viewer.toolReview")}</span>
+              )}
               {reviewCount > 0 && (
                 <span className="rounded-full bg-amber-500/25 px-1 font-mono text-[9px] font-semibold text-amber-300">
                   {reviewCount}
                 </span>
               )}
-              <span className="font-mono text-[10px] opacity-65">K</span>
+              {!isToolbarCompact && (
+                <span className="font-mono text-[10px] opacity-65">K</span>
+              )}
             </button>
           )}
           {canUseCompare && (
@@ -2980,15 +3049,21 @@ export const PdfViewer = memo(function PdfViewer({
               aria-label={t("viewer.toolCompareAria")}
               aria-expanded={Boolean(compareMenuPos)}
               title={t("viewer.toolCompareTitle")}
-              className={`inline-flex items-center gap-1 rounded px-2 py-1 text-[11px] transition-colors ${
+              className={`inline-flex items-center gap-1 rounded py-1 text-[11px] transition-colors ${
+                isToolbarCompact ? "px-1.5" : "px-2"
+              } ${
                 compareMenuPos
                   ? "bg-blue-600/25 text-blue-200 ring-1 ring-blue-400/60"
                   : "text-neutral-400 hover:bg-neutral-800 hover:text-neutral-200"
               }`}
             >
               <GitCompareArrows className="h-3.5 w-3.5" />
-              <span className="font-medium">{t("viewer.toolCompare")}</span>
-              <span className="font-mono text-[10px] opacity-65">L</span>
+              {!isToolbarCompact && (
+                <>
+                  <span className="font-medium">{t("viewer.toolCompare")}</span>
+                  <span className="font-mono text-[10px] opacity-65">L</span>
+                </>
+              )}
             </button>
           )}
         </div>
@@ -3077,18 +3152,19 @@ export const PdfViewer = memo(function PdfViewer({
           </FloatingMenu>
         )}
 
-        <div className="flex items-center gap-2">
+        <div className="flex shrink-0 items-center gap-1.5">
           <div className="flex shrink-0 items-center gap-1 rounded bg-neutral-900 px-1 py-0.5 ring-1 ring-neutral-800">
             <button
               type="button"
               disabled={currentPage <= 1}
               onClick={() => handleJumpPage(currentPage - 1)}
               aria-label={t("viewer.previousPage")}
+              title={t("viewer.previousPage")}
               className="rounded p-1 hover:bg-neutral-800 disabled:cursor-not-allowed disabled:text-neutral-600"
             >
               <ChevronLeft className="h-3.5 w-3.5" />
             </button>
-            <span className="min-w-[68px] whitespace-nowrap text-center font-mono text-[11px] text-neutral-300">
+            <span className="min-w-[52px] whitespace-nowrap text-center font-mono text-[11px] text-neutral-300">
               {t("viewer.pageCounter", { current: currentPage, total: pageCount })}
             </span>
             <button
@@ -3096,6 +3172,7 @@ export const PdfViewer = memo(function PdfViewer({
               disabled={currentPage >= pageCount}
               onClick={() => handleJumpPage(currentPage + 1)}
               aria-label={t("viewer.nextPage")}
+              title={t("viewer.nextPage")}
               className="rounded p-1 hover:bg-neutral-800 disabled:cursor-not-allowed disabled:text-neutral-600"
             >
               <ChevronRight className="h-3.5 w-3.5" />
@@ -3126,7 +3203,9 @@ export const PdfViewer = memo(function PdfViewer({
                     : ""
                 }`}
               />
-              <span className="font-mono text-[10px] opacity-65">F</span>
+              {!isToolbarCompact && (
+                <span className="font-mono text-[10px] opacity-65">F</span>
+              )}
             </button>
             <button
               type="button"
@@ -3137,9 +3216,11 @@ export const PdfViewer = memo(function PdfViewer({
               className="inline-flex items-center gap-1 rounded px-1.5 py-1 hover:bg-neutral-800 disabled:cursor-not-allowed disabled:text-neutral-600"
             >
               <ZoomOut className="h-3.5 w-3.5" />
-              <span className="font-mono text-[10px] opacity-65">Q</span>
+              {!isToolbarCompact && (
+                <span className="font-mono text-[10px] opacity-65">Q</span>
+              )}
             </button>
-            <span className="min-w-[44px] text-center font-mono text-[11px] text-neutral-300">
+            <span className="min-w-[40px] text-center font-mono text-[11px] text-neutral-300">
               {Math.round(displayZoom * 100)}%
             </span>
             <button
@@ -3151,7 +3232,9 @@ export const PdfViewer = memo(function PdfViewer({
               className="inline-flex items-center gap-1 rounded px-1.5 py-1 hover:bg-neutral-800 disabled:cursor-not-allowed disabled:text-neutral-600"
             >
               <ZoomIn className="h-3.5 w-3.5" />
-              <span className="font-mono text-[10px] opacity-65">E</span>
+              {!isToolbarCompact && (
+                <span className="font-mono text-[10px] opacity-65">E</span>
+              )}
             </button>
             <button
               type="button"
@@ -3161,8 +3244,12 @@ export const PdfViewer = memo(function PdfViewer({
               className="inline-flex items-center gap-1 rounded px-1.5 py-1 text-[11px] hover:bg-neutral-800"
             >
               <Maximize2 className="h-3 w-3" />
-              <span>{t("viewer.fit")}</span>
-              <span className="font-mono text-[10px] opacity-65">R</span>
+              {!isToolbarCompact && (
+                <>
+                  <span>{t("viewer.fit")}</span>
+                  <span className="font-mono text-[10px] opacity-65">R</span>
+                </>
+              )}
             </button>
           </div>
         </div>

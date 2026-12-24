@@ -7,6 +7,8 @@ import {
   addGagePlan,
   addLabPlan,
   addMetrologyStep,
+  applyGagePlanFigures,
+  applyLabPlanFigures,
   applyMetrologyDesignDelete,
   applyMetrologyDesignUpdate,
   buildMetrologyDimensionHeaderInfo,
@@ -29,6 +31,7 @@ import {
   getMetrologyDimensionsForAnnotset,
   getMetrologyEntryStatus,
   getOrCreateMetrologyDimensionEntry,
+  insertMetrologyStepsAfter,
   isMetrologyFigureTitleTaken,
   isMetrologyLineNameTaken,
   isMetrologyPointNameTaken,
@@ -46,8 +49,11 @@ import {
   removeLabPlan,
   renameGagePlan,
   renameLabPlan,
+  resolveGagePlanFigures,
   resolveGagePlans,
+  resolveLabPlanFigures,
   resolveLabPlans,
+  splitPastedMetrologySteps,
   toggleGagePlanSelected,
   toggleLabPlanSelected,
   updateGagePlan,
@@ -117,7 +123,7 @@ describe("metrology domain helpers", () => {
     expect(dup.annotsetId).toBe("as-1");
   });
 
-  it("filters measurable dimensions for a drawing + annotset sorted by balloon number", () => {
+  it("filters measurable dimensions for a drawing + annotset preserving annotset order", () => {
     const dims: Dimension[] = [
       makeDim({ id: "d-note", kind: "note", balloonNumber: 1 }),
       makeDim({ id: "d-pt", kind: "point", balloonNumber: 2 }),
@@ -134,7 +140,7 @@ describe("metrology domain helpers", () => {
     ];
 
     const result = getMetrologyDimensionsForAnnotset(dims, "drw-1", "as-1");
-    expect(result.map((d) => d.id)).toEqual(["d-lin", "d-gdt", "d-req"]);
+    expect(result.map((d) => d.id)).toEqual(["d-req", "d-gdt", "d-lin"]);
   });
 
   it("manages steps (add, update, move, remove) immutably", () => {
@@ -1355,5 +1361,162 @@ describe("buildMetrologyDimensionHeaderInfo", () => {
 
     expect(reorderMetrologyFigures(input, "f2", "f2").map((f) => f.id)).toEqual(["f1", "f2", "f3"]);
     expect(reorderMetrologyFigures(input, "f1", "missing").map((f) => f.id)).toEqual(["f1", "f2", "f3"]);
+  });
+
+  it("isolates figures per lab and gage plan while preserving legacy primary-plan fallback", () => {
+    let entry = createEmptyMetrologyDimensionEntry("dim-1");
+    const legacyLabFig = createImageMetrologyFigure({
+      assetId: "asset-legacy-lab",
+      title: "Legacy Lab",
+      idFactory: () => "fig-legacy-lab",
+    });
+    const legacyGageFig = createImageMetrologyFigure({
+      assetId: "asset-legacy-gage",
+      title: "Legacy Gage",
+      idFactory: () => "fig-legacy-gage",
+    });
+    entry = {
+      ...entry,
+      labFigures: [legacyLabFig],
+      gageFigures: [legacyGageFig],
+    };
+
+    const addedLab = addLabPlan(entry, () => "lplan-2", "Plan 2");
+    entry = addedLab.entry;
+    const addedGage = addGagePlan(entry, () => "gplan-2", "Plan 2");
+    entry = addedGage.entry;
+
+    // Legacy primary plan inherits entry.labFigures / entry.gageFigures; Plan 2 starts empty
+    expect(resolveLabPlanFigures(entry, "lab-plan-1").map((f) => f.id)).toEqual([
+      "fig-legacy-lab",
+    ]);
+    expect(resolveLabPlanFigures(entry, "lplan-2")).toEqual([]);
+    expect(resolveGagePlanFigures(entry, "gage-plan-1").map((f) => f.id)).toEqual([
+      "fig-legacy-gage",
+    ]);
+    expect(resolveGagePlanFigures(entry, "gplan-2")).toEqual([]);
+
+    // Editing Plan 2 figures does not affect Plan 1
+    const plan2LabFig = createImageMetrologyFigure({
+      assetId: "asset-lab-p2",
+      title: "Plan 2 Lab",
+      idFactory: () => "fig-lab-p2",
+    });
+    const plan2GageFig = createImageMetrologyFigure({
+      assetId: "asset-gage-p2",
+      title: "Plan 2 Gage",
+      idFactory: () => "fig-gage-p2",
+    });
+    entry = applyLabPlanFigures(entry, "lplan-2", [plan2LabFig]);
+    entry = applyGagePlanFigures(entry, "gplan-2", [plan2GageFig]);
+
+    expect(resolveLabPlanFigures(entry, "lab-plan-1").map((f) => f.id)).toEqual([
+      "fig-legacy-lab",
+    ]);
+    expect(resolveLabPlanFigures(entry, "lplan-2").map((f) => f.id)).toEqual([
+      "fig-lab-p2",
+    ]);
+    expect(resolveGagePlanFigures(entry, "gage-plan-1").map((f) => f.id)).toEqual([
+      "fig-legacy-gage",
+    ]);
+    expect(resolveGagePlanFigures(entry, "gplan-2").map((f) => f.id)).toEqual([
+      "fig-gage-p2",
+    ]);
+
+    // Primary-plan mirror stays synced, while status & asset collection include non-primary plans
+    expect(entry.labFigures.map((f) => f.id)).toEqual(["fig-legacy-lab"]);
+    expect(entry.gageFigures.map((f) => f.id)).toEqual(["fig-legacy-gage"]);
+    expect(getMetrologyEntryStatus(entry).figureCount).toBe(4);
+
+    let design = createMetrologyDesign({
+      partId: "part-1",
+      drawingId: "drw-1",
+      annotsetId: "as-1",
+      existingDesigns: [],
+      idFactory: () => "mtd-1",
+    });
+    design = { ...design, entries: { "dim-1": entry } };
+
+    const referenced = collectReferencedAssetIds([design]);
+    expect(referenced).toEqual(
+      new Set([
+        "asset-legacy-lab",
+        "asset-legacy-gage",
+        "asset-lab-p2",
+        "asset-gage-p2",
+      ]),
+    );
+
+    // Duplication clones per-plan figures with fresh IDs
+    let seq = 0;
+    const dup = duplicateMetrologyDesign({
+      source: design,
+      existingDesigns: [design],
+      idFactory: (p) => `${p}-${++seq}`,
+    });
+    const dupEntry = dup.entries["dim-1"];
+    expect(dupEntry.labPlans).toHaveLength(2);
+    expect(dupEntry.labPlans?.[0].figures).toHaveLength(1);
+    expect(dupEntry.labPlans?.[1].figures).toHaveLength(1);
+    expect(dupEntry.labPlans?.[1].figures?.[0].id).not.toBe("fig-lab-p2");
+    expect(dupEntry.gagePlans?.[1].figures?.[0].assetId).toBe("asset-gage-p2");
+  });
+
+  it("splits pasted multi-line steps and inserts after a given step", () => {
+    expect(splitPastedMetrologySteps("  Step 1 \r\n\r\n  Step 2  \n  \nStep 3\r")).toEqual([
+      "Step 1",
+      "Step 2",
+      "Step 3",
+    ]);
+    expect(splitPastedMetrologySteps("Single line only")).toEqual(["Single line only"]);
+    expect(splitPastedMetrologySteps("   \n  \r\n ")).toEqual([]);
+
+    const initial = [
+      { id: "s1", text: "First" },
+      { id: "s2", text: "Last" },
+    ];
+    let seq = 0;
+    const inserted = insertMetrologyStepsAfter(
+      initial,
+      "s1",
+      ["Middle A", "  ", "Middle B"],
+      (p) => `${p}-${++seq}`,
+    );
+    expect(inserted.map((s) => s.text)).toEqual([
+      "First",
+      "Middle A",
+      "Middle B",
+      "Last",
+    ]);
+  });
+
+  it("persists fixtureName on Shop-Floor Gage plans across resolve, apply, status, and duplicate", () => {
+    let entry = createEmptyMetrologyDimensionEntry("dim-1");
+    entry = updateGagePlan(entry, "gage-plan-1", (p) => ({
+      ...p,
+      fixtureName: "Go/No-Go Nest A",
+    }));
+
+    expect(entry.gage.fixtureName).toBe("Go/No-Go Nest A");
+    expect(resolveGagePlans(entry)[0].fixtureName).toBe("Go/No-Go Nest A");
+    expect(getMetrologyEntryStatus(entry).hasGage).toBe(true);
+
+    const design = {
+      ...createMetrologyDesign({
+        partId: "part-1",
+        drawingId: "drw-1",
+        annotsetId: "as-1",
+        existingDesigns: [],
+        idFactory: () => "mtd-1",
+      }),
+      entries: { "dim-1": entry },
+    };
+    const dup = duplicateMetrologyDesign({
+      source: design,
+      existingDesigns: [design],
+      idFactory: (p) => `${p}-dup`,
+    });
+    expect(dup.entries["dim-1"].gage.fixtureName).toBe("Go/No-Go Nest A");
+    expect(dup.entries["dim-1"].gagePlans?.[0].fixtureName).toBe("Go/No-Go Nest A");
   });
 });

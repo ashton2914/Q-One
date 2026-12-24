@@ -131,13 +131,17 @@ export function buildMetrologyMentionCandidates(params: {
   drawingPoints?: readonly Dimension[];
   drawingNotes?: readonly Dimension[];
   pointGroups?: readonly PointGroup[];
+  labFigures?: readonly MetrologyFigure[];
+  gageFigures?: readonly MetrologyFigure[];
 }): MetrologyMentionCandidate[] {
   const mtd: MetrologyMentionCandidate[] = [];
   if (params.entry) {
-    for (const fig of params.entry.labFigures) {
+    const labFigs = params.labFigures ?? params.entry.labFigures;
+    const gageFigs = params.gageFigures ?? params.entry.gageFigures;
+    for (const fig of labFigs) {
       mtd.push(...buildMtdFromFigure(fig, "lab"));
     }
-    for (const fig of params.entry.gageFigures) {
+    for (const fig of gageFigs) {
       mtd.push(...buildMtdFromFigure(fig, "gage"));
     }
   }

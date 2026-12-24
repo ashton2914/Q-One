@@ -902,3 +902,19 @@ export function resolvePdfViewportCursorClass(params: {
   }
   return "cursor-default";
 }
+
+/**
+ * Determines whether the Drawing top toolbar should collapse button text labels
+ * and shortcut hints into icon-only mode based on a deterministic width threshold
+ * so ResizeObserver never oscillates.
+ */
+export function resolveDrawingToolbarCompact(params: {
+  toolbarWidth: number;
+  visibleToolCount: number;
+  hasFocusPill: boolean;
+}): boolean {
+  if (params.toolbarWidth <= 0) return false;
+  const requiredWidth =
+    420 + params.visibleToolCount * 82 + (params.hasFocusPill ? 150 : 0);
+  return params.toolbarWidth < requiredWidth;
+}

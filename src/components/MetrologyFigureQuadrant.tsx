@@ -391,7 +391,7 @@ export function MetrologyFigureQuadrant({
   return (
     <section
       onPaste={handlePaste}
-      className="flex min-h-0 flex-col bg-surface-chrome"
+      className="flex min-h-0 min-w-0 flex-col bg-surface-chrome"
     >
       <input
         ref={fileInputRef}
