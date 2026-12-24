@@ -24,10 +24,29 @@ curl -fsSL https://raw.githubusercontent.com/ashton2914/Q-One/dev/deploy/qone-se
 irm https://raw.githubusercontent.com/ashton2914/Q-One/dev/deploy/qone-server/install.ps1 | iex
 ```
 
-### Docker Compose
+### Docker Compose (GHCR Image)
+
+On any target machine with Docker installed (no source checkout or Rust/Node toolchain required), copy [`docker-compose.yml`](../../deploy/qone-server/docker-compose.yml) and run:
 
 ```bash
-docker compose -f deploy/qone-server/docker-compose.yml up -d --build
+# If the GHCR package is private, log in first with a GitHub PAT (read:packages)
+docker login ghcr.io -u <github-username>
+
+docker compose pull
+docker compose up -d
+```
+
+To build and push a multi-arch (`linux/amd64`, `linux/arm64`) image from your own machine to GHCR:
+
+```bash
+docker login ghcr.io -u <github-username>
+./deploy/qone-server/publish-ghcr.sh
+```
+
+To build and run locally from source instead of pulling from GHCR:
+
+```bash
+docker compose -f deploy/qone-server/docker-compose.yml -f deploy/qone-server/docker-compose.build.yml up -d --build
 ```
 
 ## First-Run Setup
@@ -45,4 +64,6 @@ All deployment scripts and container definitions live in [`deploy/qone-server/`]
 
 - [`install.sh`](../../deploy/qone-server/install.sh) — Linux / macOS installer
 - [`install.ps1`](../../deploy/qone-server/install.ps1) — Windows PowerShell installer
-- [`Dockerfile`](../../deploy/qone-server/Dockerfile) & [`docker-compose.yml`](../../deploy/qone-server/docker-compose.yml) — Containerized deployment
+- [`Dockerfile`](../../deploy/qone-server/Dockerfile) & [`docker-compose.yml`](../../deploy/qone-server/docker-compose.yml) — Containerized deployment via GHCR
+- [`docker-compose.build.yml`](../../deploy/qone-server/docker-compose.build.yml) — Compose override for local source builds
+- [`publish-ghcr.sh`](../../deploy/qone-server/publish-ghcr.sh) — Multi-arch GHCR build & push helper

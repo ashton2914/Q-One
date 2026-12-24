@@ -1,0 +1,15 @@
+.git
+.github
+.superpowers
+.DS_Store
+node_modules
+webui/node_modules
+webui/dist
+website
+dist
+target
+src-tauri
+docs
+assets
+scripts
+*.md

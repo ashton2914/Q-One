@@ -1,0 +1,5 @@
+services:
+  qone-server:
+    build:
+      context: ../..
+      dockerfile: deploy/qone-server/Dockerfile

@@ -1,12 +1,10 @@
 services:
   qone-server:
-    build:
-      context: ../..
-      dockerfile: deploy/qone-server/Dockerfile
+    image: ghcr.io/ashton2914/q-one-server:${QONE_SERVER_TAG:-latest}
     container_name: qone-server
     restart: unless-stopped
     ports:
-      - "8742:8742"
+      - "${QONE_SERVER_PORT:-8742}:8742"
     volumes:
       - qone_server_data:/data
 
