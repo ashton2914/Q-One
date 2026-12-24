@@ -2,20 +2,23 @@ import { chacha20poly1305 } from "@noble/ciphers/chacha.js";
 import { ed25519, x25519 } from "@noble/curves/ed25519.js";
 import { hkdf } from "@noble/hashes/hkdf.js";
 import { sha256 } from "@noble/hashes/sha2.js";
-import { compareReleaseVersions, parseVersionString } from "./releaseVersion";
+import { parseVersionString } from "./releaseVersion";
 
 export const PROTOCOL_VERSION = 1;
 export const CLIENT_VERSION = "0.2.0-beta.2";
-export const MIN_SERVER_VERSION = "0.1.1";
+export const REQUIRED_SERVER_VERSION = "0.1.1";
 
 export function isServerVersionSupported(
   serverVersion: string,
-  minVersion: string = MIN_SERVER_VERSION,
+  requiredVersion: string = REQUIRED_SERVER_VERSION,
 ): boolean {
   const parsedServer = parseVersionString(serverVersion);
-  const parsedMin = parseVersionString(minVersion);
-  if (!parsedServer || !parsedMin) return false;
-  return compareReleaseVersions(parsedServer, parsedMin) >= 0;
+  const parsedRequired = parseVersionString(requiredVersion);
+  if (!parsedServer || !parsedRequired) return false;
+  return (
+    parsedServer.major === parsedRequired.major &&
+    parsedServer.minor === parsedRequired.minor
+  );
 }
 
 export interface HandshakeResponse {
@@ -180,9 +183,13 @@ export function verifyHandshake(
   if (resp.protocolVersion !== PROTOCOL_VERSION) {
     throw new Error(`Protocol version mismatch: ${resp.protocolVersion}`);
   }
-  if (!isServerVersionSupported(resp.serverVersion, MIN_SERVER_VERSION)) {
+  if (!isServerVersionSupported(resp.serverVersion, REQUIRED_SERVER_VERSION)) {
+    const parsedRequired = parseVersionString(REQUIRED_SERVER_VERSION);
+    const requiredLine = parsedRequired
+      ? `${parsedRequired.major}.${parsedRequired.minor}.x`
+      : REQUIRED_SERVER_VERSION;
     throw new Error(
-      `Server version v${resp.serverVersion} is outdated. Q-One Desktop requires Q-One Server v${MIN_SERVER_VERSION} or newer.`,
+      `Server version v${resp.serverVersion} is incompatible. Q-One Desktop requires Q-One Server v${requiredLine} (exact major.minor match).`,
     );
   }
   const serverEphPub = fromBase64(resp.serverEphemeralPub);

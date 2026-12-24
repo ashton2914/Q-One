@@ -41,6 +41,9 @@ All development work follows a strict **Issue → Worktree → PR to `dev` → R
    - Run full automated verification and `npm run accept -- --issue <id>` before opening a PR directly targeting **`main`** (the sole exception for non-release PRs).
    - After merging into `main`, `.github/workflows/sync-main-to-dev.yml` automatically merges `main` back into `dev` (or opens a `main` → `dev` PR if branch protection or merge conflicts require manual resolution; obsolete hotfixes on `dev` can be marked resolved with `git merge -s ours origin/main`).
    - **Release Tag Monotonicity**: Stable tags on `main` (`vX.Y.Z`, e.g., `v0.2.1`) remain valid even when `dev` already carries pre-release tags for the next minor series (`v0.3.0-alpha.N`); `dev` pre-release tags must continue to strictly exceed all existing tags.
+7. **Q-One Server Version Compatibility (`major.minor`)**:
+   - Q-One Desktop enforces strict `major.minor` (`X.Y.x`) equality against `REQUIRED_SERVER_VERSION` during handshake, while allowing patch (`Z`) differences so small bug fixes do not cause unnecessary client/server mismatches.
+   - Any change affecting project data integrity (`.qone` schema/archive in `crates/qone-core`, sync units, RBAC/lock rules, or E2EE/RPC protocol) MUST bump the minor (second) version (`0.1.x` → `0.2.0`) across `crates/qone-core/Cargo.toml`, `crates/qone-server/Cargo.toml`, `webui/package.json`, `crates/qone-core/src/transport.rs`, and `src/lib/serverClient.ts`.
 
 ---
 

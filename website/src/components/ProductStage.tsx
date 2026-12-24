@@ -49,30 +49,40 @@ const PRODUCT_TITLES: Record<ProductTab, string> = {
   sfc: "Q-One SFC",
 };
 
-type InstallTab = "unix" | "windows" | "docker";
+type InstallTab = "docker" | "unix" | "windows";
+type ServerChannel = "stable" | "dev";
 
 const INSTALL_COMMANDS: Record<
   InstallTab,
-  { label: string; command: string }
+  { label: string; commands: Record<ServerChannel, string> }
 > = {
+  docker: {
+    label: "Docker Compose",
+    commands: {
+      stable:
+        "curl -fsSL https://raw.githubusercontent.com/ashton2914/Q-One/main/deploy/qone-server/docker-compose.yml -o docker-compose.yml && QONE_SERVER_TAG=stable docker compose up -d",
+      dev: "curl -fsSL https://raw.githubusercontent.com/ashton2914/Q-One/dev/deploy/qone-server/docker-compose.yml -o docker-compose.yml && QONE_SERVER_TAG=dev docker compose up -d",
+    },
+  },
   unix: {
     label: "Linux / macOS",
-    command:
-      "curl -fsSL https://raw.githubusercontent.com/ashton2914/Q-One/dev/deploy/qone-server/install.sh | bash",
+    commands: {
+      stable:
+        "curl -fsSL https://raw.githubusercontent.com/ashton2914/Q-One/main/deploy/qone-server/install.sh | bash",
+      dev: "curl -fsSL https://raw.githubusercontent.com/ashton2914/Q-One/dev/deploy/qone-server/install.sh | bash -s -- --channel dev",
+    },
   },
   windows: {
     label: "Windows (PowerShell)",
-    command:
-      "irm https://raw.githubusercontent.com/ashton2914/Q-One/dev/deploy/qone-server/install.ps1 | iex",
-  },
-  docker: {
-    label: "Docker Compose",
-    command:
-      "docker compose -f deploy/qone-server/docker-compose.yml up -d --build",
+    commands: {
+      stable:
+        "irm https://raw.githubusercontent.com/ashton2914/Q-One/main/deploy/qone-server/install.ps1 | iex",
+      dev: "$env:QONE_SERVER_CHANNEL='dev'; irm https://raw.githubusercontent.com/ashton2914/Q-One/dev/deploy/qone-server/install.ps1 | iex",
+    },
   },
 };
 
-const INSTALL_TABS: InstallTab[] = ["unix", "windows", "docker"];
+const INSTALL_TABS: InstallTab[] = ["docker", "unix", "windows"];
 
 const RELEASE_CACHE_KEY = "qone:releases:v1";
 const RELEASE_CACHE_TTL_MS = 10 * 60 * 1000;
@@ -303,10 +313,11 @@ function ServerAction({
   deploymentDocSlug: string;
   onOpenDeploymentDoc: () => void;
 }) {
-  const [activeScript, setActiveScript] = useState<InstallTab>("unix");
+  const [activeScript, setActiveScript] = useState<InstallTab>("docker");
+  const [channel, setChannel] = useState<ServerChannel>("stable");
   const [copied, setCopied] = useState(false);
 
-  const current = INSTALL_COMMANDS[activeScript];
+  const currentCommand = INSTALL_COMMANDS[activeScript].commands[channel];
   const hint =
     activeScript === "unix"
       ? messages.installUnixHint
@@ -316,7 +327,7 @@ function ServerAction({
 
   const handleCopy = async () => {
     try {
-      await navigator.clipboard.writeText(current.command);
+      await navigator.clipboard.writeText(currentCommand);
       setCopied(true);
       window.setTimeout(() => setCopied(false), 1800);
     } catch {
@@ -351,29 +362,59 @@ function ServerAction({
           })}
         </div>
 
-        <button
-          type="button"
-          onClick={handleCopy}
-          className="inline-flex items-center gap-1.5 rounded border border-border-subtle bg-surface-chrome px-2.5 py-1 font-mono text-[11px] text-ink-secondary transition-colors hover:border-border-control hover:text-ink-primary"
-        >
-          {copied ? (
-            <>
-              <Check className="h-3 w-3 text-accent-active" />
-              <span className="text-accent-active">{messages.copied}</span>
-            </>
-          ) : (
-            <>
-              <Copy className="h-3 w-3 text-ink-muted" />
-              <span>{messages.copy}</span>
-            </>
-          )}
-        </button>
+        <div className="flex items-center gap-2">
+          <div className="inline-flex items-center rounded border border-border-subtle bg-surface-chrome p-0.5">
+            {(
+              [
+                { id: "stable", label: "Stable (main)" },
+                { id: "dev", label: "Dev (dev)" },
+              ] as const
+            ).map((opt) => {
+              const selected = opt.id === channel;
+              return (
+                <button
+                  key={opt.id}
+                  type="button"
+                  onClick={() => {
+                    setChannel(opt.id);
+                    setCopied(false);
+                  }}
+                  className={`rounded px-2 py-0.5 font-mono text-[10px] transition-colors ${
+                    selected
+                      ? "bg-surface-raised text-ink-primary"
+                      : "text-ink-muted hover:text-ink-secondary"
+                  }`}
+                >
+                  {opt.label}
+                </button>
+              );
+            })}
+          </div>
+
+          <button
+            type="button"
+            onClick={handleCopy}
+            className="inline-flex items-center gap-1.5 rounded border border-border-subtle bg-surface-chrome px-2.5 py-1 font-mono text-[11px] text-ink-secondary transition-colors hover:border-border-control hover:text-ink-primary"
+          >
+            {copied ? (
+              <>
+                <Check className="h-3 w-3 text-accent-active" />
+                <span className="text-accent-active">{messages.copied}</span>
+              </>
+            ) : (
+              <>
+                <Copy className="h-3 w-3 text-ink-muted" />
+                <span>{messages.copy}</span>
+              </>
+            )}
+          </button>
+        </div>
       </div>
 
       <div className="overflow-x-auto px-4 py-4">
         <code className="block whitespace-nowrap font-mono text-xs text-ink-primary">
           <span className="mr-2 select-none text-ink-subtle">$</span>
-          {current.command}
+          {currentCommand}
         </code>
       </div>
 

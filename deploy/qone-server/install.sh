@@ -1,17 +1,21 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-# Q-One Server one-click installer for Linux and macOS.
+# Q-One Server source-build installer for Linux and macOS.
+# Clones and compiles q-one-server from the selected release channel branch:
+#   stable (default) -> main
+#   dev              -> dev
+#
 # Usage:
-#   curl -fsSL https://raw.githubusercontent.com/ashton2914/Q-One/dev/deploy/qone-server/install.sh | bash
-#   curl -fsSL ... | bash -s -- --host 0.0.0.0 --port 8742 --data-dir ~/.local/share/qone-server
+#   Stable (main): curl -fsSL https://raw.githubusercontent.com/ashton2914/Q-One/main/deploy/qone-server/install.sh | bash
+#   Dev (dev):     curl -fsSL https://raw.githubusercontent.com/ashton2914/Q-One/dev/deploy/qone-server/install.sh | bash -s -- --channel dev
 
 REPO="ashton2914/Q-One"
 HOST="0.0.0.0"
 PORT="8742"
 DATA_DIR=""
-VERSION="latest"
-FROM_SOURCE="0"
+CHANNEL="${QONE_SERVER_CHANNEL:-stable}"
+BRANCH=""
 NO_SERVICE="0"
 
 while [[ $# -gt 0 ]]; do
@@ -19,20 +23,29 @@ while [[ $# -gt 0 ]]; do
     --host) HOST="$2"; shift 2 ;;
     --port) PORT="$2"; shift 2 ;;
     --data-dir) DATA_DIR="$2"; shift 2 ;;
-    --version) VERSION="$2"; shift 2 ;;
-    --from-source) FROM_SOURCE="1"; shift ;;
+    --channel) CHANNEL="$2"; shift 2 ;;
+    --branch) BRANCH="$2"; shift 2 ;;
     --no-service) NO_SERVICE="1"; shift ;;
     -h|--help)
       cat <<'EOF'
-Q-One Server Installer (Linux / macOS)
+Q-One Server Source Installer (Linux / macOS)
+
+Requires: git, rustc/cargo, node/npm
 
 Options:
-  --host <ip>        Listen host (default: 0.0.0.0)
-  --port <port>      Listen port (default: 8742)
-  --data-dir <path>  Server data directory (default: OS app data dir)
-  --version <tag>    Release tag (default: latest)
-  --from-source      Build q-one-server from source (requires rustc/cargo + node/npm)
-  --no-service       Install binary and init config without registering systemd/launchd service
+  --channel <stable|dev>  Release channel: stable -> main (default), dev -> dev
+  --branch <name>         Override git branch directly
+  --host <ip>             Listen host (default: 0.0.0.0)
+  --port <port>           Listen port (default: 8742)
+  --data-dir <path>       Server data directory (default: OS app data dir)
+  --no-service            Install binary and init config without registering systemd/launchd service
+
+Examples:
+  # Stable (main):
+  curl -fsSL https://raw.githubusercontent.com/ashton2914/Q-One/main/deploy/qone-server/install.sh | bash
+
+  # Dev (dev):
+  curl -fsSL https://raw.githubusercontent.com/ashton2914/Q-One/dev/deploy/qone-server/install.sh | bash -s -- --channel dev
 EOF
       exit 0
       ;;
@@ -40,25 +53,21 @@ EOF
   esac
 done
 
-OS="$(uname -s)"
-ARCH="$(uname -m)"
+if [[ -z "$BRANCH" ]]; then
+  case "$CHANNEL" in
+    stable) BRANCH="main" ;;
+    dev) BRANCH="dev" ;;
+    *) echo "Invalid --channel '$CHANNEL' (expected 'stable' or 'dev')." >&2; exit 1 ;;
+  esac
+fi
 
+OS="$(uname -s)"
 case "$OS" in
   Linux)
     DATA_DIR="${DATA_DIR:-${XDG_DATA_HOME:-$HOME/.local/share}/qone-server}"
-    case "$ARCH" in
-      x86_64|amd64) TARGET="x86_64-unknown-linux-gnu" ;;
-      aarch64|arm64) TARGET="aarch64-unknown-linux-gnu" ;;
-      *) echo "Unsupported Linux architecture: $ARCH" >&2; exit 1 ;;
-    esac
     ;;
   Darwin)
     DATA_DIR="${DATA_DIR:-$HOME/Library/Application Support/Q-One-Server}"
-    case "$ARCH" in
-      arm64) TARGET="aarch64-apple-darwin" ;;
-      x86_64) TARGET="x86_64-apple-darwin" ;;
-      *) echo "Unsupported macOS architecture: $ARCH" >&2; exit 1 ;;
-    esac
     ;;
   *)
     echo "Unsupported OS: $OS (use install.ps1 on Windows)" >&2
@@ -73,26 +82,6 @@ if [[ ! -w "$INSTALL_DIR" ]]; then
 fi
 BIN_PATH="$INSTALL_DIR/q-one-server"
 
-download_release_binary() {
-  local asset="q-one-server-${TARGET}.tar.gz"
-  local url
-  if [[ "$VERSION" == "latest" ]]; then
-    url="https://github.com/${REPO}/releases/latest/download/${asset}"
-  else
-    url="https://github.com/${REPO}/releases/download/${VERSION}/${asset}"
-  fi
-  local tmp_dir
-  tmp_dir="$(mktemp -d)"
-  trap 'rm -rf "$tmp_dir"' RETURN
-  echo "Downloading ${url}..."
-  if curl -fsSL "$url" -o "$tmp_dir/${asset}"; then
-    tar -xzf "$tmp_dir/${asset}" -C "$tmp_dir"
-    install -m 0755 "$tmp_dir/q-one-server" "$BIN_PATH"
-    return 0
-  fi
-  return 1
-}
-
 build_from_source() {
   for cmd in git cargo npm; do
     if ! command -v "$cmd" >/dev/null 2>&1; then
@@ -103,8 +92,8 @@ build_from_source() {
   local src_dir
   src_dir="$(mktemp -d)"
   trap 'rm -rf "$src_dir"' RETURN
-  echo "Cloning ${REPO} and building q-one-server..."
-  git clone --depth 1 "https://github.com/${REPO}.git" "$src_dir/Q-One"
+  echo "Cloning ${REPO} (branch: ${BRANCH}) and building q-one-server..."
+  git clone --depth 1 --branch "$BRANCH" "https://github.com/${REPO}.git" "$src_dir/Q-One"
   (
     cd "$src_dir/Q-One"
     npm --prefix webui ci
@@ -114,14 +103,7 @@ build_from_source() {
   install -m 0755 "$src_dir/Q-One/target/release/q-one-server" "$BIN_PATH"
 }
 
-if [[ "$FROM_SOURCE" == "1" ]]; then
-  build_from_source
-else
-  if ! download_release_binary; then
-    echo "Prebuilt release asset not found for ${TARGET}; falling back to source build..."
-    build_from_source
-  fi
-fi
+build_from_source
 
 mkdir -p "$DATA_DIR"
 "$BIN_PATH" init --data-dir "$DATA_DIR" --host "$HOST" --port "$PORT"
@@ -202,7 +184,7 @@ if [[ "$DISPLAY_HOST" == "0.0.0.0" ]]; then
 fi
 
 echo ""
-echo "Q-One Server installed: ${BIN_PATH}"
+echo "Q-One Server installed: ${BIN_PATH} (branch: ${BRANCH})"
 echo "Data directory:         ${DATA_DIR}"
 echo "Web UI:                 http://${DISPLAY_HOST}:${PORT}/web/"
 echo "Manual start command:   ${BIN_PATH} serve --data-dir \"${DATA_DIR}\" --host ${HOST} --port ${PORT}"
