@@ -7,6 +7,152 @@ import { Badge, Button, Input, Switch } from "./ui";
 
 const LAST_USERNAME_KEY = "qone_server_last_username";
 
+export function InitialAdminSetupView({
+  client,
+  fingerprint,
+  onSetupComplete,
+}: {
+  client: E2eeRpcClient;
+  fingerprint: string;
+  onSetupComplete: (token?: string, user?: AuthenticatedUser, remember?: boolean) => Promise<void>;
+}) {
+  const [username, setUsername] = useState("admin");
+  const [displayName, setDisplayName] = useState("");
+  const [password, setPassword] = useState("");
+  const [confirmPassword, setConfirmPassword] = useState("");
+  const [rememberMe, setRememberMe] = useState(true);
+  const [error, setError] = useState<string | null>(null);
+  const [busy, setBusy] = useState(false);
+
+  async function handleSubmit(e: FormEvent) {
+    e.preventDefault();
+    setError(null);
+    const trimmedUser = username.trim();
+    if (!trimmedUser) {
+      setError("Admin username is required.");
+      return;
+    }
+    if (!password.trim()) {
+      setError("Admin password cannot be empty.");
+      return;
+    }
+    if (password !== confirmPassword) {
+      setError("Passwords do not match.");
+      return;
+    }
+
+    setBusy(true);
+    try {
+      const res = await client.call<{ token: string; user: AuthenticatedUser }>("admin.setup", {
+        username: trimmedUser,
+        displayName: displayName.trim() || trimmedUser,
+        password,
+      });
+      if (res.status !== 200 || !res.result) {
+        setError(res.error ?? "Initial admin setup failed.");
+        return;
+      }
+      if (rememberMe) {
+        localStorage.setItem(LAST_USERNAME_KEY, trimmedUser);
+      } else {
+        localStorage.removeItem(LAST_USERNAME_KEY);
+      }
+      await onSetupComplete(res.result.token, res.result.user, rememberMe);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Initial admin setup failed.");
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  return (
+    <div className="flex min-h-screen items-center justify-center bg-surface-chrome p-4">
+      <div className="w-full max-w-md rounded-xl border border-border-control bg-surface-canvas p-6 shadow-2xl">
+        <div className="mb-5 flex items-center justify-between">
+          <div className="flex items-center gap-2.5">
+            <QOneLogo className="h-7 w-7 text-ink-primary" />
+            <div>
+              <h1 className="text-base font-semibold text-ink-primary">Q-One Server</h1>
+              <p className="text-xs text-ink-muted">Create Root Admin Account</p>
+            </div>
+          </div>
+          <Badge tone="amber">Initial Setup</Badge>
+        </div>
+
+        <div className="mb-4 rounded-md border border-border-subtle bg-surface-chrome p-3 text-xs">
+          <div className="mb-1 flex items-center gap-1.5 text-accent-active">
+            <ShieldCheck className="h-3.5 w-3.5" />
+            <span>End-to-End Encrypted Channel Active</span>
+          </div>
+          <p className="font-mono text-[11px] text-ink-muted break-all">{fingerprint}</p>
+        </div>
+
+        <form onSubmit={handleSubmit} className="space-y-3">
+          <div>
+            <label className="mb-1 block text-xs text-ink-secondary">Admin Username</label>
+            <Input
+              name="username"
+              autoComplete="username"
+              value={username}
+              onChange={(e) => setUsername(e.target.value)}
+              placeholder="admin"
+              required
+              autoFocus
+            />
+          </div>
+          <div>
+            <label className="mb-1 block text-xs text-ink-secondary">
+              Display Name <span className="text-ink-subtle">(optional)</span>
+            </label>
+            <Input
+              name="displayName"
+              value={displayName}
+              onChange={(e) => setDisplayName(e.target.value)}
+              placeholder="Administrator"
+            />
+          </div>
+          <div>
+            <label className="mb-1 block text-xs text-ink-secondary">Admin Password</label>
+            <Input
+              type="password"
+              name="password"
+              autoComplete="new-password"
+              value={password}
+              onChange={(e) => setPassword(e.target.value)}
+              placeholder="••••••••"
+              required
+            />
+          </div>
+          <div>
+            <label className="mb-1 block text-xs text-ink-secondary">Confirm Password</label>
+            <Input
+              type="password"
+              name="confirmPassword"
+              autoComplete="new-password"
+              value={confirmPassword}
+              onChange={(e) => setConfirmPassword(e.target.value)}
+              placeholder="••••••••"
+              required
+            />
+          </div>
+          <label className="flex items-center justify-between py-0.5 text-xs text-ink-secondary select-none">
+            <span>Keep me signed in (7 days)</span>
+            <Switch
+              checked={rememberMe}
+              onChange={setRememberMe}
+              label="Keep me signed in for 7 days"
+            />
+          </label>
+          {error && <p className="text-xs text-accent-danger">{error}</p>}
+          <Button type="submit" variant="primary" className="w-full" disabled={busy}>
+            {busy ? "Creating Admin..." : "Create Admin & Unlock Server"}
+          </Button>
+        </form>
+      </div>
+    </div>
+  );
+}
+
 export function UnlockServerView({
   client,
   fingerprint,
