@@ -36,6 +36,24 @@ docker compose pull
 docker compose up -d
 ```
 
+#### Release Channels (`QONE_SERVER_TAG`)
+
+- **Stable channel** (published from `main`): `QONE_SERVER_TAG=latest` (default) or `QONE_SERVER_TAG=stable` (or pin a specific version such as `0.1.1`).
+- **Dev / test channel** (published from `dev`): `QONE_SERVER_TAG=dev` (never overwrites `latest` or `stable`).
+
+To switch a server to the `dev` channel, create a `.env` file next to `docker-compose.yml`:
+
+```env
+QONE_SERVER_TAG=dev
+```
+
+Then pull and recreate the container:
+
+```bash
+docker compose pull
+docker compose up -d
+```
+
 To build and push a multi-arch (`linux/amd64`, `linux/arm64`) image from your own machine to GHCR:
 
 ```bash
