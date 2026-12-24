@@ -574,6 +574,8 @@ pub struct MetrologyLabSpec {
 pub struct MetrologyGageSpec {
     #[serde(default)]
     pub gage_name: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub fixture_name: Option<String>,
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub gage_type: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -604,6 +606,8 @@ pub struct MetrologyLabPlan {
     pub constraint_state: Option<String>,
     #[serde(default)]
     pub steps: Vec<MetrologyStep>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub figures: Option<Vec<MetrologyFigure>>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Default)]
@@ -616,6 +620,8 @@ pub struct MetrologyGagePlan {
     pub selected: bool,
     #[serde(default)]
     pub gage_name: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub fixture_name: Option<String>,
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub gage_type: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -626,6 +632,8 @@ pub struct MetrologyGagePlan {
     pub constraint_state: Option<String>,
     #[serde(default)]
     pub steps: Vec<MetrologyStep>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub figures: Option<Vec<MetrologyFigure>>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
@@ -813,5 +821,39 @@ mod tests {
             serde_json::from_str(legacy_drawing).expect("legacy drawing should deserialize");
         assert_eq!(drawing.created_by, None);
         assert_eq!(drawing.updated_at, None);
+    }
+
+    #[test]
+    fn roundtrips_metrology_plan_figures_and_gage_fixture_name() {
+        let raw = r#"{
+            "dimensionId": "dim-1",
+            "lab": {"equipmentName": "CMM", "fixtureName": "F-1", "steps": []},
+            "gage": {"gageName": "Pin", "fixtureName": "GF-1", "steps": []},
+            "labPlans": [
+                {"id": "lp-1", "name": "Plan A", "selected": true, "equipmentName": "CMM", "fixtureName": "F-1", "steps": [], "figures": []},
+                {"id": "lp-2", "name": "Plan B", "selected": false, "equipmentName": "CMM", "fixtureName": "F-2", "steps": [], "figures": [
+                    {"id": "fig-1", "title": "View 1", "sourceKind": "pdf", "drawingId": "drw-1", "page": 1, "view": {"zoomFactor": 1.0, "panX": 0.0, "panY": 0.0}, "points": [], "lines": [], "locked": false}
+                ]},
+                {"id": "lp-legacy", "name": "Legacy", "selected": false, "equipmentName": "CMM", "fixtureName": "", "steps": []}
+            ],
+            "gagePlans": [
+                {"id": "gp-1", "name": "Gage A", "selected": true, "gageName": "Pin", "fixtureName": "GF-2", "steps": [], "figures": []}
+            ],
+            "labFigures": [],
+            "gageFigures": []
+        }"#;
+
+        let entry: MetrologyDimensionEntry =
+            serde_json::from_str(raw).expect("entry should deserialize");
+        assert_eq!(entry.gage.fixture_name.as_deref(), Some("GF-1"));
+        assert_eq!(entry.lab_plans[0].figures.as_ref().map(|v| v.len()), Some(0));
+        assert_eq!(entry.lab_plans[1].figures.as_ref().map(|v| v.len()), Some(1));
+        assert_eq!(entry.lab_plans[2].figures, None);
+        assert_eq!(entry.gage_plans[0].fixture_name.as_deref(), Some("GF-2"));
+        assert_eq!(entry.gage_plans[0].figures.as_ref().map(|v| v.len()), Some(0));
+
+        let roundtripped: MetrologyDimensionEntry =
+            serde_json::from_str(&serde_json::to_string(&entry).unwrap()).unwrap();
+        assert_eq!(roundtripped, entry);
     }
 }

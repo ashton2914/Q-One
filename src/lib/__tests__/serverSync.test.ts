@@ -3,6 +3,7 @@ import { ed25519, x25519 } from "@noble/curves/ed25519.js";
 import {
   deriveSessionKeys,
   handshakeTranscriptHash,
+  isServerVersionSupported,
   openEnvelope,
   openWsFrame,
   PROTOCOL_VERSION,
@@ -41,7 +42,7 @@ describe("serverClient & serverSync", () => {
       serverEphPub,
       clientNonce,
       serverNonce,
-      "0.1.0",
+      "0.1.1",
       PROTOCOL_VERSION,
     );
     const signature = ed25519.sign(transcript, serverIdSk);
@@ -56,7 +57,7 @@ describe("serverClient & serverSync", () => {
         serverNonce: toBase64(serverNonce),
         serverIdentityPub: toBase64(serverIdPub),
         signature: toBase64(signature),
-        serverVersion: "0.1.0",
+        serverVersion: "0.1.1",
         protocolVersion: PROTOCOL_VERSION,
         minClientVersion: "0.2.0-beta.2",
         serverLocked: false,
@@ -196,5 +197,46 @@ describe("serverClient & serverSync", () => {
     expect(diffDeletedUnits(unitsWithMeas, unitsA)).toEqual(["measurement:m-1"]);
     const afterDelete = applyRemoteUnitUpdate(withMeas, "measurement:m-1", null);
     expect(afterDelete.measurements).toEqual([]);
+  });
+
+  it("enforces MIN_SERVER_VERSION >= 0.1.1 during handshake", () => {
+    expect(isServerVersionSupported("0.1.0")).toBe(false);
+    expect(isServerVersionSupported("0.1.1")).toBe(true);
+    expect(isServerVersionSupported("0.2.0")).toBe(true);
+    expect(isServerVersionSupported("0.1.1-beta.1")).toBe(false);
+    expect(isServerVersionSupported("")).toBe(false);
+
+    const serverIdSk = ed25519.utils.randomSecretKey();
+    const serverIdPub = ed25519.getPublicKey(serverIdSk);
+    const clientEphSk = x25519.utils.randomSecretKey();
+    const clientEphPub = x25519.getPublicKey(clientEphSk);
+    const clientNonce = randomBytes(16);
+    const serverEphSk = x25519.utils.randomSecretKey();
+    const serverEphPub = x25519.getPublicKey(serverEphSk);
+    const serverNonce = randomBytes(16);
+
+    const transcript = handshakeTranscriptHash(
+      clientEphPub,
+      serverEphPub,
+      clientNonce,
+      serverNonce,
+      "0.1.0",
+      PROTOCOL_VERSION,
+    );
+    const signature = ed25519.sign(transcript, serverIdSk);
+
+    expect(() =>
+      verifyHandshake(clientEphSk, clientEphPub, clientNonce, {
+        sessionId: "s-old",
+        serverEphemeralPub: toBase64(serverEphPub),
+        serverNonce: toBase64(serverNonce),
+        serverIdentityPub: toBase64(serverIdPub),
+        signature: toBase64(signature),
+        serverVersion: "0.1.0",
+        protocolVersion: PROTOCOL_VERSION,
+        minClientVersion: "0.2.0-beta.2",
+        serverLocked: false,
+      }),
+    ).toThrow(/outdated/i);
   });
 });

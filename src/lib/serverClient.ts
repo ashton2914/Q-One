@@ -2,9 +2,21 @@ import { chacha20poly1305 } from "@noble/ciphers/chacha.js";
 import { ed25519, x25519 } from "@noble/curves/ed25519.js";
 import { hkdf } from "@noble/hashes/hkdf.js";
 import { sha256 } from "@noble/hashes/sha2.js";
+import { compareReleaseVersions, parseVersionString } from "./releaseVersion";
 
 export const PROTOCOL_VERSION = 1;
 export const CLIENT_VERSION = "0.2.0-beta.2";
+export const MIN_SERVER_VERSION = "0.1.1";
+
+export function isServerVersionSupported(
+  serverVersion: string,
+  minVersion: string = MIN_SERVER_VERSION,
+): boolean {
+  const parsedServer = parseVersionString(serverVersion);
+  const parsedMin = parseVersionString(minVersion);
+  if (!parsedServer || !parsedMin) return false;
+  return compareReleaseVersions(parsedServer, parsedMin) >= 0;
+}
 
 export interface HandshakeResponse {
   sessionId: string;
@@ -167,6 +179,11 @@ export function verifyHandshake(
 ): { keys: SessionKeys; fingerprint: string } {
   if (resp.protocolVersion !== PROTOCOL_VERSION) {
     throw new Error(`Protocol version mismatch: ${resp.protocolVersion}`);
+  }
+  if (!isServerVersionSupported(resp.serverVersion, MIN_SERVER_VERSION)) {
+    throw new Error(
+      `Server version v${resp.serverVersion} is outdated. Q-One Desktop requires Q-One Server v${MIN_SERVER_VERSION} or newer.`,
+    );
   }
   const serverEphPub = fromBase64(resp.serverEphemeralPub);
   const serverNonce = fromBase64(resp.serverNonce);
