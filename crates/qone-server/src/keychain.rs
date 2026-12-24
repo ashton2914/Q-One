@@ -236,6 +236,75 @@ pub fn create_admin(
     Ok(user_id)
 }
 
+pub fn setup_initial_admin(
+    db: &Db,
+    keychain: &KeychainState,
+    username: &str,
+    display_name: &str,
+    password: &str,
+) -> Result<String, String> {
+    let username = username.trim();
+    if username.is_empty() {
+        return Err("Username cannot be empty.".to_string());
+    }
+    let pw_hash = hash_password(password)?;
+    let mut smk = [0u8; 32];
+    rand::thread_rng().fill_bytes(&mut smk);
+
+    let (salt, m, t, p, nonce, wrapped_smk) = wrap_smk_for_password(&smk, password)?;
+    let resolved_display = {
+        let d = display_name.trim();
+        if d.is_empty() {
+            username.to_string()
+        } else {
+            d.to_string()
+        }
+    };
+    let profile = UserProfile {
+        display_name: resolved_display,
+        email: None,
+    };
+    let enc_profile = smk_encrypt(
+        &smk,
+        serde_json::to_vec(&profile)
+            .map_err(|e| e.to_string())?
+            .as_slice(),
+    )?;
+
+    let user_id = Uuid::new_v4().to_string();
+    let now = Utc::now().to_rfc3339();
+    {
+        let mut conn = db.conn.lock().map_err(|_| "DB lock poisoned".to_string())?;
+        let tx = conn.transaction().map_err(|e| e.to_string())?;
+        let count: i64 = tx
+            .query_row(
+                "SELECT COUNT(*) FROM users WHERE is_server_admin = 1",
+                [],
+                |r| r.get(0),
+            )
+            .map_err(|e| e.to_string())?;
+        if count > 0 {
+            return Err("Initial admin account already exists.".to_string());
+        }
+        tx.execute(
+            "INSERT INTO users (id, username, password_hash, is_server_admin, is_active, is_approved, must_change_password, encrypted_profile, created_at)
+             VALUES (?1, ?2, ?3, 1, 1, 1, 0, ?4, ?5)",
+            params![user_id, username, pw_hash, enc_profile, now],
+        )
+        .map_err(|e| format!("Failed to insert admin user: {e}"))?;
+        tx.execute(
+            "INSERT INTO admin_key_wraps (user_id, salt, m_cost, t_cost, p_cost, nonce, wrapped_smk)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)",
+            params![user_id, salt, m, t, p, nonce, wrapped_smk],
+        )
+        .map_err(|e| format!("Failed to store admin key wrap: {e}"))?;
+        tx.commit().map_err(|e| e.to_string())?;
+    }
+
+    keychain.set_smk(smk)?;
+    Ok(user_id)
+}
+
 pub fn list_admins(db: &Db) -> Result<Vec<AdminSummary>, String> {
     let conn = db.conn.lock().map_err(|_| "DB lock poisoned".to_string())?;
     let mut stmt = conn

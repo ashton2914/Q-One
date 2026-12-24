@@ -10,8 +10,8 @@ use crate::backup::{
 use crate::config::{default_config_path, load_or_init_config, save_config, ServerConfig};
 use crate::db::Db;
 use crate::keychain::{
-    is_encrypted_mode, promote_user_with_temp_password, reveal_project_key,
-    unlock_with_admin_password, KeychainState,
+    has_any_admin, is_encrypted_mode, promote_user_with_temp_password, reveal_project_key,
+    setup_initial_admin, unlock_with_admin_password, KeychainState,
 };
 use crate::part_rbac::{
     add_part_group_member, add_project_group_member, add_team_member, create_team, delete_team,
@@ -415,6 +415,27 @@ async fn dispatch_rpc(
     req: RpcInnerRequest,
 ) -> RpcInnerResponse {
     match req.method.as_str() {
+        "admin.setup" => {
+            if has_any_admin(&state.db).unwrap_or(true) {
+                return RpcInnerResponse::err(403, "Initial admin account already exists.");
+            }
+            let username = req.params["username"].as_str().unwrap_or("");
+            let display_name = req.params["displayName"].as_str().unwrap_or(username);
+            let password = req.params["password"].as_str().unwrap_or("");
+            if let Err(e) =
+                setup_initial_admin(&state.db, &state.keychain, username, display_name, password)
+            {
+                let status = if e.contains("already exists") { 403 } else { 400 };
+                return RpcInnerResponse::err(status, e);
+            }
+            match authenticate_user(&state.db, &state.keychain, username, password) {
+                Ok(login) => {
+                    record_session_user(&state, session_id, &login.user, Some(&login.token)).await;
+                    RpcInnerResponse::ok(serde_json::to_value(login).unwrap())
+                }
+                Err(e) => RpcInnerResponse::err(500, e),
+            }
+        }
         "admin.unlock" => {
             let username = req.params["username"].as_str().unwrap_or("");
             let password = req.params["password"].as_str().unwrap_or("");
@@ -434,11 +455,13 @@ async fn dispatch_rpc(
                 )
                 .unwrap_or_else(|_| "admin_only".to_string())
             };
+            let has_admin = has_any_admin(&state.db).unwrap_or(false);
             let cfg = state.config.read().await;
             RpcInnerResponse::ok(serde_json::json!({
                 "serverVersion": SERVER_VERSION,
                 "protocolVersion": PROTOCOL_VERSION,
                 "fingerprint": state.fingerprint,
+                "hasAdmin": has_admin,
                 "serverLocked": !state.keychain.is_unlocked(),
                 "encryptedMode": enc_mode,
                 "registrationPolicy": reg_policy,
