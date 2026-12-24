@@ -1,4 +1,4 @@
-FROM node:22-alpine AS webui-builder
+FROM --platform=$BUILDPLATFORM node:22-alpine AS webui-builder
 WORKDIR /app
 COPY webui/package.json webui/package-lock.json ./webui/
 RUN npm --prefix webui ci
@@ -6,7 +6,7 @@ COPY webui ./webui
 COPY src ./src
 RUN npm --prefix webui run build
 
-FROM rust:1.85-bookworm AS server-builder
+FROM rust:1-bookworm AS server-builder
 WORKDIR /app
 COPY Cargo.toml Cargo.lock ./
 RUN sed -i 's/"src-tauri", *//g' Cargo.toml
