@@ -1638,6 +1638,7 @@ mod tests {
                 },
                 gage: MetrologyGageSpec {
                     gage_name: "Pin Gage 25.00".to_string(),
+                    fixture_name: None,
                     gage_type: "Pin Gage".to_string(),
                     inspection_frequency: Some("5 pcs / shift".to_string()),
                     output_type: Some("attribute".to_string()),
