@@ -465,7 +465,7 @@ export function ProductStage({
 
           <div
             key={`action-${tab}-${locale}`}
-            className="qone-fade-enter mt-9 flex w-full flex-col items-center"
+            className="qone-fade-enter relative z-20 mt-9 flex w-full flex-col items-center"
           >
             {tab === "desktop" ? (
               <DesktopAction messages={messages} />
