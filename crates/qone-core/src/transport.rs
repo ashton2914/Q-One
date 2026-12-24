@@ -11,7 +11,7 @@ use sha2::{Digest, Sha256};
 use x25519_dalek::{EphemeralSecret, PublicKey as X25519PublicKey};
 
 pub const PROTOCOL_VERSION: u32 = 1;
-pub const MIN_SERVER_VERSION: &str = "0.1.1";
+pub const REQUIRED_SERVER_VERSION: &str = "0.1.1";
 pub const MIN_CLIENT_VERSION: &str = "0.2.0-beta.2";
 
 #[derive(Debug, Clone, Serialize, Deserialize)]

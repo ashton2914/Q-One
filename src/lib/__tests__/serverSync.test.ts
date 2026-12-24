@@ -199,10 +199,11 @@ describe("serverClient & serverSync", () => {
     expect(afterDelete.measurements).toEqual([]);
   });
 
-  it("enforces MIN_SERVER_VERSION >= 0.1.1 during handshake", () => {
+  it("enforces exact REQUIRED_SERVER_VERSION === 0.1.1 during handshake", () => {
     expect(isServerVersionSupported("0.1.0")).toBe(false);
     expect(isServerVersionSupported("0.1.1")).toBe(true);
-    expect(isServerVersionSupported("0.2.0")).toBe(true);
+    expect(isServerVersionSupported("0.1.2")).toBe(false);
+    expect(isServerVersionSupported("0.2.0")).toBe(false);
     expect(isServerVersionSupported("0.1.1-beta.1")).toBe(false);
     expect(isServerVersionSupported("")).toBe(false);
 
@@ -215,28 +216,30 @@ describe("serverClient & serverSync", () => {
     const serverEphPub = x25519.getPublicKey(serverEphSk);
     const serverNonce = randomBytes(16);
 
-    const transcript = handshakeTranscriptHash(
-      clientEphPub,
-      serverEphPub,
-      clientNonce,
-      serverNonce,
-      "0.1.0",
-      PROTOCOL_VERSION,
-    );
-    const signature = ed25519.sign(transcript, serverIdSk);
+    for (const badVersion of ["0.1.0", "0.1.2"]) {
+      const transcript = handshakeTranscriptHash(
+        clientEphPub,
+        serverEphPub,
+        clientNonce,
+        serverNonce,
+        badVersion,
+        PROTOCOL_VERSION,
+      );
+      const signature = ed25519.sign(transcript, serverIdSk);
 
-    expect(() =>
-      verifyHandshake(clientEphSk, clientEphPub, clientNonce, {
-        sessionId: "s-old",
-        serverEphemeralPub: toBase64(serverEphPub),
-        serverNonce: toBase64(serverNonce),
-        serverIdentityPub: toBase64(serverIdPub),
-        signature: toBase64(signature),
-        serverVersion: "0.1.0",
-        protocolVersion: PROTOCOL_VERSION,
-        minClientVersion: "0.2.0-beta.2",
-        serverLocked: false,
-      }),
-    ).toThrow(/outdated/i);
+      expect(() =>
+        verifyHandshake(clientEphSk, clientEphPub, clientNonce, {
+          sessionId: `s-${badVersion}`,
+          serverEphemeralPub: toBase64(serverEphPub),
+          serverNonce: toBase64(serverNonce),
+          serverIdentityPub: toBase64(serverIdPub),
+          signature: toBase64(signature),
+          serverVersion: badVersion,
+          protocolVersion: PROTOCOL_VERSION,
+          minClientVersion: "0.2.0-beta.2",
+          serverLocked: false,
+        }),
+      ).toThrow(/incompatible/i);
+    }
   });
 });

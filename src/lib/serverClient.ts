@@ -6,16 +6,16 @@ import { compareReleaseVersions, parseVersionString } from "./releaseVersion";
 
 export const PROTOCOL_VERSION = 1;
 export const CLIENT_VERSION = "0.2.0-beta.2";
-export const MIN_SERVER_VERSION = "0.1.1";
+export const REQUIRED_SERVER_VERSION = "0.1.1";
 
 export function isServerVersionSupported(
   serverVersion: string,
-  minVersion: string = MIN_SERVER_VERSION,
+  requiredVersion: string = REQUIRED_SERVER_VERSION,
 ): boolean {
   const parsedServer = parseVersionString(serverVersion);
-  const parsedMin = parseVersionString(minVersion);
-  if (!parsedServer || !parsedMin) return false;
-  return compareReleaseVersions(parsedServer, parsedMin) >= 0;
+  const parsedRequired = parseVersionString(requiredVersion);
+  if (!parsedServer || !parsedRequired) return false;
+  return compareReleaseVersions(parsedServer, parsedRequired) === 0;
 }
 
 export interface HandshakeResponse {
@@ -180,9 +180,9 @@ export function verifyHandshake(
   if (resp.protocolVersion !== PROTOCOL_VERSION) {
     throw new Error(`Protocol version mismatch: ${resp.protocolVersion}`);
   }
-  if (!isServerVersionSupported(resp.serverVersion, MIN_SERVER_VERSION)) {
+  if (!isServerVersionSupported(resp.serverVersion, REQUIRED_SERVER_VERSION)) {
     throw new Error(
-      `Server version v${resp.serverVersion} is outdated. Q-One Desktop requires Q-One Server v${MIN_SERVER_VERSION} or newer.`,
+      `Server version v${resp.serverVersion} is incompatible. Q-One Desktop requires Q-One Server v${REQUIRED_SERVER_VERSION} (exact match).`,
     );
   }
   const serverEphPub = fromBase64(resp.serverEphemeralPub);
