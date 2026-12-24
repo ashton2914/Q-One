@@ -1,9 +1,6 @@
 name: Server Docker Image (GHCR)
 
 on:
-  push:
-    tags:
-      - "v*"
   workflow_dispatch:
     inputs:
       tag:
@@ -43,19 +40,13 @@ jobs:
           INPUT_TAG: ${{ inputs.tag }}
         run: |
           IMAGE="ghcr.io/$(echo "${{ github.repository_owner }}" | tr '[:upper:]' '[:lower:]')/q-one-server"
-          if [ "${GITHUB_EVENT_NAME}" = "workflow_dispatch" ]; then
-            TAG="${INPUT_TAG}"
-            if [ -z "$TAG" ]; then
-              TAG="$(grep -m1 '^version = ' crates/qone-server/Cargo.toml | cut -d'"' -f2)"
-            fi
-            TAGS="${IMAGE}:${TAG},${IMAGE}:latest"
-          else
-            RAW_TAG="${GITHUB_REF_NAME}"
-            STRIPPED_TAG="${RAW_TAG#v}"
-            TAGS="${IMAGE}:${RAW_TAG},${IMAGE}:${STRIPPED_TAG}"
-            if [[ "$RAW_TAG" != *-* ]]; then
-              TAGS="${TAGS},${IMAGE}:latest"
-            fi
+          TAG="${INPUT_TAG}"
+          if [ -z "$TAG" ]; then
+            TAG="$(grep -m1 '^version = ' crates/qone-server/Cargo.toml | cut -d'"' -f2)"
+          fi
+          TAGS="${IMAGE}:${TAG}"
+          if [[ "$TAG" != *-* && "$TAG" != "latest" ]]; then
+            TAGS="${TAGS},${IMAGE}:latest"
           fi
           echo "image=${IMAGE}" >> "$GITHUB_OUTPUT"
           echo "tags=${TAGS}" >> "$GITHUB_OUTPUT"
