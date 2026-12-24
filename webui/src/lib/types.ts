@@ -4,6 +4,7 @@ export interface ServerInfo {
   serverVersion: string;
   protocolVersion: number;
   fingerprint: string;
+  hasAdmin?: boolean;
   serverLocked: boolean;
   encryptedMode: boolean;
   registrationPolicy: RegistrationPolicy;

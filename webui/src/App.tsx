@@ -2,7 +2,12 @@ import { useEffect, useMemo, useState, type FormEvent } from "react";
 import { Activity, FolderKanban, KeyRound, LogOut, MonitorSmartphone, Settings, ShieldCheck, Users, UsersRound } from "lucide-react";
 import { E2eeRpcClient } from "./lib/e2eeClient";
 import type { AuthenticatedUser, ServerInfo } from "./lib/types";
-import { AuthScreen, ForcedPasswordChangeView, UnlockServerView } from "./components/AuthViews";
+import {
+  AuthScreen,
+  ForcedPasswordChangeView,
+  InitialAdminSetupView,
+  UnlockServerView,
+} from "./components/AuthViews";
 import { ProjectsView } from "./components/ProjectsView";
 import { QOneLogo } from "./components/QOneLogo";
 import { SessionsView } from "./components/SessionsView";
@@ -216,6 +221,25 @@ export function App() {
           Retry Handshake
         </Button>
       </div>
+    );
+  }
+
+  if (serverInfo.hasAdmin === false) {
+    return (
+      <InitialAdminSetupView
+        client={client}
+        fingerprint={serverInfo.fingerprint}
+        onSetupComplete={async (token, loggedUser, remember) => {
+          if (token && loggedUser) {
+            await handleLoggedIn(token, loggedUser, remember);
+            setServerInfo((prev) =>
+              prev ? { ...prev, hasAdmin: true, serverLocked: false } : prev,
+            );
+          } else {
+            await refreshBootstrap();
+          }
+        }}
+      />
     );
   }
 
