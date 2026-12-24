@@ -1,26 +1,26 @@
-export type TabId = "desktop" | "server" | "sfc" | "doc";
+export type TabId = "about" | "desktop" | "server" | "sfc" | "doc";
 
 export interface RouteState {
   tab: TabId;
   docSlug?: string;
 }
 
-const VALID_TABS = new Set<TabId>(["desktop", "server", "sfc", "doc"]);
+const VALID_TABS = new Set<TabId>(["about", "desktop", "server", "sfc", "doc"]);
 
 /**
  * Parse window.location.hash into a normalized RouteState.
- * Defaults to the "desktop" tab for empty or unknown hashes.
+ * Defaults to the "about" tab for empty or unknown hashes.
  */
 export function parseHashRoute(hash: string): RouteState {
   const cleaned = hash.replace(/^#\/?/, "").trim();
   if (!cleaned) {
-    return { tab: "desktop" };
+    return { tab: "about" };
   }
 
   const parts = cleaned.split("/").filter(Boolean);
   const head = parts[0]?.toLowerCase() as TabId | undefined;
   if (!head || !VALID_TABS.has(head)) {
-    return { tab: "desktop" };
+    return { tab: "about" };
   }
 
   if (head === "doc") {

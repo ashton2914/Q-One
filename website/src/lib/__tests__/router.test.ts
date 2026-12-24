@@ -2,14 +2,15 @@ import { describe, expect, it } from "vitest";
 import { buildHashRoute, parseHashRoute } from "../router";
 
 describe("router", () => {
-  it("defaults empty or unknown hashes to desktop", () => {
-    expect(parseHashRoute("")).toEqual({ tab: "desktop" });
-    expect(parseHashRoute("#")).toEqual({ tab: "desktop" });
-    expect(parseHashRoute("#/")).toEqual({ tab: "desktop" });
-    expect(parseHashRoute("#/unknown")).toEqual({ tab: "desktop" });
+  it("defaults empty or unknown hashes to about", () => {
+    expect(parseHashRoute("")).toEqual({ tab: "about" });
+    expect(parseHashRoute("#")).toEqual({ tab: "about" });
+    expect(parseHashRoute("#/")).toEqual({ tab: "about" });
+    expect(parseHashRoute("#/unknown")).toEqual({ tab: "about" });
   });
 
   it("parses top-level product tabs", () => {
+    expect(parseHashRoute("#/about")).toEqual({ tab: "about" });
     expect(parseHashRoute("#/desktop")).toEqual({ tab: "desktop" });
     expect(parseHashRoute("#/server")).toEqual({ tab: "server" });
     expect(parseHashRoute("#/sfc")).toEqual({ tab: "sfc" });
@@ -32,6 +33,7 @@ describe("router", () => {
   });
 
   it("builds canonical hash routes", () => {
+    expect(buildHashRoute("about")).toBe("#/about");
     expect(buildHashRoute("desktop")).toBe("#/desktop");
     expect(buildHashRoute("server")).toBe("#/server");
     expect(buildHashRoute("sfc")).toBe("#/sfc");

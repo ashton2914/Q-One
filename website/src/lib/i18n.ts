@@ -7,12 +7,16 @@ export type SiteLocale = GuideLocale;
 const SITE_LOCALE_STORAGE_KEY = "qone:website:locale";
 
 export interface SiteMessages {
+  navAbout: string;
   navDesktop: string;
   navServer: string;
   navSfc: string;
   navDoc: string;
   navPrimaryAria: string;
   languageAria: string;
+  aboutHeadline: string;
+  aboutSubheadline: string;
+  aboutExploreDesktop: string;
   desktopDescription: string;
   serverDescription: string;
   sfcDescription: string;
@@ -42,12 +46,17 @@ export interface SiteMessages {
 
 const MESSAGES: Record<SiteLocale, SiteMessages> = {
   en: {
+    navAbout: "About",
     navDesktop: "Desktop",
     navServer: "Server",
     navSfc: "SFC",
     navDoc: "Doc",
     navPrimaryAria: "Primary navigation",
     languageAria: "Select website language",
+    aboutHeadline: "The digital thread from design to manufacturing.",
+    aboutSubheadline:
+      "Every specification traceable—built to unlock unprecedented value in the AI era.",
+    aboutExploreDesktop: "Explore Q-One Desktop",
     desktopDescription:
       "The all-in-one quality management desktop app—unifying end-to-end quality workflows in a single workspace.",
     serverDescription:
@@ -78,12 +87,16 @@ const MESSAGES: Record<SiteLocale, SiteMessages> = {
     footerLicense: "MIT License",
   },
   "zh-CN": {
+    navAbout: "关于",
     navDesktop: "Desktop",
     navServer: "Server",
     navSfc: "SFC",
     navDoc: "文档",
     navPrimaryAria: "主导航",
     languageAria: "选择网站语言",
+    aboutHeadline: "贯通设计与制造的数字主线。",
+    aboutSubheadline: "让每一项规格完整可溯，在 AI 时代释放前所未有的价值。",
+    aboutExploreDesktop: "探索 Q-One Desktop",
     desktopDescription:
       "一体化的质量管理桌面应用——在单一工作台内打通端到端质量工作流。",
     serverDescription:
@@ -113,12 +126,16 @@ const MESSAGES: Record<SiteLocale, SiteMessages> = {
     footerLicense: "MIT 许可证",
   },
   "zh-TW": {
+    navAbout: "關於",
     navDesktop: "Desktop",
     navServer: "Server",
     navSfc: "SFC",
     navDoc: "文件",
     navPrimaryAria: "主導覽",
     languageAria: "選擇網站語言",
+    aboutHeadline: "貫通設計與製造的數位主線。",
+    aboutSubheadline: "讓每一項規格完整可溯，在 AI 時代釋放前所未有的價值。",
+    aboutExploreDesktop: "探索 Q-One Desktop",
     desktopDescription:
       "一體化的品質管理桌面應用程式——在單一工作台內串聯端到端品質工作流程。",
     serverDescription:
@@ -148,12 +165,17 @@ const MESSAGES: Record<SiteLocale, SiteMessages> = {
     footerLicense: "MIT 授權條款",
   },
   vi: {
+    navAbout: "Giới thiệu",
     navDesktop: "Desktop",
     navServer: "Server",
     navSfc: "SFC",
     navDoc: "Tài liệu",
     navPrimaryAria: "Điều hướng chính",
     languageAria: "Chọn ngôn ngữ trang web",
+    aboutHeadline: "Chuỗi dữ liệu số từ thiết kế đến sản xuất.",
+    aboutSubheadline:
+      "Mọi thông số đều có thể truy xuất—giải phóng giá trị vượt bậc trong kỷ nguyên AI.",
+    aboutExploreDesktop: "Khám phá Q-One Desktop",
     desktopDescription:
       "Ứng dụng desktop quản lý chất lượng toàn diện—thống nhất quy trình chất lượng đầu-cuối trong một không gian làm việc.",
     serverDescription:
@@ -184,12 +206,17 @@ const MESSAGES: Record<SiteLocale, SiteMessages> = {
     footerLicense: "Giấy phép MIT",
   },
   ja: {
+    navAbout: "概要",
     navDesktop: "Desktop",
     navServer: "Server",
     navSfc: "SFC",
     navDoc: "ドキュメント",
     navPrimaryAria: "メインナビゲーション",
     languageAria: "サイトの言語を選択",
+    aboutHeadline: "設計から製造を貫くデジタルスレッド。",
+    aboutSubheadline:
+      "あらゆる仕様を追跡可能にし、AI時代にこれまでにない価値を解き放つ。",
+    aboutExploreDesktop: "Q-One Desktop を見る",
     desktopDescription:
       "エンドツーエンドの品質ワークフローを単一ワークスペースに統合する、オールインワン品質管理デスクトップアプリ。",
     serverDescription:
@@ -220,12 +247,17 @@ const MESSAGES: Record<SiteLocale, SiteMessages> = {
     footerLicense: "MIT ライセンス",
   },
   ko: {
+    navAbout: "소개",
     navDesktop: "Desktop",
     navServer: "Server",
     navSfc: "SFC",
     navDoc: "문서",
     navPrimaryAria: "기본 탐색",
     languageAria: "웹사이트 언어 선택",
+    aboutHeadline: "설계에서 제조를 잇는 디지털 스레드.",
+    aboutSubheadline:
+      "모든 사양을 완벽히 추적해 AI 시대에 전례 없는 가치를 창출합니다.",
+    aboutExploreDesktop: "Q-One Desktop 살펴보기",
     desktopDescription:
       "단일 작업 공간에서 엔드투엔드 품질 워크플로를 통합하는 올인원 품질 관리 데스크톱 앱.",
     serverDescription:
@@ -256,12 +288,17 @@ const MESSAGES: Record<SiteLocale, SiteMessages> = {
     footerLicense: "MIT 라이선스",
   },
   fr: {
+    navAbout: "À propos",
     navDesktop: "Desktop",
     navServer: "Server",
     navSfc: "SFC",
     navDoc: "Docs",
     navPrimaryAria: "Navigation principale",
     languageAria: "Choisir la langue du site",
+    aboutHeadline: "Le fil numérique de la conception à la fabrication.",
+    aboutSubheadline:
+      "Chaque spécification traçable—pour libérer une valeur inédite à l'ère de l'IA.",
+    aboutExploreDesktop: "Découvrir Q-One Desktop",
     desktopDescription:
       "L'application desktop tout-en-un de gestion de la qualité—unifiant vos workflows qualité de bout en bout dans un seul espace.",
     serverDescription:
@@ -292,12 +329,17 @@ const MESSAGES: Record<SiteLocale, SiteMessages> = {
     footerLicense: "Licence MIT",
   },
   de: {
+    navAbout: "Über",
     navDesktop: "Desktop",
     navServer: "Server",
     navSfc: "SFC",
     navDoc: "Doku",
     navPrimaryAria: "Hauptnavigation",
     languageAria: "Website-Sprache wählen",
+    aboutHeadline: "Der Digital Thread von der Konstruktion bis zur Fertigung.",
+    aboutSubheadline:
+      "Jede Spezifikation rückverfolgbar—für beispiellose Wertschöpfung im KI-Zeitalter.",
+    aboutExploreDesktop: "Q-One Desktop entdecken",
     desktopDescription:
       "Die All-in-One-Desktop-App für Qualitätsmanagement—vereint durchgängige Qualitäts-Workflows in einem einzigen Arbeitsbereich.",
     serverDescription:
@@ -328,12 +370,17 @@ const MESSAGES: Record<SiteLocale, SiteMessages> = {
     footerLicense: "MIT-Lizenz",
   },
   es: {
+    navAbout: "Acerca de",
     navDesktop: "Desktop",
     navServer: "Server",
     navSfc: "SFC",
     navDoc: "Docs",
     navPrimaryAria: "Navegación principal",
     languageAria: "Seleccionar idioma del sitio",
+    aboutHeadline: "El hilo digital del diseño a la manufactura.",
+    aboutSubheadline:
+      "Cada especificación trazable—diseñado para liberar un valor sin precedentes en la era de la IA.",
+    aboutExploreDesktop: "Explorar Q-One Desktop",
     desktopDescription:
       "La aplicación de escritorio todo en uno para gestión de calidad—unificando flujos de extremo a extremo en un solo espacio de trabajo.",
     serverDescription:
