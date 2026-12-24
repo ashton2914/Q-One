@@ -14,7 +14,7 @@ export const ANNOTATION_KIND_OPTIONS: Array<{
 }> = [
   { value: "linear", label: "Linear", shortcut: "1" },
   { value: "gdt", label: "GD&T", shortcut: "2" },
-  { value: "non_dimensional", label: "Non-Dimensional", shortcut: "3" },
+  { value: "requirement", label: "Requirement", shortcut: "3" },
   { value: "note", label: "Note", shortcut: "4" },
   { value: "point", label: "Point", shortcut: "5" },
   { value: "datum", label: "Datum", shortcut: "6" },
@@ -25,6 +25,19 @@ export type EditShortcutAction =
   | { type: "recognize" }
   | { type: "focusFirstInput" }
   | null;
+
+export function isEditableElementTarget(
+  tagName?: string | null,
+  isContentEditable?: boolean,
+): boolean {
+  const tag = (tagName ?? "").toUpperCase();
+  return (
+    tag === "INPUT" ||
+    tag === "TEXTAREA" ||
+    tag === "SELECT" ||
+    Boolean(isContentEditable)
+  );
+}
 
 /**
  * Resolves single-key edit-mode shortcuts (1–6 to switch annotation kind, G to trigger Auto-Recognize,
@@ -48,13 +61,7 @@ export function resolveEditModeShortcut(
   if (event.isComposing || event.metaKey || event.ctrlKey || event.altKey) {
     return null;
   }
-  const tag = (event.targetTagName ?? "").toUpperCase();
-  if (
-    tag === "INPUT" ||
-    tag === "TEXTAREA" ||
-    tag === "SELECT" ||
-    event.isContentEditable
-  ) {
+  if (isEditableElementTarget(event.targetTagName, event.isContentEditable)) {
     return null;
   }
 
@@ -74,6 +81,87 @@ export function resolveEditModeShortcut(
   }
 
   return null;
+}
+
+export interface DimensionEnterEditContext {
+  key: string;
+  shiftKey?: boolean;
+  metaKey: boolean;
+  ctrlKey: boolean;
+  altKey: boolean;
+  isComposing?: boolean;
+  targetTagName?: string;
+  isContentEditable?: boolean;
+  isInsideModalOrMenu?: boolean;
+  isReadOnly: boolean;
+  isEditing: boolean;
+  isPlacing: boolean;
+  isPointCapturing: boolean;
+  isPointEntryActive: boolean;
+  isComparing: boolean;
+  hasOpenModal: boolean;
+  selectedDimensionId: string | null;
+  selectedDimensionIds: readonly string[];
+  availableDimensionIds: readonly string[];
+}
+
+/**
+ * Resolves the single selected annotation ID to enter inline edit mode when pressing plain Enter
+ * in Drawing -> Dimensions view. Returns null if any safety/mode/focus/multi-select guard blocks it.
+ */
+export function resolveDimensionEnterEditId(
+  ctx: DimensionEnterEditContext,
+): string | null {
+  if (
+    ctx.key !== "Enter" ||
+    ctx.isComposing ||
+    ctx.metaKey ||
+    ctx.ctrlKey ||
+    ctx.altKey ||
+    ctx.shiftKey
+  ) {
+    return null;
+  }
+
+  if (
+    ctx.isReadOnly ||
+    ctx.isEditing ||
+    ctx.isPlacing ||
+    ctx.isPointCapturing ||
+    ctx.isPointEntryActive ||
+    ctx.isComparing ||
+    ctx.hasOpenModal
+  ) {
+    return null;
+  }
+
+  const tag = (ctx.targetTagName ?? "").toUpperCase();
+  if (
+    tag === "INPUT" ||
+    tag === "TEXTAREA" ||
+    tag === "SELECT" ||
+    tag === "BUTTON" ||
+    tag === "A" ||
+    ctx.isContentEditable ||
+    ctx.isInsideModalOrMenu
+  ) {
+    return null;
+  }
+
+  if (ctx.selectedDimensionIds.length > 1) {
+    return null;
+  }
+
+  const candidateId =
+    ctx.selectedDimensionIds.length === 1
+      ? ctx.selectedDimensionIds[0]
+      : ctx.selectedDimensionId;
+
+  if (!candidateId || !ctx.availableDimensionIds.includes(candidateId)) {
+    return null;
+  }
+
+  return candidateId;
 }
 
 export interface GdtSymbolOption {
@@ -114,7 +202,7 @@ export const GDT_SYMBOL_OPTIONS: GdtSymbolOption[] = [
   },
   {
     value: "parallelism",
-    glyph: "∥",
+    glyph: "⫽",
     label: "Parallelism",
     group: "Orientation",
   },

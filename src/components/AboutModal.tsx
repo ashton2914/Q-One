@@ -1,4 +1,10 @@
-import { useCallback, useEffect, useState } from "react";
+import {
+  useCallback,
+  useEffect,
+  useRef,
+  useState,
+  type MouseEvent,
+} from "react";
 import {
   CheckCircle2,
   Download,
@@ -10,12 +16,17 @@ import {
 } from "lucide-react";
 import pkg from "../../package.json";
 import { QOneLogo } from "./QOneLogo";
-import { Modal } from "./ui";
+import { Button, Modal } from "./ui";
+import { useI18n } from "../contexts/I18nContext";
 import {
-  selectLatestGithubRelease,
-  type GithubReleaseItem,
-  type UpdateCheckResult,
-} from "../lib/releaseVersion";
+  INITIAL_UPDATE_STATE,
+  formatDownloadProgress,
+  getUpdateBadgeTone,
+  hasUpdateBadge,
+  shouldAutoCheckForUpdates,
+  type UpdateStateSnapshot,
+} from "../lib/updateState";
+import { openExternalUrl } from "../lib/tauriApi";
 
 export type AboutModalMode = "about" | "update";
 
@@ -23,13 +34,16 @@ export interface AboutModalProps {
   open: boolean;
   initialMode: AboutModalMode;
   receivePreReleases: boolean;
+  updateState?: UpdateStateSnapshot;
+  onCheckForUpdates?: () => Promise<void>;
+  onDownloadUpdate?: () => Promise<void>;
+  onInstallUpdate?: () => Promise<void>;
   onOpenPreferences: () => void;
   onClose: () => void;
 }
 
 const GITHUB_REPO = "ashton2914/Q-One";
 const GITHUB_REPO_URL = `https://github.com/${GITHUB_REPO}`;
-const GITHUB_RELEASES_API = `https://api.github.com/repos/${GITHUB_REPO}/releases?per_page=25`;
 const APP_VERSION = pkg.version;
 
 function formatFileSize(bytes: number): string {
@@ -42,59 +56,85 @@ export function AboutModal({
   open,
   initialMode,
   receivePreReleases,
+  updateState = INITIAL_UPDATE_STATE,
+  onCheckForUpdates,
+  onDownloadUpdate,
+  onInstallUpdate,
   onOpenPreferences,
   onClose,
 }: AboutModalProps) {
+  const { t } = useI18n();
   const [mode, setMode] = useState<AboutModalMode>(initialMode);
-  const [checking, setChecking] = useState<boolean>(false);
-  const [error, setError] = useState<string | null>(null);
-  const [result, setResult] = useState<UpdateCheckResult | null>(null);
+  const [localError, setLocalError] = useState<string | null>(null);
+
+  const badgeTone = getUpdateBadgeTone(updateState);
+  const showUpdateBadge = hasUpdateBadge(updateState);
+  const checking = updateState.status === "checking";
+  const downloading = updateState.status === "downloading";
+  const installing = updateState.status === "installing";
+  const ready = updateState.status === "ready";
+  const available = updateState.status === "available";
+  const hasUpdate = available || downloading || ready || installing;
+  const displayError = localError ?? updateState.error;
+  const progress = formatDownloadProgress(
+    updateState.downloadedBytes,
+    updateState.totalBytes,
+  );
 
   const runUpdateCheck = useCallback(async () => {
-    setChecking(true);
-    setError(null);
+    if (!onCheckForUpdates) return;
+    setLocalError(null);
     try {
-      const resp = await fetch(GITHUB_RELEASES_API, {
-        headers: { Accept: "application/vnd.github+json" },
-      });
-      if (!resp.ok) {
-        if (resp.status === 404) {
-          setResult(
-            selectLatestGithubRelease([], APP_VERSION, receivePreReleases),
-          );
-          return;
-        }
-        throw new Error(`GitHub API returned HTTP ${resp.status}`);
-      }
-      const data = (await resp.json()) as GithubReleaseItem[];
-      const list = Array.isArray(data) ? data : [];
-      setResult(
-        selectLatestGithubRelease(list, APP_VERSION, receivePreReleases),
-      );
+      await onCheckForUpdates();
     } catch (err) {
-      setError(
+      setLocalError(
         err instanceof Error
           ? err.message
-          : "Failed to check GitHub releases.",
+          : typeof err === "string" && err.trim()
+            ? err
+            : t("about.failedCheckReleases"),
       );
-    } finally {
-      setChecking(false);
     }
-  }, [receivePreReleases]);
+  }, [onCheckForUpdates, t]);
+
+  const updateStatusRef = useRef(updateState.status);
+  updateStatusRef.current = updateState.status;
+  const runUpdateCheckRef = useRef(runUpdateCheck);
+  runUpdateCheckRef.current = runUpdateCheck;
 
   useEffect(() => {
     if (!open) return;
     setMode(initialMode);
-    if (initialMode === "update") {
-      void runUpdateCheck();
+    setLocalError(null);
+    if (
+      initialMode === "update" &&
+      shouldAutoCheckForUpdates(updateStatusRef.current)
+    ) {
+      void runUpdateCheckRef.current();
     }
-  }, [open, initialMode, runUpdateCheck]);
+  }, [open, initialMode]);
+
+  const handleOpenExternalLink = useCallback(
+    (e: MouseEvent<HTMLAnchorElement>, url: string) => {
+      e.preventDefault();
+      void openExternalUrl(url).catch((err) => {
+        setLocalError(
+          err instanceof Error
+            ? err.message
+            : typeof err === "string" && err.trim()
+              ? err
+              : "Failed to open external link.",
+        );
+      });
+    },
+    [],
+  );
 
   return (
     <Modal
       open={open}
       onClose={onClose}
-      title={mode === "about" ? "About Q-One" : "Check for Updates"}
+      title={mode === "about" ? t("about.titleAbout") : t("about.titleUpdate")}
       icon={
         mode === "about" ? (
           <Info className="h-4 w-4" />
@@ -121,8 +161,7 @@ export function AboutModal({
                   </span>
                 </div>
                 <p className="mt-1 text-xs text-neutral-400">
-                  Cross-platform Quality Management &amp; Engineering Drawing
-                  Inspection Workstation.
+                  {t("about.tagline")}
                 </p>
               </div>
             </div>
@@ -131,16 +170,19 @@ export function AboutModal({
               <div className="flex items-center justify-between">
                 <span className="inline-flex items-center gap-1.5 text-neutral-400">
                   <Scale className="h-3.5 w-3.5 text-neutral-500" />
-                  License
+                  {t("about.license")}
                 </span>
-                <span className="font-mono text-neutral-200">MIT License</span>
+                <span className="font-mono text-neutral-200">
+                  {t("about.licenseValue")}
+                </span>
               </div>
               <div className="flex items-center justify-between">
-                <span className="text-neutral-400">Repository</span>
+                <span className="text-neutral-400">{t("about.repository")}</span>
                 <a
                   href={GITHUB_REPO_URL}
                   target="_blank"
                   rel="noreferrer"
+                  onClick={(e) => handleOpenExternalLink(e, GITHUB_REPO_URL)}
                   className="inline-flex items-center gap-1 font-mono text-blue-400 hover:text-blue-300 hover:underline"
                 >
                   {GITHUB_REPO}
@@ -148,27 +190,40 @@ export function AboutModal({
                 </a>
               </div>
               <div className="flex items-center justify-between">
-                <span className="text-neutral-400">Update Channel</span>
+                <span className="text-neutral-400">
+                  {t("about.updateChannel")}
+                </span>
                 <span className="font-mono text-neutral-300">
-                  {receivePreReleases ? "Pre-release (dev + main)" : "Stable (main)"}
+                  {receivePreReleases
+                    ? t("about.channelPrerelease")
+                    : t("about.channelStable")}
                 </span>
               </div>
             </div>
 
             <div className="flex items-center justify-between pt-1">
               <span className="text-[11px] text-neutral-500">
-                Copyright © 2026 Ashton (Q-One)
+                {t("about.copyright")}
               </span>
               <button
                 type="button"
                 onClick={() => {
                   setMode("update");
-                  void runUpdateCheck();
+                  if (shouldAutoCheckForUpdates(updateState.status)) {
+                    void runUpdateCheck();
+                  }
                 }}
                 className="inline-flex items-center gap-1.5 rounded-md bg-neutral-100 px-3 py-1.5 text-xs font-medium text-neutral-950 transition-colors hover:bg-white"
               >
                 <RefreshCw className="h-3.5 w-3.5" />
-                Check for Updates
+                {t("about.checkForUpdates")}
+                {showUpdateBadge && (
+                  <span
+                    className={`ml-0.5 h-2 w-2 rounded-full ${
+                      badgeTone === "ready" ? "bg-emerald-500" : "bg-blue-500"
+                    }`}
+                  />
+                )}
               </button>
             </div>
           </div>
@@ -176,7 +231,7 @@ export function AboutModal({
           <div className="space-y-4 p-5">
             <div className="flex items-center justify-between rounded-lg border border-neutral-800 bg-neutral-900/50 px-3 py-2 text-xs">
               <div className="flex items-center gap-2">
-                <span className="text-neutral-400">Current</span>
+                <span className="text-neutral-400">{t("about.current")}</span>
                 <span className="font-mono font-medium text-neutral-100">
                   v{APP_VERSION}
                 </span>
@@ -189,7 +244,9 @@ export function AboutModal({
                       : "border-neutral-700 bg-neutral-900 text-neutral-300"
                   }`}
                 >
-                  {receivePreReleases ? "dev + main" : "main stable"}
+                  {receivePreReleases
+                    ? t("about.channelPrereleaseBadge")
+                    : t("about.channelStableBadge")}
                 </span>
                 <button
                   type="button"
@@ -199,7 +256,7 @@ export function AboutModal({
                   }}
                   className="text-[11px] text-neutral-400 underline-offset-2 hover:text-neutral-200 hover:underline"
                 >
-                  Channel
+                  {t("about.channelButton")}
                 </button>
               </div>
             </div>
@@ -207,67 +264,115 @@ export function AboutModal({
             {checking ? (
               <div className="flex flex-col items-center justify-center gap-2 py-8 text-xs text-neutral-400">
                 <Loader2 className="h-5 w-5 animate-spin text-neutral-300" />
-                <span>Checking GitHub Releases…</span>
+                <span>{t("about.checkingReleases")}</span>
               </div>
-            ) : error ? (
+            ) : displayError && !hasUpdate ? (
               <div className="rounded-lg border border-rose-500/40 bg-rose-950/30 p-3 text-xs text-rose-200">
-                <div className="font-medium">Unable to check for updates</div>
+                <div className="font-medium">{t("about.unableToCheck")}</div>
                 <div className="mt-1 font-mono text-[11px] text-rose-300/80">
-                  {error}
+                  {displayError}
                 </div>
               </div>
-            ) : result && !result.latestTag ? (
+            ) : updateState.status === "upToDate" && !updateState.latestTag ? (
               <div className="rounded-lg border border-neutral-800 bg-neutral-900/40 p-4 text-center text-xs text-neutral-400">
-                No matching releases published on GitHub yet.
+                {t("about.noReleasesYet")}
               </div>
-            ) : result && !result.hasUpdate ? (
+            ) : updateState.status === "upToDate" ? (
               <div className="flex items-center gap-3 rounded-lg border border-emerald-500/35 bg-emerald-950/20 p-3.5 text-xs">
                 <CheckCircle2 className="h-5 w-5 shrink-0 text-emerald-400" />
                 <div>
                   <div className="font-medium text-emerald-200">
-                    Q-One is up to date
+                    {t("about.upToDate")}
                   </div>
                   <div className="mt-0.5 font-mono text-[11px] text-neutral-400">
-                    Latest available: {result.latestTag}
+                    {t("about.latestAvailable", {
+                      tag: updateState.latestTag ?? "",
+                    })}
                   </div>
                 </div>
               </div>
-            ) : result && result.hasUpdate ? (
-              <div className="space-y-3 rounded-lg border border-blue-500/40 bg-blue-950/20 p-3.5 text-xs">
+            ) : hasUpdate ? (
+              <div
+                className={`space-y-3 rounded-lg border p-3.5 text-xs ${
+                  ready || installing
+                    ? "border-emerald-500/40 bg-emerald-950/20"
+                    : "border-blue-500/40 bg-blue-950/20"
+                }`}
+              >
                 <div className="flex items-center justify-between gap-2">
-                  <div className="flex items-center gap-2">
+                  <div className="flex flex-wrap items-center gap-2">
                     <span className="font-semibold text-neutral-100">
-                      Update Available
+                      {ready || installing
+                        ? t("about.readyToInstall")
+                        : downloading
+                          ? t("about.downloadingUpdate")
+                          : t("about.updateAvailable")}
                     </span>
-                    <span className="rounded border border-blue-400/50 bg-blue-500/15 px-1.5 py-0.5 font-mono text-[11px] font-semibold text-blue-200">
-                      {result.latestTag}
+                    <span
+                      className={`rounded border px-1.5 py-0.5 font-mono text-[11px] font-semibold ${
+                        ready || installing
+                          ? "border-emerald-400/50 bg-emerald-500/15 text-emerald-200"
+                          : "border-blue-400/50 bg-blue-500/15 text-blue-200"
+                      }`}
+                    >
+                      {updateState.latestTag}
                     </span>
-                    {result.isPrerelease && (
+                    {updateState.isPrerelease && (
                       <span className="rounded border border-amber-500/40 bg-amber-500/10 px-1.5 py-0.5 font-mono text-[10px] text-amber-300">
-                        Pre-release
+                        {t("about.prereleaseBadge")}
                       </span>
                     )}
                   </div>
                 </div>
 
-                {result.releaseNotes && (
-                  <div className="max-h-28 overflow-y-auto whitespace-pre-wrap rounded border border-neutral-800 bg-neutral-950/80 p-2 font-mono text-[10px] leading-relaxed text-neutral-300">
-                    {result.releaseNotes}
+                {displayError && (
+                  <div className="rounded border border-rose-500/40 bg-rose-950/30 p-2 font-mono text-[11px] text-rose-200">
+                    {displayError}
                   </div>
                 )}
 
-                {result.assets.length > 0 && (
+                {downloading && (
+                  <div className="space-y-1.5">
+                    <div className="flex items-center justify-between font-mono text-[11px] text-neutral-300">
+                      <span>{t("about.downloadingProgress")}</span>
+                      <span>{progress.label}</span>
+                    </div>
+                    <div className="h-1.5 w-full overflow-hidden rounded-full bg-neutral-800">
+                      <div
+                        className="h-full rounded-full bg-blue-400 transition-all duration-150"
+                        style={{
+                          width: `${progress.percent ?? 100}%`,
+                          opacity: progress.percent === null ? 0.6 : 1,
+                        }}
+                      />
+                    </div>
+                  </div>
+                )}
+
+                {updateState.releaseNotes && (
+                  <div className="max-h-28 overflow-y-auto whitespace-pre-wrap rounded border border-neutral-800 bg-neutral-950/80 p-2 font-mono text-[10px] leading-relaxed text-neutral-300">
+                    {updateState.releaseNotes}
+                  </div>
+                )}
+
+                {!updateState.canAutoInstall && updateState.assets.length > 0 && (
                   <div className="space-y-1">
                     <div className="text-[10px] font-medium uppercase tracking-wider text-neutral-400">
-                      Downloads
+                      {t("about.downloads")}
                     </div>
                     <div className="flex flex-col gap-1">
-                      {result.assets.map((asset) => (
+                      {updateState.assets.map((asset) => (
                         <a
                           key={asset.name}
                           href={asset.browser_download_url}
                           target="_blank"
                           rel="noreferrer"
+                          onClick={(e) =>
+                            handleOpenExternalLink(
+                              e,
+                              asset.browser_download_url,
+                            )
+                          }
                           className="flex items-center justify-between gap-2 rounded border border-neutral-800 bg-neutral-900/80 px-2.5 py-1.5 font-mono text-[11px] text-neutral-200 transition-colors hover:border-neutral-600 hover:bg-neutral-800 hover:text-white"
                         >
                           <span className="inline-flex min-w-0 items-center gap-1.5 truncate">
@@ -283,19 +388,69 @@ export function AboutModal({
                   </div>
                 )}
 
-                {result.releaseUrl && (
-                  <div className="flex justify-end pt-1">
+                <div className="flex items-center justify-end gap-2 pt-1">
+                  {updateState.releaseUrl && (
                     <a
-                      href={result.releaseUrl}
+                      href={updateState.releaseUrl}
                       target="_blank"
                       rel="noreferrer"
-                      className="inline-flex items-center gap-1.5 rounded-md bg-neutral-100 px-3 py-1.5 text-xs font-medium text-neutral-950 transition-colors hover:bg-white"
+                      onClick={(e) =>
+                        handleOpenExternalLink(e, updateState.releaseUrl!)
+                      }
+                      className={`inline-flex items-center gap-1.5 rounded-md px-3 py-1.5 text-xs font-medium transition-colors ${
+                        ready || installing || (available && updateState.canAutoInstall)
+                          ? "border border-neutral-700 bg-neutral-900 text-neutral-200 hover:border-neutral-600 hover:bg-neutral-800"
+                          : "bg-neutral-100 text-neutral-950 hover:bg-white"
+                      }`}
                     >
-                      View on GitHub
+                      {t("about.viewOnGithub")}
                       <ExternalLink className="h-3.5 w-3.5" />
                     </a>
-                  </div>
-                )}
+                  )}
+                  {available && updateState.canAutoInstall && onDownloadUpdate && (
+                    <Button
+                      type="button"
+                      variant="primary"
+                      size="sm"
+                      onClick={() => {
+                        setLocalError(null);
+                        void onDownloadUpdate().catch((err) => {
+                          setLocalError(
+                            err instanceof Error ? err.message : String(err),
+                          );
+                        });
+                      }}
+                    >
+                      <Download className="h-3.5 w-3.5" />
+                      {t("about.downloadUpdate")}
+                    </Button>
+                  )}
+                  {(ready || installing) && onInstallUpdate && (
+                    <Button
+                      type="button"
+                      variant="primary"
+                      size="sm"
+                      disabled={installing}
+                      onClick={() => {
+                        setLocalError(null);
+                        void onInstallUpdate().catch((err) => {
+                          setLocalError(
+                            err instanceof Error ? err.message : String(err),
+                          );
+                        });
+                      }}
+                    >
+                      {installing ? (
+                        <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                      ) : (
+                        <RefreshCw className="h-3.5 w-3.5" />
+                      )}
+                      {installing
+                        ? t("about.installingUpdate")
+                        : t("about.restartAndUpdate")}
+                    </Button>
+                  )}
+                </div>
               </div>
             ) : null}
 
@@ -305,18 +460,18 @@ export function AboutModal({
                 onClick={() => setMode("about")}
                 className="text-xs text-neutral-400 hover:text-neutral-200"
               >
-                ← About Q-One
+                {t("about.backToAbout")}
               </button>
               <button
                 type="button"
-                disabled={checking}
+                disabled={checking || downloading || installing}
                 onClick={() => void runUpdateCheck()}
                 className="inline-flex items-center gap-1.5 rounded border border-neutral-700 bg-neutral-900 px-2.5 py-1 text-xs font-medium text-neutral-200 transition-colors hover:border-neutral-600 hover:bg-neutral-800 disabled:opacity-50"
               >
                 <RefreshCw
                   className={`h-3.5 w-3.5 ${checking ? "animate-spin" : ""}`}
                 />
-                Re-check
+                {t("about.recheck")}
               </button>
             </div>
           </div>

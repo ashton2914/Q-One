@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import {
   compareReleaseVersions,
+  computeWixVersion,
   parseReleaseTag,
   selectLatestGithubRelease,
   validateReleaseTag,
@@ -82,6 +83,62 @@ describe("releaseVersion", () => {
     ).toBe(false);
   });
 
+  it("supports parallel stable maintenance on main alongside higher-minor pre-releases on dev", () => {
+    // Stable patch release on main (v0.2.1) is allowed even when dev has v0.3.0-* pre-releases
+    expect(
+      validateReleaseTag({
+        tag: "v0.2.1",
+        branchesContainingTag: ["origin/main"],
+        existingTags: ["v0.1.0", "v0.2.0", "v0.3.0-alpha.1", "v0.3.0-beta.2"],
+      }).valid,
+    ).toBe(true);
+
+    // Pre-release on dev continues to advance strictly above all existing tags
+    expect(
+      validateReleaseTag({
+        tag: "v0.3.0-alpha.2",
+        branchesContainingTag: ["origin/dev"],
+        existingTags: ["v0.2.0", "v0.2.1", "v0.3.0-alpha.1"],
+      }).valid,
+    ).toBe(true);
+
+    // Promoting dev to main (v0.3.0) succeeds above v0.2.1 and v0.3.0-beta.1
+    expect(
+      validateReleaseTag({
+        tag: "v0.3.0",
+        branchesContainingTag: ["origin/main"],
+        existingTags: ["v0.2.0", "v0.2.1", "v0.3.0-beta.1"],
+      }).valid,
+    ).toBe(true);
+
+    // Rejects stable downgrade against another stable tag
+    expect(
+      validateReleaseTag({
+        tag: "v0.2.0",
+        branchesContainingTag: ["origin/main"],
+        existingTags: ["v0.2.1", "v0.3.0-alpha.1"],
+      }).valid,
+    ).toBe(false);
+
+    // Rejects stable downgrade against a pre-release in the same major.minor series
+    expect(
+      validateReleaseTag({
+        tag: "v0.2.0",
+        branchesContainingTag: ["origin/main"],
+        existingTags: ["v0.2.1-beta.1", "v0.3.0-alpha.1"],
+      }).valid,
+    ).toBe(false);
+
+    // Rejects dev pre-release below an existing higher-minor pre-release
+    expect(
+      validateReleaseTag({
+        tag: "v0.2.1-alpha.1",
+        branchesContainingTag: ["origin/dev"],
+        existingTags: ["v0.2.0", "v0.3.0-alpha.1"],
+      }).valid,
+    ).toBe(false);
+  });
+
   it("selects latest GitHub release respecting receivePreReleases preference", () => {
     const releases: GithubReleaseItem[] = [
       {
@@ -114,5 +171,24 @@ describe("releaseVersion", () => {
     expect(withPre.latestTag).toBe("v0.3.0-beta.1");
     expect(withPre.isPrerelease).toBe(true);
     expect(withPre.hasUpdate).toBe(true);
+  });
+
+  it("computes strictly numeric WiX MSI versions for pre-releases and returns null for stable releases", () => {
+    const stable = parseReleaseTag("v0.2.0")!;
+    const alpha1 = parseReleaseTag("v0.2.0-alpha.1")!;
+    const alpha2 = parseReleaseTag("v0.2.0-alpha.2")!;
+    const beta1 = parseReleaseTag("v0.2.0-beta.1")!;
+
+    expect(computeWixVersion(stable)).toBeNull();
+    expect(computeWixVersion(alpha1)).toBe("0.2.0.1");
+    expect(computeWixVersion(alpha2)).toBe("0.2.0.2");
+    expect(computeWixVersion(beta1)).toBe("0.2.0.10001");
+
+    // Rejects components exceeding Windows MSI ProductVersion limits
+    expect(() => computeWixVersion(parseReleaseTag("v256.0.0-alpha.1")!)).toThrow();
+    expect(() => computeWixVersion(parseReleaseTag("v0.256.0-alpha.1")!)).toThrow();
+    expect(() => computeWixVersion(parseReleaseTag("v0.2.65536-alpha.1")!)).toThrow();
+    expect(() => computeWixVersion(parseReleaseTag("v0.2.0-alpha.10000")!)).toThrow();
+    expect(() => computeWixVersion(parseReleaseTag("v0.2.0-beta.55536")!)).toThrow();
   });
 });

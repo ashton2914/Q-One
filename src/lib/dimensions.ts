@@ -2,9 +2,12 @@ import type {
   AnnotationKind,
   Dimension,
   LinkedPointSet,
+  PageGridConfig,
+  PointGroup,
   ProjectData,
 } from "../types/project";
 import { getAnnotationKind } from "./annotations";
+import { formatMarkerLocation } from "./drawingGrid";
 
 export const CURRENT_SCHEMA_VERSION = 1;
 
@@ -266,14 +269,102 @@ export function findTypeCompletion(
 const KIND_ID_LABEL: Record<AnnotationKind, string> = {
   linear: "Dimension ID",
   gdt: "GD&T ID",
-  non_dimensional: "Non-Dim ID",
+  requirement: "Req ID",
   note: "Note #",
   datum: "Datum name",
   point: "Point #",
 };
 
-export function isPageScopedKind(kind: AnnotationKind): boolean {
-  return kind === "point" || kind === "note";
+export function isPageScopedKind(_kind: AnnotationKind): boolean {
+  return false;
+}
+
+/**
+ * Deduplicates IDs for a given annotation kind (`"point"` or `"note"`) within
+ * each `(drawingId, annotsetId)` scope so IDs are globally unique across pages.
+ * Any ID that appears 2+ times (case-insensitively) is renamed to
+ * `P<page>-<id>` when a page is known, or `<id>-<n>` when unmarked or when
+ * `P<page>-<id>` would collide. Internal `id` UUIDs are preserved so links
+ * remain intact.
+ */
+function deduplicateDrawingIdsByKind(
+  dimensions: readonly Dimension[],
+  targetKind: "point" | "note",
+): { dimensions: Dimension[]; renamedCount: number } {
+  // scopeKey -> lowerName -> indices in `dimensions`
+  const groupsByScope = new Map<string, Map<string, number[]>>();
+  const takenByScope = new Map<string, Set<string>>();
+
+  dimensions.forEach((dim, idx) => {
+    if (getAnnotationKind(dim) !== targetKind) return;
+    const trimmed = dim.name.trim();
+    if (!trimmed) return;
+    const scopeKey = `${dim.drawingId ?? dim.marker?.drawingId ?? ""}::${dim.annotsetId ?? ""}`;
+    const lower = trimmed.toLowerCase();
+
+    let scopeMap = groupsByScope.get(scopeKey);
+    if (!scopeMap) {
+      scopeMap = new Map();
+      groupsByScope.set(scopeKey, scopeMap);
+    }
+    const list = scopeMap.get(lower) ?? [];
+    list.push(idx);
+    scopeMap.set(lower, list);
+
+    let taken = takenByScope.get(scopeKey);
+    if (!taken) {
+      taken = new Set();
+      takenByScope.set(scopeKey, taken);
+    }
+    taken.add(lower);
+  });
+
+  const renamedByIdx = new Map<number, string>();
+
+  for (const [scopeKey, scopeMap] of groupsByScope.entries()) {
+    const taken = takenByScope.get(scopeKey)!;
+    for (const indices of scopeMap.values()) {
+      if (indices.length < 2) continue;
+      for (const idx of indices) {
+        const item = dimensions[idx];
+        const origName = item.name.trim();
+        const page = getAnnotationPage(item);
+        const baseCandidate = page !== null ? `P${page}-${origName}` : origName;
+        let candidate = baseCandidate;
+        if (taken.has(candidate.toLowerCase())) {
+          let suffix = 2;
+          while (taken.has(`${baseCandidate}-${suffix}`.toLowerCase())) {
+            suffix += 1;
+          }
+          candidate = `${baseCandidate}-${suffix}`;
+        }
+        taken.add(candidate.toLowerCase());
+        renamedByIdx.set(idx, candidate);
+      }
+    }
+  }
+
+  if (renamedByIdx.size === 0) {
+    return { dimensions: dimensions as Dimension[], renamedCount: 0 };
+  }
+
+  const next = dimensions.map((dim, idx) => {
+    const nextName = renamedByIdx.get(idx);
+    return nextName !== undefined ? { ...dim, name: nextName } : dim;
+  });
+  return { dimensions: next, renamedCount: renamedByIdx.size };
+}
+
+export function deduplicateDrawingPointIds(
+  dimensions: readonly Dimension[],
+): { dimensions: Dimension[]; renamedCount: number } {
+  return deduplicateDrawingIdsByKind(dimensions, "point");
+}
+
+export function deduplicateDrawingNoteIds(
+  dimensions: readonly Dimension[],
+): { dimensions: Dimension[]; renamedCount: number } {
+  return deduplicateDrawingIdsByKind(dimensions, "note");
 }
 
 /**
@@ -411,7 +502,7 @@ function getPageCategoryRank(kind: AnnotationKind): number {
       return 0;
     case "linear":
     case "gdt":
-    case "non_dimensional":
+    case "requirement":
       return 1;
     case "point":
       return 2;
@@ -521,17 +612,17 @@ export function replaceDrawingDimensionsOrder(
   allDimensions: readonly Dimension[],
   activeDrawingId: string,
   orderedActiveDimensions: readonly Dimension[],
-  activeAnnotationRevisionId?: string | null,
+  activeAnnotsetId?: string | null,
 ): Dimension[] {
   const belongsToActive = (d: Dimension) => {
     if ((d.drawingId ?? d.marker?.drawingId ?? null) !== activeDrawingId) {
       return false;
     }
     if (
-      activeAnnotationRevisionId !== undefined &&
-      activeAnnotationRevisionId !== null
+      activeAnnotsetId !== undefined &&
+      activeAnnotsetId !== null
     ) {
-      return (d.annotationRevisionId ?? null) === activeAnnotationRevisionId;
+      return (d.annotsetId ?? null) === activeAnnotsetId;
     }
     return true;
   };
@@ -573,7 +664,7 @@ export function insertDimensionsAtSlot(
   activeDrawingId: string,
   newDimensions: readonly Dimension[],
   activeSlot: number,
-  activeAnnotationRevisionId?: string | null,
+  activeAnnotsetId?: string | null,
 ): Dimension[] {
   if (newDimensions.length === 0) return [...allDimensions];
   const belongsToActive = (d: Dimension) => {
@@ -581,10 +672,10 @@ export function insertDimensionsAtSlot(
       return false;
     }
     if (
-      activeAnnotationRevisionId !== undefined &&
-      activeAnnotationRevisionId !== null
+      activeAnnotsetId !== undefined &&
+      activeAnnotsetId !== null
     ) {
-      return (d.annotationRevisionId ?? null) === activeAnnotationRevisionId;
+      return (d.annotsetId ?? null) === activeAnnotsetId;
     }
     return true;
   };
@@ -618,14 +709,14 @@ export function insertDimensionAtSlot(
   activeDrawingId: string,
   newDimension: Dimension,
   activeSlot: number,
-  activeAnnotationRevisionId?: string | null,
+  activeAnnotsetId?: string | null,
 ): Dimension[] {
   return insertDimensionsAtSlot(
     allDimensions,
     activeDrawingId,
     [newDimension],
     activeSlot,
-    activeAnnotationRevisionId,
+    activeAnnotsetId,
   );
 }
 
@@ -675,7 +766,6 @@ export function createProjectFromPdf(
         parentId: null,
         name: baseName,
         partNumber: "",
-        revision: "",
         notes: "",
         drawingIds: [drawingId],
       },
@@ -760,7 +850,7 @@ export function getLinkedPointCountMismatch(
   validPointIds?: ReadonlySet<string>,
 ): LinkedPointCountMismatch | null {
   const kind = getAnnotationKind(dim);
-  if (kind !== "linear" && kind !== "gdt" && kind !== "non_dimensional") {
+  if (kind !== "linear" && kind !== "gdt" && kind !== "requirement") {
     return null;
   }
 
@@ -778,25 +868,69 @@ export function getLinkedPointCountMismatch(
 }
 
 /**
- * Moves one or more point IDs into a target joint definition set (removing them
- * from any other set so each point belongs to at most one joint set), and ensures
+ * Returns the Joint Definition Set (and 1-based set index) that contains `pointId`,
+ * or `null` if the point is not assigned to any Joint Definition Set.
+ */
+export function findPointLinkedSet(
+  linkedPointSets: readonly LinkedPointSet[],
+  pointId: string,
+): { set: LinkedPointSet; index: number } | null {
+  for (let i = 0; i < linkedPointSets.length; i += 1) {
+    if (linkedPointSets[i].pointIds.includes(pointId)) {
+      return { set: linkedPointSets[i], index: i + 1 };
+    }
+  }
+  return null;
+}
+
+/**
+ * Adds one or more point IDs into a target joint definition set and ensures
  * those point IDs are also present in `linkedPointIds`.
+ *
+ * By default (`allowReassign: false`), points that already belong to another
+ * Joint Definition Set are skipped so each point remains in at most one set.
+ * Pass `{ allowReassign: true }` when explicitly moving points from another set.
  */
 export function assignPointsToLinkedSet(
   linkedPointIds: readonly string[],
   linkedPointSets: readonly LinkedPointSet[],
   targetSetId: string,
   pointIdsToAdd: readonly string[],
+  options?: { allowReassign?: boolean },
 ): { linkedPointIds: string[]; linkedPointSets: LinkedPointSet[] } {
-  const addSet = new Set(pointIdsToAdd);
-  if (addSet.size === 0) {
+  if (
+    pointIdsToAdd.length === 0 ||
+    !linkedPointSets.some((set) => set.id === targetSetId)
+  ) {
     return {
       linkedPointIds: [...linkedPointIds],
       linkedPointSets: [...linkedPointSets],
     };
   }
-  const nextLinkedIds = [...linkedPointIds];
+
+  const allowReassign = options?.allowReassign ?? false;
+  const eligibleIds: string[] = [];
+  const seenEligible = new Set<string>();
+
   for (const pid of pointIdsToAdd) {
+    if (seenEligible.has(pid)) continue;
+    if (!allowReassign) {
+      const existing = findPointLinkedSet(linkedPointSets, pid);
+      if (existing && existing.set.id !== targetSetId) continue;
+    }
+    seenEligible.add(pid);
+    eligibleIds.push(pid);
+  }
+
+  if (eligibleIds.length === 0) {
+    return {
+      linkedPointIds: [...linkedPointIds],
+      linkedPointSets: [...linkedPointSets],
+    };
+  }
+
+  const nextLinkedIds = [...linkedPointIds];
+  for (const pid of eligibleIds) {
     if (!nextLinkedIds.includes(pid)) {
       nextLinkedIds.push(pid);
     }
@@ -804,14 +938,15 @@ export function assignPointsToLinkedSet(
   const nextSets = linkedPointSets.map((set) => {
     if (set.id === targetSetId) {
       const merged = [...set.pointIds];
-      for (const pid of pointIdsToAdd) {
+      for (const pid of eligibleIds) {
         if (!merged.includes(pid)) merged.push(pid);
       }
       return { ...set, pointIds: merged };
     }
+    if (!allowReassign) return set;
     return {
       ...set,
-      pointIds: set.pointIds.filter((pid) => !addSet.has(pid)),
+      pointIds: set.pointIds.filter((pid) => !seenEligible.has(pid)),
     };
   });
   return { linkedPointIds: nextLinkedIds, linkedPointSets: nextSets };
@@ -827,4 +962,247 @@ export function removePointsFromLinkedSets(
     ...set,
     pointIds: set.pointIds.filter((pid) => !rem.has(pid)),
   }));
+}
+
+export interface PointDragGhostPosition {
+  left: number;
+  top: number;
+  alignRight: boolean;
+}
+
+/**
+ * Computes viewport coordinates for the floating point/group drag ghost.
+ * Offsets slightly to the top-right of the pointer, flipping to the left near
+ * the right viewport edge and clamping vertically so the tag stays visible.
+ */
+export function computePointDragGhostPosition(
+  clientX: number,
+  clientY: number,
+  viewportWidth: number,
+  viewportHeight: number,
+): PointDragGhostPosition {
+  const offset = 12;
+  const edgeMargin = 4;
+  const flipReserveWidth = 120;
+  const ghostHeightEstimate = 28;
+
+  const alignRight =
+    viewportWidth > 0 && clientX + offset + flipReserveWidth > viewportWidth;
+  const left = alignRight
+    ? Math.max(edgeMargin, clientX - offset)
+    : Math.max(edgeMargin, clientX + offset);
+  const rawTop = Math.max(edgeMargin, clientY - offset);
+  const top =
+    viewportHeight > 0
+      ? Math.min(rawTop, Math.max(edgeMargin, viewportHeight - ghostHeightEstimate))
+      : rawTop;
+
+  return { left, top, alignRight };
+}
+
+export interface DimensionSearchOptions {
+  pointGroups?: readonly PointGroup[];
+  pageGrids?: readonly PageGridConfig[];
+  limit?: number;
+}
+
+export interface DimensionSearchResult {
+  dimensions: Dimension[];
+  totalCount: number;
+}
+
+/**
+ * Searches annotations across name, type, kind, nominal/tolerance, notes,
+ * GD&T/point specs, point group names, and marker location, ranking exact/prefix
+ * name matches ahead of substring and secondary field matches.
+ */
+export function searchDimensions(
+  dimensions: readonly Dimension[],
+  query: string,
+  options?: DimensionSearchOptions,
+): DimensionSearchResult {
+  const trimmed = query.trim();
+  if (!trimmed) {
+    return { dimensions: [], totalCount: 0 };
+  }
+
+  const trimmedLower = trimmed.toLowerCase();
+  const tokens = trimmedLower.split(/\s+/).filter(Boolean);
+  if (tokens.length === 0) {
+    return { dimensions: [], totalCount: 0 };
+  }
+
+  const groupNameByPointId = new Map<string, string>();
+  if (options?.pointGroups) {
+    for (const grp of options.pointGroups) {
+      for (const pid of grp.pointIds) {
+        groupNameByPointId.set(pid, grp.name);
+      }
+    }
+  }
+
+  const matches: Array<{ dim: Dimension; rank: number; index: number }> = [];
+
+  for (let index = 0; index < dimensions.length; index += 1) {
+    const dim = dimensions[index];
+    const kind = getAnnotationKind(dim);
+    const fields: string[] = [
+      dim.name,
+      dim.dimensionType ?? "",
+      kind,
+      dim.nominal,
+      dim.upperTol,
+      dim.lowerTol,
+      formatTolerance(dim.upperTol, dim.lowerTol),
+      dim.notes,
+    ];
+
+    if (dim.gdt) {
+      fields.push(dim.gdt.symbol, dim.gdt.tolerance);
+      for (const d of dim.gdt.datums) {
+        if (d.datum) fields.push(d.datum);
+      }
+    }
+
+    if (dim.point) {
+      fields.push(dim.point.x, dim.point.y, dim.point.z);
+      for (const d of dim.point.datums) {
+        if (d) fields.push(d);
+      }
+    }
+
+    const groupName = groupNameByPointId.get(dim.id);
+    if (groupName) {
+      fields.push(groupName);
+    }
+
+    if (dim.marker) {
+      fields.push(formatMarkerLocation(dim.marker, options?.pageGrids));
+    }
+
+    const haystack = fields.join(" ").toLowerCase();
+    if (!tokens.every((token) => haystack.includes(token))) {
+      continue;
+    }
+
+    const nameLower = dim.name.trim().toLowerCase();
+    let rank = 3;
+    if (nameLower === trimmedLower) {
+      rank = 0;
+    } else if (nameLower.startsWith(trimmedLower)) {
+      rank = 1;
+    } else if (nameLower.includes(trimmedLower)) {
+      rank = 2;
+    }
+
+    matches.push({ dim, rank, index });
+  }
+
+  matches.sort((a, b) => a.rank - b.rank || a.index - b.index);
+  const limit = options?.limit ?? 50;
+  return {
+    dimensions: matches.slice(0, Math.max(0, limit)).map((m) => m.dim),
+    totalCount: matches.length,
+  };
+}
+
+export type DimensionPlacementFilter = "all" | "placed" | "unplaced";
+export type DimensionReviewFilter = "all" | "flagged" | "clean";
+
+export interface DimensionFilterState {
+  kinds: AnnotationKind[];
+  dimensionTypes: string[];
+  placement: DimensionPlacementFilter;
+  review: DimensionReviewFilter;
+}
+
+export const DEFAULT_DIMENSION_FILTER: DimensionFilterState = {
+  kinds: [],
+  dimensionTypes: [],
+  placement: "all",
+  review: "all",
+};
+
+export function collectAvailableDimensionTypes(
+  dimensions: readonly Dimension[],
+): string[] {
+  const seen = new Map<string, string>();
+  for (const dim of dimensions) {
+    const trimmed = (dim.dimensionType ?? "").trim();
+    if (!trimmed) continue;
+    const key = trimmed.toUpperCase();
+    if (!seen.has(key)) {
+      seen.set(key, trimmed);
+    }
+  }
+  return Array.from(seen.values()).sort((a, b) => a.localeCompare(b));
+}
+
+export function isDimensionFilterActive(filter: DimensionFilterState): boolean {
+  return (
+    filter.kinds.length > 0 ||
+    filter.dimensionTypes.length > 0 ||
+    filter.placement !== "all" ||
+    filter.review !== "all"
+  );
+}
+
+export function countActiveDimensionFilters(
+  filter: DimensionFilterState,
+): number {
+  let count = filter.kinds.length + filter.dimensionTypes.length;
+  if (filter.placement !== "all") count += 1;
+  if (filter.review !== "all") count += 1;
+  return count;
+}
+
+/**
+ * Filters annotations by kind, dimensionType, marker placement, and review-issue
+ * status while always preserving any IDs in `alwaysIncludeIds` (e.g. currently
+ * editing or placing annotations).
+ */
+export function filterDimensions(
+  dimensions: readonly Dimension[],
+  filter: DimensionFilterState,
+  options?: {
+    alwaysIncludeIds?: ReadonlySet<string>;
+    reviewResults?: Record<string, { status?: string }>;
+  },
+): Dimension[] {
+  if (!isDimensionFilterActive(filter)) {
+    return dimensions as Dimension[];
+  }
+  const kindSet = filter.kinds.length > 0 ? new Set(filter.kinds) : null;
+  const typeSet =
+    filter.dimensionTypes.length > 0
+      ? new Set(filter.dimensionTypes.map((t) => t.trim().toUpperCase()))
+      : null;
+  const alwaysIncludeIds = options?.alwaysIncludeIds;
+  const reviewResults = options?.reviewResults;
+  return dimensions.filter((dim) => {
+    if (alwaysIncludeIds?.has(dim.id)) return true;
+    if (kindSet && !kindSet.has(getAnnotationKind(dim))) {
+      return false;
+    }
+    if (typeSet) {
+      const dimType = (dim.dimensionType ?? "").trim().toUpperCase();
+      if (!dimType || !typeSet.has(dimType)) {
+        return false;
+      }
+    }
+    if (filter.placement === "placed" && dim.marker === null) {
+      return false;
+    }
+    if (filter.placement === "unplaced" && dim.marker !== null) {
+      return false;
+    }
+    const isFlagged = reviewResults?.[dim.id]?.status === "flagged";
+    if (filter.review === "flagged" && !isFlagged) {
+      return false;
+    }
+    if (filter.review === "clean" && isFlagged) {
+      return false;
+    }
+    return true;
+  });
 }

@@ -1,11 +1,13 @@
-import { useEffect, useMemo, useRef, useState } from "react";
+import { memo, useEffect, useMemo, useRef, useState } from "react";
 import {
   ArrowUpToLine,
   Box,
   Check,
+  ChevronDown,
   ExternalLink,
   FilePlus2,
   FileText,
+  Lock,
   Maximize2,
   Pencil,
   Plus,
@@ -21,15 +23,21 @@ import {
   PART_CARD_HEIGHT,
   PART_CARD_WIDTH,
   resolveLatestDrawingId,
+  shouldStartCanvasPan,
 } from "../lib/partTree";
+import { useI18n } from "../contexts/I18nContext";
 import type { DrawingEntry, Part, ProjectData } from "../types/project";
+import { FloatingMenu } from "./ui";
 
 export interface ProjectWorkspaceProps {
   project: ProjectData;
+  readOnly?: boolean;
   selectedPartId: string | null;
   activePartId: string | null;
   onSelectPart: (partId: string | null) => void;
   onActivatePart: (partId: string) => void;
+  onActivatePartInNewWindow?: (partId: string) => void;
+  openPartWindowIds?: ReadonlySet<string>;
   onRenameProject: (name: string) => void;
   onAddPart: (parentId: string | null) => void;
   onUpdatePart: (partId: string, patch: Partial<Part>) => void;
@@ -82,15 +90,180 @@ type PointerDragState =
 const CARD_DRAG_THRESHOLD_PX = 6;
 const EMPTY_COLLAPSED = new Set<string>();
 
+interface ActivatePartButtonProps {
+  isActive: boolean;
+  isOpenInNewWindow?: boolean;
+  onActivate: () => void;
+  onActivateInNewWindow?: () => void;
+  compact?: boolean;
+  tabIndex?: number;
+}
+
+function ActivatePartButton({
+  isActive,
+  isOpenInNewWindow = false,
+  onActivate,
+  onActivateInNewWindow,
+  compact = false,
+  tabIndex,
+}: ActivatePartButtonProps) {
+  const { t } = useI18n();
+  const [menuPos, setMenuPos] = useState<{ x: number; y: number } | null>(null);
+
+  useEffect(() => {
+    if (!menuPos) return;
+    const handlePointerDown = (e: MouseEvent) => {
+      const target = e.target as HTMLElement | null;
+      if (target?.closest('[data-floating-menu="true"]')) return;
+      setMenuPos(null);
+    };
+    const handleKeyDown = (e: KeyboardEvent) => {
+      if (e.key === "Escape") {
+        setMenuPos(null);
+      }
+    };
+    window.addEventListener("mousedown", handlePointerDown);
+    window.addEventListener("keydown", handleKeyDown);
+    return () => {
+      window.removeEventListener("mousedown", handlePointerDown);
+      window.removeEventListener("keydown", handleKeyDown);
+    };
+  }, [menuPos]);
+
+  const toneClasses = isActive
+    ? "bg-emerald-500/15 text-emerald-300 ring-1 ring-emerald-500/40"
+    : "bg-neutral-800/90 text-neutral-300 ring-1 ring-neutral-700/80";
+
+  return (
+    <div
+      className="inline-flex items-center gap-1"
+      onPointerDown={(e) => e.stopPropagation()}
+    >
+      {isOpenInNewWindow && onActivateInNewWindow && (
+        <button
+          type="button"
+          tabIndex={tabIndex}
+          title={t("project.openInNewWindowBadge")}
+          aria-label={t("project.openInNewWindowBadge")}
+          onClick={(e) => {
+            e.stopPropagation();
+            onActivateInNewWindow();
+          }}
+          className="inline-flex items-center justify-center rounded-full bg-blue-500/15 p-1 text-blue-300 ring-1 ring-blue-500/35 transition-colors hover:bg-blue-500/25 hover:text-blue-200"
+        >
+          <ExternalLink className="h-2.5 w-2.5" />
+        </button>
+      )}
+      <div
+        className={`inline-flex items-center overflow-hidden rounded-full text-[10px] font-medium transition-colors ${toneClasses}`}
+      >
+        <button
+          type="button"
+          tabIndex={tabIndex}
+          title={
+            isActive
+              ? t("project.activePartTooltip")
+              : t("project.activatePartTooltip")
+          }
+          onClick={(e) => {
+            e.stopPropagation();
+            onActivate();
+          }}
+          className={`inline-flex items-center gap-1 py-0.5 transition-colors ${
+            compact ? "pl-1.5 pr-1.5" : "pl-2 pr-1.5"
+          } ${
+            isActive
+              ? ""
+              : "hover:bg-emerald-500/15 hover:text-emerald-300"
+          }`}
+        >
+          {isActive ? (
+            <span className="h-1.5 w-1.5 rounded-full bg-emerald-400" />
+          ) : (
+            <Power className="h-2.5 w-2.5" />
+          )}
+          {isActive ? t("project.active") : t("project.activate")}
+        </button>
+        {onActivateInNewWindow && (
+          <button
+            type="button"
+            tabIndex={tabIndex}
+            title={t("project.activateOptionsTooltip")}
+            aria-label={t("project.activateOptionsTooltip")}
+            aria-haspopup="menu"
+            aria-expanded={menuPos !== null}
+            onClick={(e) => {
+              e.stopPropagation();
+              const rect = e.currentTarget.getBoundingClientRect();
+              setMenuPos((prev) =>
+                prev
+                  ? null
+                  : { x: Math.max(8, rect.right - 176), y: rect.bottom + 4 },
+              );
+            }}
+            className={`inline-flex items-center justify-center border-l py-0.5 px-1 transition-colors hover:bg-emerald-500/20 hover:text-emerald-200 ${
+              isActive ? "border-emerald-500/30" : "border-neutral-700/80"
+            }`}
+          >
+            <ChevronDown className="h-2.5 w-2.5" />
+          </button>
+        )}
+      </div>
+      {menuPos && onActivateInNewWindow && (
+        <FloatingMenu
+          x={menuPos.x}
+          y={menuPos.y}
+          className="min-w-[176px] rounded-lg border border-border-default bg-surface-chrome p-1 shadow-xl"
+        >
+          {!isActive && (
+            <button
+              type="button"
+              role="menuitem"
+              onClick={(e) => {
+                e.stopPropagation();
+                setMenuPos(null);
+                onActivate();
+              }}
+              className="flex w-full items-center gap-2 rounded px-2.5 py-1.5 text-left text-xs text-ink-primary transition-colors hover:bg-surface-hover"
+            >
+              <Power className="h-3.5 w-3.5 text-emerald-400" />
+              <span>{t("project.activateInThisWindow")}</span>
+            </button>
+          )}
+          <button
+            type="button"
+            role="menuitem"
+            onClick={(e) => {
+              e.stopPropagation();
+              setMenuPos(null);
+              onActivateInNewWindow();
+            }}
+            className="flex w-full items-center gap-2 rounded px-2.5 py-1.5 text-left text-xs text-ink-primary transition-colors hover:bg-surface-hover"
+          >
+            <ExternalLink className="h-3.5 w-3.5 text-blue-400" />
+            <span>
+              {isOpenInNewWindow
+                ? t("project.focusPartWindow")
+                : t("project.activateInNewWindow")}
+            </span>
+          </button>
+        </FloatingMenu>
+      )}
+    </div>
+  );
+}
+
 interface InPlacePartEditorProps {
   part: Part;
   isActive: boolean;
+  isOpenInNewWindow?: boolean;
   parentName: string | null;
   attachedDrawings: DrawingEntry[];
   dimCountByDrawing: Map<string, number>;
   x: number;
   y: number;
   onActivate: () => void;
+  onActivateInNewWindow?: () => void;
   onUpdate: (patch: Partial<Part>) => void;
   onDone: () => void;
   onUnlink: () => void;
@@ -103,12 +276,14 @@ interface InPlacePartEditorProps {
 function InPlacePartEditor({
   part,
   isActive,
+  isOpenInNewWindow = false,
   parentName,
   attachedDrawings,
   dimCountByDrawing,
   x,
   y,
   onActivate,
+  onActivateInNewWindow,
   onUpdate,
   onDone,
   onUnlink,
@@ -117,6 +292,7 @@ function InPlacePartEditor({
   onOpenDrawing,
   onDelete,
 }: InPlacePartEditorProps) {
+  const { t } = useI18n();
   const nameInputRef = useRef<HTMLInputElement | null>(null);
 
   useEffect(() => {
@@ -156,43 +332,28 @@ function InPlacePartEditor({
       <div className="mb-2.5 flex items-center justify-between gap-2">
         <div className="flex items-center gap-1.5 text-neutral-200">
           <Box className="h-3.5 w-3.5 text-blue-400" />
-          <span className="font-semibold">Edit Part</span>
+          <span className="font-semibold">{t("project.editPart")}</span>
         </div>
 
         <div className="flex items-center gap-1.5">
-          <button
-            type="button"
+          <ActivatePartButton
+            isActive={isActive}
+            isOpenInNewWindow={isOpenInNewWindow}
+            onActivate={onActivate}
+            onActivateInNewWindow={onActivateInNewWindow}
             tabIndex={-1}
-            title={
-              isActive
-                ? "Active part (shown in Drawing)"
-                : "Activate this part to display its drawing in Drawing"
-            }
-            onClick={onActivate}
-            className={`inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-[10px] font-medium transition-colors ${
-              isActive
-                ? "bg-emerald-500/15 text-emerald-300 ring-1 ring-emerald-500/40"
-                : "bg-neutral-800 text-neutral-300 ring-1 ring-neutral-700 hover:bg-emerald-500/15 hover:text-emerald-300 hover:ring-emerald-500/40"
-            }`}
-          >
-            {isActive ? (
-              <span className="h-1.5 w-1.5 rounded-full bg-emerald-400" />
-            ) : (
-              <Power className="h-2.5 w-2.5" />
-            )}
-            {isActive ? "Active" : "Activate"}
-          </button>
+          />
 
           {parentName && (
             <button
               type="button"
               tabIndex={-1}
-              title={`Disconnect from "${parentName}"`}
+              title={t("project.unlinkFromParentTooltip", { parentName })}
               onClick={onUnlink}
               className="inline-flex items-center gap-1 rounded bg-neutral-800 px-1.5 py-0.5 text-[10px] text-neutral-300 hover:bg-rose-950 hover:text-rose-300"
             >
               <Unlink className="h-2.5 w-2.5" />
-              Unlink
+              {t("project.unlink")}
             </button>
           )}
         </div>
@@ -201,53 +362,39 @@ function InPlacePartEditor({
       <div className="space-y-2">
         <div>
           <label className="mb-1 block text-[11px] text-neutral-400">
-            Part Name
+            {t("project.partNameLabel")}
           </label>
           <input
             ref={nameInputRef}
             type="text"
             value={part.name}
-            placeholder="e.g. Metal C-Cover"
+            placeholder={t("project.partNamePlaceholder")}
             onChange={(e) => onUpdate({ name: e.target.value })}
             className="w-full rounded border border-neutral-700 bg-neutral-900 px-2 py-1 text-xs text-neutral-100 placeholder:text-neutral-600 focus:border-neutral-400 focus:outline-none"
           />
         </div>
 
-        <div className="grid grid-cols-2 gap-1.5">
-          <div>
-            <label className="mb-1 block text-[11px] text-neutral-400">
-              Part Number
-            </label>
-            <input
-              type="text"
-              value={part.partNumber}
-              placeholder="e.g. M1292339"
-              onChange={(e) => onUpdate({ partNumber: e.target.value })}
-              className="w-full rounded border border-neutral-700 bg-neutral-900 px-2 py-1 font-mono text-xs text-neutral-100 placeholder:text-neutral-600 focus:border-neutral-400 focus:outline-none"
-            />
-          </div>
-          <div>
-            <label className="mb-1 block text-[11px] text-neutral-400">
-              Revision
-            </label>
-            <input
-              type="text"
-              value={part.revision}
-              placeholder="e.g. Rev B"
-              onChange={(e) => onUpdate({ revision: e.target.value })}
-              className="w-full rounded border border-neutral-700 bg-neutral-900 px-2 py-1 font-mono text-xs text-neutral-100 placeholder:text-neutral-600 focus:border-neutral-400 focus:outline-none"
-            />
-          </div>
+        <div>
+          <label className="mb-1 block text-[11px] text-neutral-400">
+            {t("project.partNumberLabel")}
+          </label>
+          <input
+            type="text"
+            value={part.partNumber}
+            placeholder={t("project.partNumberPlaceholder")}
+            onChange={(e) => onUpdate({ partNumber: e.target.value })}
+            className="w-full rounded border border-neutral-700 bg-neutral-900 px-2 py-1 font-mono text-xs text-neutral-100 placeholder:text-neutral-600 focus:border-neutral-400 focus:outline-none"
+          />
         </div>
 
         <div>
           <label className="mb-1 block text-[11px] text-neutral-400">
-            Notes
+            {t("project.notesLabel")}
           </label>
           <input
             type="text"
             value={part.notes}
-            placeholder="Material, process, supplier notes..."
+            placeholder={t("project.notesPlaceholder")}
             onChange={(e) => onUpdate({ notes: e.target.value })}
             className="w-full rounded border border-neutral-700 bg-neutral-900 px-2 py-1 text-xs text-neutral-100 placeholder:text-neutral-600 focus:border-neutral-400 focus:outline-none"
           />
@@ -257,7 +404,7 @@ function InPlacePartEditor({
         <div className="border-t border-neutral-800 pt-2">
           <div className="mb-1.5 flex items-center justify-between">
             <span className="text-[10px] font-semibold uppercase tracking-wider text-neutral-400">
-              Drawings ({attachedDrawings.length})
+              {t("project.drawingsHeading", { count: attachedDrawings.length })}
             </span>
             <button
               type="button"
@@ -266,13 +413,13 @@ function InPlacePartEditor({
               className="inline-flex items-center gap-1 rounded bg-neutral-800 px-1.5 py-0.5 text-[10px] font-medium text-neutral-200 hover:bg-neutral-700 hover:text-white"
             >
               <FilePlus2 className="h-3 w-3" />
-              Attach PDF
+              {t("project.attachPdf")}
             </button>
           </div>
 
           {attachedDrawings.length === 0 ? (
             <div className="rounded border border-dashed border-neutral-800 py-2 text-center text-[10px] text-neutral-500">
-              No PDF attached
+              {t("project.noPdfAttached")}
             </div>
           ) : (
             <ul className="max-h-28 space-y-1 overflow-y-auto">
@@ -291,14 +438,17 @@ function InPlacePartEditor({
                         </span>
                       </div>
                       <div className="text-[9px] text-neutral-500">
-                        {drw.pageCount}p · {count} dims
+                        {t("project.drawingPagesAndDims", {
+                          pages: drw.pageCount,
+                          count,
+                        })}
                       </div>
                     </div>
                     <div className="flex shrink-0 items-center gap-0.5">
                       <button
                         type="button"
                         tabIndex={-1}
-                        title="Open in Drawing"
+                        title={t("project.openInDrawingTooltip")}
                         onClick={() => onOpenDrawing(drw.id)}
                         className="rounded bg-neutral-800 p-1 text-neutral-300 hover:bg-blue-600 hover:text-white"
                       >
@@ -307,7 +457,7 @@ function InPlacePartEditor({
                       <button
                         type="button"
                         tabIndex={-1}
-                        title="Remove drawing"
+                        title={t("project.removeDrawingTooltip")}
                         onClick={() => onDetachPdf(drw.id)}
                         className="rounded p-1 text-neutral-500 hover:bg-rose-950 hover:text-rose-400"
                       >
@@ -330,30 +480,33 @@ function InPlacePartEditor({
           className="inline-flex items-center gap-1 rounded px-2 py-1 text-[11px] text-neutral-400 hover:bg-rose-950/70 hover:text-rose-300"
         >
           <Trash2 className="h-3.5 w-3.5" />
-          Delete
+          {t("project.delete")}
         </button>
 
         <button
           type="button"
           tabIndex={-1}
-          title="Done (⌘/Ctrl+Enter)"
+          title={`${t("project.done")} (⌘/Ctrl+Enter)`}
           onClick={onDone}
           className="inline-flex items-center gap-1 rounded bg-neutral-100 px-3 py-1 text-xs font-medium text-neutral-950 hover:bg-white"
         >
           <Check className="h-3.5 w-3.5" />
-          Done
+          {t("project.done")}
         </button>
       </div>
     </div>
   );
 }
 
-export function ProjectWorkspace({
+export const ProjectWorkspace = memo(function ProjectWorkspace({
   project,
+  readOnly = false,
   selectedPartId,
   activePartId,
   onSelectPart,
   onActivatePart,
+  onActivatePartInNewWindow,
+  openPartWindowIds,
   onRenameProject,
   onAddPart,
   onUpdatePart,
@@ -365,6 +518,7 @@ export function ProjectWorkspace({
   restoreViewportState,
   onViewportChange,
 }: ProjectWorkspaceProps) {
+  const { t } = useI18n();
   const viewportRef = useRef<HTMLDivElement | null>(null);
   const canvasInnerRef = useRef<HTMLDivElement | null>(null);
   const rootDropZoneRef = useRef<HTMLDivElement | null>(null);
@@ -405,6 +559,19 @@ export function ProjectWorkspace({
   }, [zoom, onViewportChange]);
 
   const [isPanning, setIsPanning] = useState<boolean>(false);
+  const [isEditingProjectName, setIsEditingProjectName] =
+    useState<boolean>(false);
+  const [draftProjectName, setDraftProjectName] = useState<string>(
+    project.name,
+  );
+  const preEditProjectNameRef = useRef<string>(project.name);
+
+  useEffect(() => {
+    if (!isEditingProjectName) {
+      setDraftProjectName(project.name);
+      preEditProjectNameRef.current = project.name;
+    }
+  }, [project.name, isEditingProjectName]);
   const [editingPartId, setEditingPartId] = useState<string | null>(null);
   const [pointerDrag, setPointerDrag] = useState<PointerDragState | null>(null);
   const [hoveredTargetId, setHoveredTargetId] = useState<
@@ -414,6 +581,10 @@ export function ProjectWorkspace({
 
   // Auto-open newly added Part card in-place for immediate naming
   useEffect(() => {
+    if (readOnly) {
+      setEditingPartId(null);
+      return;
+    }
     if (project.parts.length > prevPartsCountRef.current && selectedPartId) {
       setEditingPartId(selectedPartId);
     } else if (
@@ -423,7 +594,7 @@ export function ProjectWorkspace({
       setEditingPartId(null);
     }
     prevPartsCountRef.current = project.parts.length;
-  }, [project.parts, selectedPartId, editingPartId]);
+  }, [readOnly, project.parts, selectedPartId, editingPartId]);
 
   const drawingsById = useMemo(
     () => new Map<string, DrawingEntry>(project.drawings.map((d) => [d.id, d])),
@@ -655,7 +826,7 @@ export function ProjectWorkspace({
   const handleCanvasPointerDown = (e: React.PointerEvent<HTMLDivElement>) => {
     if (e.button !== 0 || !viewportRef.current) return;
     const target = e.target as HTMLElement;
-    if (target.closest("[data-part-card-id]")) return;
+    if (!shouldStartCanvasPan(target, project.parts.length)) return;
     if (editingPartId) {
       setEditingPartId(null);
     }
@@ -703,6 +874,8 @@ export function ProjectWorkspace({
     const target = e.target as HTMLElement;
     if (target.closest("button") || target.closest("[data-port='true']")) return;
     e.stopPropagation();
+    onSelectPart(partId);
+    if (readOnly) return;
     if (editingPartId && editingPartId !== partId) {
       setEditingPartId(null);
     }
@@ -724,7 +897,7 @@ export function ProjectWorkspace({
     originCanvasX: number,
     originCanvasY: number,
   ) => {
-    if (e.button !== 0) return;
+    if (readOnly || e.button !== 0) return;
     e.stopPropagation();
     e.preventDefault();
     if (editingPartId) {
@@ -752,38 +925,113 @@ export function ProjectWorkspace({
       {/* Top Project Bar */}
       <div className="flex h-10 shrink-0 items-center justify-between border-b border-neutral-800 bg-neutral-950/90 px-3 text-xs text-neutral-300">
         <div className="flex items-center gap-3">
-          <input
-            type="text"
-            aria-label="Project name"
-            value={project.name}
-            onChange={(e) => onRenameProject(e.target.value)}
-            className="w-52 rounded border border-transparent bg-transparent px-1.5 py-0.5 text-xs font-semibold text-neutral-100 hover:border-neutral-800 focus:border-neutral-600 focus:bg-neutral-900 focus:outline-none"
-          />
-
-          <button
-            type="button"
-            onClick={() => onAddPart(null)}
-            className="inline-flex items-center gap-1.5 rounded bg-neutral-100 px-2.5 py-1 text-xs font-medium text-neutral-950 hover:bg-white"
+          <div
+            title={readOnly ? undefined : t("project.renameProjectTooltip")}
+            className={`group flex items-center gap-1.5 rounded border px-1.5 py-0.5 transition-colors ${
+              readOnly
+                ? "border-transparent bg-transparent"
+                : "border-border-subtle/60 bg-surface-raised/30 hover:border-border-control hover:bg-surface-raised/70 focus-within:border-accent-selection focus-within:bg-surface-canvas"
+            }`}
           >
-            <Plus className="h-3.5 w-3.5" />
-            Add Part
-          </button>
+            <input
+              type="text"
+              aria-label={t("project.projectNameAria")}
+              value={draftProjectName}
+              readOnly={readOnly}
+              onFocus={() => {
+                if (readOnly) return;
+                preEditProjectNameRef.current = project.name;
+                setDraftProjectName(project.name);
+                setIsEditingProjectName(true);
+              }}
+              onChange={(e) => {
+                if (readOnly) return;
+                const next = e.target.value;
+                setDraftProjectName(next);
+                onRenameProject(next);
+              }}
+              onKeyDown={(e) => {
+                if (readOnly || e.nativeEvent.isComposing) return;
+                if (e.key === "Enter") {
+                  e.preventDefault();
+                  e.currentTarget.blur();
+                } else if (e.key === "Escape") {
+                  e.preventDefault();
+                  const reverted = preEditProjectNameRef.current;
+                  setDraftProjectName(reverted);
+                  onRenameProject(reverted);
+                  setIsEditingProjectName(false);
+                  e.currentTarget.blur();
+                }
+              }}
+              onBlur={() => {
+                setIsEditingProjectName(false);
+                if (readOnly) return;
+                const trimmed = draftProjectName.trim();
+                if (!trimmed) {
+                  const reverted = preEditProjectNameRef.current;
+                  setDraftProjectName(reverted);
+                  onRenameProject(reverted);
+                  return;
+                }
+                if (trimmed !== draftProjectName) {
+                  setDraftProjectName(trimmed);
+                  onRenameProject(trimmed);
+                }
+              }}
+              className="w-48 bg-transparent text-xs font-semibold text-neutral-100 focus:outline-none"
+            />
+            {!readOnly && (
+              <Pencil className="h-3 w-3 shrink-0 text-ink-muted transition-colors group-hover:text-ink-secondary" />
+            )}
+          </div>
+
+          {readOnly ? (
+            <span className="inline-flex items-center gap-1.5 rounded border border-neutral-700 bg-neutral-900 px-2 py-0.5 text-[11px] text-neutral-300">
+              <Lock className="h-3 w-3 text-amber-400" />
+              Managed on Q-One Server (Read-Only)
+            </span>
+          ) : (
+            <button
+              type="button"
+              onClick={() => onAddPart(null)}
+              className="inline-flex items-center gap-1.5 rounded bg-neutral-100 px-2.5 py-1 text-xs font-medium text-neutral-950 hover:bg-white"
+            >
+              <Plus className="h-3.5 w-3.5" />
+              {t("project.addPart")}
+            </button>
+          )}
 
           <span className="hidden text-[11px] text-neutral-500 sm:inline">
-            {project.parts.length}{" "}
-            {project.parts.length === 1 ? "part" : "parts"} ·{" "}
-            {project.drawings.length}{" "}
-            {project.drawings.length === 1 ? "drawing" : "drawings"} ·{" "}
-            {project.dimensions.length}{" "}
-            {project.dimensions.length === 1 ? "dimension" : "dimensions"}
+            {t(
+              project.parts.length === 1
+                ? "project.partCountSingular"
+                : "project.partCountPlural",
+              { count: project.parts.length },
+            )}
+            {" · "}
+            {t(
+              project.drawings.length === 1
+                ? "project.drawingCountSingular"
+                : "project.drawingCountPlural",
+              { count: project.drawings.length },
+            )}
+            {" · "}
+            {t(
+              project.dimensions.length === 1
+                ? "project.dimensionCountSingular"
+                : "project.dimensionCountPlural",
+              { count: project.dimensions.length },
+            )}
           </span>
 
           {activePartId && partsById.has(activePartId) && (
             <span className="hidden items-center gap-1.5 rounded-full bg-emerald-500/10 px-2.5 py-0.5 text-[11px] font-medium text-emerald-300 ring-1 ring-emerald-500/30 md:inline-flex">
               <span className="h-1.5 w-1.5 rounded-full bg-emerald-400" />
-              Active:{" "}
+              {t("project.activePrefix")}{" "}
               <span className="max-w-[160px] truncate text-emerald-200">
-                {partsById.get(activePartId)?.name.trim() || "Untitled Part"}
+                {partsById.get(activePartId)?.name.trim() ||
+                  t("project.untitledPart")}
               </span>
             </span>
           )}
@@ -796,7 +1044,7 @@ export function ProjectWorkspace({
             onClick={() =>
               setZoom((z) => Math.max(0.4, Math.round((z - 0.15) * 100) / 100))
             }
-            aria-label="Zoom out BOM"
+            aria-label={t("project.zoomOutBomAria")}
             className="rounded p-1 hover:bg-neutral-800 disabled:cursor-not-allowed disabled:text-neutral-600"
           >
             <ZoomOut className="h-3.5 w-3.5" />
@@ -810,7 +1058,7 @@ export function ProjectWorkspace({
             onClick={() =>
               setZoom((z) => Math.min(2, Math.round((z + 0.15) * 100) / 100))
             }
-            aria-label="Zoom in BOM"
+            aria-label={t("project.zoomInBomAria")}
             className="rounded p-1 hover:bg-neutral-800 disabled:cursor-not-allowed disabled:text-neutral-600"
           >
             <ZoomIn className="h-3.5 w-3.5" />
@@ -818,11 +1066,11 @@ export function ProjectWorkspace({
           <button
             type="button"
             onClick={handleFitCanvas}
-            title="Fit BOM tree to viewport"
+            title={t("project.fitBomTooltip")}
             className="inline-flex items-center gap-1 rounded px-1.5 py-1 text-[11px] hover:bg-neutral-800"
           >
             <Maximize2 className="h-3 w-3" />
-            Fit
+            {t("project.fit")}
           </button>
         </div>
       </div>
@@ -839,15 +1087,17 @@ export function ProjectWorkspace({
             }`}
           >
             <ArrowUpToLine className="h-3.5 w-3.5" />
-            Drop here to promote "{activeDraggingCardPart.name}" to Root Part
+            {t("project.dropToPromoteRoot", {
+              name: activeDraggingCardPart.name,
+            })}
           </div>
         )}
 
         {pointerDrag?.kind === "wire" && (
           <div className="pointer-events-none absolute left-1/2 top-3 z-40 -translate-x-1/2 rounded-full border border-blue-500/50 bg-neutral-950/95 px-3.5 py-1 text-[11px] text-blue-200 shadow-xl">
             {pointerDrag.direction === "from-parent"
-              ? "Drop wire onto a Part card to attach it as a Sub-part"
-              : "Drop wire onto a Parent Part card (or empty space to detach to Root)"}
+              ? t("project.wireDropAttachSubpart")
+              : t("project.wireDropAttachParent")}
           </div>
         )}
 
@@ -875,33 +1125,38 @@ export function ProjectWorkspace({
           className={`relative flex-1 overflow-auto ${
             pointerDrag?.kind === "wire"
               ? "cursor-crosshair"
-              : isPanning || activeDraggingCardPart
-                ? "cursor-grabbing"
-                : "cursor-grab"
+              : project.parts.length === 0
+                ? "cursor-default"
+                : isPanning || activeDraggingCardPart
+                  ? "cursor-grabbing"
+                  : "cursor-grab"
           }`}
         >
           {project.parts.length === 0 ? (
             <div className="flex h-full items-center justify-center p-8">
-              <div className="max-w-sm rounded-xl border border-neutral-800 bg-neutral-950/90 p-6 text-center shadow-xl">
+              <div
+                data-no-pan="true"
+                className="max-w-sm rounded-xl border border-neutral-800 bg-neutral-950/90 p-6 text-center shadow-xl"
+              >
                 <div className="mx-auto mb-3 flex h-10 w-10 items-center justify-center rounded-lg bg-neutral-800 text-neutral-300">
                   <Box className="h-5 w-5" />
                 </div>
                 <h2 className="text-sm font-semibold text-neutral-100">
-                  Start Your Assembly BOM
+                  {t("project.emptyTitle")}
                 </h2>
                 <p className="mt-1.5 text-xs leading-relaxed text-neutral-400">
-                  Add parts, double-click or click Edit to edit in-place, drag
-                  cards or connection wires to build sub-part hierarchies, and
-                  attach PDF drawings.
+                  {t("project.emptyDescription")}
                 </p>
-                <button
-                  type="button"
-                  onClick={() => onAddPart(null)}
-                  className="mt-4 inline-flex items-center gap-1.5 rounded-md bg-neutral-100 px-4 py-2 text-xs font-medium text-neutral-950 hover:bg-white"
-                >
-                  <Plus className="h-3.5 w-3.5" />
-                  Add First Part
-                </button>
+                {!readOnly && (
+                  <button
+                    type="button"
+                    onClick={() => onAddPart(null)}
+                    className="mt-4 inline-flex items-center gap-1.5 rounded-md bg-neutral-100 px-4 py-2 text-xs font-medium text-neutral-950 hover:bg-white"
+                  >
+                    <Plus className="h-3.5 w-3.5" />
+                    {t("project.addFirstPart")}
+                  </button>
+                )}
               </div>
             </div>
           ) : (
@@ -940,7 +1195,9 @@ export function ProjectWorkspace({
                       <g
                         key={edge.id}
                         className="pointer-events-auto cursor-pointer"
-                        onMouseEnter={() => setHoveredEdgeId(edge.id)}
+                        onMouseEnter={() => {
+                          if (!readOnly) setHoveredEdgeId(edge.id);
+                        }}
                         onMouseLeave={() =>
                           setHoveredEdgeId((prev) =>
                             prev === edge.id ? null : prev,
@@ -949,11 +1206,12 @@ export function ProjectWorkspace({
                         onPointerDown={(e) => e.stopPropagation()}
                         onClick={(e) => {
                           e.stopPropagation();
+                          if (readOnly) return;
                           setHoveredEdgeId(null);
                           onReparentPart(edge.toId, null);
                         }}
                       >
-                        <title>Click to disconnect link</title>
+                        <title>{t("project.disconnectLinkTooltip")}</title>
                         <path
                           d={d}
                           fill="none"
@@ -1030,22 +1288,28 @@ export function ProjectWorkspace({
                     .map((id) => drawingsById.get(id))
                     .filter((d): d is DrawingEntry => Boolean(d));
 
-                  if (editingPartId === part.id) {
+                  if (!readOnly && editingPartId === part.id) {
                     const parentName = part.parentId
                       ? partsById.get(part.parentId)?.name.trim() ||
-                        "Parent Part"
+                        t("project.parentPartFallback")
                       : null;
                     return (
                       <InPlacePartEditor
                         key={part.id}
                         part={part}
                         isActive={part.id === activePartId}
+                        isOpenInNewWindow={Boolean(openPartWindowIds?.has(part.id))}
                         parentName={parentName}
                         attachedDrawings={attachedDrawings}
                         dimCountByDrawing={dimCountByDrawing}
                         x={node.x}
                         y={node.y}
                         onActivate={() => onActivatePart(part.id)}
+                        onActivateInNewWindow={
+                          onActivatePartInNewWindow
+                            ? () => onActivatePartInNewWindow(part.id)
+                            : undefined
+                        }
                         onUpdate={(patch) => onUpdatePart(part.id, patch)}
                         onDone={() => setEditingPartId(null)}
                         onUnlink={() => onReparentPart(part.id, null)}
@@ -1081,7 +1345,7 @@ export function ProjectWorkspace({
                       onDoubleClick={(e) => {
                         e.stopPropagation();
                         onSelectPart(part.id);
-                        setEditingPartId(part.id);
+                        if (!readOnly) setEditingPartId(part.id);
                       }}
                       style={{
                         left: node.x,
@@ -1103,7 +1367,7 @@ export function ProjectWorkspace({
                       <button
                         type="button"
                         data-port="true"
-                        title="Drag wire to attach under a Parent Part (or drop on empty space to detach)"
+                        title={t("project.leftPortTooltip")}
                         onPointerDown={(e) =>
                           startWireDrag(
                             e,
@@ -1124,7 +1388,7 @@ export function ProjectWorkspace({
                       <button
                         type="button"
                         data-port="true"
-                        title="Drag wire onto another Part to make it a Sub-part"
+                        title={t("project.rightPortTooltip")}
                         onPointerDown={(e) =>
                           startWireDrag(
                             e,
@@ -1147,53 +1411,43 @@ export function ProjectWorkspace({
                           <div className="flex items-center gap-1.5">
                             <Box className="h-3.5 w-3.5 shrink-0 text-neutral-400" />
                             <span className="truncate text-xs font-semibold text-neutral-100">
-                              {part.name.trim() || "Untitled Part"}
+                              {part.name.trim() || t("project.untitledPart")}
                             </span>
                           </div>
                           <div className="mt-0.5 truncate font-mono text-[10px] text-neutral-400">
-                            {[part.partNumber.trim(), part.revision.trim()]
-                              .filter(Boolean)
-                              .join(" · ") || "Double-click to edit"}
+                            {part.partNumber.trim() ||
+                              t("project.doubleClickToEdit")}
                           </div>
                         </div>
 
                         <div className="flex shrink-0 items-center gap-1">
-                          <button
-                            type="button"
-                            title="Edit part in-place"
-                            onClick={(e) => {
-                              e.stopPropagation();
-                              onSelectPart(part.id);
-                              setEditingPartId(part.id);
-                            }}
-                            className="rounded p-1 text-neutral-500 opacity-0 transition-opacity hover:bg-neutral-800 hover:text-neutral-100 group-hover:opacity-100 focus:opacity-100"
-                          >
-                            <Pencil className="h-3 w-3" />
-                          </button>
-                          <button
-                            type="button"
-                            title={
-                              isActive
-                                ? "Active part (shown in Drawing)"
-                                : "Activate this part to display its drawing in Drawing"
-                            }
-                            onClick={(e) => {
-                              e.stopPropagation();
-                              onActivatePart(part.id);
-                            }}
-                            className={`inline-flex items-center gap-1 rounded-full px-1.5 py-0.5 text-[10px] font-medium transition-colors ${
-                              isActive
-                                ? "bg-emerald-500/15 text-emerald-300 ring-1 ring-emerald-500/40"
-                                : "bg-neutral-800/90 text-neutral-400 ring-1 ring-neutral-700/80 hover:bg-emerald-500/15 hover:text-emerald-300 hover:ring-emerald-500/40"
-                            }`}
-                          >
-                            {isActive ? (
-                              <span className="h-1.5 w-1.5 rounded-full bg-emerald-400" />
-                            ) : (
-                              <Power className="h-2.5 w-2.5" />
+                          {!readOnly && (
+                            <button
+                              type="button"
+                              title={t("project.editPartInPlaceTooltip")}
+                              onClick={(e) => {
+                                e.stopPropagation();
+                                onSelectPart(part.id);
+                                setEditingPartId(part.id);
+                              }}
+                              className="rounded p-1 text-neutral-500 opacity-0 transition-opacity hover:bg-neutral-800 hover:text-neutral-100 group-hover:opacity-100 focus:opacity-100"
+                            >
+                              <Pencil className="h-3 w-3" />
+                            </button>
+                          )}
+                          <ActivatePartButton
+                            compact
+                            isActive={isActive}
+                            isOpenInNewWindow={Boolean(
+                              openPartWindowIds?.has(part.id),
                             )}
-                            {isActive ? "Active" : "Activate"}
-                          </button>
+                            onActivate={() => onActivatePart(part.id)}
+                            onActivateInNewWindow={
+                              onActivatePartInNewWindow
+                                ? () => onActivatePartInNewWindow(part.id)
+                                : undefined
+                            }
+                          />
                         </div>
                       </div>
 
@@ -1212,16 +1466,20 @@ export function ProjectWorkspace({
                           }`}
                         >
                           <FileText className="h-3 w-3 shrink-0" />
-                          {attachedDrawings.length}{" "}
-                          {attachedDrawings.length === 1
-                            ? "2D drawing"
-                            : "2D drawings"}
+                          {t(
+                            attachedDrawings.length === 1
+                              ? "project.twoDDrawingCountSingular"
+                              : "project.twoDDrawingCountPlural",
+                            { count: attachedDrawings.length },
+                          )}
                         </span>
 
                         {latestDrawing && (
                           <button
                             type="button"
-                            title={`Open latest drawing (${latestDrawing.filename})`}
+                            title={t("project.openLatestDrawingTooltip", {
+                              filename: latestDrawing.filename,
+                            })}
                             onClick={(e) => {
                               e.stopPropagation();
                               onOpenDrawing(latestDrawing.id);
@@ -1230,8 +1488,10 @@ export function ProjectWorkspace({
                           >
                             <span className="truncate">
                               {latestDrawing.version?.trim()
-                                ? `Latest: ${latestDrawing.version.trim()}`
-                                : "Latest"}
+                                ? t("project.latestWithVersion", {
+                                    version: latestDrawing.version.trim(),
+                                  })
+                                : t("project.latest")}
                             </span>
                           </button>
                         )}
@@ -1256,10 +1516,13 @@ export function ProjectWorkspace({
               className="pointer-events-none fixed z-50 flex items-center gap-2 rounded-md border border-blue-400/80 bg-neutral-900/95 px-3 py-1.5 text-xs font-medium text-neutral-100 shadow-2xl"
             >
               <Box className="h-3.5 w-3.5 text-blue-400" />
-              <span>{activeDraggingCardPart.name.trim() || "Part"}</span>
+              <span>
+                {activeDraggingCardPart.name.trim() ||
+                  t("project.partFallback")}
+              </span>
             </div>
           )}
       </div>
     </div>
   );
-}
+});

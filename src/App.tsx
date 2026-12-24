@@ -1,44 +1,145 @@
+import { resolveMenuBarBreadcrumb } from "./lib/menuBreadcrumb";
+import { installWindowsSmoothWheel } from "./lib/smoothWheel";
+import { resolveWindowTitleLabel } from "./lib/windowTitle";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { Util, getDocument, type PDFDocumentProxy } from "pdfjs-dist";
+import { listen } from "@tauri-apps/api/event";
+import { getCurrentWebview } from "@tauri-apps/api/webview";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import {
+  Download,
+  ExternalLink,
   FilePlus2,
+  FileWarning,
   FolderOpen,
-  FolderPlus,
+  History,
+  Minimize2,
   Network,
+  Save,
+  Server,
+  ShieldCheck,
+  Users,
   X,
 } from "lucide-react";
 import { AboutModal, type AboutModalMode } from "./components/AboutModal";
 import { ActivityBar } from "./components/ActivityBar";
-import { AnnotationsWorkspace } from "./components/AnnotationsWorkspace";
+import { WorkspaceTabBar } from "./components/WorkspaceTabBar";
+import {
+  AnnotationsWorkspace,
+  type AnnotationsWorkspaceSnapshot,
+} from "./components/AnnotationsWorkspace";
 import { DimensionSidebar } from "./components/DimensionSidebar";
+import { DiscussionSidebar } from "./components/DiscussionSidebar";
 import { DrawingListSidebar } from "./components/DrawingListSidebar";
+import { GridSidebar } from "./components/GridSidebar";
+import { MeasurementWorkspace } from "./components/MeasurementWorkspace";
+import { MetrologyWorkspace } from "./components/MetrologyWorkspace";
 import { MenuBar } from "./components/MenuBar";
+import { PagesSidebar } from "./components/PagesSidebar";
+import { SidebarResizeHandle } from "./components/ui";
+import {
+  DRAWING_LEFT_SIDEBAR_CONFIG,
+  loadSidebarWidth,
+  saveSidebarWidth,
+} from "./lib/sidebarWidth";
 import {
   PdfViewer,
-  type CompareReviewOption,
+  type CompareAnnotsetOption,
   type DrawingSwitchOption,
   type PointEntrySession,
   type ScrollToPageRequest,
 } from "./components/PdfViewer";
-import { ReviewCompareView } from "./components/ReviewCompareView";
+import { AnnotsetCompareView } from "./components/AnnotsetCompareView";
 import { ProjectWorkspace } from "./components/ProjectWorkspace";
 import { PreferencesModal } from "./components/PreferencesModal";
+import { ProjectLockModal } from "./components/ProjectLockModal";
+import {
+  ProjectPasswordModal,
+  type ProjectPasswordModalState,
+} from "./components/ProjectPasswordModal";
+import {
+  ServerConnectModal,
+  connectAndResolveRemoteProject,
+  type ConnectedServerContext,
+} from "./components/ServerConnectModal";
+import { WelcomeScreen } from "./components/WelcomeScreen";
+import {
+  AuditHistoryModal,
+  RemoteExportModal,
+  SharePermissionsModal,
+} from "./components/ServerCollabModals";
+import { fromBase64 } from "./lib/serverClient";
+import {
+  applyRemoteUnitUpdate,
+  assembleProjectFromUnits,
+  diffDeletedUnits,
+  diffDirtyUnits,
+  extractUnitsFromProject,
+  type ServerConflictPayload,
+  type ServerPartCapabilities,
+  type ServerPresenceEntry,
+  type ServerProjectOutline,
+  type ServerUnitEnvelope,
+} from "./lib/serverSync";
+import {
+  checkForUpdates,
+  clearRemoteCachedBlobs,
+  downloadAvailableUpdate,
+  getUpdateState,
+  installDownloadedUpdate,
+  loadLocalWorkspaceState,
+  removeRecentProjectSetting,
+  saveLocalWorkspaceState,
+  setRemoteBlobResolver,
+  subscribeRecentProjectsUpdated,
+  subscribeUpdateState,
+  upsertRecentProjectSetting,
+} from "./lib/tauriApi";
+import {
+  INITIAL_UPDATE_STATE,
+  type UpdateStateSnapshot,
+} from "./lib/updateState";
+import {
+  buildWorkspaceStateKey,
+  resolveRestoredPartAndDrawing,
+} from "./lib/workspaceStateKey";
+import { parseQonePasswordError } from "./lib/projectSecurity";
+import { buildCompareDrawingGroups } from "./lib/annotsetCompare";
+import { I18nProvider } from "./contexts/I18nContext";
+import {
+  PdfDisplayProvider,
+  type PdfDisplaySettingsUpdater,
+} from "./contexts/PdfDisplayContext";
+import {
+  DEFAULT_LANGUAGE_PREFERENCE,
+  createTranslator,
+  resolveLocale,
+} from "./lib/i18n";
 import { QOneLogo } from "./components/QOneLogo";
 import { WelcomeBlueprintBackdrop } from "./components/WelcomeBlueprintBackdrop";
-import { Button, EmptyState } from "./components/ui";
+import {
+  createLocalRecentProjectEntry,
+  createRemoteRecentProjectEntry,
+  type RecentProjectEntry,
+} from "./lib/recentProjects";
+import { Badge, Button, EmptyState } from "./components/ui";
 import { confirmAction } from "./lib/confirm";
 import {
+  DEFAULT_DIMENSION_FILTER,
   createDimension,
   duplicateDimension,
   duplicateDimensionsBatch,
+  filterDimensions,
   getAnnotationPage,
   insertDimensionAtSlot,
   insertDimensionsAtSlot,
+  isDimensionFilterActive,
   reorderWithinSection,
   replaceDrawingDimensionsOrder,
   resolveAdjacentDimensionId,
   sortDrawingAnnotations,
   validateDimensionId,
+  type DimensionFilterState,
 } from "./lib/dimensions";
 import {
   addPointsToGroup,
@@ -56,20 +157,62 @@ import {
   suggestNextPointIdForGroup,
 } from "./lib/pointGroups";
 import {
-  createAnnotationRevision,
-  duplicateAnnotationRevisionData,
-  hasAnnotationRevisionNameCollision,
-  makeDefaultAnnotationRevisionId,
-  nextAnnotationRevisionName,
-  resolveLatestAnnotationRevisionId,
-  resolveUniqueAnnotationRevisionName,
-  touchAnnotationRevision,
-  updateAnnotationRevisionReviewResults,
-} from "./lib/annotationRevisions";
+  buildAnnotsetClipboardPayload,
+  createAnnotset,
+  duplicateAnnotsetData,
+  findAnnotsetReferences,
+  formatAnnotsetReferenceList,
+  isAnnotsetClipboardPayload,
+  lockAnnotset,
+  makeDefaultAnnotsetId,
+  materializePastedAnnotset,
+  nextAnnotsetName,
+  renameAnnotset,
+  resolveLatestAnnotsetId,
+  touchAnnotset,
+  updateAnnotsetDiscussions,
+  updateAnnotsetPageGrids,
+  updateAnnotsetReviewResults,
+  type AnnotsetClipboardPayload,
+} from "./lib/annotsets";
+import {
+  addGridLine,
+  copyPageGridToPage,
+  createEvenPageGrid,
+  detectPageGridFromTextItems,
+  findGridCellRect,
+  formatPageGridSummary,
+  moveGridLine,
+  removeGridLine,
+  renameGridLabel,
+  upsertPageGrid,
+  type PdfBorderTextItem,
+} from "./lib/drawingGrid";
+import {
+  addDiscussionComment,
+  createDiscussionThread,
+  deleteDiscussionComment,
+  deleteDiscussionThread,
+  remapDiscussionMentions,
+  resolveDiscussionMentionDimension,
+  toggleDiscussionResolved,
+} from "./lib/discussions";
+import {
+  changeMeasurementDatasetType,
+  createMeasurementDataset,
+  duplicateMeasurementDataset,
+  findMeasurementDatasetsForDrawing,
+  normalizeMeasurementViewTab,
+  previewMeasurementDatasetRebind,
+  rebindMeasurementDatasetToAnnotset,
+  resolveUniqueMeasurementDatasetName,
+  type MeasurementViewTab,
+} from "./lib/measurements";
 import {
   createDefaultGdtSpec,
   createDefaultPointSpec,
   getAnnotationKind,
+  resolveDimensionEnterEditId,
 } from "./lib/annotations";
 import {
   POINT_CAPTURE_STEPS,
@@ -90,38 +233,160 @@ import {
 import {
   createEmptyProject,
   createPart,
-  deletePartSubtree,
+  deletePart,
   normalizeLoadedProject,
   reparentPart,
   resolveLatestDrawingId,
+  sortDrawings,
   type DrawingSortMode,
 } from "./lib/partTree";
-import { DEFAULT_PDF_DISPLAY_SETTINGS } from "./lib/pdfDisplay";
 import {
+  DEFAULT_PDF_DISPLAY_SETTINGS,
+  normalizePdfDisplaySettings,
+  type PdfDisplaySettings,
+} from "./lib/pdfDisplay";
+import type { AutoEditDrawingVersionRequest } from "./lib/drawingVersionEdit";
+import {
+  DEFAULT_MCP_SETTINGS,
+  mergeMcpCreatedAnnotsets,
+  type McpCreatedAnnotsetPayload,
+  type McpServerStatus,
+  type McpSettings,
+} from "./lib/mcp";
+import {
+  renderDrawingPageToPng,
+  type McpRenderPageRequest,
+} from "./lib/mcpPageRender";
+import {
+  extractProjectFilename,
+  formatLockHolderSummary,
+  parseProjectLockConflict,
+  parseProjectLockLost,
+  type ProjectLockConflict,
+} from "./lib/projectLock";
+import {
+  ackMcpAnnotsetCreated,
+  applyMcpSettings,
+  applyUiZoom,
+  applyWindowBounds,
   clearDrawings,
+  clearProjectPassword,
+  closeAllDetachedWindows,
+  closeModuleWindow,
+  completeMcpRenderRequest,
+  createNewWindow,
+  focusHostWindow,
+  focusProjectWindowIfOpen,
+  focusWindowByLabel,
   getDrawingBytes,
+  getMcpStatus,
+  getPendingMcpAnnotsets,
+  ANNOTSET_CLIPBOARD_CHANGED_EVENT,
+  ANNOTSET_CLIPBOARD_STORAGE_KEY,
+  getProjectWindowBounds,
+  getSharedAnnotsetClipboard,
   importPdf,
+  isTauriRuntime,
   loadAppSettings,
+  openModuleWindow,
+  openPartWindow,
   openProject,
   pickOpenProjectFile,
   pickPdfFile,
   pickSaveProjectFile,
+  relayWindowMessage,
+  releaseProjectLock,
   removeDrawingBytes,
+  removeProjectAssetBytes,
+  importProjectAssetBytes,
   saveAppSettings,
   saveProject,
+  setProjectPassword,
+  setSharedAnnotsetClipboard,
+  setWindowTitle,
+  syncMcpProjectState,
+  takeStartupProjectPath,
   type AppSettings,
+  type PersistedWindowBoundsPayload,
 } from "./lib/tauriApi";
 import {
+  buildDetachedWindowLabel,
+  DETACHED_MODULE_CLOSED_EVENT,
+  isDetachableModule,
+  MODULE_SYNC_PATCH_EVENT,
+  MODULE_SYNC_REQUEST_EVENT,
+  MODULE_SYNC_STATE_EVENT,
+  MODULE_TAB_META_EVENT,
+  parseDetachedWindowContext,
+  parsePartWindowContext,
+  resolveModuleNavigationTarget,
+  type DetachableModule,
+  type DetachedTabMetaPayload,
+  type ModuleSyncPatchPayload,
+  type ModuleSyncStatePayload,
+} from "./lib/detachedModules";
+import {
+  addWorkspaceTab,
+  buildAnnotationsRestoreState,
+  cloneTabViewport,
+  closeWorkspaceTab,
+  createDefaultTabViewport,
+  createInitialTabsState,
+  createWorkspaceTab,
+  findMatchingTabForJump,
+  formatWorkspaceTabTitle,
+  isTabbedModule,
+  reorderWorkspaceTabs,
+  restorePersistedTabsState,
+  type ActiveTabIdByModule,
+  type AnnotationsRestoreState,
+  type TabbedModule,
+  type TabJumpTarget,
+  type TabsByModule,
+  type WorkspaceTab,
+  type WorkspaceTabViewport,
+} from "./lib/workspaceTabs";
+import {
+  buildDimensionHighlightScrollRequest,
   computeHighlightUnionRegion,
   shouldBlockWindowClose,
   shouldClearDirtyAfterSave,
+  shouldHandleDrawingDimensionShortcut,
 } from "./lib/viewerState";
+import {
+  applyMetrologyDesignDelete,
+  applyMetrologyDesignUpdate,
+  createMetrologyDesign,
+  duplicateMetrologyDesign,
+  previewMetrologyDesignRebind,
+  rebindMetrologyDesignToAnnotset,
+} from "./lib/metrology";
+import {
+  DEFAULT_UI_ZOOM,
+  formatUiZoomPercent,
+  normalizeUiZoom,
+  resolveUiZoomShortcut,
+  stepUiZoom,
+} from "./lib/uiZoom";
+import {
+  resolveDroppedProjectFile,
+  type DroppedProjectResolution,
+} from "./lib/projectFileDrop";
 import type {
   ActiveModule,
   AnnotationKind,
   Dimension,
+  DiscussionMention,
   DrawingEntry,
+  DrawingAnnotsetMode,
+  GridColDirection,
+  GridRowDirection,
   MarkerPosition,
+  MeasurementDataset,
+  MeasurementType,
+  MetrologyDesign,
+  MetrologySubModule,
+  PageGridConfig,
   Part,
   PointGroup,
   PointGroupCalibration,
@@ -129,13 +394,128 @@ import type {
   ProjectWorkspaceState,
 } from "./types/project";
 
+const EMPTY_POINT_GROUPS: PointGroup[] = [];
+const EMPTY_MEASUREMENTS: MeasurementDataset[] = [];
+const EMPTY_METROLOGY_DESIGNS: MetrologyDesign[] = [];
+
 interface StatusMessage {
   kind: "info" | "error";
   text: string;
 }
 
 export default function App() {
-  const [activeModule, setActiveModule] = useState<ActiveModule>("project");
+  const detachedContext = useMemo(
+    () =>
+      parseDetachedWindowContext(
+        typeof window !== "undefined" ? window.location.search : "",
+      ),
+    [],
+  );
+  const isDetachedWindow = detachedContext !== null;
+  const partWindowContext = useMemo(
+    () =>
+      parsePartWindowContext(
+        typeof window !== "undefined" ? window.location.search : "",
+      ),
+    [],
+  );
+  const isPartWindow = partWindowContext !== null;
+  const isSubWindow = isDetachedWindow || isPartWindow;
+  const [openPartWindows, setOpenPartWindows] = useState<
+    Record<string, string>
+  >({});
+  const openPartWindowsRef = useRef(openPartWindows);
+  openPartWindowsRef.current = openPartWindows;
+  const openPartWindowIds = useMemo(
+    () => new Set(Object.keys(openPartWindows)),
+    [openPartWindows],
+  );
+  const partWindowInitializedRef = useRef(false);
+  const windowBoundsCacheRef = useRef<
+    Record<string, PersistedWindowBoundsPayload>
+  >({});
+  const lastSyncedProjectRef = useRef<ProjectData | null>(null);
+  const lastBroadcastProjectRef = useRef<ProjectData | null>(null);
+  const lastBroadcastMetaRef = useRef<string>("");
+  const syncedChildLabelsRef = useRef<Set<string>>(new Set());
+  const [detachedModules, setDetachedModules] = useState<Set<DetachableModule>>(
+    () => new Set(),
+  );
+  const detachedModulesRef = useRef(detachedModules);
+  detachedModulesRef.current = detachedModules;
+  const applyingSyncRef = useRef(false);
+  const syncRevisionRef = useRef(0);
+  const pendingChildDirtyRef = useRef(false);
+  const tabInitializedRef = useRef(false);
+  const lastAppliedScrollPageKeyRef = useRef<number | null>(null);
+  const lastAppliedScrollSidebarKeyRef = useRef<number | null>(null);
+  const lastAppliedAnnotLocateKeyRef = useRef<number | null>(null);
+  const projectNameForSyncRef = useRef<string | null>(null);
+
+  const [tabsByModule, setTabsByModule] = useState<TabsByModule>(
+    () => createInitialTabsState().tabsByModule,
+  );
+  const [activeTabIdByModule, setActiveTabIdByModule] =
+    useState<ActiveTabIdByModule>(
+      () => createInitialTabsState().activeTabIdByModule,
+    );
+  const tabsByModuleRef = useRef(tabsByModule);
+  tabsByModuleRef.current = tabsByModule;
+  const activeTabIdByModuleRef = useRef(activeTabIdByModule);
+  activeTabIdByModuleRef.current = activeTabIdByModule;
+  const tabViewportMapRef = useRef<Record<string, WorkspaceTabViewport>>({});
+  const restoreKeySeqRef = useRef(0);
+
+  const resetTabsState = useCallback(
+    (seed?: Partial<Omit<WorkspaceTab, "id" | "module">>) => {
+      tabViewportMapRef.current = {};
+      const initial = createInitialTabsState(seed);
+      setTabsByModule(initial.tabsByModule);
+      setActiveTabIdByModule(initial.activeTabIdByModule);
+    },
+    [],
+  );
+
+  const [activeModule, setActiveModuleState] = useState<ActiveModule>(
+    () => detachedContext?.module ?? (partWindowContext ? "drawing" : "project"),
+  );
+  const setActiveModule = useCallback(
+    (nextModule: ActiveModule) => {
+      const target = resolveModuleNavigationTarget({
+        currentWindow: detachedContext ? "detached" : "host",
+        detachedModule: detachedContext?.module ?? null,
+        targetModule: nextModule,
+        hostDetachedModules: detachedModulesRef.current,
+      });
+      if (target === "noop") {
+        return;
+      }
+      if (target === "relay_to_host" && detachedContext) {
+        void relayWindowMessage(
+          detachedContext.hostWindowLabel,
+          MODULE_SYNC_PATCH_EVENT,
+          {
+            kind: "navigate",
+            sourceWindow: getCurrentWindow().label,
+            sourceModule: detachedContext.module,
+            targetModule: nextModule,
+            focusHost: true,
+          } satisfies ModuleSyncPatchPayload,
+        );
+        return;
+      }
+      if (target === "focus_detached") {
+        void openModuleWindow({
+          module: nextModule,
+          projectName: projectNameForSyncRef.current,
+          moduleLabel: moduleDisplayLabelRef.current(nextModule),
+        });
+        return;
+      }
+      setActiveModuleState(nextModule);
+    },
+    [detachedContext],
+  );
   const [project, setProject] = useState<ProjectData | null>(null);
   const [projectFilePath, setProjectFilePath] = useState<string | null>(null);
   const [selectedPartId, setSelectedPartId] = useState<string | null>(null);
@@ -143,28 +523,117 @@ export default function App() {
   const [drawingSidebarView, setDrawingSidebarView] = useState<
     "drawings" | "dimensions"
   >("drawings");
+  const [drawingSidebarWidth, setDrawingSidebarWidth] = useState<number>(() =>
+    loadSidebarWidth(DRAWING_LEFT_SIDEBAR_CONFIG),
+  );
+  useEffect(() => {
+    saveSidebarWidth(DRAWING_LEFT_SIDEBAR_CONFIG, drawingSidebarWidth);
+  }, [drawingSidebarWidth]);
+  const [drawingAnnotsetMode, setDrawingAnnotsetMode] =
+    useState<DrawingAnnotsetMode>("annotation");
+  const [gridAddAxis, setGridAddAxis] = useState<"x" | "y" | null>(null);
+  const [highlightedGridCell, setHighlightedGridCell] = useState<{
+    page: number;
+    zone: string;
+    key: number;
+  } | null>(null);
+  const [highlightedPage, setHighlightedPage] = useState<{
+    page: number;
+    key: number;
+  } | null>(null);
+  const autoEditVersionTokenRef = useRef<number>(0);
+  const [autoEditDrawingVersionRequest, setAutoEditDrawingVersionRequest] =
+    useState<AutoEditDrawingVersionRequest | null>(null);
 
   const [activeDrawingId, setActiveDrawingId] = useState<string | null>(null);
-  const [activeAnnotationRevisionId, setActiveAnnotationRevisionId] = useState<
+  const [activeAnnotsetId, setActiveAnnotsetId] = useState<
     string | null
   >(null);
-  const [copiedReview, setCopiedReview] = useState<{
-    drawingId: string;
-    revisionId: string;
-    reviewName: string;
+  const [activeMeasurementDatasetId, setActiveMeasurementDatasetId] = useState<
+    string | null
+  >(null);
+  const [measurementKindTab, setMeasurementKindTab] =
+    useState<MeasurementViewTab>("dimensions");
+  const [activeMetrologyDesignId, setActiveMetrologyDesignId] = useState<
+    string | null
+  >(null);
+  const [activeMetrologySubModule, setActiveMetrologySubModule] =
+    useState<MetrologySubModule>("design");
+  const [activeMetrologyDimensionId, setActiveMetrologyDimensionId] = useState<
+    string | null
+  >(null);
+  const [metrologySidebarView, setMetrologySidebarView] = useState<
+    "designs" | "detail"
+  >("designs");
+  const [annotationsOverlayOpen, setAnnotationsOverlayOpen] =
+    useState<boolean>(false);
+  const [annotationsLocateRequest, setAnnotationsLocateRequest] = useState<{
+    id: string;
+    key: number;
+  } | null>(null);
+  const [copiedAnnotset, setCopiedAnnotset] =
+    useState<AnnotsetClipboardPayload | null>(null);
+  const [copiedPageGrid, setCopiedPageGrid] = useState<{
+    grid: PageGridConfig;
+    sourceLabel: string;
   } | null>(null);
   const [reviewRunning, setReviewRunning] = useState<boolean>(false);
   const [preferencesOpen, setPreferencesOpen] = useState<boolean>(false);
   const [aboutModalMode, setAboutModalMode] = useState<AboutModalMode | null>(
     null,
   );
+  const [pendingLockConflict, setPendingLockConflict] =
+    useState<ProjectLockConflict | null>(null);
+  const [isForceUnlocking, setIsForceUnlocking] = useState(false);
+  const [isProjectEncrypted, setIsProjectEncrypted] = useState(false);
+  const [passwordModalState, setPasswordModalState] =
+    useState<ProjectPasswordModalState | null>(null);
+  const [serverConnectOpen, setServerConnectOpen] = useState(false);
+  const [remoteSession, setRemoteSession] =
+    useState<ConnectedServerContext | null>(null);
+  const [remotePartCaps, setRemotePartCaps] = useState<
+    Record<string, ServerPartCapabilities>
+  >({});
+  const [remotePresence, setRemotePresence] = useState<ServerPresenceEntry[]>([]);
+  const [remoteConflict, setRemoteConflict] =
+    useState<ServerConflictPayload | null>(null);
+  const [historyOpen, setHistoryOpen] = useState(false);
+  const [shareOpen, setShareOpen] = useState(false);
+  const [remoteExportOpen, setRemoteExportOpen] = useState(false);
+  const remoteUnitVersionsRef = useRef<Record<string, number>>({});
+  const lastSyncedUnitsRef = useRef<Record<string, unknown>>({});
+  const loadedUnitKeysRef = useRef<Set<string>>(new Set());
+  const remoteHydrationSeqRef = useRef(0);
+  const remoteProjectRef = useRef<ProjectData | null>(null);
+  const restoredRemoteWsRef = useRef<ProjectWorkspaceState | null>(null);
+  const applyingRemoteRef = useRef(false);
+  const localAutoSaveInFlightRef = useRef(false);
+  const localAutoSavePendingRef = useRef(false);
+  const remoteSyncInFlightRef = useRef(false);
+  const remoteSyncPendingRef = useRef(false);
+  const [isPasswordSubmitting, setIsPasswordSubmitting] = useState(false);
   const [appSettings, setAppSettings] = useState<AppSettings>({
     pdfDisplay: { ...DEFAULT_PDF_DISPLAY_SETTINGS },
     drawingSortMode: "custom",
     autoSaveEnabled: false,
-    autoSaveDelaySeconds: 5,
     receivePreReleases: false,
+    autoDownloadUpdates: true,
+    language: DEFAULT_LANGUAGE_PREFERENCE,
+    uiZoom: DEFAULT_UI_ZOOM,
+    mcp: { ...DEFAULT_MCP_SETTINGS },
+    savedServers: [],
+    recentProjects: [],
+    preferHighPerformanceGpu: false,
   });
+  const recentProjectsTouchedRef = useRef(false);
+  const activeLocale = useMemo(
+    () => resolveLocale(appSettings.language),
+    [appSettings.language],
+  );
+  const t = useMemo(() => createTranslator(activeLocale), [activeLocale]);
+  const [mcpStatus, setMcpStatus] = useState<McpServerStatus | null>(null);
+  const [updateState, setUpdateState] =
+    useState<UpdateStateSnapshot>(INITIAL_UPDATE_STATE);
   const [projectDrawingSortMode, setProjectDrawingSortMode] =
     useState<DrawingSortMode>("custom");
   const [expandedDrawingIds, setExpandedDrawingIds] = useState<string[]>([]);
@@ -181,6 +650,12 @@ export default function App() {
     annotationsMode: "view" | "edit";
     annotationsCategory: string;
     annotationsScrollTop: number | null;
+    annotationsSearchQuery: string;
+    annotationsEditScrollLeft: number | null;
+    annotationsEditScrollTop: number | null;
+    annotationsColWidths: Record<string, number>;
+    measurementScrollLeft: number | null;
+    measurementScrollTop: number | null;
   }>({
     pdfZoom: null,
     pdfScrollLeft: null,
@@ -193,6 +668,12 @@ export default function App() {
     annotationsMode: "view",
     annotationsCategory: "all",
     annotationsScrollTop: null,
+    annotationsSearchQuery: "",
+    annotationsEditScrollLeft: null,
+    annotationsEditScrollTop: null,
+    annotationsColWidths: {},
+    measurementScrollLeft: null,
+    measurementScrollTop: null,
   });
 
   const [pdfRestoreState, setPdfRestoreState] = useState<{
@@ -212,10 +693,11 @@ export default function App() {
     scrollLeft: number;
     scrollTop: number;
   } | null>(null);
-  const [annotationsRestoreState, setAnnotationsRestoreState] = useState<{
+  const [annotationsRestoreState, setAnnotationsRestoreState] =
+    useState<AnnotationsRestoreState | null>(null);
+  const [measurementRestoreScroll, setMeasurementRestoreScroll] = useState<{
     key: number;
-    mode?: "view" | "edit";
-    category?: string;
+    scrollLeft?: number;
     scrollTop?: number;
   } | null>(null);
   const [compareTarget, setCompareTarget] = useState<{
@@ -237,12 +719,29 @@ export default function App() {
       viewportSnapshotRef.current.pdfScrollLeft = state.scrollLeft;
       viewportSnapshotRef.current.pdfScrollTop = state.scrollTop;
       viewportSnapshotRef.current.pdfCurrentPage = state.page;
+      const tabId = activeTabIdByModuleRef.current.drawing;
+      if (tabId) {
+        tabViewportMapRef.current[tabId] = {
+          ...(tabViewportMapRef.current[tabId] ?? createDefaultTabViewport()),
+          pdfZoom: state.zoom,
+          pdfScrollLeft: state.scrollLeft,
+          pdfScrollTop: state.scrollTop,
+          pdfCurrentPage: state.page,
+        };
+      }
     },
     [],
   );
 
   const handleDimSidebarScrollChange = useCallback((scrollTop: number) => {
     viewportSnapshotRef.current.dimensionSidebarScrollTop = scrollTop;
+    const tabId = activeTabIdByModuleRef.current.drawing;
+    if (tabId) {
+      tabViewportMapRef.current[tabId] = {
+        ...(tabViewportMapRef.current[tabId] ?? createDefaultTabViewport()),
+        dimensionSidebarScrollTop: scrollTop,
+      };
+    }
   }, []);
 
   const handleProjectViewportChange = useCallback(
@@ -255,10 +754,57 @@ export default function App() {
   );
 
   const handleAnnotationsStateChange = useCallback(
-    (state: { mode: "view" | "edit"; category: string; scrollTop: number }) => {
+    (state: AnnotationsWorkspaceSnapshot) => {
+      const clonedWidths = { ...state.colWidths };
       viewportSnapshotRef.current.annotationsMode = state.mode;
       viewportSnapshotRef.current.annotationsCategory = state.category;
       viewportSnapshotRef.current.annotationsScrollTop = state.scrollTop;
+      viewportSnapshotRef.current.annotationsSearchQuery = state.searchQuery;
+      viewportSnapshotRef.current.annotationsEditScrollLeft =
+        state.editScrollLeft;
+      viewportSnapshotRef.current.annotationsEditScrollTop =
+        state.editScrollTop;
+      viewportSnapshotRef.current.annotationsColWidths = clonedWidths;
+      const tabId = activeTabIdByModuleRef.current.drawing;
+      if (tabId) {
+        tabViewportMapRef.current[tabId] = {
+          ...(tabViewportMapRef.current[tabId] ?? createDefaultTabViewport()),
+          annotationsMode: state.mode,
+          annotationsCategory: state.category,
+          annotationsScrollTop: state.scrollTop,
+          annotationsSearchQuery: state.searchQuery,
+          annotationsEditScrollLeft: state.editScrollLeft,
+          annotationsEditScrollTop: state.editScrollTop,
+          annotationsColWidths: clonedWidths,
+        };
+      }
+    },
+    [],
+  );
+
+  const openAnnotationsOverlay = useCallback(() => {
+    const tabId = activeTabIdByModuleRef.current.drawing;
+    const vp =
+      (tabId ? tabViewportMapRef.current[tabId] : null) ??
+      viewportSnapshotRef.current;
+    const restoreKey =
+      Date.now() * 1000 + (++restoreKeySeqRef.current % 1000);
+    setAnnotationsRestoreState(buildAnnotationsRestoreState(vp, restoreKey));
+    setAnnotationsOverlayOpen(true);
+  }, []);
+
+  const handleMeasurementScrollStateChange = useCallback(
+    (scrollLeft: number, scrollTop: number) => {
+      viewportSnapshotRef.current.measurementScrollLeft = scrollLeft;
+      viewportSnapshotRef.current.measurementScrollTop = scrollTop;
+      const tabId = activeTabIdByModuleRef.current.measurement;
+      if (tabId) {
+        tabViewportMapRef.current[tabId] = {
+          ...(tabViewportMapRef.current[tabId] ?? createDefaultTabViewport()),
+          measurementScrollLeft: scrollLeft,
+          measurementScrollTop: scrollTop,
+        };
+      }
     },
     [],
   );
@@ -267,7 +813,12 @@ export default function App() {
     let cancelled = false;
     void loadAppSettings().then((loaded) => {
       if (!cancelled) {
-        setAppSettings(loaded);
+        setAppSettings((prev) => ({
+          ...loaded,
+          recentProjects: recentProjectsTouchedRef.current
+            ? prev.recentProjects
+            : loaded.recentProjects,
+        }));
         setProjectDrawingSortMode((prev) =>
           project ? prev : loaded.drawingSortMode,
         );
@@ -278,13 +829,210 @@ export default function App() {
     };
   }, []);
 
-  const handleUpdateAppSettings = useCallback((patch: Partial<AppSettings>) => {
+  const pdfDisplaySaveTimerRef = useRef<number | null>(null);
+
+  useEffect(() => {
+    return () => {
+      if (pdfDisplaySaveTimerRef.current !== null) {
+        window.clearTimeout(pdfDisplaySaveTimerRef.current);
+      }
+    };
+  }, []);
+
+  const schedulePdfDisplaySave = useCallback((nextPdfDisplay: PdfDisplaySettings) => {
+    if (pdfDisplaySaveTimerRef.current !== null) {
+      window.clearTimeout(pdfDisplaySaveTimerRef.current);
+    }
+    pdfDisplaySaveTimerRef.current = window.setTimeout(() => {
+      pdfDisplaySaveTimerRef.current = null;
+      void saveAppSettings({ pdfDisplay: nextPdfDisplay });
+    }, 180);
+  }, []);
+
+  const handleUpdatePdfDisplay = useCallback(
+    (updater: PdfDisplaySettingsUpdater) => {
+      setAppSettings((prev) => {
+        const rawNext =
+          typeof updater === "function"
+            ? updater(prev.pdfDisplay)
+            : { ...prev.pdfDisplay, ...updater };
+        const normalized = normalizePdfDisplaySettings(rawNext);
+        schedulePdfDisplaySave(normalized);
+        return {
+          ...prev,
+          pdfDisplay: normalized,
+        };
+      });
+    },
+    [schedulePdfDisplaySave],
+  );
+
+  const handleUpdateAppSettings = useCallback(
+    (patch: Partial<AppSettings>) => {
+      const normalizedPatch: Partial<AppSettings> = {
+        ...patch,
+        ...(patch.uiZoom !== undefined
+          ? { uiZoom: normalizeUiZoom(patch.uiZoom) }
+          : {}),
+        ...(patch.pdfDisplay !== undefined
+          ? { pdfDisplay: normalizePdfDisplaySettings(patch.pdfDisplay) }
+          : {}),
+      };
+      setAppSettings((prev) => ({
+        ...prev,
+        ...normalizedPatch,
+      }));
+      const patchKeys = Object.keys(normalizedPatch);
+      if (
+        patchKeys.length === 1 &&
+        normalizedPatch.pdfDisplay !== undefined
+      ) {
+        schedulePdfDisplaySave(normalizedPatch.pdfDisplay);
+        return;
+      }
+      if (
+        normalizedPatch.pdfDisplay !== undefined &&
+        pdfDisplaySaveTimerRef.current !== null
+      ) {
+        window.clearTimeout(pdfDisplaySaveTimerRef.current);
+        pdfDisplaySaveTimerRef.current = null;
+      }
+      void saveAppSettings(normalizedPatch);
+      if (
+        normalizedPatch.receivePreReleases !== undefined ||
+        normalizedPatch.autoDownloadUpdates !== undefined
+      ) {
+        const nextPre =
+          normalizedPatch.receivePreReleases ?? appSettings.receivePreReleases;
+        const nextAuto =
+          normalizedPatch.autoDownloadUpdates ?? appSettings.autoDownloadUpdates;
+        void checkForUpdates({
+          includePreReleases: nextPre,
+          autoDownload: nextAuto,
+          silent: true,
+        }).then(setUpdateState).catch(() => {});
+      }
+    },
+    [
+      appSettings.autoDownloadUpdates,
+      appSettings.receivePreReleases,
+      schedulePdfDisplaySave,
+    ],
+  );
+
+  useEffect(() => {
+    void applyUiZoom(appSettings.uiZoom);
+  }, [appSettings.uiZoom]);
+
+  useEffect(() => installWindowsSmoothWheel(), []);
+
+  useEffect(() => {
+    let cancelled = false;
+    void getMcpStatus().then((st) => {
+      if (!cancelled) setMcpStatus(st);
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [preferencesOpen]);
+
+  const handleApplyMcpSettings = useCallback(async (nextMcp: McpSettings) => {
     setAppSettings((prev) => ({
       ...prev,
-      ...patch,
+      mcp: nextMcp,
     }));
-    void saveAppSettings(patch);
+    const status = await applyMcpSettings(nextMcp);
+    setMcpStatus(status);
+    if (status.lastError) {
+      setStatus({ kind: "error", text: status.lastError });
+    }
   }, []);
+
+  const lastSyncedMcpProjectIdRef = useRef<string | null>(null);
+  const pendingAckAnnotsetIdsRef = useRef<Set<string>>(new Set());
+  const applyPendingMcpAnnotsetsRef = useRef<
+    (payloads: McpCreatedAnnotsetPayload[]) => void
+  >(() => {});
+
+  useEffect(() => {
+    if (isSubWindow) return;
+    let cancelled = false;
+    const runSync = () => {
+      void syncMcpProjectState(project, projectFilePath).then((missing) => {
+        if (!cancelled && missing.length > 0) {
+          applyPendingMcpAnnotsetsRef.current(missing);
+        }
+      });
+    };
+    const currentId = project?.projectId ?? null;
+    if (!project || currentId !== lastSyncedMcpProjectIdRef.current) {
+      lastSyncedMcpProjectIdRef.current = currentId;
+      runSync();
+      return () => {
+        cancelled = true;
+      };
+    }
+    const timer = window.setTimeout(runSync, 150);
+    return () => {
+      cancelled = true;
+      window.clearTimeout(timer);
+    };
+  }, [isSubWindow, project, projectFilePath]);
+
+  const windowTitleLabel = useMemo(
+    () => resolveWindowTitleLabel(projectFilePath, project?.name),
+    [projectFilePath, project?.name],
+  );
+
+  useEffect(() => {
+    let active = true;
+    void getSharedAnnotsetClipboard().then((raw) => {
+      if (!active) return;
+      setCopiedAnnotset(isAnnotsetClipboardPayload(raw) ? raw : null);
+    });
+
+    let unlisten: (() => void) | null = null;
+    if (isTauriRuntime()) {
+      void listen<unknown>(ANNOTSET_CLIPBOARD_CHANGED_EVENT, (event) => {
+        if (!active) return;
+        setCopiedAnnotset(
+          isAnnotsetClipboardPayload(event.payload) ? event.payload : null,
+        );
+      }).then((fn) => {
+        if (active) {
+          unlisten = fn;
+        } else {
+          fn();
+        }
+      });
+    }
+
+    const handleStorage = (event: StorageEvent) => {
+      if (event.key !== ANNOTSET_CLIPBOARD_STORAGE_KEY) return;
+      if (!event.newValue) {
+        setCopiedAnnotset(null);
+        return;
+      }
+      try {
+        const parsed = JSON.parse(event.newValue) as unknown;
+        setCopiedAnnotset(isAnnotsetClipboardPayload(parsed) ? parsed : null);
+      } catch {
+        setCopiedAnnotset(null);
+      }
+    };
+    window.addEventListener("storage", handleStorage);
+
+    return () => {
+      active = false;
+      unlisten?.();
+      window.removeEventListener("storage", handleStorage);
+    };
+  }, []);
+
+  useEffect(() => {
+    if (isSubWindow) return;
+    void setWindowTitle(windowTitleLabel);
+  }, [isSubWindow, windowTitleLabel]);
   const [pdfBytes, setPdfBytes] = useState<Uint8Array | null>(null);
   const [currentPage, setCurrentPage] = useState<number>(1);
   const [zoom, setZoom] = useState<number>(1);
@@ -326,7 +1074,88 @@ export default function App() {
     useState<PointGroupCalibration | null>(null);
   const [focusNameKey, setFocusNameKey] = useState<number>(0);
   const [isDirty, setIsDirty] = useState<boolean>(false);
+
+  useEffect(() => {
+    let disposed = false;
+    let unlisten: (() => void) | undefined;
+    void getUpdateState().then((snapshot) => {
+      if (!disposed) {
+        setUpdateState(snapshot);
+      }
+    });
+    void subscribeUpdateState((snapshot) => {
+      if (!disposed) {
+        setUpdateState(snapshot);
+      }
+    }).then((fn) => {
+      if (disposed) {
+        fn();
+      } else {
+        unlisten = fn;
+      }
+    });
+    return () => {
+      disposed = true;
+      unlisten?.();
+    };
+  }, []);
+
+  useEffect(() => {
+    let disposed = false;
+    let unlisten: (() => void) | undefined;
+    void subscribeRecentProjectsUpdated((entries) => {
+      if (!disposed) {
+        recentProjectsTouchedRef.current = true;
+        setAppSettings((prev) => ({ ...prev, recentProjects: entries }));
+      }
+    }).then((fn) => {
+      if (disposed) {
+        fn();
+      } else {
+        unlisten = fn;
+      }
+    });
+    return () => {
+      disposed = true;
+      unlisten?.();
+    };
+  }, []);
+
+  const handleCheckForUpdates = useCallback(async () => {
+    const snapshot = await checkForUpdates({
+      includePreReleases: appSettings.receivePreReleases,
+      autoDownload: appSettings.autoDownloadUpdates,
+      silent: false,
+    });
+    setUpdateState(snapshot);
+  }, [appSettings.autoDownloadUpdates, appSettings.receivePreReleases]);
+
+  const handleDownloadUpdate = useCallback(async () => {
+    const snapshot = await downloadAvailableUpdate(
+      appSettings.receivePreReleases,
+    );
+    setUpdateState(snapshot);
+  }, [appSettings.receivePreReleases]);
+
+  const handleInstallUpdate = useCallback(async () => {
+    if (isDirty) {
+      const proceed = await confirmAction(t("about.confirmRestartUnsaved"), {
+        title: t("app.unsavedChangesTitle"),
+        kind: "warning",
+      });
+      if (!proceed) return;
+    }
+    await installDownloadedUpdate();
+  }, [isDirty, t]);
   const [status, setStatus] = useState<StatusMessage | null>(null);
+  const [fileDropOverlay, setFileDropOverlay] = useState<Exclude<
+    DroppedProjectResolution,
+    { kind: "empty" }
+  > | null>(null);
+  const isHandlingFileDropRef = useRef<boolean>(false);
+  const handleDroppedProjectPathsRef = useRef<
+    (paths: string[]) => Promise<void>
+  >(async () => {});
 
   const editingOriginRef = useRef<{
     id: string;
@@ -371,21 +1200,202 @@ export default function App() {
 
   const markDirty = useCallback(() => {
     editRevisionRef.current += 1;
+    if (isSubWindow) {
+      pendingChildDirtyRef.current = true;
+    }
     setIsDirty(true);
+  }, [isSubWindow]);
+
+  const applyPendingMcpAnnotsets = useCallback(
+    (payloads: McpCreatedAnnotsetPayload[]) => {
+      if (payloads.length === 0) return;
+      let mergedResult: ReturnType<typeof mergeMcpCreatedAnnotsets> | null = null;
+      setProject((prev) => {
+        const res = mergeMcpCreatedAnnotsets(prev, payloads);
+        mergedResult = res;
+        return res.mergedPayloads.length > 0 && res.project ? res.project : prev;
+      });
+      if (!mergedResult) return;
+      const result: ReturnType<typeof mergeMcpCreatedAnnotsets> = mergedResult;
+      for (const id of result.presentAnnotsetIds) {
+        pendingAckAnnotsetIdsRef.current.add(id);
+      }
+      if (result.rejected.length > 0) {
+        void ackMcpAnnotsetCreated({
+          ackedIds: [],
+          rejected: result.rejected,
+        });
+      }
+      if (result.mergedPayloads.length > 0) {
+        markDirty();
+        if (result.mergedPayloads.length === 1) {
+          const single = result.mergedPayloads[0];
+          const count = single.dimensions.length;
+          setStatus({
+            kind: "info",
+            text: `AI created annotset "${single.annotset.name}" (${count} ${count === 1 ? "annotation" : "annotations"})`,
+          });
+        } else {
+          setStatus({
+            kind: "info",
+            text: `AI created ${result.mergedPayloads.length} annotsets`,
+          });
+        }
+      }
+    },
+    [markDirty],
+  );
+  applyPendingMcpAnnotsetsRef.current = applyPendingMcpAnnotsets;
+
+  const pullPendingMcpAnnotsets = useCallback(async () => {
+    if (isSubWindow) return;
+    const pending = await getPendingMcpAnnotsets();
+    if (pending.length > 0) {
+      applyPendingMcpAnnotsets(pending);
+    }
+  }, [applyPendingMcpAnnotsets, isSubWindow]);
+
+  useEffect(() => {
+    if (isSubWindow || !project || pendingAckAnnotsetIdsRef.current.size === 0) {
+      return;
+    }
+    const presentIds = new Set<string>();
+    for (const drawing of project.drawings) {
+      for (const annotset of drawing.annotsets ?? []) {
+        presentIds.add(annotset.id);
+      }
+    }
+    const committedAckIds: string[] = [];
+    for (const id of pendingAckAnnotsetIdsRef.current) {
+      if (presentIds.has(id)) {
+        committedAckIds.push(id);
+      }
+    }
+    if (committedAckIds.length > 0) {
+      for (const id of committedAckIds) {
+        pendingAckAnnotsetIdsRef.current.delete(id);
+      }
+      void ackMcpAnnotsetCreated({ ackedIds: committedAckIds });
+    }
+  }, [isSubWindow, project]);
+
+  useEffect(() => {
+    if (isSubWindow) return;
+    let unlisten: (() => void) | null = null;
+    let disposed = false;
+
+    try {
+      void getCurrentWindow()
+        .listen("mcp://annotset-created", () => {
+          void pullPendingMcpAnnotsets();
+        })
+        .then((fn) => {
+          if (disposed) {
+            fn();
+          } else {
+            unlisten = fn;
+            void pullPendingMcpAnnotsets();
+          }
+        })
+        .catch(() => {
+          // Ignore outside Tauri runtime
+        });
+    } catch {
+      // Ignore outside Tauri runtime
+    }
+
+    return () => {
+      disposed = true;
+      if (unlisten) unlisten();
+    };
+  }, [isSubWindow, pullPendingMcpAnnotsets]);
+
+  useEffect(() => {
+    let unlisten: (() => void) | null = null;
+    let disposed = false;
+
+    try {
+      void getCurrentWindow()
+        .listen<McpRenderPageRequest>(
+          "mcp://render-page-request",
+          (event) => {
+            const req = event.payload;
+            if (!req?.requestId) return;
+            void renderDrawingPageToPng(req)
+              .then((result) =>
+                completeMcpRenderRequest({
+                  requestId: req.requestId,
+                  pngBase64: result.pngBase64,
+                  width: result.width,
+                  height: result.height,
+                  renderedMarkerCount: result.renderedMarkerCount,
+                  renderedGrid: result.renderedGrid,
+                }),
+              )
+              .catch((err) =>
+                completeMcpRenderRequest({
+                  requestId: req.requestId,
+                  error: err instanceof Error ? err.message : String(err),
+                }),
+              );
+          },
+        )
+        .then((fn) => {
+          if (disposed) {
+            fn();
+          } else {
+            unlisten = fn;
+          }
+        })
+        .catch(() => {
+          // Ignore outside Tauri runtime
+        });
+    } catch {
+      // Ignore outside Tauri runtime
+    }
+
+    return () => {
+      disposed = true;
+      if (unlisten) unlisten();
+    };
   }, []);
 
   const activePart = useMemo(
     () => project?.parts.find((p) => p.id === activePartId) ?? null,
-    [project, activePartId],
+    [project?.parts, activePartId],
   );
 
+  const activePartCaps = useMemo<ServerPartCapabilities | null>(() => {
+    if (!remoteSession) return null;
+    if (activePartId && remotePartCaps[activePartId]) {
+      return remotePartCaps[activePartId];
+    }
+    if (remoteSession.projectSummary.isProjectAdmin) {
+      return {
+        canView: true,
+        canManageParts: true,
+        canManageDrawings: true,
+        canManageAnnotsets: true,
+        canManageMetrology: true,
+        canManageMeasurements: true,
+        canEditContents: true,
+      };
+    }
+    return null;
+  }, [remoteSession, activePartId, remotePartCaps]);
+
+  const canEditDrawings = !remoteSession || Boolean(activePartCaps?.canManageDrawings);
+  const canEditAnnotsets = !remoteSession || Boolean(activePartCaps?.canManageAnnotsets);
+  const canEditMetrology = !remoteSession || Boolean(activePartCaps?.canManageMetrology);
+  const canEditMeasurements = !remoteSession || Boolean(activePartCaps?.canManageMeasurements);
+
   const activePartDrawings = useMemo<DrawingEntry[]>(() => {
-    if (!project || !activePart) return [];
+    if (!project?.drawings || !activePart) return [];
     const byId = new Map(project.drawings.map((d) => [d.id, d]));
     return activePart.drawingIds
       .map((id) => byId.get(id))
       .filter((d): d is DrawingEntry => Boolean(d));
-  }, [project, activePart]);
+  }, [project?.drawings, activePart]);
 
   const activePartLatestDrawingId = useMemo(
     () => (activePart ? resolveLatestDrawingId(activePart) : null),
@@ -394,78 +1404,139 @@ export default function App() {
 
   const dimCountByRevision = useMemo(() => {
     const byRevision = new Map<string, number>();
-    if (!project) return byRevision;
+    if (!project?.drawings || !project?.dimensions) return byRevision;
 
     const latestByDrawing = new Map<string, string | null>();
     for (const drw of project.drawings) {
-      latestByDrawing.set(drw.id, resolveLatestAnnotationRevisionId(drw));
+      latestByDrawing.set(drw.id, resolveLatestAnnotsetId(drw));
     }
 
     for (const dim of project.dimensions) {
       const drwId = dim.drawingId ?? dim.marker?.drawingId ?? null;
       if (!drwId) continue;
       const latestRevId = latestByDrawing.get(drwId) ?? null;
-      const revId = dim.annotationRevisionId ?? latestRevId;
+      const revId = dim.annotsetId ?? latestRevId;
       if (revId) {
         const key = `${drwId}::${revId}`;
         byRevision.set(key, (byRevision.get(key) ?? 0) + 1);
       }
     }
     return byRevision;
-  }, [project]);
+  }, [project?.drawings, project?.dimensions]);
 
   const activeDrawing = useMemo(
     () => project?.drawings.find((d) => d.id === activeDrawingId) ?? null,
-    [project, activeDrawingId],
+    [project?.drawings, activeDrawingId],
   );
   const pageCount = activeDrawing?.pageCount ?? 1;
 
   const resolvedActiveRevisionId = useMemo(() => {
     if (!activeDrawing) return null;
-    const revisions = activeDrawing.annotationRevisions ?? [];
+    const revisions = activeDrawing.annotsets ?? [];
     if (
-      activeAnnotationRevisionId &&
-      revisions.some((r) => r.id === activeAnnotationRevisionId)
+      activeAnnotsetId &&
+      revisions.some((r) => r.id === activeAnnotsetId)
     ) {
-      return activeAnnotationRevisionId;
+      return activeAnnotsetId;
     }
-    return resolveLatestAnnotationRevisionId(activeDrawing);
-  }, [activeDrawing, activeAnnotationRevisionId]);
+    return resolveLatestAnnotsetId(activeDrawing);
+  }, [activeDrawing, activeAnnotsetId]);
 
-  const activeAnnotationRevision = useMemo(() => {
+  const activeAnnotset = useMemo(() => {
     if (!activeDrawing || !resolvedActiveRevisionId) return null;
     return (
-      (activeDrawing.annotationRevisions ?? []).find(
+      (activeDrawing.annotsets ?? []).find(
         (r) => r.id === resolvedActiveRevisionId,
       ) ?? null
     );
   }, [activeDrawing, resolvedActiveRevisionId]);
 
+  const activeMetrologyDesign = useMemo(() => {
+    if (!activeMetrologyDesignId) return null;
+    return (
+      (project?.metrologyDesigns ?? EMPTY_METROLOGY_DESIGNS).find(
+        (d) => d.id === activeMetrologyDesignId,
+      ) ?? null
+    );
+  }, [project?.metrologyDesigns, activeMetrologyDesignId]);
+
+  const activeMeasurementDataset = useMemo(() => {
+    if (!activeMeasurementDatasetId) return null;
+    return (
+      (project?.measurements ?? EMPTY_MEASUREMENTS).find(
+        (m) => m.id === activeMeasurementDatasetId,
+      ) ?? null
+    );
+  }, [project?.measurements, activeMeasurementDatasetId]);
+
+  const menuBarBreadcrumb = useMemo(
+    () =>
+      resolveMenuBarBreadcrumb({
+        activeModule,
+        activeDrawing,
+        activeAnnotset,
+        activeMetrologyDesign,
+        activeMeasurementDataset,
+      }),
+    [
+      activeModule,
+      activeDrawing,
+      activeAnnotset,
+      activeMetrologyDesign,
+      activeMeasurementDataset,
+    ],
+  );
+
+  const isActiveRevisionLocked = Boolean(activeAnnotset?.locked);
+
+  const activePageGrids = useMemo(
+    () => activeAnnotset?.pageGrids ?? [],
+    [activeAnnotset],
+  );
+
+  const activeDiscussions = useMemo(
+    () => activeAnnotset?.discussions ?? [],
+    [activeAnnotset],
+  );
+
+  const openDiscussionCount = useMemo(
+    () => activeDiscussions.filter((d) => d.status !== "resolved").length,
+    [activeDiscussions],
+  );
+
+  const [dimensionFilter, setDimensionFilter] = useState<DimensionFilterState>(
+    DEFAULT_DIMENSION_FILTER,
+  );
+
+  useEffect(() => {
+    setDimensionFilter(DEFAULT_DIMENSION_FILTER);
+  }, [activeDrawingId]);
+
   const activeDrawingDimensions = useMemo(() => {
-    if (!project || !activeDrawingId) return [];
+    if (!project?.dimensions || !activeDrawingId) return [];
     return project.dimensions.filter((d) => {
       if ((d.drawingId ?? d.marker?.drawingId ?? null) !== activeDrawingId) {
         return false;
       }
       if (!resolvedActiveRevisionId) return true;
       return (
-        (d.annotationRevisionId ?? resolvedActiveRevisionId) ===
+        (d.annotsetId ?? resolvedActiveRevisionId) ===
         resolvedActiveRevisionId
       );
     });
-  }, [project, activeDrawingId, resolvedActiveRevisionId]);
+  }, [project?.dimensions, activeDrawingId, resolvedActiveRevisionId]);
 
   const activeDrawingPointGroups = useMemo(() => {
-    if (!project || !activeDrawingId) return [];
-    return (project.pointGroups ?? []).filter((g) => {
+    if (!project?.pointGroups || !activeDrawingId) return EMPTY_POINT_GROUPS;
+    return project.pointGroups.filter((g) => {
       if (g.drawingId !== activeDrawingId) return false;
       if (!resolvedActiveRevisionId) return true;
       return (
-        (g.annotationRevisionId ?? resolvedActiveRevisionId) ===
+        (g.annotsetId ?? resolvedActiveRevisionId) ===
         resolvedActiveRevisionId
       );
     });
-  }, [project, activeDrawingId, resolvedActiveRevisionId]);
+  }, [project?.pointGroups, activeDrawingId, resolvedActiveRevisionId]);
 
   // Automatically bump updatedAt on the active Review whenever its annotations or point groups are mutated
   const prevReviewMutationRef = useRef<{
@@ -485,6 +1556,7 @@ export default function App() {
       dimensions: project?.dimensions,
       pointGroups: project?.pointGroups,
     };
+    if (isActiveRevisionLocked || !canEditAnnotsets || applyingRemoteRef.current) return;
     if (!scopeKey || prev.scopeKey !== scopeKey) return;
     if (
       prev.dimensions === project?.dimensions &&
@@ -499,7 +1571,7 @@ export default function App() {
       cur
         ? {
             ...cur,
-            drawings: touchAnnotationRevision(
+            drawings: touchAnnotset(
               cur.drawings,
               targetDrawingId,
               targetRevisionId,
@@ -526,7 +1598,7 @@ export default function App() {
   }, [activeDrawingDimensions]);
 
   const drawingSwitchOptions = useMemo<DrawingSwitchOption[]>(() => {
-    if (!project) return [];
+    if (!project?.parts || !project?.drawings) return [];
     const partByDrawingId = new Map<string, Part>();
     for (const part of project.parts) {
       for (const drwId of part.drawingIds) {
@@ -543,63 +1615,30 @@ export default function App() {
         : drwTitle;
       return { id: drw.id, label };
     });
-  }, [project]);
+  }, [project?.parts, project?.drawings]);
 
-  const compareReviewOptions = useMemo<CompareReviewOption[]>(() => {
-    if (!project || !activeDrawingId) return [];
-    const orderedDrawings: DrawingEntry[] = [
-      ...activePartDrawings,
-      ...project.drawings.filter(
-        (d) => !activePartDrawings.some((ap) => ap.id === d.id),
-      ),
-    ];
-    const options: CompareReviewOption[] = [];
-    for (const drw of orderedDrawings) {
-      const drawingLabel = drw.version?.trim()
-        ? `Version: ${drw.version.trim()}`
-        : drw.filename;
-      const revisions =
-        drw.annotationRevisions && drw.annotationRevisions.length > 0
-          ? drw.annotationRevisions
-          : [
-              {
-                id: makeDefaultAnnotationRevisionId(drw.id),
-                name: "Review 1",
-                createdAt: "",
-                updatedAt: "",
-              },
-            ];
-      for (const rev of revisions) {
-        if (
-          drw.id === activeDrawingId &&
-          rev.id === resolvedActiveRevisionId
-        ) {
-          continue;
-        }
-        const count =
-          dimCountByRevision.get(`${drw.id}:${rev.id}`) ??
-          project.dimensions.filter(
-            (d) =>
-              d.drawingId === drw.id &&
-              (d.annotationRevisionId ??
-                makeDefaultAnnotationRevisionId(drw.id)) === rev.id,
-          ).length;
-        options.push({
-          drawingId: drw.id,
-          revisionId: rev.id,
-          drawingLabel,
-          revisionLabel: rev.name,
-          annotationCount: count,
-          isSameDrawing: drw.id === activeDrawingId,
-        });
-      }
-    }
-    return options;
+  const compareAnnotsetOptions = useMemo<CompareAnnotsetOption[]>(() => {
+    if (!project?.drawings || !project?.dimensions || !activeDrawingId) return [];
+    const sortedPartDrawings = sortDrawings(
+      activePartDrawings,
+      projectDrawingSortMode,
+    );
+    const groups = buildCompareDrawingGroups({
+      partDrawings: sortedPartDrawings,
+      activeDrawingId,
+      activeAnnotsetId: resolvedActiveRevisionId,
+      latestDrawingId: activePartLatestDrawingId,
+      dimCountByRevision,
+    });
+    return groups.flatMap((g) => g.annotsets);
   }, [
-    project,
+    project?.drawings,
+    project?.dimensions,
     activeDrawingId,
     resolvedActiveRevisionId,
     activePartDrawings,
+    projectDrawingSortMode,
+    activePartLatestDrawingId,
     dimCountByRevision,
   ]);
 
@@ -613,8 +1652,32 @@ export default function App() {
     setStatus({ kind, text });
   }, []);
 
+  useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => {
+      const action = resolveUiZoomShortcut(e);
+      if (!action) return;
+      e.preventDefault();
+      const nextZoom =
+        action === "reset"
+          ? DEFAULT_UI_ZOOM
+          : stepUiZoom(appSettings.uiZoom, action);
+      if (nextZoom !== appSettings.uiZoom) {
+        handleUpdateAppSettings({ uiZoom: nextZoom });
+      }
+      showStatus(
+        "info",
+        t("status.uiZoomChanged", { percent: formatUiZoomPercent(nextZoom) }),
+      );
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [appSettings.uiZoom, handleUpdateAppSettings, showStatus, t]);
+
   const handleStartCompare = useCallback(
     async (baseDrawingId: string, baseRevisionId: string) => {
+      if (!activePartDrawings.some((d) => d.id === baseDrawingId)) {
+        return;
+      }
       const seq = ++compareLoadSeqRef.current;
       try {
         let bytes: Uint8Array;
@@ -636,7 +1699,7 @@ export default function App() {
         );
       }
     },
-    [activeDrawingId, pdfBytes, showStatus],
+    [activePartDrawings, activeDrawingId, pdfBytes, showStatus],
   );
 
   const compareBaseDrawing = useMemo(() => {
@@ -648,13 +1711,13 @@ export default function App() {
 
   const compareBaseDimensions = useMemo(() => {
     if (!project || !compareTarget) return [];
-    const defaultRevId = makeDefaultAnnotationRevisionId(
+    const defaultRevId = makeDefaultAnnotsetId(
       compareTarget.drawingId,
     );
     return project.dimensions.filter(
       (d) =>
         d.drawingId === compareTarget.drawingId &&
-        (d.annotationRevisionId ?? defaultRevId) === compareTarget.revisionId,
+        (d.annotsetId ?? defaultRevId) === compareTarget.revisionId,
     );
   }, [project, compareTarget]);
 
@@ -666,16 +1729,18 @@ export default function App() {
 
   const confirmDiscardIfDirty = useCallback(async (): Promise<boolean> => {
     if (!isDirty) return true;
-    return confirmAction(
-      "You have unsaved changes. Discard them and continue?",
-      { title: "Unsaved Changes", kind: "warning" },
-    );
-  }, [isDirty]);
+    return confirmAction(t("app.confirmDiscardChanges"), {
+      title: t("app.unsavedChangesTitle"),
+      kind: "warning",
+    });
+  }, [isDirty, t]);
 
   const handleNewProject = useCallback(async () => {
     if (!(await confirmDiscardIfDirty())) return;
     try {
       await clearDrawings();
+      await clearProjectPassword();
+      await releaseProjectLock();
     } catch {
       // Ignore outside Tauri runtime
     }
@@ -683,6 +1748,7 @@ export default function App() {
     drawingLoadSeqRef.current += 1;
     setProject(fresh);
     setProjectFilePath(null);
+    setIsProjectEncrypted(false);
     setSelectedPartId(null);
     setActivePartId(null);
     setDrawingSidebarView("drawings");
@@ -692,67 +1758,107 @@ export default function App() {
     setSelectedDimensionId(null);
     setEditingDimensionId(null);
     setPlacingDimensionId(null);
+    setAutoEditDrawingVersionRequest(null);
+    setActiveMetrologyDesignId(null);
+    setActiveMetrologySubModule("design");
+    setActiveMetrologyDimensionId(null);
     setIsDirty(false);
     setActiveModule("project");
-    showStatus("info", "Created new project");
-  }, [confirmDiscardIfDirty, showStatus]);
+    showStatus("info", t("app.statusCreatedProject"));
+  }, [confirmDiscardIfDirty, showStatus, t]);
 
-  const handleOpenProject = useCallback(async () => {
-    if (!(await confirmDiscardIfDirty())) return;
-    try {
-      const path = await pickOpenProjectFile();
-      if (!path) return;
-      const opened = await openProject(path);
-      const normalized = normalizeLoadedProject(opened.project);
-      const ws = normalized.workspaceState ?? null;
+  const recordRecentProject = useCallback(
+    (entry: RecentProjectEntry | null) => {
+      if (!entry) return;
+      recentProjectsTouchedRef.current = true;
+      void upsertRecentProjectSetting(entry).then((nextRecent) => {
+        setAppSettings((prev) => ({ ...prev, recentProjects: nextRecent }));
+      });
+    },
+    [],
+  );
 
-      // Resolve remembered drawing & load its PDF bytes if different from backend default
-      const validDrawingIds = new Set(normalized.drawings.map((d) => d.id));
-      const restoredDrawingId =
-        ws?.activeDrawingId && validDrawingIds.has(ws.activeDrawingId)
-          ? ws.activeDrawingId
-          : opened.activeDrawingId;
+  const handleRemoveRecentProject = useCallback((id: string) => {
+    recentProjectsTouchedRef.current = true;
+    void removeRecentProjectSetting(id).then((nextRecent) => {
+      setAppSettings((prev) => ({ ...prev, recentProjects: nextRecent }));
+    });
+  }, []);
 
-      let restoredPdfBytes = opened.pdfBytes;
-      if (restoredDrawingId && restoredDrawingId !== opened.activeDrawingId) {
-        try {
-          restoredPdfBytes = await getDrawingBytes(restoredDrawingId);
-        } catch {
-          restoredPdfBytes = opened.pdfBytes;
+  const openProjectFromPath = useCallback(
+    async (
+      path: string,
+      options?: { forceUnlock?: boolean; password?: string },
+    ): Promise<boolean> => {
+      try {
+        if (await focusProjectWindowIfOpen(path)) {
+          return true;
         }
-      }
+        await latestWorkspaceFlushRef.current?.();
+        await closeAllDetachedWindows();
+        syncedChildLabelsRef.current.clear();
+        lastBroadcastProjectRef.current = null;
+        lastBroadcastMetaRef.current = "";
+        setDetachedModules(new Set());
+        setOpenPartWindows({});
+        resetTabsState();
+        const opened = await openProject(path, options);
+        setIsProjectEncrypted(Boolean(opened.isEncrypted));
+        setPasswordModalState(null);
+      const normalized = normalizeLoadedProject(opened.project);
+      const localWs = await loadLocalWorkspaceState(
+        buildWorkspaceStateKey({ projectId: normalized.projectId }),
+      );
+      const ws = localWs ?? normalized.workspaceState ?? null;
+
+      // Resolve remembered part & drawing consistently
+      const validDrawingIds = new Set(normalized.drawings.map((d) => d.id));
+      const {
+        activePartId: initialPartId,
+        selectedPartId: initialSelectedPartId,
+        activeDrawingId: restoredDrawingId,
+      } = resolveRestoredPartAndDrawing({
+        parts: normalized.parts,
+        drawings: normalized.drawings,
+        workspaceState: ws,
+        fallbackDrawingId: opened.activeDrawingId,
+      });
+
+      const restoredPdfBytes: Uint8Array | null = opened.pdfBytes ?? null;
 
       const restoredDrawing = restoredDrawingId
         ? normalized.drawings.find((d) => d.id === restoredDrawingId) ?? null
         : null;
       const restoredRevId =
-        ws?.activeAnnotationRevisionId &&
-        restoredDrawing?.annotationRevisions?.some(
-          (r) => r.id === ws.activeAnnotationRevisionId,
+        ws?.activeAnnotsetId &&
+        restoredDrawing?.annotsets?.some(
+          (r) => r.id === ws.activeAnnotsetId,
         )
-          ? ws.activeAnnotationRevisionId
-          : resolveLatestAnnotationRevisionId(restoredDrawing);
+          ? ws.activeAnnotsetId
+          : resolveLatestAnnotsetId(restoredDrawing);
 
-      const validPartIds = new Set(normalized.parts.map((p) => p.id));
-      const ownerPart = restoredDrawingId
-        ? normalized.parts.find((p) => p.drawingIds.includes(restoredDrawingId))
-        : undefined;
-      const initialPartId =
-        ws?.activePartId && validPartIds.has(ws.activePartId)
-          ? ws.activePartId
-          : ownerPart?.id ?? normalized.parts[0]?.id ?? null;
-
+      const rawWsModule = ws?.activeModule as string | undefined;
       const restoredModule: ActiveModule =
-        ws?.activeModule === "drawing" ||
-        ws?.activeModule === "annotations" ||
-        ws?.activeModule === "project"
-          ? ws.activeModule
-          : "project";
+        rawWsModule === "drawing" || rawWsModule === "annotations"
+          ? "drawing"
+          : rawWsModule === "metrology" ||
+              rawWsModule === "measurement" ||
+              rawWsModule === "project"
+            ? rawWsModule
+            : "project";
 
       const restoredSidebarView: "drawings" | "dimensions" =
         ws?.drawingSidebarView === "dimensions" && restoredDrawingId
           ? "dimensions"
           : "drawings";
+
+      const restoredReviewMode: DrawingAnnotsetMode =
+        ws?.drawingAnnotsetMode === "pages" ||
+        ws?.drawingAnnotsetMode === "grid" ||
+        ws?.drawingAnnotsetMode === "annotation" ||
+        ws?.drawingAnnotsetMode === "discussion"
+          ? ws.drawingAnnotsetMode
+          : "annotation";
 
       const restoredSortMode: DrawingSortMode =
         ws?.drawingSortMode === "alpha_asc" ||
@@ -769,11 +1875,51 @@ export default function App() {
       drawingLoadSeqRef.current += 1;
       setProject(normalized);
       setProjectFilePath(path);
-      setSelectedPartId(initialPartId);
+      setSelectedPartId(initialSelectedPartId);
       setActivePartId(initialPartId);
       setDrawingSidebarView(restoredSidebarView);
+      setDrawingAnnotsetMode(restoredReviewMode);
+      setGridAddAxis(null);
       setActiveDrawingId(restoredDrawingId);
-      setActiveAnnotationRevisionId(restoredRevId);
+      setActiveAnnotsetId(restoredRevId);
+      const validMeasIds = new Set(
+        (normalized.measurements ?? []).map((m) => m.id),
+      );
+      setActiveMeasurementDatasetId(
+        ws?.activeMeasurementDatasetId &&
+          validMeasIds.has(ws.activeMeasurementDatasetId)
+          ? ws.activeMeasurementDatasetId
+          : (normalized.measurements ?? []).find(
+              (m) => m.partId === initialPartId,
+            )?.id ?? null,
+      );
+      setMeasurementKindTab(normalizeMeasurementViewTab(ws?.measurementKindTab));
+      const validMtdIds = new Set(
+        (normalized.metrologyDesigns ?? []).map((d) => d.id),
+      );
+      setActiveMetrologyDesignId(
+        ws?.activeMetrologyDesignId && validMtdIds.has(ws.activeMetrologyDesignId)
+          ? ws.activeMetrologyDesignId
+          : (normalized.metrologyDesigns ?? []).find(
+              (d) => d.partId === initialPartId,
+            )?.id ?? null,
+      );
+      const rawSub = ws?.activeMetrologySubModule as string | undefined;
+      setActiveMetrologySubModule(
+        rawSub === "verify" || rawSub === "verification"
+          ? "verify"
+          : rawSub === "analyze" || rawSub === "msa"
+            ? "analyze"
+            : "design",
+      );
+      setActiveMetrologyDimensionId(ws?.activeMetrologyDimensionId ?? null);
+      setMetrologySidebarView(
+        ws?.metrologySidebarView === "detail" &&
+          ws?.activeMetrologyDesignId &&
+          validMtdIds.has(ws.activeMetrologyDesignId)
+          ? "detail"
+          : "designs",
+      );
       setPdfBytes(restoredPdfBytes);
       setProjectDrawingSortMode(restoredSortMode);
       setExpandedDrawingIds(restoredExpanded);
@@ -790,14 +1936,21 @@ export default function App() {
               (d.drawingId ?? d.marker?.drawingId ?? null) ===
                 restoredDrawingId &&
               (!restoredRevId ||
-                (d.annotationRevisionId ?? restoredRevId) === restoredRevId),
+                (d.annotsetId ?? restoredRevId) === restoredRevId),
           )
         : undefined;
       setSelectedDimensionId(firstDrwDim?.id ?? null);
       setEditingDimensionId(null);
       setPlacingDimensionId(null);
+      setAutoEditDrawingVersionRequest(null);
       setIsDirty(false);
       setActiveModule(restoredModule);
+      recordRecentProject(
+        createLocalRecentProjectEntry({
+          name: normalized.name,
+          filePath: path,
+        }),
+      );
 
       // Seed snapshot ref with restored values so saving immediately without scrolling preserves them
       viewportSnapshotRef.current = {
@@ -829,6 +1982,29 @@ export default function App() {
         annotationsScrollTop:
           typeof ws?.annotationsScrollTop === "number"
             ? ws.annotationsScrollTop
+            : null,
+        annotationsSearchQuery:
+          typeof ws?.annotationsSearchQuery === "string"
+            ? ws.annotationsSearchQuery
+            : "",
+        annotationsEditScrollLeft:
+          typeof ws?.annotationsEditScrollLeft === "number"
+            ? ws.annotationsEditScrollLeft
+            : null,
+        annotationsEditScrollTop:
+          typeof ws?.annotationsEditScrollTop === "number"
+            ? ws.annotationsEditScrollTop
+            : null,
+        annotationsColWidths: ws?.annotationsColWidths
+          ? { ...ws.annotationsColWidths }
+          : {},
+        measurementScrollLeft:
+          typeof ws?.measurementScrollLeft === "number"
+            ? ws.measurementScrollLeft
+            : null,
+        measurementScrollTop:
+          typeof ws?.measurementScrollTop === "number"
+            ? ws.measurementScrollTop
             : null,
       };
 
@@ -879,23 +2055,285 @@ export default function App() {
       if (
         ws?.annotationsMode ||
         ws?.annotationsCategory ||
-        typeof ws?.annotationsScrollTop === "number"
+        typeof ws?.annotationsScrollTop === "number" ||
+        typeof ws?.annotationsSearchQuery === "string" ||
+        typeof ws?.annotationsEditScrollLeft === "number" ||
+        typeof ws?.annotationsEditScrollTop === "number" ||
+        ws?.annotationsColWidths
       ) {
-        setAnnotationsRestoreState({
-          key: restoreKey,
-          mode: ws?.annotationsMode === "edit" ? "edit" : "view",
-          category: ws?.annotationsCategory ?? "all",
-          scrollTop: ws?.annotationsScrollTop ?? 0,
-        });
+        setAnnotationsRestoreState(buildAnnotationsRestoreState(ws, restoreKey));
       } else {
         setAnnotationsRestoreState(null);
       }
 
-      showStatus("info", `Opened project "${normalized.name}"`);
+      if (
+        typeof ws?.measurementScrollLeft === "number" ||
+        typeof ws?.measurementScrollTop === "number"
+      ) {
+        setMeasurementRestoreScroll({
+          key: restoreKey,
+          scrollLeft: ws?.measurementScrollLeft ?? 0,
+          scrollTop: ws?.measurementScrollTop ?? 0,
+        });
+      } else {
+        setMeasurementRestoreScroll(null);
+      }
+
+      const mw = ws?.multiWindow;
+      if (mw) {
+        if (mw.hostBounds) {
+          void applyWindowBounds(mw.hostBounds);
+        }
+        const restoredTabs = restorePersistedTabsState({
+          persistedTabsByModule: mw.tabsByModule,
+          persistedActiveTabIdByModule: mw.activeTabIdByModule,
+          project: normalized,
+          fallbackSeed: {
+            partId: initialPartId,
+            drawingId: restoredDrawingId,
+            annotsetId: restoredRevId,
+            currentPage: restoredPage,
+            drawingSidebarView: restoredSidebarView,
+            drawingAnnotsetMode: restoredReviewMode,
+            metrologyDesignId:
+              ws?.activeMetrologyDesignId && validMtdIds.has(ws.activeMetrologyDesignId)
+                ? ws.activeMetrologyDesignId
+                : null,
+            metrologySubModule:
+              rawSub === "verify" || rawSub === "verification"
+                ? "verify"
+                : rawSub === "analyze" || rawSub === "msa"
+                  ? "analyze"
+                  : "design",
+            metrologySidebarView:
+              ws?.metrologySidebarView === "detail" &&
+              ws?.activeMetrologyDesignId &&
+              validMtdIds.has(ws.activeMetrologyDesignId)
+                ? "detail"
+                : "designs",
+            measurementDatasetId:
+              ws?.activeMeasurementDatasetId &&
+              validMeasIds.has(ws.activeMeasurementDatasetId)
+                ? ws.activeMeasurementDatasetId
+                : null,
+            measurementKindTab: normalizeMeasurementViewTab(ws?.measurementKindTab),
+          },
+        });
+        tabViewportMapRef.current = {};
+        for (const list of Object.values(restoredTabs.tabsByModule)) {
+          for (const tab of list) {
+            if (tab.viewport) {
+              tabViewportMapRef.current[tab.id] = { ...tab.viewport };
+            }
+          }
+        }
+        setTabsByModule(restoredTabs.tabsByModule);
+        setActiveTabIdByModule(restoredTabs.activeTabIdByModule);
+
+        const nextDetachedMods = new Set<DetachableModule>();
+        for (const dm of mw.detachedModules ?? []) {
+          if (isDetachableModule(dm.module)) {
+            nextDetachedMods.add(dm.module);
+            void openModuleWindow({
+              module: dm.module,
+              projectName: resolveWindowTitleLabel(path, normalized.name),
+              moduleLabel: moduleDisplayLabelRef.current(dm.module),
+              bounds: dm.bounds ?? null,
+            });
+          }
+        }
+        setDetachedModules(nextDetachedMods);
+
+        for (const dt of mw.detachedTabs ?? []) {
+          if (!isTabbedModule(dt.module)) continue;
+          const mod = dt.module;
+          const targetTab = restoredTabs.tabsByModule[mod].find(
+            (t) => t.id === dt.tabId,
+          );
+          if (!targetTab) continue;
+          void openModuleWindow({
+            module: mod,
+            tabId: targetTab.id,
+            projectName: resolveWindowTitleLabel(path, normalized.name),
+            moduleLabel: moduleDisplayLabelRef.current(mod),
+            bounds: dt.bounds ?? null,
+          }).then((label) => {
+            if (!label) return;
+            setTabsByModule((prev) => ({
+              ...prev,
+              [mod]: prev[mod].map((t) =>
+                t.id === targetTab.id
+                  ? { ...t, detachedWindowLabel: label }
+                  : t,
+              ),
+            }));
+          });
+        }
+
+        const nextPartWins: Record<string, string> = {};
+        for (const pw of mw.partWindows ?? []) {
+          const targetPart = normalized.parts.find((p) => p.id === pw.partId);
+          if (!targetPart) continue;
+          void openPartWindow({
+            partId: pw.partId,
+            projectName: resolveWindowTitleLabel(path, normalized.name),
+            partName: targetPart.name.trim() || t("app.untitledPart"),
+            bounds: pw.bounds ?? null,
+          }).then((label) => {
+            if (!label) return;
+            nextPartWins[pw.partId] = label;
+            setOpenPartWindows((prev) => ({ ...prev, [pw.partId]: label }));
+          });
+        }
+      }
+
+      showStatus("info", t("app.statusOpenedProject", { name: normalized.name }));
+      return true;
+    } catch (err) {
+      const pwErr = parseQonePasswordError(err);
+      if (pwErr === "password_required" || pwErr === "wrong_password") {
+        setPasswordModalState({
+          mode: "unlock",
+          path,
+          forceUnlock: options?.forceUnlock,
+          errorMessage:
+            pwErr === "wrong_password" ? t("security.wrongPassword") : null,
+        });
+        return false;
+      }
+      setPasswordModalState(null);
+      const conflict = parseProjectLockConflict(err);
+      if (conflict) {
+        setPendingLockConflict(conflict);
+        return false;
+      }
+      showStatus("error", err instanceof Error ? err.message : String(err));
+      return false;
+    }
+    },
+    [appSettings.drawingSortMode, showStatus, t],
+  );
+
+  const handleForceUnlockOpen = useCallback(async () => {
+    if (!pendingLockConflict || isForceUnlocking) return;
+    const targetPath = pendingLockConflict.path;
+    setIsForceUnlocking(true);
+    try {
+      await openProjectFromPath(targetPath, { forceUnlock: true });
+      setPendingLockConflict(null);
+    } finally {
+      setIsForceUnlocking(false);
+    }
+  }, [isForceUnlocking, openProjectFromPath, pendingLockConflict]);
+
+  const handleOpenProject = useCallback(async () => {
+    if (!(await confirmDiscardIfDirty())) return;
+    try {
+      const path = await pickOpenProjectFile({
+        title: t("dialog.openProjectTitle"),
+        filterName: t("dialog.projectFilter"),
+      });
+      if (!path) return;
+      await openProjectFromPath(path);
     } catch (err) {
       showStatus("error", err instanceof Error ? err.message : String(err));
     }
-  }, [confirmDiscardIfDirty, appSettings.drawingSortMode, showStatus]);
+  }, [confirmDiscardIfDirty, openProjectFromPath, showStatus, t]);
+
+  const startupProjectCheckedRef = useRef(false);
+  useEffect(() => {
+    if (isSubWindow || startupProjectCheckedRef.current) return;
+    startupProjectCheckedRef.current = true;
+    void takeStartupProjectPath().then((startupPath) => {
+      if (startupPath) {
+        void openProjectFromPath(startupPath);
+      }
+    });
+  }, [isSubWindow, openProjectFromPath]);
+
+  useEffect(() => {
+    if (isSubWindow) return;
+    let unlisten: (() => void) | null = null;
+    let disposed = false;
+
+    try {
+      void getCurrentWindow()
+        .listen<string>("qone://open-project-file", (event) => {
+          const targetPath = event.payload;
+          if (!targetPath) return;
+          void openProjectFromPath(targetPath);
+        })
+        .then((fn) => {
+          if (disposed) {
+            fn();
+          } else {
+            unlisten = fn;
+          }
+        })
+        .catch(() => {
+          // Ignore outside Tauri runtime
+        });
+    } catch {
+      // Ignore outside Tauri runtime
+    }
+
+    return () => {
+      disposed = true;
+      if (unlisten) unlisten();
+    };
+  }, [openProjectFromPath]);
+
+  handleDroppedProjectPathsRef.current = async (paths: string[]) => {
+    const resolved = resolveDroppedProjectFile(paths);
+    if (resolved.kind === "empty") return;
+    if (resolved.kind === "invalid") {
+      showStatus("error", t("app.dropProjectUnsupportedDesc"));
+      return;
+    }
+    if (isHandlingFileDropRef.current) return;
+    isHandlingFileDropRef.current = true;
+    try {
+      if (!(await confirmDiscardIfDirty())) return;
+      await openProjectFromPath(resolved.path);
+    } catch (err) {
+      showStatus("error", err instanceof Error ? err.message : String(err));
+    } finally {
+      isHandlingFileDropRef.current = false;
+    }
+  };
+
+  useEffect(() => {
+    let unlisten: (() => void) | null = null;
+    let disposed = false;
+
+    void getCurrentWebview()
+      .onDragDropEvent((event) => {
+        if (event.payload.type === "enter") {
+          const resolved = resolveDroppedProjectFile(event.payload.paths);
+          setFileDropOverlay(resolved.kind === "empty" ? null : resolved);
+        } else if (event.payload.type === "leave") {
+          setFileDropOverlay(null);
+        } else if (event.payload.type === "drop") {
+          setFileDropOverlay(null);
+          void handleDroppedProjectPathsRef.current(event.payload.paths);
+        }
+      })
+      .then((fn) => {
+        if (disposed) {
+          fn();
+        } else {
+          unlisten = fn;
+        }
+      })
+      .catch(() => {
+        // Ignore outside Tauri runtime
+      });
+
+    return () => {
+      disposed = true;
+      if (unlisten) unlisten();
+    };
+  }, []);
 
   const persistProject = useCallback(
     async (forcePrompt: boolean, silent = false) => {
@@ -905,7 +2343,10 @@ export default function App() {
         let targetPath = forcePrompt ? null : projectFilePath;
         if (!targetPath) {
           if (silent) return;
-          targetPath = await pickSaveProjectFile(project.name);
+          targetPath = await pickSaveProjectFile(project.name, {
+            title: t("dialog.saveProjectTitle"),
+            filterName: t("dialog.projectFilter"),
+          });
           if (!targetPath) return;
         }
         const revisionAtSaveStart = editRevisionRef.current;
@@ -934,8 +2375,9 @@ export default function App() {
           activeModule,
           activePartId,
           activeDrawingId,
-          activeAnnotationRevisionId: resolvedActiveRevisionId,
+          activeAnnotsetId: resolvedActiveRevisionId,
           drawingSidebarView,
+          drawingAnnotsetMode,
           drawingSortMode: projectDrawingSortMode,
           expandedDrawingIds,
           pdfZoom: vp.pdfZoom ?? zoom,
@@ -949,21 +2391,43 @@ export default function App() {
           annotationsMode: vp.annotationsMode,
           annotationsCategory: vp.annotationsCategory,
           annotationsScrollTop: vp.annotationsScrollTop,
+          annotationsSearchQuery: vp.annotationsSearchQuery,
+          annotationsEditScrollLeft: vp.annotationsEditScrollLeft,
+          annotationsEditScrollTop: vp.annotationsEditScrollTop,
+          annotationsColWidths: vp.annotationsColWidths,
+          activeMeasurementDatasetId,
+          measurementKindTab,
+          measurementScrollLeft: vp.measurementScrollLeft,
+          measurementScrollTop: vp.measurementScrollTop,
+          activeMetrologyDesignId,
+          activeMetrologySubModule,
+          activeMetrologyDimensionId,
+          metrologySidebarView,
         };
         const snapshot: ProjectData = {
           ...project,
           name: resolvedProjectName,
           updatedAt: savedAt,
-          workspaceState,
+          workspaceState: undefined,
         };
         await saveProject(targetPath, snapshot);
+        recordRecentProject(
+          createLocalRecentProjectEntry({
+            name: resolvedProjectName,
+            filePath: targetPath,
+          }),
+        );
+        void saveLocalWorkspaceState(
+          buildWorkspaceStateKey({ projectId: project.projectId }),
+          { ...workspaceState, selectedPartId },
+        );
         setProject((prev) =>
           prev
             ? {
                 ...prev,
                 name: resolvedProjectName,
                 updatedAt: savedAt,
-                workspaceState,
+                workspaceState: undefined,
               }
             : prev,
         );
@@ -978,9 +2442,31 @@ export default function App() {
         }
         if (!silent) {
           const displayName = targetPath.split(/[\\/]/).pop() ?? targetPath;
-          showStatus("info", `Saved project to ${displayName}`);
+          showStatus("info", t("app.statusSavedProject", { name: displayName }));
         }
       } catch (err) {
+        const lockLost = parseProjectLockLost(err);
+        if (lockLost) {
+          showStatus(
+            "error",
+            t("projectLock.lockLostError", {
+              name: extractProjectFilename(lockLost.path),
+              holder: formatLockHolderSummary(lockLost.currentHolder),
+            }),
+          );
+          return;
+        }
+        const lockConflict = parseProjectLockConflict(err);
+        if (lockConflict) {
+          showStatus(
+            "error",
+            t("projectLock.saveTargetLockedError", {
+              name: extractProjectFilename(lockConflict.path),
+              holder: formatLockHolderSummary(lockConflict.holder),
+            }),
+          );
+          return;
+        }
         showStatus("error", err instanceof Error ? err.message : String(err));
       } finally {
         isSavingRef.current = false;
@@ -994,6 +2480,7 @@ export default function App() {
       activeDrawingId,
       resolvedActiveRevisionId,
       drawingSidebarView,
+      drawingAnnotsetMode,
       projectDrawingSortMode,
       expandedDrawingIds,
       zoom,
@@ -1002,9 +2489,14 @@ export default function App() {
     ],
   );
 
-  // Debounced auto-save when enabled in Preferences (only for already-saved .qone projects)
+  const latestPersistProjectRef = useRef(persistProject);
+  latestPersistProjectRef.current = persistProject;
+
+  // Instant per-step auto-save for local .qone projects when enabled in Preferences
   useEffect(() => {
     if (
+      isSubWindow ||
+      remoteSession ||
       !appSettings.autoSaveEnabled ||
       !isDirty ||
       !project ||
@@ -1012,34 +2504,52 @@ export default function App() {
     ) {
       return;
     }
-    const delayMs = Math.max(1000, appSettings.autoSaveDelaySeconds * 1000);
     const timer = window.setTimeout(() => {
-      void persistProject(false, true);
-    }, delayMs);
+      if (localAutoSaveInFlightRef.current) {
+        localAutoSavePendingRef.current = true;
+        return;
+      }
+      localAutoSaveInFlightRef.current = true;
+      void (async () => {
+        try {
+          await latestPersistProjectRef.current(false, true);
+          while (localAutoSavePendingRef.current) {
+            localAutoSavePendingRef.current = false;
+            await latestPersistProjectRef.current(false, true);
+          }
+        } finally {
+          localAutoSaveInFlightRef.current = false;
+        }
+      })();
+    }, 1500);
     return () => window.clearTimeout(timer);
   }, [
+    remoteSession,
     appSettings.autoSaveEnabled,
-    appSettings.autoSaveDelaySeconds,
     isDirty,
     project,
     projectFilePath,
-    persistProject,
   ]);
 
   // Guard window close when there are unsaved changes
   useEffect(() => {
+    if (isSubWindow) return;
     let unlisten: (() => void) | null = null;
     try {
       const appWindow = getCurrentWindow();
       void appWindow
         .onCloseRequested(async (event) => {
-          if (!shouldBlockWindowClose(isDirtyRef.current)) return;
+          if (!shouldBlockWindowClose(isDirtyRef.current)) {
+            await latestWorkspaceFlushRef.current?.();
+            return;
+          }
           event.preventDefault();
           const discard = await confirmAction(
-            "You have unsaved changes. Discard them and close Q-One?",
-            { title: "Unsaved Changes", kind: "warning" },
+            t("app.confirmDiscardClose"),
+            { title: t("app.unsavedChangesTitle"), kind: "warning" },
           );
           if (discard) {
+            await latestWorkspaceFlushRef.current?.();
             isDirtyRef.current = false;
             await appWindow.destroy();
           }
@@ -1055,9 +2565,621 @@ export default function App() {
     };
   }, []);
 
+  const commitRemoteDirtyUnits = useCallback(async () => {
+    if (!remoteSession || !project || applyingRemoteRef.current) return;
+    if (remoteSyncInFlightRef.current) {
+      remoteSyncPendingRef.current = true;
+      return;
+    }
+    remoteSyncInFlightRef.current = true;
+    try {
+      const canCommitUnitKey = (unitKey: string): boolean => {
+        if (remoteSession.projectSummary.isProjectAdmin) return true;
+        const resolveDrawingOwnerPartId = (drwId: string): string | null =>
+          project.parts.find((p) => p.drawingIds.includes(drwId))?.id ?? null;
+
+        if (unitKey.startsWith("drawing:")) {
+          const pid = resolveDrawingOwnerPartId(unitKey.slice("drawing:".length));
+          return pid ? Boolean(remotePartCaps[pid]?.canManageDrawings) : false;
+        }
+        if (unitKey.startsWith("annotset:")) {
+          const drwId = unitKey.split(":")[1] ?? "";
+          const pid = resolveDrawingOwnerPartId(drwId);
+          return pid ? Boolean(remotePartCaps[pid]?.canManageAnnotsets) : false;
+        }
+        if (unitKey.startsWith("metrology:")) {
+          const desId = unitKey.slice("metrology:".length);
+          const des = (project.metrologyDesigns ?? []).find((d) => d.id === desId);
+          const pid =
+            des?.partId ??
+            (des?.drawingId ? resolveDrawingOwnerPartId(des.drawingId) : null) ??
+            activePartId;
+          return pid ? Boolean(remotePartCaps[pid]?.canManageMetrology) : false;
+        }
+        if (unitKey.startsWith("measurement:")) {
+          const dsId = unitKey.slice("measurement:".length);
+          const ds = (project.measurements ?? []).find((m) => m.id === dsId);
+          const pid =
+            ds?.partId ??
+            (ds?.drawingId ? resolveDrawingOwnerPartId(ds.drawingId) : null) ??
+            activePartId;
+          return pid ? Boolean(remotePartCaps[pid]?.canManageMeasurements) : false;
+        }
+        if (unitKey.startsWith("asset:")) {
+          return Object.values(remotePartCaps).some((c) => c.canEditContents);
+        }
+        return false;
+      };
+
+      const nextUnits = extractUnitsFromProject(project);
+      const isLockedImmutableUnit = (unitKey: string): boolean => {
+        const prevUnit = lastSyncedUnitsRef.current[unitKey] as
+          | { annotset?: { locked?: boolean }; locked?: boolean }
+          | undefined;
+        const nextUnit = nextUnits[unitKey] as
+          | { annotset?: { locked?: boolean }; locked?: boolean }
+          | undefined;
+        if (unitKey.startsWith("annotset:")) {
+          return Boolean(prevUnit?.annotset?.locked) && Boolean(nextUnit?.annotset?.locked);
+        }
+        if (unitKey.startsWith("metrology:")) {
+          return Boolean(prevUnit?.locked) && Boolean(nextUnit?.locked);
+        }
+        return false;
+      };
+
+      const dirtyKeys = diffDirtyUnits(lastSyncedUnitsRef.current, nextUnits).filter(
+        (k) => k !== "part_tree" && canCommitUnitKey(k) && !isLockedImmutableUnit(k),
+      );
+      const deletedKeys = diffDeletedUnits(lastSyncedUnitsRef.current, nextUnits).filter(
+        (k) => loadedUnitKeysRef.current.has(k) && canCommitUnitKey(k),
+      );
+      if (dirtyKeys.length === 0 && deletedKeys.length === 0) {
+        setIsDirty(false);
+        return;
+      }
+
+      for (const unitKey of dirtyKeys) {
+        const baseVersion = remoteUnitVersionsRef.current[unitKey] ?? 0;
+        const res = await remoteSession.client.call<ServerUnitEnvelope>("project.commitUnit", {
+          projectId: remoteSession.projectSummary.id,
+          unitKey,
+          baseVersion,
+          payload: nextUnits[unitKey],
+          summary: `Updated ${unitKey}`,
+        });
+        if (res.status === 200 && res.result) {
+          remoteUnitVersionsRef.current[unitKey] = res.result.version;
+          lastSyncedUnitsRef.current[unitKey] = nextUnits[unitKey];
+          loadedUnitKeysRef.current.add(unitKey);
+          setRemoteConflict((prev) => (prev?.unitKey === unitKey ? null : prev));
+        } else if (res.status === 409 && res.result) {
+          setRemoteConflict(res.result as unknown as ServerConflictPayload);
+          return;
+        } else {
+          setStatus({
+            kind: "error",
+            text: res.error ?? `Failed to sync ${unitKey}`,
+          });
+          return;
+        }
+      }
+
+      for (const unitKey of deletedKeys) {
+        const baseVersion = remoteUnitVersionsRef.current[unitKey] ?? 0;
+        const res = await remoteSession.client.call<{ ok: boolean; version?: number }>(
+          "project.deleteUnit",
+          {
+            projectId: remoteSession.projectSummary.id,
+            unitKey,
+            baseVersion,
+          },
+        );
+        if (res.status === 200) {
+          delete remoteUnitVersionsRef.current[unitKey];
+          delete lastSyncedUnitsRef.current[unitKey];
+          setRemoteConflict((prev) => (prev?.unitKey === unitKey ? null : prev));
+        } else if (res.status === 409 && res.result) {
+          setRemoteConflict(res.result as unknown as ServerConflictPayload);
+          return;
+        } else {
+          setStatus({
+            kind: "error",
+            text: res.error ?? `Failed to delete ${unitKey}`,
+          });
+          return;
+        }
+      }
+      setIsDirty(false);
+    } finally {
+      remoteSyncInFlightRef.current = false;
+      if (remoteSyncPendingRef.current) {
+        remoteSyncPendingRef.current = false;
+        void commitRemoteDirtyUnits();
+      }
+    }
+  }, [remoteSession, project]);
+
+  // Persist per-machine UI/workspace state locally (separate from .qone and settings.json)
+  const buildCurrentWorkspaceState = useCallback(
+    (boundsMap?: Record<string, PersistedWindowBoundsPayload>): ProjectWorkspaceState => {
+      const vp = viewportSnapshotRef.current;
+      const bounds = boundsMap ?? windowBoundsCacheRef.current;
+      const hostLabel = (() => {
+        try {
+          return getCurrentWindow().label;
+        } catch {
+          return "main";
+        }
+      })();
+
+      const serializedTabsByModule: Record<string, unknown[]> = {};
+      const detachedTabs: Array<{
+        module: string;
+        tabId: string;
+        bounds?: PersistedWindowBoundsPayload | null;
+      }> = [];
+      for (const [mod, list] of Object.entries(tabsByModuleRef.current)) {
+        serializedTabsByModule[mod] = list.map((tab) => {
+          const liveVp = tabViewportMapRef.current[tab.id] ?? tab.viewport;
+          if (tab.detachedWindowLabel) {
+            detachedTabs.push({
+              module: mod,
+              tabId: tab.id,
+              bounds: bounds[tab.detachedWindowLabel] ?? null,
+            });
+          }
+          return {
+            ...tab,
+            detachedWindowLabel: null,
+            viewport: liveVp,
+          };
+        });
+      }
+
+      const detachedModulesList = Array.from(detachedModulesRef.current).map(
+        (mod) => {
+          const childLabel = buildDetachedWindowLabel(hostLabel, mod);
+          return {
+            module: mod,
+            bounds: bounds[childLabel] ?? null,
+          };
+        },
+      );
+
+      const partWindowsList = Object.entries(openPartWindowsRef.current).map(
+        ([partId, label]) => ({
+          partId,
+          bounds: bounds[label] ?? null,
+        }),
+      );
+
+      return {
+        activeModule,
+        selectedPartId,
+        activePartId,
+        activeDrawingId,
+        activeAnnotsetId: resolvedActiveRevisionId,
+        drawingSidebarView,
+        drawingAnnotsetMode,
+        drawingSortMode: projectDrawingSortMode,
+        expandedDrawingIds,
+        pdfZoom: vp.pdfZoom ?? zoom,
+        pdfScrollLeft: vp.pdfScrollLeft,
+        pdfScrollTop: vp.pdfScrollTop,
+        pdfCurrentPage: vp.pdfCurrentPage ?? currentPage,
+        dimensionSidebarScrollTop: vp.dimensionSidebarScrollTop,
+        projectCanvasZoom: vp.projectCanvasZoom,
+        projectCanvasScrollLeft: vp.projectCanvasScrollLeft,
+        projectCanvasScrollTop: vp.projectCanvasScrollTop,
+        annotationsMode: vp.annotationsMode,
+        annotationsCategory: vp.annotationsCategory,
+        annotationsScrollTop: vp.annotationsScrollTop,
+        annotationsSearchQuery: vp.annotationsSearchQuery,
+        annotationsEditScrollLeft: vp.annotationsEditScrollLeft,
+        annotationsEditScrollTop: vp.annotationsEditScrollTop,
+        annotationsColWidths: vp.annotationsColWidths,
+        activeMeasurementDatasetId,
+        measurementKindTab,
+        measurementScrollLeft: vp.measurementScrollLeft,
+        measurementScrollTop: vp.measurementScrollTop,
+        activeMetrologyDesignId,
+        activeMetrologySubModule,
+        activeMetrologyDimensionId,
+        metrologySidebarView,
+        multiWindow: {
+          hostBounds: bounds.host ?? null,
+          tabsByModule: serializedTabsByModule,
+          activeTabIdByModule: activeTabIdByModuleRef.current,
+          detachedModules: detachedModulesList,
+          detachedTabs,
+          partWindows: partWindowsList,
+        },
+      };
+    },
+    [
+      activeModule,
+      selectedPartId,
+      activePartId,
+      activeDrawingId,
+      resolvedActiveRevisionId,
+      drawingSidebarView,
+      drawingAnnotsetMode,
+      projectDrawingSortMode,
+      expandedDrawingIds,
+      zoom,
+      currentPage,
+      activeMeasurementDatasetId,
+      measurementKindTab,
+      activeMetrologyDesignId,
+      activeMetrologySubModule,
+      activeMetrologyDimensionId,
+      metrologySidebarView,
+    ],
+  );
+
+  const latestWorkspaceFlushRef = useRef<(() => Promise<void>) | null>(null);
+  latestWorkspaceFlushRef.current =
+    !isSubWindow && project
+      ? async () => {
+          const bounds = await getProjectWindowBounds();
+          if (Object.keys(bounds).length > 0) {
+            windowBoundsCacheRef.current = bounds;
+          }
+          await saveLocalWorkspaceState(
+            buildWorkspaceStateKey({
+              projectId: project.projectId,
+              remoteServerFingerprint:
+                remoteSession?.serverInfo.fingerprint ?? null,
+            }),
+            buildCurrentWorkspaceState(bounds),
+          );
+        }
+      : null;
+
+  useEffect(() => {
+    if (isSubWindow || !project) return;
+    const key = buildWorkspaceStateKey({
+      projectId: project.projectId,
+      remoteServerFingerprint: remoteSession?.serverInfo.fingerprint ?? null,
+    });
+    const timer = window.setTimeout(() => {
+      void getProjectWindowBounds().then((bounds) => {
+        if (Object.keys(bounds).length > 0) {
+          windowBoundsCacheRef.current = bounds;
+        }
+        void saveLocalWorkspaceState(key, buildCurrentWorkspaceState(bounds));
+      });
+    }, 600);
+    return () => window.clearTimeout(timer);
+  }, [
+    isSubWindow,
+    project?.projectId,
+    remoteSession?.serverInfo.fingerprint,
+    buildCurrentWorkspaceState,
+    tabsByModule,
+    activeTabIdByModule,
+    detachedModules,
+    openPartWindows,
+  ]);
+
+  // Always auto-save every step when connected to Q-One Server
+  useEffect(() => {
+    if (!remoteSession || !project || applyingRemoteRef.current) return;
+    const timer = window.setTimeout(() => {
+      void commitRemoteDirtyUnits();
+    }, 200);
+    return () => window.clearTimeout(timer);
+  }, [remoteSession, project, commitRemoteDirtyUnits]);
+
+  const handleOpenRemoteProject = useCallback(
+    async (ctx: ConnectedServerContext) => {
+      await latestWorkspaceFlushRef.current?.();
+      const hydrationSeq = ++remoteHydrationSeqRef.current;
+      const outlineRes = await ctx.client.call<ServerProjectOutline>("project.outline", {
+        projectId: ctx.projectSummary.id,
+      });
+      if (outlineRes.status !== 200 || !outlineRes.result) {
+        throw new Error(outlineRes.error ?? "Failed to load remote project outline.");
+      }
+      const outline = outlineRes.result;
+
+      // Stage 1: Fetch structural units (part_tree + drawing/asset metadata) in 1 batch RPC for instant open
+      const stage1Res = await ctx.client.call<{ units: ServerUnitEnvelope[] }>(
+        "project.getUnitsBatch",
+        {
+          projectId: outline.id,
+          prefixes: ["part_tree", "drawing:", "asset:"],
+        },
+      );
+      if (stage1Res.status !== 200 || !stage1Res.result) {
+        throw new Error(stage1Res.error ?? "Failed to load project structure.");
+      }
+      const stage1Envelopes = stage1Res.result.units;
+      const { project: assembled, versions } = assembleProjectFromUnits(outline, stage1Envelopes);
+
+      clearRemoteCachedBlobs();
+      loadedUnitKeysRef.current = new Set(stage1Envelopes.map((u) => u.unitKey));
+      remoteProjectRef.current = assembled;
+      setRemoteBlobResolver({
+        cacheNamespace: `${ctx.serverInfo.fingerprint}|${outline.id}`,
+        fetchBlob: async (archivePath: string) => {
+          const bRes = await ctx.client.call<{ bytesBase64: string }>("project.getBlob", {
+            projectId: outline.id,
+            archivePath,
+          });
+          if (bRes.status !== 200 || !bRes.result) {
+            throw new Error(bRes.error ?? `Failed to load blob ${archivePath}`);
+          }
+          return fromBase64(bRes.result.bytesBase64);
+        },
+        resolveDrawingPath: (drawingId: string) =>
+          remoteProjectRef.current?.drawings.find((d) => d.id === drawingId)?.archivePath ?? null,
+        resolveAssetPath: (assetId: string) =>
+          remoteProjectRef.current?.assets?.find((a) => a.id === assetId)?.archivePath ?? null,
+      });
+
+      const remoteWs = await loadLocalWorkspaceState(
+        buildWorkspaceStateKey({
+          projectId: outline.id,
+          remoteServerFingerprint: ctx.serverInfo.fingerprint,
+        }),
+      );
+      restoredRemoteWsRef.current = remoteWs;
+
+      remoteUnitVersionsRef.current = versions;
+      lastSyncedUnitsRef.current = extractUnitsFromProject(assembled);
+      setRemotePartCaps(outline.partCapabilities ?? {});
+      setRemoteConflict(null);
+      setRemotePresence([]);
+      setRemoteSession(ctx);
+      setProject(assembled);
+      setProjectFilePath(null);
+      setIsProjectEncrypted(ctx.serverInfo.encryptedMode);
+
+      const validDrwIds = new Set(assembled.drawings.map((d) => d.id));
+      const {
+        activePartId: restoredActivePart,
+        selectedPartId: restoredSelectedPart,
+        activeDrawingId: restoredDrwId,
+      } = resolveRestoredPartAndDrawing({
+        parts: assembled.parts,
+        drawings: assembled.drawings,
+        workspaceState: remoteWs,
+      });
+      const restoredDrw = restoredDrwId
+        ? assembled.drawings.find((d) => d.id === restoredDrwId) ?? null
+        : null;
+      const rawRemoteMod = remoteWs?.activeModule as string | undefined;
+      const restoredMod: ActiveModule =
+        rawRemoteMod === "drawing" || rawRemoteMod === "annotations"
+          ? "drawing"
+          : rawRemoteMod === "metrology" ||
+              rawRemoteMod === "measurement" ||
+              rawRemoteMod === "project"
+            ? rawRemoteMod
+            : "project";
+
+      setSelectedPartId(restoredSelectedPart);
+      setActivePartId(restoredActivePart);
+      setActiveDrawingId(restoredDrwId);
+      setActiveAnnotsetId(
+        remoteWs?.activeAnnotsetId &&
+          restoredDrw?.annotsets?.some((r) => r.id === remoteWs.activeAnnotsetId)
+          ? remoteWs.activeAnnotsetId
+          : restoredDrw?.latestAnnotsetId ?? restoredDrw?.annotsets?.[0]?.id ?? null,
+      );
+      setDrawingSidebarView(
+        remoteWs?.drawingSidebarView === "dimensions" && restoredDrwId
+          ? "dimensions"
+          : "drawings",
+      );
+      setDrawingAnnotsetMode(
+        remoteWs?.drawingAnnotsetMode === "pages" ||
+          remoteWs?.drawingAnnotsetMode === "grid" ||
+          remoteWs?.drawingAnnotsetMode === "annotation" ||
+          remoteWs?.drawingAnnotsetMode === "discussion"
+          ? remoteWs.drawingAnnotsetMode
+          : "annotation",
+      );
+      setExpandedDrawingIds(
+        Array.isArray(remoteWs?.expandedDrawingIds)
+          ? remoteWs!.expandedDrawingIds.filter((id) => validDrwIds.has(id))
+          : [],
+      );
+      if (typeof remoteWs?.pdfZoom === "number") {
+        setZoom(remoteWs.pdfZoom);
+      }
+      setCurrentPage(
+        typeof remoteWs?.pdfCurrentPage === "number" && remoteWs.pdfCurrentPage >= 1
+          ? remoteWs.pdfCurrentPage
+          : 1,
+      );
+      setMeasurementKindTab(normalizeMeasurementViewTab(remoteWs?.measurementKindTab));
+      setActiveMetrologySubModule(
+        remoteWs?.activeMetrologySubModule === "verify" ||
+          remoteWs?.activeMetrologySubModule === "analyze" ||
+          remoteWs?.activeMetrologySubModule === "design"
+          ? remoteWs.activeMetrologySubModule
+          : "design",
+      );
+      setActiveModule(restoredMod);
+      setPdfBytes(null);
+      setIsDirty(false);
+      recordRecentProject(
+        createRemoteRecentProjectEntry({
+          name: assembled.name || ctx.projectSummary.name,
+          serverId: ctx.connection.id,
+          serverLabel: ctx.connection.label,
+          serverUrl: ctx.connection.url,
+          projectId: ctx.projectSummary.id,
+        }),
+      );
+      if (remoteWs?.multiWindow?.hostBounds) {
+        void applyWindowBounds(remoteWs.multiWindow.hostBounds);
+      }
+      if (remoteWs?.multiWindow?.tabsByModule) {
+        const restoredRemoteTabs = restorePersistedTabsState({
+          persistedTabsByModule: remoteWs.multiWindow.tabsByModule,
+          persistedActiveTabIdByModule: remoteWs.multiWindow.activeTabIdByModule,
+          project: assembled,
+          fallbackSeed: {
+            partId: restoredActivePart,
+            drawingId: restoredDrwId,
+          },
+        });
+        tabViewportMapRef.current = {};
+        for (const list of Object.values(restoredRemoteTabs.tabsByModule)) {
+          for (const tab of list) {
+            if (tab.viewport) {
+              tabViewportMapRef.current[tab.id] = { ...tab.viewport };
+            }
+          }
+        }
+        setTabsByModule(restoredRemoteTabs.tabsByModule);
+        setActiveTabIdByModule(restoredRemoteTabs.activeTabIdByModule);
+      }
+
+      // Stage 2: Hydrate remaining units (annotsets, metrology, measurements) in background chunks
+      const remainingKeys = outline.units
+        .map((u) => u.unitKey)
+        .filter((k) => !loadedUnitKeysRef.current.has(k));
+      if (remainingKeys.length > 0) {
+        void (async () => {
+          const CHUNK_SIZE = 50;
+          for (let i = 0; i < remainingKeys.length; i += CHUNK_SIZE) {
+            if (remoteHydrationSeqRef.current !== hydrationSeq) return;
+            const chunk = remainingKeys.slice(i, i + CHUNK_SIZE);
+            try {
+              const res = await ctx.client.call<{ units: ServerUnitEnvelope[] }>(
+                "project.getUnitsBatch",
+                {
+                  projectId: outline.id,
+                  unitKeys: chunk,
+                },
+              );
+              if (remoteHydrationSeqRef.current !== hydrationSeq) return;
+              if (res.status !== 200 || !res.result) continue;
+              const batch = res.result.units;
+              for (const env of batch) {
+                remoteUnitVersionsRef.current[env.unitKey] = env.version;
+                lastSyncedUnitsRef.current[env.unitKey] = env.payload;
+                loadedUnitKeysRef.current.add(env.unitKey);
+              }
+              applyingRemoteRef.current = true;
+              setProject((prev) => {
+                if (!prev) return prev;
+                let next = prev;
+                for (const env of batch) {
+                  next = applyRemoteUnitUpdate(next, env.unitKey, env.payload);
+                }
+                remoteProjectRef.current = next;
+                const pendingWs = restoredRemoteWsRef.current;
+                if (pendingWs) {
+                  if (pendingWs.activeAnnotsetId) {
+                    const drw = next.drawings.find((d) => d.id === restoredDrwId);
+                    if (drw?.annotsets?.some((a) => a.id === pendingWs.activeAnnotsetId)) {
+                      setActiveAnnotsetId(pendingWs.activeAnnotsetId);
+                    }
+                  }
+                  if (
+                    pendingWs.activeMeasurementDatasetId &&
+                    (next.measurements ?? []).some(
+                      (m) => m.id === pendingWs.activeMeasurementDatasetId,
+                    )
+                  ) {
+                    setActiveMeasurementDatasetId(pendingWs.activeMeasurementDatasetId);
+                  }
+                  if (
+                    pendingWs.activeMetrologyDesignId &&
+                    (next.metrologyDesigns ?? []).some(
+                      (d) => d.id === pendingWs.activeMetrologyDesignId,
+                    )
+                  ) {
+                    setActiveMetrologyDesignId(pendingWs.activeMetrologyDesignId);
+                  }
+                  if (pendingWs.activeMetrologyDimensionId) {
+                    setActiveMetrologyDimensionId(pendingWs.activeMetrologyDimensionId);
+                  }
+                }
+                return next;
+              });
+              window.setTimeout(() => {
+                applyingRemoteRef.current = false;
+              }, 100);
+            } catch {
+              // Best-effort background hydration
+            }
+          }
+        })();
+      }
+
+      ctx.client.connectWs(outline.id, (ev) => {
+        if (ev.type === "unitUpdated" && ev.project_id === outline.id) {
+          if (ev.unit_data === null) {
+            delete remoteUnitVersionsRef.current[ev.unit_key];
+            delete lastSyncedUnitsRef.current[ev.unit_key];
+          } else {
+            remoteUnitVersionsRef.current[ev.unit_key] = ev.new_version;
+            lastSyncedUnitsRef.current[ev.unit_key] = ev.unit_data;
+          }
+          applyingRemoteRef.current = true;
+          setProject((prev) =>
+            prev ? applyRemoteUnitUpdate(prev, ev.unit_key, ev.unit_data) : prev,
+          );
+          window.setTimeout(() => {
+            applyingRemoteRef.current = false;
+          }, 0);
+        } else if (ev.type === "presence" && ev.project_id === outline.id) {
+          setRemotePresence((prev) => {
+            const others = prev.filter((p) => p.userId !== ev.user_id);
+            return [
+              ...others,
+              {
+                userId: ev.user_id,
+                username: ev.username,
+                activeUnitKey: ev.active_unit_key,
+              },
+            ];
+          });
+        }
+      });
+    },
+    [],
+  );
+
   const handleSave = useCallback(() => {
+    if (detachedContext) {
+      void relayWindowMessage(
+        detachedContext.hostWindowLabel,
+        MODULE_SYNC_PATCH_EVENT,
+        {
+          kind: "save",
+          sourceWindow: getCurrentWindow().label,
+          sourceModule: detachedContext.module,
+        } satisfies ModuleSyncPatchPayload,
+      );
+      return;
+    }
+    if (partWindowContext) {
+      void relayWindowMessage(
+        partWindowContext.hostWindowLabel,
+        MODULE_SYNC_PATCH_EVENT,
+        {
+          kind: "save",
+          sourceWindow: getCurrentWindow().label,
+          sourceModule: "drawing",
+        } satisfies ModuleSyncPatchPayload,
+      );
+      return;
+    }
+    if (remoteSession) {
+      void commitRemoteDirtyUnits();
+      showStatus("info", t("server.autoSaveActiveNotice"));
+      return;
+    }
     void persistProject(false);
-  }, [persistProject]);
+  }, [remoteSession, commitRemoteDirtyUnits, persistProject, showStatus, t]);
 
   const handleSaveAs = useCallback(() => {
     void persistProject(true);
@@ -1066,14 +3188,35 @@ export default function App() {
   const handleCloseProject = useCallback(async () => {
     if (!project) return;
     if (!(await confirmDiscardIfDirty())) return;
+    await latestWorkspaceFlushRef.current?.();
+    await closeAllDetachedWindows();
+    syncedChildLabelsRef.current.clear();
+    lastBroadcastProjectRef.current = null;
+    lastBroadcastMetaRef.current = "";
+    setDetachedModules(new Set());
+    setOpenPartWindows({});
+    resetTabsState();
+    restoredRemoteWsRef.current = null;
     try {
       await clearDrawings();
+      await clearProjectPassword();
+      await releaseProjectLock();
     } catch {
       // ignore outside Tauri
     }
+    remoteSession?.client.disconnectWs();
+    remoteHydrationSeqRef.current += 1;
+    loadedUnitKeysRef.current.clear();
+    remoteProjectRef.current = null;
+    clearRemoteCachedBlobs();
+    setRemotePartCaps({});
+    setRemoteSession(null);
+    setRemotePresence([]);
+    setRemoteConflict(null);
     drawingLoadSeqRef.current += 1;
     setProject(null);
     setProjectFilePath(null);
+    setIsProjectEncrypted(false);
     setSelectedPartId(null);
     setActivePartId(null);
     setDrawingSidebarView("drawings");
@@ -1083,9 +3226,13 @@ export default function App() {
     setSelectedDimensionId(null);
     setEditingDimensionId(null);
     setPlacingDimensionId(null);
+    setAutoEditDrawingVersionRequest(null);
+    setActiveMetrologyDesignId(null);
+    setActiveMetrologySubModule("design");
+    setActiveMetrologyDimensionId(null);
     setIsDirty(false);
-    showStatus("info", "Project closed");
-  }, [project, confirmDiscardIfDirty, showStatus]);
+    showStatus("info", t("app.statusProjectClosed"));
+  }, [project, remoteSession, buildCurrentWorkspaceState, confirmDiscardIfDirty, showStatus, t]);
 
   // Project / BOM handlers
   const handleRenameProject = useCallback(
@@ -1147,21 +3294,38 @@ export default function App() {
       if (!project) return;
       const targetPart = project.parts.find((p) => p.id === partId);
       const partLabel = targetPart?.name.trim() || "Untitled Part";
-      const preview = deletePartSubtree(project.parts, partId);
+      const preview = deletePart(project.parts, partId);
+      if (preview.removedPartIds.length === 0) return;
       const removedSet = new Set(preview.removedDrawingIds);
       const affectedDims = project.dimensions.filter((d) =>
         removedSet.has(d.drawingId ?? d.marker?.drawingId ?? ""),
       ).length;
 
-      const hasNestedImpact =
-        preview.removedPartIds.length > 1 ||
-        preview.removedDrawingIds.length > 0 ||
-        affectedDims > 0;
-      const message = hasNestedImpact
-        ? `Delete "${partLabel}" along with ${preview.removedPartIds.length - 1} sub-part(s), ${preview.removedDrawingIds.length} drawing(s), and ${affectedDims} dimension(s)?`
-        : `Delete part "${partLabel}"?`;
+      const detachedChildren = preview.detachedChildIds.length;
+      const removedDrawings = preview.removedDrawingIds.length;
+      const hasDrawingsImpact = removedDrawings > 0 || affectedDims > 0;
+      const message =
+        detachedChildren > 0 && hasDrawingsImpact
+          ? t("app.confirmDeletePartWithChildrenAndDrawings", {
+              partLabel,
+              subParts: detachedChildren,
+              drawings: removedDrawings,
+              dimensions: affectedDims,
+            })
+          : detachedChildren > 0
+            ? t("app.confirmDeletePartWithChildren", {
+                partLabel,
+                subParts: detachedChildren,
+              })
+            : hasDrawingsImpact
+              ? t("app.confirmDeletePartWithDrawings", {
+                  partLabel,
+                  drawings: removedDrawings,
+                  dimensions: affectedDims,
+                })
+              : t("app.confirmDeletePart", { partLabel });
       const ok = await confirmAction(message, {
-        title: "Delete Part",
+        title: t("app.deletePartTitle"),
         kind: "warning",
       });
       if (!ok) return;
@@ -1176,12 +3340,15 @@ export default function App() {
 
       setProject((prev) => {
         if (!prev) return prev;
+        const latest = deletePart(prev.parts, partId);
+        const latestRemovedSet = new Set(latest.removedDrawingIds);
         return {
           ...prev,
-          parts: preview.remainingParts,
-          drawings: prev.drawings.filter((d) => !removedSet.has(d.id)),
+          parts: latest.remainingParts,
+          drawings: prev.drawings.filter((d) => !latestRemovedSet.has(d.id)),
           dimensions: prev.dimensions.filter(
-            (d) => !removedSet.has(d.drawingId ?? d.marker?.drawingId ?? ""),
+            (d) =>
+              !latestRemovedSet.has(d.drawingId ?? d.marker?.drawingId ?? ""),
           ),
         };
       });
@@ -1206,13 +3373,16 @@ export default function App() {
   );
 
   const handleAttachPdf = useCallback(
-    async (partId: string) => {
+    async (partId: string, options?: { autoEditVersion?: boolean }) => {
       if (!project) return;
       try {
-        const path = await pickPdfFile();
+        const path = await pickPdfFile({
+          title: t("dialog.openPdfTitle"),
+          filterName: t("dialog.openPdfFilter"),
+        });
         if (!path) return;
         const imported = await importPdf(path);
-        const defaultRevId = makeDefaultAnnotationRevisionId(
+        const defaultRevId = makeDefaultAnnotsetId(
           imported.drawingId,
         );
         const newDrawing = {
@@ -1221,10 +3391,10 @@ export default function App() {
           filename: imported.filename,
           archivePath: `drawings/${imported.drawingId}.pdf`,
           pageCount: 1,
-          annotationRevisions: [
-            createAnnotationRevision("Review 1", defaultRevId),
+          annotsets: [
+            createAnnotset("Annotset 1", defaultRevId),
           ],
-          latestAnnotationRevisionId: defaultRevId,
+          latestAnnotsetId: defaultRevId,
         };
         setProject((prev) => {
           if (!prev) return prev;
@@ -1241,12 +3411,19 @@ export default function App() {
         if (activePartId === partId) {
           drawingLoadSeqRef.current += 1;
           setActiveDrawingId(imported.drawingId);
-          setActiveAnnotationRevisionId(defaultRevId);
+          setActiveAnnotsetId(defaultRevId);
           setPdfBytes(imported.pdfBytes);
           setCurrentPage(1);
           setSelectedDimensionId(null);
           setPlacingDimensionId(null);
           setFitRequestKey((k) => k + 1);
+          if (options?.autoEditVersion) {
+            autoEditVersionTokenRef.current += 1;
+            setAutoEditDrawingVersionRequest({
+              drawingId: imported.drawingId,
+              token: autoEditVersionTokenRef.current,
+            });
+          }
         }
         markDirty();
         showStatus("info", `Attached "${imported.filename}"`);
@@ -1309,23 +3486,37 @@ export default function App() {
   );
 
   const handleDuplicateAnnotationRevision = useCallback(
-    (drawingId: string, sourceRevisionId: string) => {
-      if (!project) return;
+    (drawingId: string, sourceRevisionId: string): string | null => {
+      if (!project) return null;
       const drawing = project.drawings.find((d) => d.id === drawingId);
-      if (!drawing) return;
-      const revisions = drawing.annotationRevisions ?? [];
+      if (!drawing) return null;
+      const revisions = drawing.annotsets ?? [];
       const sourceRev = revisions.find((r) => r.id === sourceRevisionId);
-      const newRev = createAnnotationRevision(
-        nextAnnotationRevisionName(revisions),
-      );
-      const { clonedDimensions, clonedPointGroups } =
-        duplicateAnnotationRevisionData({
+      const baseNewRev = createAnnotset(nextAnnotsetName(revisions));
+      const { clonedDimensions, clonedPointGroups, dimIdMap } =
+        duplicateAnnotsetData({
           drawingId,
-          sourceRevisionId,
-          targetRevisionId: newRev.id,
+          sourceAnnotsetId: sourceRevisionId,
+          targetAnnotsetId: baseNewRev.id,
           dimensions: project.dimensions,
           pointGroups: project.pointGroups ?? [],
         });
+      const newRev = {
+        ...baseNewRev,
+        pageGrids: sourceRev?.pageGrids
+          ? sourceRev.pageGrids.map((g) => ({
+              ...g,
+              xLines: [...g.xLines],
+              yLines: [...g.yLines],
+              bounds: g.bounds ? { ...g.bounds } : g.bounds,
+              rowLabels: g.rowLabels ? [...g.rowLabels] : undefined,
+              colLabels: g.colLabels ? [...g.colLabels] : undefined,
+            }))
+          : undefined,
+        discussions: sourceRev?.discussions
+          ? remapDiscussionMentions(sourceRev.discussions, dimIdMap)
+          : undefined,
+      };
 
       setProject((prev) => {
         if (!prev) return prev;
@@ -1335,7 +3526,7 @@ export default function App() {
             d.id === drawingId
               ? {
                   ...d,
-                  annotationRevisions: [...(d.annotationRevisions ?? []), newRev],
+                  annotsets: [...(d.annotsets ?? []), newRev],
                 }
               : d,
           ),
@@ -1348,23 +3539,524 @@ export default function App() {
         "info",
         `Duplicated "${sourceRev?.name ?? "Review"}" → "${newRev.name}" (${clonedDimensions.length} annotations)`,
       );
+      return newRev.id;
     },
     [project, markDirty, showStatus],
+  );
+
+  const handleSelectAnnotsetMode = useCallback(
+    (nextMode: DrawingAnnotsetMode) => {
+      if (editingDimensionId && nextMode !== "annotation") {
+        setEditingDimensionId(null);
+      }
+      if (placingDimensionId && nextMode !== "annotation") {
+        setPlacingDimensionId(null);
+      }
+      setGridAddAxis(null);
+      setDrawingAnnotsetMode(nextMode);
+    },
+    [editingDimensionId, placingDimensionId],
+  );
+
+  // Esc cancels grid line placement mode
+  useEffect(() => {
+    if (!gridAddAxis) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.isComposing) return;
+      if (e.key === "Escape") {
+        setGridAddAxis(null);
+      }
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [gridAddAxis]);
+
+  // Auto-clear temporary PDF highlight indicators from Discussion @mentions
+  useEffect(() => {
+    if (!highlightedGridCell) return;
+    const timer = window.setTimeout(() => setHighlightedGridCell(null), 4000);
+    return () => window.clearTimeout(timer);
+  }, [highlightedGridCell]);
+
+  useEffect(() => {
+    if (!highlightedPage) return;
+    const timer = window.setTimeout(() => setHighlightedPage(null), 2600);
+    return () => window.clearTimeout(timer);
+  }, [highlightedPage]);
+
+  const mutateActiveRevisionGrids = useCallback(
+    (updater: (prev: typeof activePageGrids) => typeof activePageGrids) => {
+      if (!activeDrawingId || !resolvedActiveRevisionId || isActiveRevisionLocked) {
+        return;
+      }
+      setProject((prev) => {
+        if (!prev) return prev;
+        return {
+          ...prev,
+          drawings: updateAnnotsetPageGrids(
+            prev.drawings,
+            activeDrawingId,
+            resolvedActiveRevisionId,
+            updater,
+          ),
+        };
+      });
+      markDirty();
+    },
+    [activeDrawingId, resolvedActiveRevisionId, isActiveRevisionLocked, markDirty],
+  );
+
+  const handleAddGridLine = useCallback(
+    (page: number, axis: "x" | "y", value: number) => {
+      mutateActiveRevisionGrids((prev) => {
+        const current = prev.find((g) => g.page === page) ?? null;
+        return upsertPageGrid(prev, addGridLine(current, page, axis, value), page);
+      });
+    },
+    [mutateActiveRevisionGrids],
+  );
+
+  const handleMoveGridLine = useCallback(
+    (page: number, axis: "x" | "y", index: number, nextValue: number) => {
+      mutateActiveRevisionGrids((prev) => {
+        const current = prev.find((g) => g.page === page);
+        if (!current) return prev;
+        return upsertPageGrid(
+          prev,
+          moveGridLine(current, axis, index, nextValue),
+          page,
+        );
+      });
+    },
+    [mutateActiveRevisionGrids],
+  );
+
+  const handleRemoveGridLine = useCallback(
+    (page: number, axis: "x" | "y", index: number) => {
+      mutateActiveRevisionGrids((prev) => {
+        const current = prev.find((g) => g.page === page);
+        if (!current) return prev;
+        return upsertPageGrid(
+          prev,
+          removeGridLine(current, axis, index),
+          page,
+        );
+      });
+    },
+    [mutateActiveRevisionGrids],
+  );
+
+  const handleClearPageGrid = useCallback(
+    (page: number) => {
+      mutateActiveRevisionGrids((prev) => upsertPageGrid(prev, null, page));
+    },
+    [mutateActiveRevisionGrids],
+  );
+
+  const handleCopyPageGrid = useCallback(
+    (page: number) => {
+      const source = activePageGrids.find((g) => g.page === page);
+      if (!source) return;
+      const snapshot = copyPageGridToPage(source, page);
+      const sourceLabel = formatPageGridSummary(snapshot);
+      setCopiedPageGrid({ grid: snapshot, sourceLabel });
+      showStatus(
+        "info",
+        t("gridMode.copiedGridToast", {
+          page,
+          rows: snapshot.yLines.length + 1,
+          cols: snapshot.xLines.length + 1,
+        }),
+      );
+    },
+    [activePageGrids, showStatus, t],
+  );
+
+  const handlePastePageGrid = useCallback(
+    (targetPage: number) => {
+      if (!copiedPageGrid || isActiveRevisionLocked) return;
+      mutateActiveRevisionGrids((prev) =>
+        upsertPageGrid(
+          prev,
+          copyPageGridToPage(copiedPageGrid.grid, targetPage),
+          targetPage,
+        ),
+      );
+      setCurrentPage(targetPage);
+      setScrollToPageRequest({ page: targetPage, key: Date.now() });
+      showStatus(
+        "info",
+        t("gridMode.pastedToPage", {
+          source: copiedPageGrid.sourceLabel,
+          target: targetPage,
+        }),
+      );
+    },
+    [copiedPageGrid, isActiveRevisionLocked, mutateActiveRevisionGrids, showStatus, t],
+  );
+
+  const handleTogglePageDirection = useCallback(
+    (page: number, axis: "row" | "col") => {
+      mutateActiveRevisionGrids((prev) => {
+        const current = prev.find((g) => g.page === page);
+        if (!current) return prev;
+        const updated =
+          axis === "row"
+            ? {
+                ...current,
+                rowDirection: (
+                  current.rowDirection === "bottom_to_top"
+                    ? "top_to_bottom"
+                    : "bottom_to_top"
+                ) as GridRowDirection,
+                rowLabels: undefined,
+              }
+            : {
+                ...current,
+                colDirection: (
+                  current.colDirection === "right_to_left"
+                    ? "left_to_right"
+                    : "right_to_left"
+                ) as GridColDirection,
+                colLabels: undefined,
+              };
+        return upsertPageGrid(prev, updated, page);
+      });
+    },
+    [mutateActiveRevisionGrids],
+  );
+
+  const handleRenameGridLabel = useCallback(
+    (page: number, axis: "row" | "col", index: number, nextLabel: string) => {
+      mutateActiveRevisionGrids((prev) => {
+        const current = prev.find((g) => g.page === page);
+        if (!current) return prev;
+        return upsertPageGrid(
+          prev,
+          renameGridLabel(current, axis, index, nextLabel),
+          page,
+        );
+      });
+    },
+    [mutateActiveRevisionGrids],
+  );
+
+  const extractPdfPageBorderItems = useCallback(
+    async (
+      pdfDoc: PDFDocumentProxy,
+      page: number,
+    ): Promise<PdfBorderTextItem[]> => {
+      if (page < 1 || page > pdfDoc.numPages) return [];
+      const pdfPage = await pdfDoc.getPage(page);
+      const viewport = pdfPage.getViewport({ scale: 1 });
+      const textContent = await pdfPage.getTextContent();
+      const vw = Math.max(1, viewport.width);
+      const vh = Math.max(1, viewport.height);
+      const items: PdfBorderTextItem[] = [];
+      for (const raw of textContent.items) {
+        if (!("str" in raw) || !raw.str.trim()) continue;
+        const tx = Util.transform(viewport.transform, raw.transform);
+        const fontHeight = Math.max(1, Math.hypot(tx[2], tx[3]) || raw.height || 10);
+        const w = Math.max(1, raw.width || fontHeight * 0.6);
+        const x = tx[4] / vw;
+        const y = (tx[5] - fontHeight) / vh;
+        items.push({
+          text: raw.str,
+          x,
+          y,
+          width: w / vw,
+          height: fontHeight / vh,
+        });
+      }
+      return items;
+    },
+    [],
+  );
+
+  const handleAutoGridPage = useCallback(
+    async (
+      page: number,
+      fallbackRows = 4,
+      fallbackCols = 4,
+      rowDirection: GridRowDirection = "top_to_bottom",
+      colDirection: GridColDirection = "left_to_right",
+    ) => {
+      if (!activeDrawingId || !resolvedActiveRevisionId || isActiveRevisionLocked) {
+        return;
+      }
+      let detected = null;
+      if (pdfBytes && pdfBytes.length > 0) {
+        let pdfDoc: PDFDocumentProxy | null = null;
+        try {
+          pdfDoc = await getDocument({ data: pdfBytes.slice() }).promise;
+          const items = await extractPdfPageBorderItems(pdfDoc, page);
+          detected = detectPageGridFromTextItems(page, items);
+        } catch {
+          detected = null;
+        } finally {
+          if (pdfDoc) {
+            void pdfDoc.destroy();
+          }
+        }
+      }
+
+      const nextGrid =
+        detected ??
+        createEvenPageGrid(page, fallbackRows, fallbackCols, {
+          rowDirection,
+          colDirection,
+        });
+
+      mutateActiveRevisionGrids((prev) => upsertPageGrid(prev, nextGrid, page));
+      showStatus(
+        "info",
+        detected
+          ? t("gridMode.autoDetectedToast", {
+              page,
+              rows: nextGrid.yLines.length + 1,
+              cols: nextGrid.xLines.length + 1,
+            })
+          : t("gridMode.autoEvenToast", {
+              page,
+              rows: nextGrid.yLines.length + 1,
+              cols: nextGrid.xLines.length + 1,
+            }),
+      );
+    },
+    [
+      activeDrawingId,
+      resolvedActiveRevisionId,
+      isActiveRevisionLocked,
+      pdfBytes,
+      extractPdfPageBorderItems,
+      mutateActiveRevisionGrids,
+      showStatus,
+      t,
+    ],
+  );
+
+  const handleAutoGridAllPages = useCallback(async () => {
+    if (
+      !activeDrawingId ||
+      !resolvedActiveRevisionId ||
+      isActiveRevisionLocked ||
+      pageCount <= 0
+    ) {
+      return;
+    }
+    let pdfDoc: PDFDocumentProxy | null = null;
+    const generated: Array<{ page: number; grid: ReturnType<typeof createEvenPageGrid>; detected: boolean }> = [];
+    try {
+      if (pdfBytes && pdfBytes.length > 0) {
+        pdfDoc = await getDocument({ data: pdfBytes.slice() }).promise;
+      }
+      for (let p = 1; p <= pageCount; p += 1) {
+        let detected = null;
+        if (pdfDoc) {
+          try {
+            const items = await extractPdfPageBorderItems(pdfDoc, p);
+            detected = detectPageGridFromTextItems(p, items);
+          } catch {
+            detected = null;
+          }
+        }
+        const grid = detected ?? createEvenPageGrid(p, 4, 4);
+        generated.push({ page: p, grid, detected: Boolean(detected) });
+      }
+    } finally {
+      if (pdfDoc) {
+        void pdfDoc.destroy();
+      }
+    }
+
+    mutateActiveRevisionGrids((prev) => {
+      let next = prev;
+      for (const item of generated) {
+        next = upsertPageGrid(next, item.grid, item.page);
+      }
+      return next;
+    });
+
+    const detectedCount = generated.filter((g) => g.detected).length;
+    showStatus(
+      "info",
+      t("gridMode.autoAllToast", {
+        total: generated.length,
+        detected: detectedCount,
+      }),
+    );
+  }, [
+    activeDrawingId,
+    resolvedActiveRevisionId,
+    isActiveRevisionLocked,
+    pageCount,
+    pdfBytes,
+    extractPdfPageBorderItems,
+    mutateActiveRevisionGrids,
+    showStatus,
+    t,
+  ]);
+
+  const mutateActiveRevisionDiscussions = useCallback(
+    (
+      updater: (prev: typeof activeDiscussions) => typeof activeDiscussions,
+    ) => {
+      if (
+        !activeDrawingId ||
+        !resolvedActiveRevisionId ||
+        isActiveRevisionLocked ||
+        !canEditAnnotsets
+      ) {
+        return;
+      }
+      setProject((prev) => {
+        if (!prev) return prev;
+        return {
+          ...prev,
+          drawings: updateAnnotsetDiscussions(
+            prev.drawings,
+            activeDrawingId,
+            resolvedActiveRevisionId,
+            updater,
+          ),
+        };
+      });
+      markDirty();
+    },
+    [
+      activeDrawingId,
+      resolvedActiveRevisionId,
+      isActiveRevisionLocked,
+      canEditAnnotsets,
+      markDirty,
+    ],
+  );
+
+  const handleAddDiscussion = useCallback(
+    (content: string, mentions: DiscussionMention[]) => {
+      mutateActiveRevisionDiscussions((prev) => [
+        ...prev,
+        createDiscussionThread(content, mentions),
+      ]);
+    },
+    [mutateActiveRevisionDiscussions],
+  );
+
+  const handleAddDiscussionComment = useCallback(
+    (threadId: string, content: string, mentions: DiscussionMention[]) => {
+      mutateActiveRevisionDiscussions((prev) =>
+        addDiscussionComment(prev, threadId, content, mentions),
+      );
+    },
+    [mutateActiveRevisionDiscussions],
+  );
+
+  const handleToggleDiscussionResolved = useCallback(
+    (threadId: string) => {
+      mutateActiveRevisionDiscussions((prev) =>
+        toggleDiscussionResolved(prev, threadId),
+      );
+    },
+    [mutateActiveRevisionDiscussions],
+  );
+
+  const handleDeleteDiscussion = useCallback(
+    (threadId: string) => {
+      mutateActiveRevisionDiscussions((prev) =>
+        deleteDiscussionThread(prev, threadId),
+      );
+    },
+    [mutateActiveRevisionDiscussions],
+  );
+
+  const handleDeleteDiscussionComment = useCallback(
+    (threadId: string, commentId: string) => {
+      mutateActiveRevisionDiscussions((prev) =>
+        deleteDiscussionComment(prev, threadId, commentId),
+      );
+    },
+    [mutateActiveRevisionDiscussions],
+  );
+
+  const handleFocusDiscussionMention = useCallback(
+    (mention: DiscussionMention) => {
+      if (mention.kind === "annotation") {
+        const dim = resolveDiscussionMentionDimension(
+          mention,
+          activeDrawingDimensions,
+        );
+        if (!dim) return;
+        setSelectedDimensionId(dim.id);
+        setSelectedDimensionIds([dim.id]);
+        if (dim.marker) {
+          setCurrentPage(dim.marker.page);
+          setScrollToPageRequest({
+            page: dim.marker.page,
+            marker: dim.marker,
+            key: Date.now(),
+          });
+        } else if (dim.page) {
+          setCurrentPage(dim.page);
+          setScrollToPageRequest({ page: dim.page, key: Date.now() });
+        }
+        return;
+      }
+
+      if (mention.kind === "grid" && mention.page && mention.zone) {
+        const cell = findGridCellRect(
+          activePageGrids,
+          mention.page,
+          mention.zone,
+        );
+        setCurrentPage(mention.page);
+        setHighlightedGridCell({
+          page: mention.page,
+          zone: mention.zone,
+          key: Date.now(),
+        });
+        setScrollToPageRequest({
+          page: mention.page,
+          marker:
+            cell && activeDrawingId
+              ? {
+                  drawingId: activeDrawingId,
+                  page: mention.page,
+                  x: cell.x,
+                  y: cell.y,
+                  width: cell.width,
+                  height: cell.height,
+                }
+              : undefined,
+          key: Date.now(),
+        });
+        return;
+      }
+
+      if (mention.kind === "page" && mention.page) {
+        setCurrentPage(mention.page);
+        setHighlightedPage({ page: mention.page, key: Date.now() });
+        setScrollToPageRequest({ page: mention.page, key: Date.now() });
+      }
+    },
+    [activeDrawingDimensions, activePageGrids, activeDrawingId],
   );
 
   const handleCopyAnnotationRevision = useCallback(
     (drawingId: string, revisionId: string) => {
       if (!project) return;
       const drawing = project.drawings.find((d) => d.id === drawingId);
-      const rev = drawing?.annotationRevisions?.find(
+      const rev = drawing?.annotsets?.find(
         (r) => r.id === revisionId,
       );
       if (!drawing || !rev) return;
-      setCopiedReview({
+      const payload = buildAnnotsetClipboardPayload({
         drawingId,
-        revisionId,
-        reviewName: rev.name,
+        annotset: rev,
+        dimensions: project.dimensions,
+        pointGroups: project.pointGroups ?? [],
       });
+      setCopiedAnnotset(payload);
+      void setSharedAnnotsetClipboard(payload);
       showStatus(
         "info",
         `Copied "${rev.name}" — right-click any drawing version to paste`,
@@ -1375,37 +4067,21 @@ export default function App() {
 
   const handlePasteAnnotationRevision = useCallback(
     (targetDrawingId: string) => {
-      if (!project || !copiedReview) return;
-      const sourceDrawing = project.drawings.find(
-        (d) => d.id === copiedReview.drawingId,
-      );
-      const sourceRev = sourceDrawing?.annotationRevisions?.find(
-        (r) => r.id === copiedReview.revisionId,
-      );
+      if (!project || !copiedAnnotset) return;
       const targetDrawing = project.drawings.find(
         (d) => d.id === targetDrawingId,
       );
-      if (!sourceDrawing || !sourceRev || !targetDrawing) {
-        setCopiedReview(null);
-        showStatus("error", "Copied review is no longer available");
+      if (!targetDrawing) {
+        showStatus("error", "Target drawing is no longer available");
         return;
       }
 
-      const targetRevisions = targetDrawing.annotationRevisions ?? [];
-      const uniqueName = resolveUniqueAnnotationRevisionName(
-        targetRevisions,
-        sourceRev.name,
-      );
-      const newRev = createAnnotationRevision(uniqueName);
-      const { clonedDimensions, clonedPointGroups } =
-        duplicateAnnotationRevisionData({
-          drawingId: copiedReview.drawingId,
+      const { annotset: newRev, clonedDimensions, clonedPointGroups } =
+        materializePastedAnnotset({
+          payload: copiedAnnotset,
           targetDrawingId,
           targetDrawingPageCount: targetDrawing.pageCount,
-          sourceRevisionId: copiedReview.revisionId,
-          targetRevisionId: newRev.id,
-          dimensions: project.dimensions,
-          pointGroups: project.pointGroups ?? [],
+          targetAnnotsets: targetDrawing.annotsets ?? [],
         });
 
       setProject((prev) => {
@@ -1416,7 +4092,7 @@ export default function App() {
             d.id === targetDrawingId
               ? {
                   ...d,
-                  annotationRevisions: [...(d.annotationRevisions ?? []), newRev],
+                  annotsets: [...(d.annotsets ?? []), newRev],
                 }
               : d,
           ),
@@ -1433,7 +4109,7 @@ export default function App() {
         `Pasted "${newRev.name}" into ${targetLabel} (${clonedDimensions.length} annotations)`,
       );
     },
-    [project, copiedReview, markDirty, showStatus],
+    [project, copiedAnnotset, markDirty, showStatus],
   );
 
   const handleCreateBlankAnnotationRevision = useCallback(
@@ -1441,9 +4117,9 @@ export default function App() {
       if (!project) return;
       const drawing = project.drawings.find((d) => d.id === drawingId);
       if (!drawing) return;
-      const revisions = drawing.annotationRevisions ?? [];
-      const newRev = createAnnotationRevision(
-        nextAnnotationRevisionName(revisions),
+      const revisions = drawing.annotsets ?? [];
+      const newRev = createAnnotset(
+        nextAnnotsetName(revisions),
       );
       setProject((prev) => {
         if (!prev) return prev;
@@ -1453,7 +4129,7 @@ export default function App() {
             d.id === drawingId
               ? {
                   ...d,
-                  annotationRevisions: [...(d.annotationRevisions ?? []), newRev],
+                  annotsets: [...(d.annotsets ?? []), newRev],
                 }
               : d,
           ),
@@ -1468,37 +4144,34 @@ export default function App() {
   const handleRenameAnnotationRevision = useCallback(
     (drawingId: string, revisionId: string, name: string) => {
       if (!project) return;
-      const trimmed = name.trim();
-      if (!trimmed) return;
-      const drawing = project.drawings.find((d) => d.id === drawingId);
-      if (!drawing) return;
-      const revisions = drawing.annotationRevisions ?? [];
-      if (hasAnnotationRevisionNameCollision(revisions, trimmed, revisionId)) {
+      const result = renameAnnotset(
+        project.drawings,
+        drawingId,
+        revisionId,
+        name,
+      );
+      if (result.status === "collision") {
         showStatus(
           "error",
-          `Review name "${trimmed}" already exists on this drawing`,
+          `Review name "${result.name}" already exists on this drawing`,
         );
         return;
       }
-      const current = revisions.find((r) => r.id === revisionId);
-      if (current && current.name === trimmed) return;
+      if (result.status !== "renamed") return;
       const now = new Date().toISOString();
       setProject((prev) => {
         if (!prev) return prev;
+        const applied = renameAnnotset(
+          prev.drawings,
+          drawingId,
+          revisionId,
+          result.name,
+          now,
+        );
+        if (applied.status !== "renamed") return prev;
         return {
           ...prev,
-          drawings: prev.drawings.map((d) =>
-            d.id === drawingId
-              ? {
-                  ...d,
-                  annotationRevisions: (d.annotationRevisions ?? []).map((r) =>
-                    r.id === revisionId
-                      ? { ...r, name: trimmed, updatedAt: now }
-                      : r,
-                  ),
-                }
-              : d,
-          ),
+          drawings: applied.drawings,
         };
       });
       markDirty();
@@ -1510,7 +4183,7 @@ export default function App() {
     (drawingId: string, revisionId: string) => {
       if (!project) return;
       const drawing = project.drawings.find((d) => d.id === drawingId);
-      const targetRev = drawing?.annotationRevisions?.find(
+      const targetRev = drawing?.annotsets?.find(
         (r) => r.id === revisionId,
       );
       setProject((prev) => {
@@ -1519,7 +4192,7 @@ export default function App() {
           ...prev,
           drawings: prev.drawings.map((d) =>
             d.id === drawingId
-              ? { ...d, latestAnnotationRevisionId: revisionId }
+              ? { ...d, latestAnnotsetId: revisionId }
               : d,
           ),
         };
@@ -1537,31 +4210,57 @@ export default function App() {
       if (!project) return;
       const drawing = project.drawings.find((d) => d.id === drawingId);
       if (!drawing) return;
-      const revisions = drawing.annotationRevisions ?? [];
+      const revisions = drawing.annotsets ?? [];
       if (revisions.length <= 1) {
-        showStatus("info", "Cannot delete the only review on a drawing");
+        showStatus("info", t("app.statusCannotDeleteOnlyAnnotset"));
         return;
       }
       const targetRev = revisions.find((r) => r.id === revisionId);
       if (!targetRev) return;
+      const refs = findAnnotsetReferences(project, drawingId, revisionId);
+      if (refs.length > 0) {
+        const referrers = formatAnnotsetReferenceList(refs, {
+          metrology: t("app.annotsetRefMetrology"),
+          measurement: t("app.annotsetRefMeasurement"),
+        });
+        showStatus(
+          "error",
+          t("app.statusAnnotsetReferencedBy", { referrers }),
+        );
+        return;
+      }
 
       const count = project.dimensions.filter(
         (d) =>
           (d.drawingId ?? d.marker?.drawingId ?? null) === drawingId &&
-          d.annotationRevisionId === revisionId,
+          d.annotsetId === revisionId,
       ).length;
 
-      const confirmed = await confirmAction(
-        `Delete review "${targetRev.name}"${count > 0 ? ` and its ${count} annotation(s)` : ""}?`,
-        { title: "Delete Review", kind: "warning" },
-      );
+      const confirmMessage = targetRev.locked
+        ? count > 0
+          ? t("app.confirmDeleteLockedAnnotsetWithCount", {
+              name: targetRev.name,
+              count,
+            })
+          : t("app.confirmDeleteLockedAnnotset", { name: targetRev.name })
+        : count > 0
+          ? t("app.confirmDeleteAnnotsetWithCount", {
+              name: targetRev.name,
+              count,
+            })
+          : t("app.confirmDeleteAnnotset", { name: targetRev.name });
+
+      const confirmed = await confirmAction(confirmMessage, {
+        title: t("app.deleteAnnotsetTitle"),
+        kind: "warning",
+      });
       if (!confirmed) return;
 
       const remainingRevs = revisions.filter((r) => r.id !== revisionId);
       const nextLatestId =
-        drawing.latestAnnotationRevisionId === revisionId
+        drawing.latestAnnotsetId === revisionId
           ? remainingRevs[remainingRevs.length - 1]?.id ?? null
-          : drawing.latestAnnotationRevisionId ?? null;
+          : drawing.latestAnnotsetId ?? null;
 
       setProject((prev) => {
         if (!prev) return prev;
@@ -1571,8 +4270,8 @@ export default function App() {
             d.id === drawingId
               ? {
                   ...d,
-                  annotationRevisions: remainingRevs,
-                  latestAnnotationRevisionId: nextLatestId,
+                  annotsets: remainingRevs,
+                  latestAnnotsetId: nextLatestId,
                 }
               : d,
           ),
@@ -1580,14 +4279,14 @@ export default function App() {
             (d) =>
               !(
                 (d.drawingId ?? d.marker?.drawingId ?? null) === drawingId &&
-                d.annotationRevisionId === revisionId
+                d.annotsetId === revisionId
               ),
           ),
           pointGroups: (prev.pointGroups ?? []).filter(
             (g) =>
               !(
                 g.drawingId === drawingId &&
-                g.annotationRevisionId === revisionId
+                g.annotsetId === revisionId
               ),
           ),
         };
@@ -1597,7 +4296,7 @@ export default function App() {
         activeDrawingId === drawingId &&
         resolvedActiveRevisionId === revisionId
       ) {
-        setActiveAnnotationRevisionId(nextLatestId);
+        setActiveAnnotsetId(nextLatestId);
         setSelectedDimensionId(null);
         setPlacingDimensionId(null);
         setEditingDimensionId(null);
@@ -1615,9 +4314,526 @@ export default function App() {
     ],
   );
 
+  const handleLockAnnotationRevision = useCallback(
+    async (drawingId: string, revisionId: string) => {
+      if (!project) return;
+      const drawing = project.drawings.find((d) => d.id === drawingId);
+      const rev = drawing?.annotsets?.find(
+        (r) => r.id === revisionId,
+      );
+      if (!drawing || !rev || rev.locked) return;
+
+      const confirmed = await confirmAction(
+        t("app.confirmLockAnnotset", { name: rev.name }),
+        { title: t("drawings.lockAnnotset"), kind: "warning" },
+      );
+      if (!confirmed) return;
+
+      const now = new Date().toISOString();
+      setProject((prev) => {
+        if (!prev) return prev;
+        return {
+          ...prev,
+          drawings: lockAnnotset(
+            prev.drawings,
+            drawingId,
+            revisionId,
+            now,
+          ),
+        };
+      });
+      if (
+        activeDrawingId === drawingId &&
+        resolvedActiveRevisionId === revisionId
+      ) {
+        setEditingDimensionId(null);
+        setPlacingDimensionId(null);
+        setPointEntrySession(null);
+        setPointCaptureState(null);
+      }
+      markDirty();
+      showStatus("info", t("app.statusLockedAnnotset", { name: rev.name }));
+    },
+    [
+      project,
+      activeDrawingId,
+      resolvedActiveRevisionId,
+      markDirty,
+      showStatus,
+      t,
+    ],
+  );
+
+  const handleCreateMeasurementDataset = useCallback(
+    (params: {
+      drawingId: string;
+      annotsetId: string;
+      type: MeasurementType;
+      name: string;
+    }) => {
+      if (!project || !activePartId) return;
+      const existing = (project.measurements ?? []).filter(
+        (m) => m.partId === activePartId,
+      );
+      const created = createMeasurementDataset({
+        partId: activePartId,
+        drawingId: params.drawingId,
+        annotsetId: params.annotsetId,
+        type: params.type,
+        name: params.name,
+        existingDatasets: existing,
+      });
+      setProject((prev) =>
+        prev
+          ? {
+              ...prev,
+              measurements: [...(prev.measurements ?? []), created],
+            }
+          : prev,
+      );
+      setActiveMeasurementDatasetId(created.id);
+      setMeasurementKindTab("scope");
+      markDirty();
+      showStatus("info", t("measurement.statusCreated", { name: created.name }));
+    },
+    [project, activePartId, markDirty, showStatus, t],
+  );
+
+  const handleUpdateMeasurementDataset = useCallback(
+    (updated: MeasurementDataset) => {
+      setProject((prev) => {
+        if (!prev) return prev;
+        return {
+          ...prev,
+          measurements: (prev.measurements ?? []).map((m) =>
+            m.id === updated.id ? updated : m,
+          ),
+        };
+      });
+      markDirty();
+    },
+    [markDirty],
+  );
+
+  const handleRenameMeasurementDataset = useCallback(
+    (datasetId: string, name: string) => {
+      if (!project) return;
+      const trimmed = name.trim();
+      if (!trimmed) return;
+      const target = (project.measurements ?? []).find(
+        (m) => m.id === datasetId,
+      );
+      if (!target || target.name === trimmed) return;
+      const siblings = (project.measurements ?? []).filter(
+        (m) => m.partId === target.partId,
+      );
+      const uniqueName = resolveUniqueMeasurementDatasetName(
+        siblings,
+        trimmed,
+        datasetId,
+      );
+      const now = new Date().toISOString();
+      setProject((prev) =>
+        prev
+          ? {
+              ...prev,
+              measurements: (prev.measurements ?? []).map((m) =>
+                m.id === datasetId
+                  ? { ...m, name: uniqueName, updatedAt: now }
+                  : m,
+              ),
+            }
+          : prev,
+      );
+      markDirty();
+    },
+    [project, markDirty],
+  );
+
+  const handleDuplicateMeasurementDataset = useCallback(
+    (datasetId: string) => {
+      if (!project) return;
+      const source = (project.measurements ?? []).find(
+        (m) => m.id === datasetId,
+      );
+      if (!source) return;
+      const siblings = (project.measurements ?? []).filter(
+        (m) => m.partId === source.partId,
+      );
+      const cloned = duplicateMeasurementDataset(source, siblings);
+      setProject((prev) =>
+        prev
+          ? {
+              ...prev,
+              measurements: [...(prev.measurements ?? []), cloned],
+            }
+          : prev,
+      );
+      setActiveMeasurementDatasetId(cloned.id);
+      markDirty();
+      showStatus(
+        "info",
+        t("measurement.statusDuplicated", { name: cloned.name }),
+      );
+    },
+    [project, markDirty, showStatus, t],
+  );
+
+  const handleChangeMeasurementDatasetType = useCallback(
+    (datasetId: string, nextType: MeasurementType) => {
+      if (!project) return;
+      const target = (project.measurements ?? []).find(
+        (m) => m.id === datasetId,
+      );
+      if (!target || target.type === nextType) return;
+      const now = new Date().toISOString();
+      setProject((prev) =>
+        prev
+          ? {
+              ...prev,
+              measurements: (prev.measurements ?? []).map((m) =>
+                m.id === datasetId
+                  ? changeMeasurementDatasetType(m, nextType, now)
+                  : m,
+              ),
+            }
+          : prev,
+      );
+      markDirty();
+      const typeLabel = t(
+        nextType === "fai"
+          ? "measurement.typeFai"
+          : nextType === "cpk"
+            ? "measurement.typeCpk"
+            : "measurement.typeGeneral",
+      );
+      showStatus(
+        "info",
+        t("measurement.statusTypeChanged", {
+          name: target.name,
+          type: typeLabel,
+        }),
+      );
+    },
+    [project, markDirty, showStatus, t],
+  );
+
+  const handleRebindMeasurementDataset = useCallback(
+    (params: {
+      sourceDatasetId: string;
+      targetDrawingId: string;
+      targetRevisionId: string;
+      name: string;
+    }) => {
+      if (!project) return;
+      const source = (project.measurements ?? []).find(
+        (m) => m.id === params.sourceDatasetId,
+      );
+      if (!source) return;
+      const preview = previewMeasurementDatasetRebind({
+        dataset: source,
+        dimensions: project.dimensions,
+        pointGroups: project.pointGroups ?? EMPTY_POINT_GROUPS,
+        targetDrawingId: params.targetDrawingId,
+        targetRevisionId: params.targetRevisionId,
+      });
+      const siblings = (project.measurements ?? []).filter(
+        (m) => m.partId === source.partId,
+      );
+      const rebound = rebindMeasurementDatasetToAnnotset({
+        source,
+        targetDrawingId: params.targetDrawingId,
+        targetAnnotsetId: params.targetRevisionId,
+        preview,
+        existingDatasets: siblings,
+        name: params.name,
+      });
+      setProject((prev) =>
+        prev
+          ? {
+              ...prev,
+              measurements: [...(prev.measurements ?? []), rebound],
+            }
+          : prev,
+      );
+      setActiveMeasurementDatasetId(rebound.id);
+      markDirty();
+      showStatus("info", t("measurement.statusRebound", { name: rebound.name }));
+    },
+    [project, markDirty, showStatus, t],
+  );
+
+  const handleDeleteMeasurementDataset = useCallback(
+    async (datasetId: string) => {
+      if (!project) return;
+      const target = (project.measurements ?? []).find(
+        (m) => m.id === datasetId,
+      );
+      if (!target) return;
+      const confirmed = await confirmAction(
+        t("measurement.confirmDeleteDataset", {
+          name: target.name,
+          count: target.rows.length,
+        }),
+        { title: t("measurement.deleteDataset"), kind: "warning" },
+      );
+      if (!confirmed) return;
+
+      const remaining = (project.measurements ?? []).filter(
+        (m) => m.id !== datasetId,
+      );
+      setProject((prev) =>
+        prev
+          ? {
+              ...prev,
+              measurements: remaining,
+            }
+          : prev,
+      );
+      if (activeMeasurementDatasetId === datasetId) {
+        const nextForPart = remaining.find((m) => m.partId === activePartId);
+        setActiveMeasurementDatasetId(nextForPart?.id ?? null);
+      }
+      markDirty();
+      showStatus("info", t("measurement.statusDeleted", { name: target.name }));
+    },
+    [
+      project,
+      activeMeasurementDatasetId,
+      activePartId,
+      markDirty,
+      showStatus,
+      t,
+    ],
+  );
+
+  const handleCreateMetrologyDesign = useCallback(
+    (params: { drawingId: string; annotsetId: string; name: string }) => {
+      if (!project || !activePartId) return;
+      const existing = project.metrologyDesigns ?? [];
+      const created = createMetrologyDesign({
+        partId: activePartId,
+        drawingId: params.drawingId,
+        annotsetId: params.annotsetId,
+        name: params.name,
+        existingDesigns: existing,
+      });
+      setProject((prev) =>
+        prev
+          ? {
+              ...prev,
+              metrologyDesigns: [...(prev.metrologyDesigns ?? []), created],
+            }
+          : prev,
+      );
+      setActiveMetrologyDesignId(created.id);
+      setActiveMetrologySubModule("design");
+      setMetrologySidebarView("detail");
+      markDirty();
+      showStatus("info", t("metrology.statusCreated", { name: created.name }));
+    },
+    [activePartId, markDirty, project, showStatus, t],
+  );
+
+  const handleUpdateMetrologyDesign = useCallback(
+    (updated: MetrologyDesign) => {
+      setProject((prev) => {
+        if (!prev) return prev;
+        const { nextProject, removedAssetIds } = applyMetrologyDesignUpdate(
+          prev,
+          updated,
+        );
+        if (removedAssetIds.length > 0) {
+          queueMicrotask(() => {
+            for (const orphanId of removedAssetIds) {
+              void removeProjectAssetBytes(orphanId).catch(() => {});
+            }
+          });
+        }
+        return nextProject;
+      });
+      markDirty();
+    },
+    [markDirty],
+  );
+
+  const handleRenameMetrologyDesign = useCallback(
+    (designId: string, name: string) => {
+      if (!project) return;
+      const trimmed = name.trim();
+      if (!trimmed) return;
+      const now = new Date().toISOString();
+      setProject((prev) =>
+        prev
+          ? {
+              ...prev,
+              metrologyDesigns: (prev.metrologyDesigns ?? []).map((d) =>
+                d.id === designId ? { ...d, name: trimmed, updatedAt: now } : d,
+              ),
+            }
+          : prev,
+      );
+      markDirty();
+    },
+    [markDirty, project],
+  );
+
+  const handleDuplicateMetrologyDesign = useCallback(
+    (designId: string) => {
+      if (!project) return;
+      const existing = project.metrologyDesigns ?? [];
+      const source = existing.find((d) => d.id === designId);
+      if (!source) return;
+      const cloned = duplicateMetrologyDesign({
+        source,
+        existingDesigns: existing,
+      });
+      setProject((prev) =>
+        prev
+          ? {
+              ...prev,
+              metrologyDesigns: [...(prev.metrologyDesigns ?? []), cloned],
+            }
+          : prev,
+      );
+      setActiveMetrologyDesignId(cloned.id);
+      markDirty();
+      showStatus("info", t("metrology.statusDuplicated", { name: cloned.name }));
+    },
+    [markDirty, project, showStatus, t],
+  );
+
+  const handleRebindMetrologyDesign = useCallback(
+    (params: {
+      sourceDesignId: string;
+      targetDrawingId: string;
+      targetAnnotsetId: string;
+      name: string;
+    }) => {
+      if (!project) return;
+      const existing = project.metrologyDesigns ?? [];
+      const source = existing.find((d) => d.id === params.sourceDesignId);
+      if (!source) return;
+      const targetDrawing = project.drawings.find(
+        (d) => d.id === params.targetDrawingId,
+      );
+      const preview = previewMetrologyDesignRebind({
+        source,
+        sourceDimensions: project.dimensions,
+        targetDimensions: project.dimensions,
+        targetDrawingId: params.targetDrawingId,
+        targetAnnotsetId: params.targetAnnotsetId,
+      });
+      const rebound = rebindMetrologyDesignToAnnotset({
+        source,
+        targetDrawingId: params.targetDrawingId,
+        targetAnnotsetId: params.targetAnnotsetId,
+        targetPageCount: targetDrawing?.pageCount ?? 1,
+        preview,
+        existingDesigns: existing,
+        name: params.name,
+      });
+      setProject((prev) =>
+        prev
+          ? {
+              ...prev,
+              metrologyDesigns: [...(prev.metrologyDesigns ?? []), rebound],
+            }
+          : prev,
+      );
+      setActiveMetrologyDesignId(rebound.id);
+      markDirty();
+      showStatus("info", t("metrology.statusRebound", { name: rebound.name }));
+    },
+    [markDirty, project, showStatus, t],
+  );
+
+  const handleDeleteMetrologyDesign = useCallback(
+    (designId: string) => {
+      if (!project) return;
+      const existing = project.metrologyDesigns ?? [];
+      const target = existing.find((d) => d.id === designId);
+      if (!target) return;
+      setProject((prev) => {
+        if (!prev) return prev;
+        const { nextProject, removedAssetIds } = applyMetrologyDesignDelete(
+          prev,
+          designId,
+        );
+        if (removedAssetIds.length > 0) {
+          queueMicrotask(() => {
+            for (const orphanId of removedAssetIds) {
+              void removeProjectAssetBytes(orphanId).catch(() => {});
+            }
+          });
+        }
+        return nextProject;
+      });
+      if (activeMetrologyDesignId === designId) {
+        const remaining = existing.filter((d) => d.id !== designId);
+        const nextForPart = remaining.find((d) => d.partId === activePartId);
+        setActiveMetrologyDesignId(nextForPart?.id ?? null);
+      }
+      markDirty();
+      showStatus("info", t("metrology.statusDeleted", { name: target.name }));
+    },
+    [
+      activeMetrologyDesignId,
+      activePartId,
+      markDirty,
+      project,
+      showStatus,
+      t,
+    ],
+  );
+
+  const handleImportMetrologyImageFile = useCallback(
+    async (file: File): Promise<string | null> => {
+      if (!project) return null;
+      try {
+        const buffer = await file.arrayBuffer();
+        const entry = await importProjectAssetBytes({
+          filename: file.name || "image.png",
+          mimeType: file.type || "image/png",
+          bytes: new Uint8Array(buffer),
+        });
+        setProject((prev) =>
+          prev
+            ? {
+                ...prev,
+                assets: [...(prev.assets ?? []), entry],
+              }
+            : prev,
+        );
+        markDirty();
+        return entry.id;
+      } catch (err) {
+        showStatus(
+          "error",
+          err instanceof Error ? err.message : "Failed to import image.",
+        );
+        return null;
+      }
+    },
+    [markDirty, project, showStatus],
+  );
+
   const handleDetachPdf = useCallback(
     async (partId: string, drawingId: string) => {
       if (!project) return;
+      const linkedMeas = findMeasurementDatasetsForDrawing(
+        project.measurements,
+        drawingId,
+      );
+      if (linkedMeas.length > 0) {
+        showStatus(
+          "error",
+          t("app.statusDrawingReferencedByMeasurements", {
+            count: linkedMeas.length,
+          }),
+        );
+        return;
+      }
       const drw = project.drawings.find((d) => d.id === drawingId);
       const drwLabel = drw?.version?.trim()
         ? `Version: ${drw.version.trim()} (${drw.filename})`
@@ -1627,10 +4843,10 @@ export default function App() {
       ).length;
       const message =
         dimCount > 0
-          ? `Delete ${drwLabel} and its ${dimCount} dimension(s)?`
-          : `Delete ${drwLabel}?`;
+          ? t("app.confirmDeleteDrawingWithCount", { drwLabel, count: dimCount })
+          : t("app.confirmDeleteDrawing", { drwLabel });
       const ok = await confirmAction(message, {
-        title: "Delete Drawing",
+        title: t("app.deleteDrawingTitle"),
         kind: "warning",
       });
       if (!ok) return;
@@ -1742,6 +4958,7 @@ export default function App() {
       setSelectedPartId(partId);
       if (isSwitchingPart) {
         setDrawingSidebarView("drawings");
+        setAutoEditDrawingVersionRequest(null);
       }
 
       const partLabel = part.name.trim() || "Untitled Part";
@@ -1763,6 +4980,10 @@ export default function App() {
           : preferredLatestId;
 
       if (targetDrawingId !== activeDrawingId || !pdfBytes) {
+        if (targetDrawingId !== activeDrawingId) {
+          setActiveDrawingId(targetDrawingId);
+          setPdfBytes(null);
+        }
         const seq = ++drawingLoadSeqRef.current;
         try {
           const bytes = await getDrawingBytes(targetDrawingId);
@@ -1806,21 +5027,21 @@ export default function App() {
       }
       const targetDrawing = project.drawings.find((d) => d.id === drawingId);
       const nextRevId =
-        revisionId ?? resolveLatestAnnotationRevisionId(targetDrawing);
+        revisionId ?? resolveLatestAnnotsetId(targetDrawing);
       try {
         if (drawingId !== activeDrawingId || !pdfBytes) {
           const seq = ++drawingLoadSeqRef.current;
           const bytes = await getDrawingBytes(drawingId);
           if (drawingLoadSeqRef.current !== seq) return;
           setActiveDrawingId(drawingId);
-          setActiveAnnotationRevisionId(nextRevId);
+          setActiveAnnotsetId(nextRevId);
           setPdfBytes(bytes);
           setCurrentPage(1);
           setSelectedDimensionId(null);
           setPlacingDimensionId(null);
           setFitRequestKey((k) => k + 1);
         } else if (nextRevId !== resolvedActiveRevisionId) {
-          setActiveAnnotationRevisionId(nextRevId);
+          setActiveAnnotsetId(nextRevId);
           setSelectedDimensionId(null);
           setPlacingDimensionId(null);
         }
@@ -1878,7 +5099,7 @@ export default function App() {
         (d) =>
           (d.drawingId ?? d.marker?.drawingId ?? null) === activeDrawingId &&
           (!resolvedActiveRevisionId ||
-            (d.annotationRevisionId ?? resolvedActiveRevisionId) ===
+            (d.annotsetId ?? resolvedActiveRevisionId) ===
               resolvedActiveRevisionId),
       );
       if (active.length < 2) return prev;
@@ -1898,9 +5119,28 @@ export default function App() {
   }, [activeDrawingId, resolvedActiveRevisionId, markDirty, showStatus]);
 
   const activeReviewResults = useMemo<Record<string, DimensionReviewEntry>>(
-    () => activeAnnotationRevision?.reviewResults ?? {},
-    [activeAnnotationRevision],
+    () => activeAnnotset?.reviewResults ?? {},
+    [activeAnnotset],
   );
+
+  const filteredDrawingDimensions = useMemo(() => {
+    if (!isDimensionFilterActive(dimensionFilter)) {
+      return activeDrawingDimensions;
+    }
+    const alwaysInclude = new Set<string>();
+    if (editingDimensionId) alwaysInclude.add(editingDimensionId);
+    if (placingDimensionId) alwaysInclude.add(placingDimensionId);
+    return filterDimensions(activeDrawingDimensions, dimensionFilter, {
+      alwaysIncludeIds: alwaysInclude,
+      reviewResults: activeReviewResults,
+    });
+  }, [
+    activeDrawingDimensions,
+    dimensionFilter,
+    editingDimensionId,
+    placingDimensionId,
+    activeReviewResults,
+  ]);
 
   const activeReviewCount = useMemo(
     () => Object.keys(activeReviewResults).length,
@@ -1927,7 +5167,7 @@ export default function App() {
       if (targets.length === 0) {
         showStatus(
           "info",
-          "No eligible placed annotations to review (Points & Datums are skipped)",
+          "No eligible placed annotations to check (Points & Datums are skipped)",
         );
         return;
       }
@@ -1961,7 +5201,7 @@ export default function App() {
           prev
             ? {
                 ...prev,
-                drawings: updateAnnotationRevisionReviewResults(
+                drawings: updateAnnotsetReviewResults(
                   prev.drawings,
                   targetDrawingId,
                   targetRevisionId,
@@ -1992,13 +5232,13 @@ export default function App() {
         showStatus(
           "info",
           suspiciousCount > 0
-            ? `Auto-reviewed ${targets.length}: ${suspiciousCount} suspicious (${verifiedCount} OK)`
-            : `Auto-reviewed ${targets.length}: all matched`,
+            ? `Auto-checked ${targets.length}: ${suspiciousCount} suspicious (${verifiedCount} OK)`
+            : `Auto-checked ${targets.length}: all matched`,
         );
       } catch (err) {
         showStatus(
           "error",
-          err instanceof Error ? err.message : "Review failed",
+          err instanceof Error ? err.message : "Check failed",
         );
       } finally {
         setReviewRunning(false);
@@ -2025,7 +5265,7 @@ export default function App() {
         prev
           ? {
               ...prev,
-              drawings: updateAnnotationRevisionReviewResults(
+              drawings: updateAnnotsetReviewResults(
                 prev.drawings,
                 targetDrawingId,
                 targetRevisionId,
@@ -2047,7 +5287,7 @@ export default function App() {
       markDirty();
       showStatus(
         "info",
-        `Added manual review to ${dimensionIds.length} annotation${dimensionIds.length === 1 ? "" : "s"}`,
+        `Added manual check to ${dimensionIds.length} annotation${dimensionIds.length === 1 ? "" : "s"}`,
       );
     },
     [activeDrawingId, resolvedActiveRevisionId, markDirty, showStatus],
@@ -2064,8 +5304,8 @@ export default function App() {
     ).length;
     if (flaggedCount > 0) {
       const ok = await confirmAction(
-        `Clear all ${autoEntries.length} auto-review banners (including ${flaggedCount} flagged issue${flaggedCount === 1 ? "" : "s"})? Manual reviews will be kept.`,
-        { title: "Clear Auto-Review Results", kind: "warning" },
+        `Clear all ${autoEntries.length} auto-check banners (including ${flaggedCount} flagged issue${flaggedCount === 1 ? "" : "s"})? Manual checks will be kept.`,
+        { title: "Clear Auto-Check Results", kind: "warning" },
       );
       if (!ok) return;
     }
@@ -2075,7 +5315,7 @@ export default function App() {
       prev
         ? {
             ...prev,
-            drawings: updateAnnotationRevisionReviewResults(
+            drawings: updateAnnotsetReviewResults(
               prev.drawings,
               targetDrawingId,
               targetRevisionId,
@@ -2093,7 +5333,7 @@ export default function App() {
         : prev,
     );
     markDirty();
-    showStatus("info", "Cleared auto-review results");
+    showStatus("info", "Cleared auto-check results");
   }, [
     activeDrawingId,
     resolvedActiveRevisionId,
@@ -2111,7 +5351,7 @@ export default function App() {
         prev
           ? {
               ...prev,
-              drawings: updateAnnotationRevisionReviewResults(
+              drawings: updateAnnotsetReviewResults(
                 prev.drawings,
                 targetDrawingId,
                 targetRevisionId,
@@ -2142,7 +5382,7 @@ export default function App() {
         prev
           ? {
               ...prev,
-              drawings: updateAnnotationRevisionReviewResults(
+              drawings: updateAnnotsetReviewResults(
                 prev.drawings,
                 targetDrawingId,
                 targetRevisionId,
@@ -2204,7 +5444,7 @@ export default function App() {
           (d) =>
             (d.drawingId ?? d.marker?.drawingId ?? null) === activeDrawingId &&
             (!resolvedActiveRevisionId ||
-              (d.annotationRevisionId ?? resolvedActiveRevisionId) ===
+              (d.annotsetId ?? resolvedActiveRevisionId) ===
                 resolvedActiveRevisionId),
         );
         const reordered = reorderWithinSection(
@@ -2236,7 +5476,7 @@ export default function App() {
 
   const handleAddDimension = useCallback(
     (insertSlot?: number, explicitPage?: number | null) => {
-      if (!project || !activeDrawingId) return;
+      if (!project || !activeDrawingId || isActiveRevisionLocked) return;
 
       // Resolve insertion slot & locked owning page
       let resolvedSlot = insertSlot;
@@ -2278,7 +5518,7 @@ export default function App() {
 
       const nextDim = {
         ...createDimension(activeDrawingDimensions, activeDrawingId, owningPage),
-        annotationRevisionId: resolvedActiveRevisionId,
+        annotsetId: resolvedActiveRevisionId,
       };
       editingOriginRef.current = { id: nextDim.id, isNew: true, snapshot: null };
 
@@ -2308,6 +5548,7 @@ export default function App() {
       project,
       activeDrawingId,
       activeDrawingDimensions,
+      isActiveRevisionLocked,
       selectedDimensionId,
       currentPage,
       markDirty,
@@ -2332,7 +5573,7 @@ export default function App() {
 
       const nextGroup = {
         ...createPointGroup(selectedPoints, activeDrawingId, page),
-        annotationRevisionId: resolvedActiveRevisionId,
+        annotsetId: resolvedActiveRevisionId,
       };
       setProject((prev) => {
         if (!prev) return prev;
@@ -2512,11 +5753,7 @@ export default function App() {
     setPointCaptureState(null);
     setDrawingSidebarView("dimensions");
     const existingPagePointNames = activeDrawingDimensions
-      .filter(
-        (d) =>
-          getAnnotationKind(d) === "point" &&
-          getAnnotationPage(d) === currentPage,
-      )
+      .filter((d) => getAnnotationKind(d) === "point")
       .map((d) => d.name);
     setPointEntrySession({
       page: currentPage,
@@ -2551,11 +5788,7 @@ export default function App() {
         .map((pid) => byId.get(pid)?.name ?? "")
         .filter(Boolean);
       const existingPagePointNames = activeDrawingDimensions
-        .filter(
-          (d) =>
-            getAnnotationKind(d) === "point" &&
-            getAnnotationPage(d) === group.page,
-        )
+        .filter((d) => getAnnotationKind(d) === "point")
         .map((d) => d.name);
       const cal = group.calibration
         ? { ...group.calibration }
@@ -2750,22 +5983,19 @@ export default function App() {
         return;
       }
 
-      // Place mode: enforce same-page Point ID uniqueness, then create a new Point with frozen calibrated X/Y
+      // Place mode: enforce global Point ID uniqueness, then create a new Point with frozen calibrated X/Y
       const desiredName = pointEntrySession.nextId.trim();
       if (!desiredName) {
         showStatus("error", "Point ID is required before placing a point");
         return;
       }
       const existingPagePointNames = activeDrawingDimensions
-        .filter(
-          (d) =>
-            getAnnotationKind(d) === "point" && getAnnotationPage(d) === page,
-        )
+        .filter((d) => getAnnotationKind(d) === "point")
         .map((d) => d.name);
       if (hasPointIdCollisionOnPage(desiredName, existingPagePointNames)) {
         showStatus(
           "error",
-          `Point ID "${desiredName}" already exists on Page ${page}`,
+          `Point ID "${desiredName}" already exists`,
         );
         return;
       }
@@ -2784,7 +6014,7 @@ export default function App() {
       );
       const newPoint: Dimension = {
         ...baseDim,
-        annotationRevisionId: resolvedActiveRevisionId,
+        annotsetId: resolvedActiveRevisionId,
         kind: "point",
         name: desiredName,
         dimensionType: "",
@@ -2822,7 +6052,7 @@ export default function App() {
       if (!resolvedGroupId) {
         const createdGroup = {
           ...createPointGroup([newPoint], activeDrawingId, page),
-          annotationRevisionId: resolvedActiveRevisionId,
+          annotsetId: resolvedActiveRevisionId,
           calibration: savedCal,
         };
         resolvedGroupId = createdGroup.id;
@@ -2911,7 +6141,7 @@ export default function App() {
       }
       const dup = {
         ...duplicateDimension(source, activeDrawingDimensions),
-        annotationRevisionId: resolvedActiveRevisionId,
+        annotsetId: resolvedActiveRevisionId,
       };
       const insertSlot = sourceIdx + 1;
       editingOriginRef.current = { id: dup.id, isNew: true, snapshot: null };
@@ -2969,7 +6199,7 @@ export default function App() {
       if (sources.length === 0) return;
 
       const dups = duplicateDimensionsBatch(sources, activeDrawingDimensions).map(
-        (d) => ({ ...d, annotationRevisionId: resolvedActiveRevisionId }),
+        (d) => ({ ...d, annotsetId: resolvedActiveRevisionId }),
       );
       const insertSlot = lastSourceIdx + 1;
       setProject((prev) =>
@@ -3017,6 +6247,7 @@ export default function App() {
 
   const handleStartEditing = useCallback(
     (id: string) => {
+      if (isActiveRevisionLocked) return;
       const existing = project?.dimensions.find((d) => d.id === id) ?? null;
       editingOriginRef.current = {
         id,
@@ -3032,7 +6263,7 @@ export default function App() {
       setEditingDimensionId(id);
       setFocusNameKey((k) => k + 1);
     },
-    [project],
+    [project, isActiveRevisionLocked],
   );
 
   const handleFinishEditing = useCallback(() => {
@@ -3133,20 +6364,43 @@ export default function App() {
       } else if ((e.metaKey || e.ctrlKey) && e.key === ",") {
         e.preventDefault();
         setPreferencesOpen(true);
+      } else if (
+        (e.metaKey || e.ctrlKey) &&
+        e.shiftKey &&
+        !e.altKey &&
+        !e.isComposing &&
+        e.key.toLowerCase() === "n"
+      ) {
+        const target = e.target as HTMLElement | null;
+        const tag = target?.tagName;
+        if (
+          tag !== "INPUT" &&
+          tag !== "TEXTAREA" &&
+          tag !== "SELECT" &&
+          !target?.isContentEditable
+        ) {
+          e.preventDefault();
+          void createNewWindow().catch((err) =>
+            showStatus("error", err instanceof Error ? err.message : String(err)),
+          );
+        }
       } else if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "s") {
         if (project) {
           e.preventDefault();
-          void persistProject(false);
+          handleSave();
         }
       } else if (
         !e.metaKey &&
         !e.ctrlKey &&
         !e.altKey &&
         !e.isComposing &&
-        activeModule === "drawing" &&
-        drawingSidebarView === "dimensions" &&
-        activeDrawingId !== null &&
-        !editingDimensionId
+        shouldHandleDrawingDimensionShortcut({
+          activeModule,
+          drawingSidebarView,
+          drawingAnnotsetMode,
+          activeDrawingId,
+          editingDimensionId,
+        })
       ) {
         const target = e.target as HTMLElement | null;
         const tag = target?.tagName;
@@ -3161,6 +6415,42 @@ export default function App() {
         if (e.key.toLowerCase() === "n") {
           e.preventDefault();
           handleAddDimension();
+        } else if (e.key === "Enter") {
+          const editId = resolveDimensionEnterEditId({
+            key: e.key,
+            shiftKey: e.shiftKey,
+            metaKey: e.metaKey,
+            ctrlKey: e.ctrlKey,
+            altKey: e.altKey,
+            isComposing: e.isComposing,
+            targetTagName: target?.tagName,
+            isContentEditable: target?.isContentEditable,
+            isInsideModalOrMenu: Boolean(
+              target?.closest('[role="dialog"], [role="menu"]'),
+            ),
+            isReadOnly: isActiveRevisionLocked,
+            isEditing: editingDimensionId !== null,
+            isPlacing: placingDimensionId !== null,
+            isPointCapturing: pointCaptureState !== null,
+            isPointEntryActive: pointEntrySession !== null,
+            isComparing: compareTarget !== null,
+            hasOpenModal:
+              preferencesOpen ||
+              aboutModalMode !== null ||
+              pendingLockConflict !== null,
+            selectedDimensionId,
+            selectedDimensionIds,
+            availableDimensionIds: activeDrawingDimensions.map((d) => d.id),
+          });
+          if (editId) {
+            e.preventDefault();
+            handleStartEditing(editId);
+            setScrollSidebarRequest({
+              id: editId,
+              key: Date.now(),
+              block: "nearest",
+            });
+          }
         } else if (e.key === "ArrowDown" || e.key === "ArrowUp") {
           const nextId = resolveAdjacentDimensionId(
             activeDrawingDimensions,
@@ -3221,6 +6511,7 @@ export default function App() {
   }, [
     activeModule,
     drawingSidebarView,
+    drawingAnnotsetMode,
     activeDrawingId,
     activeDrawingDimensions,
     selectedDimensionId,
@@ -3229,64 +6520,27 @@ export default function App() {
     placingDimensionId,
     pointCaptureState,
     pointEntrySession,
+    isActiveRevisionLocked,
+    compareTarget,
+    preferencesOpen,
+    aboutModalMode,
+    pendingLockConflict,
     project,
     clearSelection,
     handleAddDimension,
+    handleStartEditing,
     handleCancelEditing,
+    handleSave,
     persistProject,
   ]);
 
   const buildHighlightScrollRequest = useCallback(
-    (primaryDim: Dimension, extraIds?: readonly string[]) => {
-      if (!primaryDim.marker) return null;
-      const targetPage = primaryDim.marker.page;
-      const byId = new Map(activeDrawingDimensions.map((d) => [d.id, d]));
-      const relatedMarkers: MarkerPosition[] = [];
-
-      const collectLinked = (dim: Dimension) => {
-        for (const pid of dim.linkedPointIds ?? []) {
-          const pt = byId.get(pid);
-          if (pt?.marker && pt.marker.page === targetPage) {
-            relatedMarkers.push(pt.marker);
-          }
-        }
-        for (const nid of dim.linkedNoteIds ?? []) {
-          const nt = byId.get(nid);
-          if (nt?.marker && nt.marker.page === targetPage) {
-            relatedMarkers.push(nt.marker);
-          }
-        }
-      };
-
-      collectLinked(primaryDim);
-      if (extraIds) {
-        for (const id of extraIds) {
-          if (id === primaryDim.id) continue;
-          const other = byId.get(id);
-          if (other?.marker && other.marker.page === targetPage) {
-            relatedMarkers.push(other.marker);
-            collectLinked(other);
-          }
-        }
-      }
-
-      const union = computeHighlightUnionRegion(
-        primaryDim.marker,
-        relatedMarkers,
-      );
-      return {
-        page: targetPage,
-        marker: {
-          drawingId: primaryDim.marker.drawingId,
-          page: targetPage,
-          x: union.x,
-          y: union.y,
-          width: union.width,
-          height: union.height,
-        },
-        key: Date.now(),
-      };
-    },
+    (primaryDim: Dimension, extraIds?: readonly string[]) =>
+      buildDimensionHighlightScrollRequest(
+        activeDrawingDimensions,
+        primaryDim.id,
+        extraIds,
+      ),
     [activeDrawingDimensions],
   );
 
@@ -3675,13 +6929,13 @@ export default function App() {
       if (!activeDrawingId) return;
       const stampedDims = nextDrawingDimensions.map((d) => ({
         ...d,
-        annotationRevisionId:
-          d.annotationRevisionId ?? resolvedActiveRevisionId,
+        annotsetId:
+          d.annotsetId ?? resolvedActiveRevisionId,
       }));
       const stampedGroups = nextDrawingPointGroups?.map((g) => ({
         ...g,
-        annotationRevisionId:
-          g.annotationRevisionId ?? resolvedActiveRevisionId,
+        annotsetId:
+          g.annotsetId ?? resolvedActiveRevisionId,
       }));
       setProject((prev) => {
         if (!prev) return prev;
@@ -3700,7 +6954,7 @@ export default function App() {
                   !(
                     g.drawingId === activeDrawingId &&
                     (!resolvedActiveRevisionId ||
-                      (g.annotationRevisionId ?? resolvedActiveRevisionId) ===
+                      (g.annotsetId ?? resolvedActiveRevisionId) ===
                         resolvedActiveRevisionId)
                   ),
               ),
@@ -3738,7 +6992,7 @@ export default function App() {
         const base = createDimension(working, activeDrawingId, null);
         let nextDim: Dimension = {
           ...base,
-          annotationRevisionId: resolvedActiveRevisionId,
+          annotsetId: resolvedActiveRevisionId,
           kind,
           name: "",
           page: null,
@@ -3793,7 +7047,7 @@ export default function App() {
       );
       let nextDim: Dimension = {
         ...base,
-        annotationRevisionId: resolvedActiveRevisionId,
+        annotsetId: resolvedActiveRevisionId,
         kind,
         name: "",
         page: null,
@@ -3826,9 +7080,9 @@ export default function App() {
       if (!project || ids.length === 0) return;
       const ok = await confirmAction(
         ids.length === 1
-          ? "Delete this annotation?"
-          : `Delete ${ids.length} selected annotations?`,
-        { title: "Delete Annotations", kind: "warning" },
+          ? t("app.confirmDeleteAnnotationSingle")
+          : t("app.confirmDeleteAnnotationsMultiple", { count: ids.length }),
+        { title: t("app.deleteAnnotationsTitle"), kind: "warning" },
       );
       if (!ok) return;
       const removeSet = new Set(ids);
@@ -3917,6 +7171,7 @@ export default function App() {
   }, [
     activeModule,
     drawingSidebarView,
+    drawingAnnotsetMode,
     activeDrawingId,
     editingDimensionId,
     placingDimensionId,
@@ -3956,19 +7211,137 @@ export default function App() {
     [project, activeDrawingId, pdfBytes, showStatus],
   );
 
+  // Keep remoteProjectRef in sync & lazily load active drawing PDF when entering Drawing
+  remoteProjectRef.current = project;
+  useEffect(() => {
+    if (!project || !activeDrawingId || pdfBytes) return;
+    if (activeModule !== "drawing") return;
+    const seq = ++drawingLoadSeqRef.current;
+    void getDrawingBytes(activeDrawingId)
+      .then((bytes) => {
+        if (drawingLoadSeqRef.current === seq) {
+          setPdfBytes(bytes);
+        }
+      })
+      .catch(() => {
+        // Drawing may be empty or missing
+      });
+  }, [project, activeDrawingId, activeModule, pdfBytes]);
+
+  const jumpToModuleTarget = useCallback(
+    async (params: {
+      targetModule: TabbedModule;
+      jumpTarget: TabJumpTarget;
+      applyLocal: () => void | Promise<void>;
+      buildSyncState: () => Partial<Omit<ModuleSyncStatePayload, "revision">>;
+    }) => {
+      if (detachedContext) {
+        if (detachedContext.module === params.targetModule) {
+          await params.applyLocal();
+          return;
+        }
+        void relayWindowMessage(
+          detachedContext.hostWindowLabel,
+          MODULE_SYNC_PATCH_EVENT,
+          {
+            kind: "navigate",
+            sourceWindow: getCurrentWindow().label,
+            sourceModule: detachedContext.module,
+            targetModule: params.targetModule,
+            focusHost: true,
+            state: params.buildSyncState(),
+          } satisfies ModuleSyncPatchPayload,
+        );
+        return;
+      }
+
+      const matchedTab = findMatchingTabForJump(
+        tabsByModuleRef.current[params.targetModule],
+        params.jumpTarget,
+        activeTabIdByModuleRef.current[params.targetModule],
+      );
+      if (matchedTab?.detachedWindowLabel) {
+        void focusWindowByLabel(matchedTab.detachedWindowLabel);
+        void relayWindowMessage(
+          matchedTab.detachedWindowLabel,
+          MODULE_SYNC_STATE_EVENT,
+          {
+            ...buildSyncSnapshotRef.current(),
+            ...params.buildSyncState(),
+            targetTabId: matchedTab.id,
+          },
+        );
+        return;
+      }
+      if (matchedTab && !matchedTab.detachedWindowLabel) {
+        setActiveTabIdByModule((prev) => ({
+          ...prev,
+          [params.targetModule]: matchedTab.id,
+        }));
+      }
+      await params.applyLocal();
+      setActiveModule(params.targetModule);
+    },
+    [detachedContext, setActiveModule],
+  );
+
   const handleLocateAnnotationOnDrawing = useCallback(
     (dimensionId: string) => {
-      setDrawingSidebarView("dimensions");
-      setActiveModule("drawing");
-      handleSelectFromSidebar(dimensionId);
-      setScrollSidebarRequest({
+      const sidebarReq = {
         id: dimensionId,
         key: Date.now(),
-        block: "center",
+        block: "center" as ScrollLogicalPosition,
+      };
+      const req = buildDimensionHighlightScrollRequest(
+        activeDrawingDimensions,
+        dimensionId,
+      );
+      void jumpToModuleTarget({
+        targetModule: "drawing",
+        jumpTarget: {
+          drawingId: activeDrawingId,
+          annotsetId: resolvedActiveRevisionId,
+        },
+        applyLocal: () => {
+          setAnnotationsOverlayOpen(false);
+          setCompareTarget(null);
+          setCompareBasePdfBytes(null);
+          setDrawingAnnotsetMode("annotation");
+          setDrawingSidebarView("dimensions");
+          handleSelectFromSidebar(dimensionId);
+          setScrollSidebarRequest(sidebarReq);
+        },
+        buildSyncState: () => ({
+          activeDrawingId,
+          activeAnnotsetId: resolvedActiveRevisionId,
+          drawingAnnotsetMode: "annotation",
+          drawingSidebarView: "dimensions",
+          selectedDimensionId: dimensionId,
+          selectedDimensionIds: [dimensionId],
+          ...(req ? { currentPage: req.page, scrollToPageRequest: req } : {}),
+          scrollSidebarRequest: sidebarReq,
+        }),
       });
     },
-    [handleSelectFromSidebar],
+    [
+      activeDrawingDimensions,
+      activeDrawingId,
+      resolvedActiveRevisionId,
+      handleSelectFromSidebar,
+      jumpToModuleTarget,
+    ],
   );
+
+  const projectForWorkspace = useMemo<ProjectData | null>(() => {
+    if (!project) return null;
+    return { ...project };
+  }, [
+    project?.projectId,
+    project?.name,
+    project?.parts,
+    project?.drawings,
+    project?.dimensions,
+  ]);
 
   const displayedProjectName = useMemo(() => {
     if (!project) return null;
@@ -3993,34 +7366,1964 @@ export default function App() {
       }
     }
     return rawName || "Untitled Project";
-  }, [project, projectFilePath]);
+  }, [project?.name, project?.drawings, projectFilePath]);
+
+  // Stable callbacks and derived props so hidden heavy modules skip re-renders
+  const noopVoid = useCallback(() => {}, []);
+  const handleGoToProject = useCallback(() => setActiveModule("project"), []);
+  const handleActivatePartCb = useCallback(
+    (id: string) => {
+      void handleActivatePart(id);
+    },
+    [handleActivatePart],
+  );
+  const handleActivatePartInNewWindow = useCallback(
+    async (partId: string) => {
+      if (!project) return;
+      const part = project.parts.find((p) => p.id === partId);
+      if (!part) return;
+      try {
+        const label = await openPartWindow({
+          partId,
+          projectName: windowTitleLabel,
+          partName: part.name.trim() || t("app.untitledPart"),
+        });
+        if (label) {
+          setOpenPartWindows((prev) => ({ ...prev, [partId]: label }));
+        }
+      } catch (err) {
+        showStatus(
+          "error",
+          err instanceof Error ? err.message : String(err),
+        );
+      }
+    },
+    [project, showStatus, t],
+  );
+  const handleDeletePartCb = useCallback(
+    (id: string) => {
+      void handleDeletePart(id);
+    },
+    [handleDeletePart],
+  );
+  const handleAttachPdfCb = useCallback(
+    (id: string) => {
+      void handleAttachPdf(id);
+    },
+    [handleAttachPdf],
+  );
+  const handleDetachPdfCb = useCallback(
+    (partId: string, drwId: string) => {
+      void handleDetachPdf(partId, drwId);
+    },
+    [handleDetachPdf],
+  );
+  const handleOpenDrawingCb = useCallback(
+    (drwId: string) => {
+      void handleOpenDrawing(drwId);
+    },
+    [handleOpenDrawing],
+  );
+  const handleSwitchDrawingInAnnotationsCb = useCallback(
+    (drwId: string) => {
+      void handleSwitchDrawingInAnnotations(drwId);
+    },
+    [handleSwitchDrawingInAnnotations],
+  );
+  const handleDeleteDimensionsBatchCb = useCallback(
+    (ids: string[]) => {
+      void handleDeleteDimensionsBatch(ids);
+    },
+    [handleDeleteDimensionsBatch],
+  );
+  const handleDuplicateActiveRevisionToEdit = useMemo(() => {
+    if (!activeDrawingId || !resolvedActiveRevisionId) return undefined;
+    return () => {
+      const nextRevId = handleDuplicateAnnotationRevision(
+        activeDrawingId,
+        resolvedActiveRevisionId,
+      );
+      if (nextRevId) {
+        setActiveAnnotsetId(nextRevId);
+        setSelectedDimensionId(null);
+        setPlacingDimensionId(null);
+      }
+    };
+  }, [
+    activeDrawingId,
+    resolvedActiveRevisionId,
+    handleDuplicateAnnotationRevision,
+  ]);
+  const handleDeleteMeasurementDatasetCb = useCallback(
+    (id: string) => {
+      void handleDeleteMeasurementDataset(id);
+    },
+    [handleDeleteMeasurementDataset],
+  );
+  const handleMeasurementGoToDrawing = useCallback(
+    (drwId?: string, revId?: string) => {
+      const targetDrwId = drwId ?? activeDrawingId;
+      const targetRevId = revId ?? resolvedActiveRevisionId;
+      void jumpToModuleTarget({
+        targetModule: "drawing",
+        jumpTarget: { drawingId: targetDrwId, annotsetId: targetRevId },
+        applyLocal: async () => {
+          if (drwId) {
+            await handleOpenDrawing(drwId, revId);
+          }
+        },
+        buildSyncState: () => ({
+          activeDrawingId: targetDrwId,
+          activeAnnotsetId: targetRevId,
+        }),
+      });
+    },
+    [activeDrawingId, resolvedActiveRevisionId, handleOpenDrawing, jumpToModuleTarget],
+  );
+  const handleMeasurementLocateInDrawing = useCallback(
+    async (drawingId: string, revisionId: string, dimensionId: string) => {
+      const targetDimensions = (project?.dimensions ?? []).filter((d) => {
+        if ((d.drawingId ?? d.marker?.drawingId ?? null) !== drawingId) {
+          return false;
+        }
+        if (!revisionId) return true;
+        return (d.annotsetId ?? revisionId) === revisionId;
+      });
+      const req = buildDimensionHighlightScrollRequest(
+        targetDimensions,
+        dimensionId,
+      );
+      const sidebarReq = {
+        id: dimensionId,
+        key: Date.now(),
+        block: "center" as ScrollLogicalPosition,
+      };
+      await jumpToModuleTarget({
+        targetModule: "drawing",
+        jumpTarget: { drawingId, annotsetId: revisionId },
+        applyLocal: async () => {
+          if (
+            drawingId !== activeDrawingId ||
+            revisionId !== resolvedActiveRevisionId ||
+            !pdfBytes
+          ) {
+            await handleOpenDrawing(drawingId, revisionId);
+          }
+          setCompareTarget(null);
+          setCompareBasePdfBytes(null);
+          setDrawingAnnotsetMode("annotation");
+          setDrawingSidebarView("dimensions");
+          setSelectedDimensionId(dimensionId);
+          setSelectedDimensionIds([dimensionId]);
+          if (req) {
+            suppressPdfToSidebarSyncUntilRef.current = performance.now() + 750;
+            setCurrentPage(req.page);
+            setScrollToPageRequest(req);
+          }
+          setScrollSidebarRequest(sidebarReq);
+        },
+        buildSyncState: () => ({
+          activeDrawingId: drawingId,
+          activeAnnotsetId: revisionId,
+          drawingAnnotsetMode: "annotation",
+          drawingSidebarView: "dimensions",
+          selectedDimensionId: dimensionId,
+          selectedDimensionIds: [dimensionId],
+          ...(req ? { currentPage: req.page, scrollToPageRequest: req } : {}),
+          scrollSidebarRequest: sidebarReq,
+        }),
+      });
+    },
+    [
+      project?.dimensions,
+      activeDrawingId,
+      resolvedActiveRevisionId,
+      pdfBytes,
+      handleOpenDrawing,
+      jumpToModuleTarget,
+    ],
+  );
+  const handleMeasurementLocateInAnnotations = useCallback(
+    async (drawingId: string, revisionId: string, dimensionId: string) => {
+      const locateReq = { id: dimensionId, key: Date.now() };
+      await jumpToModuleTarget({
+        targetModule: "drawing",
+        jumpTarget: { drawingId, annotsetId: revisionId },
+        applyLocal: async () => {
+          if (
+            drawingId !== activeDrawingId ||
+            revisionId !== resolvedActiveRevisionId
+          ) {
+            await handleOpenDrawing(drawingId, revisionId);
+          }
+          setDrawingSidebarView("dimensions");
+          openAnnotationsOverlay();
+          setAnnotationsLocateRequest(locateReq);
+        },
+        buildSyncState: () => ({
+          activeDrawingId: drawingId,
+          activeAnnotsetId: revisionId,
+          drawingSidebarView: "dimensions",
+          annotationsLocateRequest: locateReq,
+        }),
+      });
+    },
+    [activeDrawingId, resolvedActiveRevisionId, handleOpenDrawing, jumpToModuleTarget],
+  );
+  const handleBackToDrawings = useCallback(() => {
+    if (editingDimensionId) {
+      handleCancelEditing();
+    }
+    setGridAddAxis(null);
+    setDrawingSidebarView("drawings");
+  }, [editingDimensionId, handleCancelEditing]);
+  const reviewHeaderFilename = useMemo(() => {
+    if (!activeDrawing) return undefined;
+    const drwLabel = activeDrawing.version?.trim()
+      ? `Version: ${activeDrawing.version.trim()}`
+      : activeDrawing.filename;
+    const revLabel = activeAnnotset?.name?.trim();
+    return revLabel ? `${drwLabel} · ${revLabel}` : drwLabel;
+  }, [activeDrawing, activeAnnotset]);
+  const handleDeletePointGroupCb = useCallback(
+    (id: string) => {
+      void handleDeletePointGroup(id);
+    },
+    [handleDeletePointGroup],
+  );
+  const handleDeleteDimensionCb = useCallback(
+    (id: string) => {
+      void handleDeleteDimension(id);
+    },
+    [handleDeleteDimension],
+  );
+  const handleDismissFlaggedReviewCb = useCallback(
+    (id: string) => {
+      void handleDismissFlaggedReview(id);
+    },
+    [handleDismissFlaggedReview],
+  );
+  const handleDrawingSidebarUploadPdf = useCallback(() => {
+    if (activePart) {
+      void handleAttachPdf(activePart.id, { autoEditVersion: true });
+    }
+  }, [activePart, handleAttachPdf]);
+  const handleDrawingSidebarSelectDrawing = useCallback(
+    (drwId: string, revId?: string | null) => {
+      void handleOpenDrawing(drwId, revId);
+    },
+    [handleOpenDrawing],
+  );
+  const handleDrawingSidebarReorderDrawings = useCallback(
+    (orderedIds: string[]) => {
+      if (activePart) {
+        handleReorderDrawings(activePart.id, orderedIds);
+      }
+    },
+    [activePart, handleReorderDrawings],
+  );
+  const handleDrawingSidebarMarkLatest = useCallback(
+    (drwId: string) => {
+      if (activePart) {
+        handleMarkLatestDrawing(activePart.id, drwId);
+      }
+    },
+    [activePart, handleMarkLatestDrawing],
+  );
+  const handleDrawingSidebarRemoveDrawing = useCallback(
+    (drwId: string) => {
+      if (activePart) {
+        void handleDetachPdf(activePart.id, drwId);
+      }
+    },
+    [activePart, handleDetachPdf],
+  );
+  const copiedAnnotsetName = copiedAnnotset?.name ?? null;
+  const handleLockRevisionCb = useCallback(
+    (drwId: string, revId: string) => {
+      void handleLockAnnotationRevision(drwId, revId);
+    },
+    [handleLockAnnotationRevision],
+  );
+  const handleDeleteRevisionCb = useCallback(
+    (drwId: string, revId: string) => {
+      void handleDeleteAnnotationRevision(drwId, revId);
+    },
+    [handleDeleteAnnotationRevision],
+  );
+  const handleDrawingSortModeChange = useCallback(
+    (mode: DrawingSortMode) => {
+      setProjectDrawingSortMode(mode);
+      handleUpdateAppSettings({ drawingSortMode: mode });
+      markDirty();
+    },
+    [handleUpdateAppSettings, markDirty],
+  );
+  const pointCaptureRegions = useMemo(
+    () =>
+      pointCaptureState
+        ? (
+            Object.entries(pointCaptureState.boxes) as Array<
+              [
+                PointCaptureField,
+                {
+                  page: number;
+                  x: number;
+                  y: number;
+                  width: number;
+                  height: number;
+                },
+              ]
+            >
+          ).map(([field, box]) => ({
+            field,
+            label: field.toUpperCase(),
+            ...box,
+          }))
+        : [],
+    [pointCaptureState],
+  );
+  const handleFitToView = useCallback(
+    () => setFitRequestKey((k) => k + 1),
+    [],
+  );
+  const handleApplyPointCaptureCb = useCallback(() => {
+    void handleApplyPointCapture();
+  }, [handleApplyPointCapture]);
+  const handleRecalculatePointGroupCoordsCb = useCallback(() => {
+    void handleRecalculatePointGroupCoords();
+  }, [handleRecalculatePointGroupCoords]);
+  const handleClosePointEntry = useCallback(() => setPointEntrySession(null), []);
+  const handleClearAutoReviewCb = useCallback(() => {
+    void handleClearAutoReview();
+  }, [handleClearAutoReview]);
+  const handleStartCompareCb = useCallback(
+    (dId: string, rId: string) => {
+      void handleStartCompare(dId, rId);
+    },
+    [handleStartCompare],
+  );
+  const handleCancelPlacing = useCallback(() => setPlacingDimensionId(null), []);
+  const handleCancelGridAddAxis = useCallback(() => setGridAddAxis(null), []);
+  const handleAutoGridCurrentPage = useCallback(() => {
+    const curGrid = activePageGrids.find((g) => g.page === currentPage);
+    void handleAutoGridPage(
+      currentPage,
+      4,
+      4,
+      curGrid?.rowDirection ?? "top_to_bottom",
+      curGrid?.colDirection ?? "left_to_right",
+    );
+  }, [activePageGrids, currentPage, handleAutoGridPage]);
+  const handleAutoGridAllPagesCb = useCallback(() => {
+    void handleAutoGridAllPages();
+  }, [handleAutoGridAllPages]);
+
+  const moduleDisplayLabel = useCallback(
+    (mod: DetachableModule): string => {
+      switch (mod) {
+        case "project":
+          return t("activity.project");
+        case "drawing":
+          return t("activity.drawing");
+        case "metrology":
+          return t("activity.metrology");
+        case "measurement":
+          return t("activity.measurement");
+      }
+    },
+    [t],
+  );
+  const moduleDisplayLabelRef = useRef(moduleDisplayLabel);
+  moduleDisplayLabelRef.current = moduleDisplayLabel;
+  projectNameForSyncRef.current = windowTitleLabel;
+
+  const buildSyncSnapshot = useCallback((): ModuleSyncStatePayload => {
+    syncRevisionRef.current += 1;
+    return {
+      revision: syncRevisionRef.current,
+      project,
+      projectFilePath,
+      isDirty,
+      isProjectEncrypted,
+      activePartId,
+      selectedPartId,
+      activeDrawingId,
+      activeAnnotsetId,
+      selectedDimensionId,
+      selectedDimensionIds,
+      currentPage,
+      drawingSidebarView,
+      drawingAnnotsetMode,
+      scrollToPageRequest,
+      scrollSidebarRequest,
+      annotationsLocateRequest,
+      activeMeasurementDatasetId,
+      activeMeasurementTab: measurementKindTab,
+      activeMetrologyDesignId,
+      activeMetrologyTab: activeMetrologySubModule,
+      activeMetrologyDimensionId,
+    };
+  }, [
+    project,
+    projectFilePath,
+    isDirty,
+    isProjectEncrypted,
+    activePartId,
+    selectedPartId,
+    activeDrawingId,
+    activeAnnotsetId,
+    selectedDimensionId,
+    selectedDimensionIds,
+    currentPage,
+    drawingSidebarView,
+    drawingAnnotsetMode,
+    scrollToPageRequest,
+    scrollSidebarRequest,
+    annotationsLocateRequest,
+    activeMeasurementDatasetId,
+    measurementKindTab,
+    activeMetrologyDesignId,
+    activeMetrologySubModule,
+    activeMetrologyDimensionId,
+  ]);
+
+  const buildSyncSnapshotRef = useRef(buildSyncSnapshot);
+  buildSyncSnapshotRef.current = buildSyncSnapshot;
+
+  const applySyncStateFields = useCallback(
+    (patch: Partial<Omit<ModuleSyncStatePayload, "revision">>) => {
+      applyingSyncRef.current = true;
+      if (patch.project !== undefined) setProject(patch.project);
+      if (patch.projectFilePath !== undefined)
+        setProjectFilePath(patch.projectFilePath);
+      if (patch.isDirty !== undefined) setIsDirty(patch.isDirty);
+      if (patch.isProjectEncrypted !== undefined)
+        setIsProjectEncrypted(patch.isProjectEncrypted);
+      if (patch.activePartId !== undefined) setActivePartId(patch.activePartId);
+      if (patch.selectedPartId !== undefined)
+        setSelectedPartId(patch.selectedPartId);
+      if (patch.activeDrawingId !== undefined)
+        setActiveDrawingId(patch.activeDrawingId);
+      if (patch.activeAnnotsetId !== undefined)
+        setActiveAnnotsetId(patch.activeAnnotsetId);
+      if (patch.selectedDimensionId !== undefined)
+        setSelectedDimensionId(patch.selectedDimensionId);
+      if (patch.selectedDimensionIds !== undefined)
+        setSelectedDimensionIds(patch.selectedDimensionIds);
+      if (patch.currentPage !== undefined) setCurrentPage(patch.currentPage);
+      if (patch.drawingSidebarView !== undefined)
+        setDrawingSidebarView(patch.drawingSidebarView);
+      if (patch.drawingAnnotsetMode !== undefined)
+        setDrawingAnnotsetMode(patch.drawingAnnotsetMode);
+      if (
+        patch.scrollToPageRequest !== undefined &&
+        patch.scrollToPageRequest !== null &&
+        patch.scrollToPageRequest.key !== lastAppliedScrollPageKeyRef.current
+      ) {
+        lastAppliedScrollPageKeyRef.current = patch.scrollToPageRequest.key;
+        setScrollToPageRequest(patch.scrollToPageRequest);
+      }
+      if (
+        patch.scrollSidebarRequest !== undefined &&
+        patch.scrollSidebarRequest !== null &&
+        patch.scrollSidebarRequest.key !== lastAppliedScrollSidebarKeyRef.current
+      ) {
+        lastAppliedScrollSidebarKeyRef.current = patch.scrollSidebarRequest.key;
+        setScrollSidebarRequest(patch.scrollSidebarRequest);
+      }
+      if (
+        patch.annotationsLocateRequest !== undefined &&
+        patch.annotationsLocateRequest !== null &&
+        patch.annotationsLocateRequest.key !== lastAppliedAnnotLocateKeyRef.current
+      ) {
+        lastAppliedAnnotLocateKeyRef.current = patch.annotationsLocateRequest.key;
+        openAnnotationsOverlay();
+        setAnnotationsLocateRequest(patch.annotationsLocateRequest);
+      }
+      if (patch.activeMeasurementDatasetId !== undefined)
+        setActiveMeasurementDatasetId(patch.activeMeasurementDatasetId);
+      if (patch.activeMeasurementTab !== undefined)
+        setMeasurementKindTab(patch.activeMeasurementTab);
+      if (patch.activeMetrologyDesignId !== undefined)
+        setActiveMetrologyDesignId(patch.activeMetrologyDesignId);
+      if (patch.activeMetrologyTab !== undefined)
+        setActiveMetrologySubModule(patch.activeMetrologyTab);
+      if (patch.activeMetrologyDimensionId !== undefined)
+        setActiveMetrologyDimensionId(patch.activeMetrologyDimensionId);
+    },
+    [],
+  );
+
+  // Host window: handle detached child lifecycle, sync requests, and patches
+  useEffect(() => {
+    if (isSubWindow) return;
+    let disposed = false;
+    const unlisteners: Array<() => void> = [];
+
+    const setup = async () => {
+      try {
+        const win = getCurrentWindow();
+        unlisteners.push(
+          await win.listen<{
+            module?: DetachableModule | "part";
+            tabId?: string | null;
+          }>(DETACHED_MODULE_CLOSED_EVENT, (event) => {
+            const mod = event.payload?.module;
+            const closedTabId = event.payload?.tabId ?? null;
+            if (!mod) return;
+            const hostLabel = win.label;
+            if (mod === "part") {
+              if (closedTabId) {
+                const partLabel = openPartWindowsRef.current[closedTabId];
+                if (partLabel) {
+                  syncedChildLabelsRef.current.delete(partLabel);
+                }
+                setOpenPartWindows((prev) => {
+                  if (!(closedTabId in prev)) return prev;
+                  const next = { ...prev };
+                  delete next[closedTabId];
+                  return next;
+                });
+              }
+              return;
+            }
+            if (closedTabId && isTabbedModule(mod)) {
+              const found = tabsByModuleRef.current[mod].find(
+                (t) => t.id === closedTabId,
+              );
+              if (found?.detachedWindowLabel) {
+                syncedChildLabelsRef.current.delete(found.detachedWindowLabel);
+              }
+              setTabsByModule((prev) => ({
+                ...prev,
+                [mod]: prev[mod].map((t) =>
+                  t.id === closedTabId ? { ...t, detachedWindowLabel: null } : t,
+                ),
+              }));
+              return;
+            }
+            syncedChildLabelsRef.current.delete(
+              buildDetachedWindowLabel(hostLabel, mod),
+            );
+            setDetachedModules((prev) => {
+              if (!prev.has(mod)) return prev;
+              const next = new Set(prev);
+              next.delete(mod);
+              return next;
+            });
+          }),
+        );
+
+        unlisteners.push(
+          await win.listen<{
+            childLabel?: string;
+            module?: DetachableModule | "part";
+            tabId?: string | null;
+          }>(MODULE_SYNC_REQUEST_EVENT, (event) => {
+            const childLabel = event.payload?.childLabel;
+            const reqMod = event.payload?.module;
+            const reqTabId = event.payload?.tabId ?? null;
+            if (!childLabel) return;
+            const snapshot = buildSyncSnapshotRef.current();
+            if (reqMod === "part" && reqTabId) {
+              syncedChildLabelsRef.current.add(childLabel);
+              setOpenPartWindows((prev) =>
+                prev[reqTabId] === childLabel
+                  ? prev
+                  : { ...prev, [reqTabId]: childLabel },
+              );
+              void relayWindowMessage(
+                childLabel,
+                MODULE_SYNC_STATE_EVENT,
+                snapshot,
+              );
+              return;
+            }
+            syncedChildLabelsRef.current.add(childLabel);
+            if (reqTabId && reqMod && isTabbedModule(reqMod)) {
+              const foundTab =
+                tabsByModuleRef.current[reqMod].find((t) => t.id === reqTabId) ??
+                null;
+              snapshot.targetTabId = reqTabId;
+              snapshot.initialTab = foundTab;
+            }
+            void relayWindowMessage(
+              childLabel,
+              MODULE_SYNC_STATE_EVENT,
+              snapshot,
+            );
+          }),
+        );
+
+        unlisteners.push(
+          await win.listen<DetachedTabMetaPayload>(
+            MODULE_TAB_META_EVENT,
+            (event) => {
+              const meta = event.payload;
+              if (!meta?.tabId || !isTabbedModule(meta.module)) return;
+              const mod = meta.module;
+              setTabsByModule((prev) => ({
+                ...prev,
+                [mod]: prev[mod].map((t) =>
+                  t.id === meta.tabId
+                    ? { ...meta.tab, detachedWindowLabel: t.detachedWindowLabel }
+                    : t,
+                ),
+              }));
+            },
+          ),
+        );
+
+        unlisteners.push(
+          await win.listen<ModuleSyncPatchPayload>(
+            MODULE_SYNC_PATCH_EVENT,
+            (event) => {
+              const patch = event.payload;
+              if (!patch) return;
+              if (patch.kind === "save") {
+                handleSave();
+                return;
+              }
+              if (patch.kind === "navigate") {
+                const targetMod = patch.targetModule;
+                if (isTabbedModule(targetMod)) {
+                  const jumpTarget: TabJumpTarget = {
+                    drawingId: patch.state?.activeDrawingId,
+                    annotsetId: patch.state?.activeAnnotsetId,
+                    metrologyDesignId: patch.state?.activeMetrologyDesignId,
+                    measurementDatasetId:
+                      patch.state?.activeMeasurementDatasetId,
+                  };
+                  const matchedTab = findMatchingTabForJump(
+                    tabsByModuleRef.current[targetMod],
+                    jumpTarget,
+                    activeTabIdByModuleRef.current[targetMod],
+                  );
+                  if (matchedTab?.detachedWindowLabel) {
+                    void focusWindowByLabel(matchedTab.detachedWindowLabel);
+                    if (patch.state) {
+                      void relayWindowMessage(
+                        matchedTab.detachedWindowLabel,
+                        MODULE_SYNC_STATE_EVENT,
+                        {
+                          ...buildSyncSnapshotRef.current(),
+                          ...patch.state,
+                          targetTabId: matchedTab.id,
+                        },
+                      );
+                    }
+                    return;
+                  }
+                  if (matchedTab && !matchedTab.detachedWindowLabel) {
+                    setActiveTabIdByModule((prev) => ({
+                      ...prev,
+                      [targetMod]: matchedTab.id,
+                    }));
+                    applyTabViewStateRef.current(matchedTab);
+                  }
+                }
+                if (patch.state) {
+                  applySyncStateFields(patch.state);
+                }
+                if (detachedModulesRef.current.has(targetMod)) {
+                  void openModuleWindow({
+                    module: targetMod,
+                    projectName: projectNameForSyncRef.current,
+                    moduleLabel: moduleDisplayLabelRef.current(targetMod),
+                  });
+                } else {
+                  setActiveModuleState(targetMod);
+                  if (patch.focusHost) {
+                    void win.unminimize();
+                    void win.show();
+                    void win.setFocus();
+                  }
+                }
+                return;
+              }
+              if (patch.kind === "state") {
+                applySyncStateFields(patch.state);
+                if (patch.markDirty) {
+                  editRevisionRef.current += 1;
+                  setIsDirty(true);
+                }
+              }
+            },
+          ),
+        );
+      } catch {
+        // Ignore outside Tauri runtime
+      }
+      if (disposed) {
+        unlisteners.forEach((fn) => fn());
+      }
+    };
+
+    void setup();
+    return () => {
+      disposed = true;
+      unlisteners.forEach((fn) => fn());
+    };
+  }, [
+    isSubWindow,
+    applySyncStateFields,
+    handleSave,
+  ]);
+
+  const detachedTabLabelsKey = useMemo(
+    () =>
+      Object.values(tabsByModule)
+        .flatMap((list) => list.map((t) => t.detachedWindowLabel).filter(Boolean))
+        .sort()
+        .join("|"),
+    [tabsByModule],
+  );
+
+  // Host window: broadcast state updates to all open detached module, tab, and part windows
+  useEffect(() => {
+    if (isSubWindow) return;
+    const hasDetachedTabs = detachedTabLabelsKey.length > 0;
+    const partLabels = Object.values(openPartWindows);
+    if (
+      detachedModules.size === 0 &&
+      !hasDetachedTabs &&
+      partLabels.length === 0
+    ) {
+      return;
+    }
+    if (applyingSyncRef.current) {
+      applyingSyncRef.current = false;
+    }
+    const hostLabel = getCurrentWindow().label;
+    const metaKey = `${projectFilePath ?? ""}|${isDirty ? "1" : "0"}|${isProjectEncrypted ? "1" : "0"}`;
+    const projectOrMetaChanged =
+      project !== lastBroadcastProjectRef.current ||
+      metaKey !== lastBroadcastMetaRef.current;
+
+    const timer = window.setTimeout(() => {
+      const snapshot = buildSyncSnapshotRef.current();
+      lastBroadcastProjectRef.current = project;
+      lastBroadcastMetaRef.current = metaKey;
+
+      for (const mod of detachedModulesRef.current) {
+        const childLabel = buildDetachedWindowLabel(hostLabel, mod);
+        syncedChildLabelsRef.current.add(childLabel);
+        void relayWindowMessage(childLabel, MODULE_SYNC_STATE_EVENT, snapshot);
+      }
+
+      const lightPayload: Partial<ModuleSyncStatePayload> & {
+        revision: number;
+      } = {
+        revision: snapshot.revision,
+        project: snapshot.project,
+        projectFilePath: snapshot.projectFilePath,
+        isDirty: snapshot.isDirty,
+        isProjectEncrypted: snapshot.isProjectEncrypted,
+      };
+      for (const list of Object.values(tabsByModuleRef.current)) {
+        for (const tab of list) {
+          if (!tab.detachedWindowLabel) continue;
+          const isNewChild = !syncedChildLabelsRef.current.has(
+            tab.detachedWindowLabel,
+          );
+          if (isNewChild) {
+            syncedChildLabelsRef.current.add(tab.detachedWindowLabel);
+            void relayWindowMessage(
+              tab.detachedWindowLabel,
+              MODULE_SYNC_STATE_EVENT,
+              {
+                ...snapshot,
+                targetTabId: tab.id,
+                initialTab: tab,
+              },
+            );
+          } else if (projectOrMetaChanged) {
+            void relayWindowMessage(
+              tab.detachedWindowLabel,
+              MODULE_SYNC_STATE_EVENT,
+              lightPayload,
+            );
+          }
+        }
+      }
+      for (const partLabel of partLabels) {
+        const isNewChild = !syncedChildLabelsRef.current.has(partLabel);
+        if (isNewChild) {
+          syncedChildLabelsRef.current.add(partLabel);
+          void relayWindowMessage(partLabel, MODULE_SYNC_STATE_EVENT, snapshot);
+        } else if (projectOrMetaChanged) {
+          void relayWindowMessage(
+            partLabel,
+            MODULE_SYNC_STATE_EVENT,
+            lightPayload,
+          );
+        }
+      }
+    }, 40);
+    return () => window.clearTimeout(timer);
+  }, [
+    isSubWindow,
+    detachedModules,
+    openPartWindows,
+    detachedTabLabelsKey,
+    project,
+    projectFilePath,
+    isDirty,
+    isProjectEncrypted,
+    activePartId,
+    selectedPartId,
+    activeDrawingId,
+    activeAnnotsetId,
+    selectedDimensionId,
+    selectedDimensionIds,
+    currentPage,
+    drawingSidebarView,
+    drawingAnnotsetMode,
+    scrollToPageRequest,
+    scrollSidebarRequest,
+    annotationsLocateRequest,
+    activeMeasurementDatasetId,
+    measurementKindTab,
+    activeMetrologyDesignId,
+    activeMetrologySubModule,
+    activeMetrologyDimensionId,
+  ]);
+
+  // Detached window: request initial state and listen for host snapshots
+  useEffect(() => {
+    if (!detachedContext) return;
+    let disposed = false;
+    let receivedSnapshot = false;
+    let retryTimer: number | null = null;
+    let unlisten: (() => void) | null = null;
+
+    const setup = async () => {
+      try {
+        const win = getCurrentWindow();
+        unlisten = await win.listen<ModuleSyncStatePayload>(
+          MODULE_SYNC_STATE_EVENT,
+          (event) => {
+            const payload = event.payload;
+            if (!payload) return;
+            receivedSnapshot = true;
+            if (retryTimer !== null) {
+              window.clearInterval(retryTimer);
+              retryTimer = null;
+            }
+            if (payload.project !== undefined) {
+              lastSyncedProjectRef.current = payload.project ?? null;
+            }
+            if (detachedContext.tabId) {
+              if (!tabInitializedRef.current) {
+                tabInitializedRef.current = true;
+                const initTab = payload.initialTab;
+                applySyncStateFields({
+                  ...payload,
+                  ...(initTab
+                    ? {
+                        activePartId: initTab.partId,
+                        activeDrawingId: initTab.drawingId,
+                        activeAnnotsetId: initTab.annotsetId,
+                        currentPage: initTab.currentPage,
+                        selectedDimensionId: initTab.selectedDimensionId,
+                        drawingSidebarView: initTab.drawingSidebarView,
+                        drawingAnnotsetMode: initTab.drawingAnnotsetMode,
+                        activeMetrologyDesignId: initTab.metrologyDesignId,
+                        activeMetrologyTab: initTab.metrologySubModule,
+                        activeMetrologyDimensionId: initTab.metrologyDimensionId,
+                        activeMeasurementDatasetId: initTab.measurementDatasetId,
+                        activeMeasurementTab: initTab.measurementKindTab,
+                      }
+                    : {}),
+                });
+                if (initTab) {
+                  restoreTabViewportRef.current(initTab);
+                }
+              } else if (payload.targetTabId === detachedContext.tabId) {
+                applySyncStateFields(payload);
+              } else {
+                applySyncStateFields({
+                  project: payload.project,
+                  projectFilePath: payload.projectFilePath,
+                  isDirty: payload.isDirty,
+                  isProjectEncrypted: payload.isProjectEncrypted,
+                });
+              }
+              return;
+            }
+            applySyncStateFields(payload);
+          },
+        );
+        if (disposed) {
+          unlisten();
+          return;
+        }
+        const sendSyncRequest = () =>
+          relayWindowMessage(
+            detachedContext.hostWindowLabel,
+            MODULE_SYNC_REQUEST_EVENT,
+            {
+              childLabel: win.label,
+              module: detachedContext.module,
+              tabId: detachedContext.tabId,
+            },
+          );
+        await sendSyncRequest();
+        let retries = 0;
+        retryTimer = window.setInterval(() => {
+          if (disposed || receivedSnapshot || retries >= 8) {
+            if (retryTimer !== null) {
+              window.clearInterval(retryTimer);
+              retryTimer = null;
+            }
+            return;
+          }
+          retries += 1;
+          void sendSyncRequest();
+        }, 250);
+      } catch {
+        // Ignore outside Tauri runtime
+      }
+    };
+
+    void setup();
+    return () => {
+      disposed = true;
+      if (retryTimer !== null) window.clearInterval(retryTimer);
+      if (unlisten) unlisten();
+    };
+  }, [detachedContext, applySyncStateFields]);
+
+  // Part window: request initial state, initialize part-scoped view, and sync ProjectData with host
+  useEffect(() => {
+    if (!partWindowContext) return;
+    let disposed = false;
+    let receivedSnapshot = false;
+    let retryTimer: number | null = null;
+    let unlisten: (() => void) | null = null;
+
+    const setup = async () => {
+      try {
+        const win = getCurrentWindow();
+        unlisten = await win.listen<ModuleSyncStatePayload>(
+          MODULE_SYNC_STATE_EVENT,
+          (event) => {
+            const payload = event.payload;
+            if (!payload) return;
+            receivedSnapshot = true;
+            if (retryTimer !== null) {
+              window.clearInterval(retryTimer);
+              retryTimer = null;
+            }
+            if (!partWindowInitializedRef.current) {
+              partWindowInitializedRef.current = true;
+              const targetPart =
+                payload.project?.parts.find(
+                  (p) => p.id === partWindowContext.partId,
+                ) ?? null;
+              const latestDrwId = targetPart
+                ? resolveLatestDrawingId(targetPart)
+                : null;
+              const latestDrw =
+                latestDrwId && payload.project
+                  ? (payload.project.drawings.find(
+                      (d) => d.id === latestDrwId,
+                    ) ?? null)
+                  : null;
+              const latestRevId = latestDrw
+                ? resolveLatestAnnotsetId(latestDrw)
+                : null;
+              const firstMtdId =
+                payload.project?.metrologyDesigns?.find(
+                  (d) => d.partId === partWindowContext.partId,
+                )?.id ?? null;
+              const firstMeasId =
+                payload.project?.measurements?.find(
+                  (m) => m.partId === partWindowContext.partId,
+                )?.id ?? null;
+
+              applySyncStateFields({
+                project: payload.project,
+                projectFilePath: payload.projectFilePath,
+                isDirty: payload.isDirty,
+                isProjectEncrypted: payload.isProjectEncrypted,
+                activePartId: partWindowContext.partId,
+                selectedPartId: partWindowContext.partId,
+                activeDrawingId: latestDrwId,
+                activeAnnotsetId: latestRevId,
+                currentPage: 1,
+                drawingSidebarView: latestDrwId ? "dimensions" : "drawings",
+                drawingAnnotsetMode: "annotation",
+                activeMetrologyDesignId: firstMtdId,
+                activeMetrologyTab: "design",
+                activeMetrologyDimensionId: null,
+                activeMeasurementDatasetId: firstMeasId,
+                activeMeasurementTab: "dimensions",
+              });
+              lastSyncedProjectRef.current = payload.project ?? null;
+              resetTabsState({
+                partId: partWindowContext.partId,
+                drawingId: latestDrwId,
+                annotsetId: latestRevId,
+                currentPage: 1,
+                drawingSidebarView: latestDrwId ? "dimensions" : "drawings",
+                drawingAnnotsetMode: "annotation",
+                metrologyDesignId: firstMtdId,
+                metrologySubModule: "design",
+                measurementDatasetId: firstMeasId,
+                measurementKindTab: "dimensions",
+              });
+              return;
+            }
+            lastSyncedProjectRef.current = payload.project ?? null;
+            applySyncStateFields({
+              project: payload.project,
+              projectFilePath: payload.projectFilePath,
+              isDirty: payload.isDirty,
+              isProjectEncrypted: payload.isProjectEncrypted,
+            });
+          },
+        );
+        if (disposed) {
+          unlisten();
+          return;
+        }
+        const sendSyncRequest = () =>
+          relayWindowMessage(
+            partWindowContext.hostWindowLabel,
+            MODULE_SYNC_REQUEST_EVENT,
+            {
+              childLabel: win.label,
+              module: "part",
+              tabId: partWindowContext.partId,
+            },
+          );
+        await sendSyncRequest();
+        let retries = 0;
+        retryTimer = window.setInterval(() => {
+          if (disposed || receivedSnapshot || retries >= 8) {
+            if (retryTimer !== null) {
+              window.clearInterval(retryTimer);
+              retryTimer = null;
+            }
+            return;
+          }
+          retries += 1;
+          void sendSyncRequest();
+        }, 250);
+      } catch {
+        // Ignore outside Tauri runtime
+      }
+    };
+
+    void setup();
+    return () => {
+      disposed = true;
+      if (retryTimer !== null) window.clearInterval(retryTimer);
+      if (unlisten) unlisten();
+    };
+  }, [partWindowContext, applySyncStateFields, resetTabsState]);
+
+  // Part window: push local project edits back to host
+  useEffect(() => {
+    if (!partWindowContext) return;
+    if (applyingSyncRef.current) {
+      applyingSyncRef.current = false;
+      return;
+    }
+    if (!project || project === lastSyncedProjectRef.current) return;
+    const shouldMarkDirty = pendingChildDirtyRef.current;
+    pendingChildDirtyRef.current = false;
+    syncRevisionRef.current += 1;
+    const rev = syncRevisionRef.current;
+    const timer = window.setTimeout(() => {
+      void relayWindowMessage(
+        partWindowContext.hostWindowLabel,
+        MODULE_SYNC_PATCH_EVENT,
+        {
+          kind: "state",
+          sourceWindow: getCurrentWindow().label,
+          sourceModule: "drawing",
+          revision: rev,
+          markDirty: shouldMarkDirty,
+          state: { project },
+        } satisfies ModuleSyncPatchPayload,
+      );
+    }, 40);
+    return () => window.clearTimeout(timer);
+  }, [partWindowContext, project]);
+
+  // Detached / Part window: load drawing PDF bytes from shared host WindowProjectState when activeDrawingId changes
+  useEffect(() => {
+    if (!isSubWindow) return;
+    if (!activeDrawingId) {
+      setPdfBytes(null);
+      return;
+    }
+    let cancelled = false;
+    void getDrawingBytes(activeDrawingId)
+      .then((bytes) => {
+        if (!cancelled) setPdfBytes(bytes);
+      })
+      .catch(() => {
+        if (!cancelled) setPdfBytes(null);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [isSubWindow, activeDrawingId]);
+
+  // Detached window: push local edits & selection changes back to host
+  useEffect(() => {
+    if (!detachedContext) return;
+    if (applyingSyncRef.current) {
+      applyingSyncRef.current = false;
+      return;
+    }
+    if (!project) return;
+    const shouldMarkDirty = pendingChildDirtyRef.current;
+    pendingChildDirtyRef.current = false;
+    syncRevisionRef.current += 1;
+    const rev = syncRevisionRef.current;
+    const timer = window.setTimeout(() => {
+      if (detachedContext.tabId) {
+        if (project !== lastSyncedProjectRef.current) {
+          void relayWindowMessage(
+            detachedContext.hostWindowLabel,
+            MODULE_SYNC_PATCH_EVENT,
+            {
+              kind: "state",
+              sourceWindow: getCurrentWindow().label,
+              sourceModule: detachedContext.module,
+              revision: rev,
+              markDirty: shouldMarkDirty,
+              state: { project },
+            } satisfies ModuleSyncPatchPayload,
+          );
+        }
+        if (isTabbedModule(detachedContext.module)) {
+          void relayWindowMessage(
+            detachedContext.hostWindowLabel,
+            MODULE_TAB_META_EVENT,
+            {
+              tabId: detachedContext.tabId,
+              module: detachedContext.module,
+              tab: {
+                id: detachedContext.tabId,
+                module: detachedContext.module,
+                partId: activePartId,
+                drawingId: activeDrawingId,
+                annotsetId: activeAnnotsetId,
+                currentPage,
+                selectedDimensionId,
+                drawingSidebarView,
+                drawingAnnotsetMode,
+                annotationsOverlayOpen,
+                metrologyDesignId: activeMetrologyDesignId,
+                metrologySubModule: activeMetrologySubModule,
+                metrologyDimensionId: activeMetrologyDimensionId,
+                metrologySidebarView,
+                measurementDatasetId: activeMeasurementDatasetId,
+                measurementKindTab,
+              },
+            } satisfies DetachedTabMetaPayload,
+          );
+        }
+        return;
+      }
+      void relayWindowMessage(
+        detachedContext.hostWindowLabel,
+        MODULE_SYNC_PATCH_EVENT,
+        {
+          kind: "state",
+          sourceWindow: getCurrentWindow().label,
+          sourceModule: detachedContext.module,
+          revision: rev,
+          markDirty: shouldMarkDirty,
+          state: {
+            project,
+            activePartId,
+            selectedPartId,
+            activeDrawingId,
+            activeAnnotsetId,
+            selectedDimensionId,
+            selectedDimensionIds,
+            currentPage,
+            drawingSidebarView,
+            drawingAnnotsetMode,
+            scrollToPageRequest,
+            scrollSidebarRequest,
+            annotationsLocateRequest,
+            activeMeasurementDatasetId,
+            activeMeasurementTab: measurementKindTab,
+            activeMetrologyDesignId,
+            activeMetrologyTab: activeMetrologySubModule,
+            activeMetrologyDimensionId,
+          },
+        } satisfies ModuleSyncPatchPayload,
+      );
+    }, 40);
+    return () => window.clearTimeout(timer);
+  }, [
+    detachedContext,
+    project,
+    activePartId,
+    selectedPartId,
+    activeDrawingId,
+    activeAnnotsetId,
+    selectedDimensionId,
+    selectedDimensionIds,
+    currentPage,
+    drawingSidebarView,
+    drawingAnnotsetMode,
+    scrollToPageRequest,
+    scrollSidebarRequest,
+    annotationsLocateRequest,
+    activeMeasurementDatasetId,
+    measurementKindTab,
+    activeMetrologyDesignId,
+    activeMetrologySubModule,
+    activeMetrologyDimensionId,
+  ]);
+
+  // Host window: keep the active docked tab synchronized with current view state
+  useEffect(() => {
+    if (isDetachedWindow || !project || !isTabbedModule(activeModule)) return;
+    if (detachedModules.has(activeModule)) return;
+    const currentTabId = activeTabIdByModule[activeModule];
+    setTabsByModule((prev) => {
+      const list = prev[activeModule];
+      const target = list.find(
+        (t) => t.id === currentTabId && !t.detachedWindowLabel,
+      );
+      if (!target) return prev;
+      if (
+        target.partId === activePartId &&
+        target.drawingId === activeDrawingId &&
+        target.annotsetId === activeAnnotsetId &&
+        target.currentPage === currentPage &&
+        target.selectedDimensionId === selectedDimensionId &&
+        target.drawingSidebarView === drawingSidebarView &&
+        target.drawingAnnotsetMode === drawingAnnotsetMode &&
+        Boolean(target.annotationsOverlayOpen) === annotationsOverlayOpen &&
+        target.metrologyDesignId === activeMetrologyDesignId &&
+        target.metrologySubModule === activeMetrologySubModule &&
+        target.metrologyDimensionId === activeMetrologyDimensionId &&
+        target.metrologySidebarView === metrologySidebarView &&
+        target.measurementDatasetId === activeMeasurementDatasetId &&
+        target.measurementKindTab === measurementKindTab
+      ) {
+        return prev;
+      }
+      return {
+        ...prev,
+        [activeModule]: list.map((t) =>
+          t.id === target.id
+            ? {
+                ...t,
+                partId: activePartId,
+                drawingId: activeDrawingId,
+                annotsetId: activeAnnotsetId,
+                currentPage,
+                selectedDimensionId,
+                drawingSidebarView,
+                drawingAnnotsetMode,
+                annotationsOverlayOpen,
+                metrologyDesignId: activeMetrologyDesignId,
+                metrologySubModule: activeMetrologySubModule,
+                metrologyDimensionId: activeMetrologyDimensionId,
+                metrologySidebarView,
+                measurementDatasetId: activeMeasurementDatasetId,
+                measurementKindTab,
+              }
+            : t,
+        ),
+      };
+    });
+  }, [
+    isDetachedWindow,
+    project,
+    activeModule,
+    detachedModules,
+    activeTabIdByModule,
+    activePartId,
+    activeDrawingId,
+    activeAnnotsetId,
+    currentPage,
+    selectedDimensionId,
+    drawingSidebarView,
+    drawingAnnotsetMode,
+    annotationsOverlayOpen,
+    activeMetrologyDesignId,
+    activeMetrologySubModule,
+    activeMetrologyDimensionId,
+    metrologySidebarView,
+    activeMeasurementDatasetId,
+    measurementKindTab,
+  ]);
+
+  const saveCurrentTabViewport = useCallback(
+    (mod: TabbedModule, tabId: string): WorkspaceTabViewport => {
+      const vp = viewportSnapshotRef.current;
+      const existing =
+        tabViewportMapRef.current[tabId] ?? createDefaultTabViewport();
+      const updated: WorkspaceTabViewport = { ...existing };
+      if (mod === "drawing") {
+        updated.pdfZoom = vp.pdfZoom;
+        updated.pdfScrollLeft = vp.pdfScrollLeft ?? 0;
+        updated.pdfScrollTop = vp.pdfScrollTop ?? 0;
+        updated.pdfCurrentPage = vp.pdfCurrentPage ?? 1;
+        updated.dimensionSidebarScrollTop = vp.dimensionSidebarScrollTop ?? 0;
+        updated.annotationsMode = vp.annotationsMode;
+        updated.annotationsCategory = vp.annotationsCategory;
+        updated.annotationsScrollTop = vp.annotationsScrollTop ?? 0;
+        updated.annotationsSearchQuery = vp.annotationsSearchQuery;
+        updated.annotationsEditScrollLeft = vp.annotationsEditScrollLeft ?? 0;
+        updated.annotationsEditScrollTop = vp.annotationsEditScrollTop ?? 0;
+        updated.annotationsColWidths = { ...vp.annotationsColWidths };
+      } else if (mod === "measurement") {
+        updated.measurementScrollLeft = vp.measurementScrollLeft ?? 0;
+        updated.measurementScrollTop = vp.measurementScrollTop ?? 0;
+      }
+      tabViewportMapRef.current[tabId] = updated;
+      return updated;
+    },
+    [],
+  );
+
+  const restoreTabViewport = useCallback(
+    (tab: WorkspaceTab) => {
+      const vp =
+        tabViewportMapRef.current[tab.id] ??
+        tab.viewport ??
+        createDefaultTabViewport();
+      tabViewportMapRef.current[tab.id] = { ...vp };
+      const restoreKey =
+        Date.now() * 1000 + (++restoreKeySeqRef.current % 1000);
+      if (tab.module === "drawing") {
+        viewportSnapshotRef.current.pdfZoom = vp.pdfZoom ?? null;
+        viewportSnapshotRef.current.pdfScrollLeft = vp.pdfScrollLeft ?? 0;
+        viewportSnapshotRef.current.pdfScrollTop = vp.pdfScrollTop ?? 0;
+        viewportSnapshotRef.current.pdfCurrentPage =
+          vp.pdfCurrentPage ?? tab.currentPage;
+        viewportSnapshotRef.current.dimensionSidebarScrollTop =
+          vp.dimensionSidebarScrollTop ?? 0;
+        viewportSnapshotRef.current.annotationsMode =
+          vp.annotationsMode ?? "view";
+        viewportSnapshotRef.current.annotationsCategory =
+          vp.annotationsCategory ?? "all";
+        viewportSnapshotRef.current.annotationsScrollTop =
+          vp.annotationsScrollTop ?? 0;
+        viewportSnapshotRef.current.annotationsSearchQuery =
+          vp.annotationsSearchQuery ?? "";
+        viewportSnapshotRef.current.annotationsEditScrollLeft =
+          vp.annotationsEditScrollLeft ?? 0;
+        viewportSnapshotRef.current.annotationsEditScrollTop =
+          vp.annotationsEditScrollTop ?? 0;
+        viewportSnapshotRef.current.annotationsColWidths = vp.annotationsColWidths
+          ? { ...vp.annotationsColWidths }
+          : {};
+        setPdfRestoreState({
+          key: restoreKey,
+          zoom: vp.pdfZoom ?? zoom,
+          scrollLeft: vp.pdfScrollLeft ?? 0,
+          scrollTop: vp.pdfScrollTop ?? 0,
+          page: vp.pdfCurrentPage ?? tab.currentPage,
+        });
+        setDimSidebarRestoreScroll({
+          key: restoreKey,
+          scrollTop: vp.dimensionSidebarScrollTop ?? 0,
+        });
+        setAnnotationsRestoreState(buildAnnotationsRestoreState(vp, restoreKey));
+      } else if (tab.module === "measurement") {
+        viewportSnapshotRef.current.measurementScrollLeft =
+          vp.measurementScrollLeft ?? 0;
+        viewportSnapshotRef.current.measurementScrollTop =
+          vp.measurementScrollTop ?? 0;
+        setMeasurementRestoreScroll({
+          key: restoreKey,
+          scrollLeft: vp.measurementScrollLeft ?? 0,
+          scrollTop: vp.measurementScrollTop ?? 0,
+        });
+      }
+    },
+    [zoom],
+  );
+  const restoreTabViewportRef = useRef(restoreTabViewport);
+  restoreTabViewportRef.current = restoreTabViewport;
+
+  const applyTabViewState = useCallback(
+    (tab: WorkspaceTab) => {
+      if (tab.partId !== undefined) setActivePartId(tab.partId);
+      if (tab.drawingId !== activeDrawingId) {
+        setActiveDrawingId(tab.drawingId);
+        if (tab.drawingId) {
+          const seq = ++drawingLoadSeqRef.current;
+          void getDrawingBytes(tab.drawingId)
+            .then((bytes) => {
+              if (drawingLoadSeqRef.current === seq) {
+                setPdfBytes(bytes);
+              }
+            })
+            .catch(() => {
+              // ignore
+            });
+        } else {
+          setPdfBytes(null);
+        }
+      }
+      setActiveAnnotsetId(tab.annotsetId);
+      setCurrentPage(tab.currentPage);
+      setSelectedDimensionId(tab.selectedDimensionId);
+      setSelectedDimensionIds(
+        tab.selectedDimensionId ? [tab.selectedDimensionId] : [],
+      );
+      setDrawingSidebarView(tab.drawingSidebarView);
+      setDrawingAnnotsetMode(tab.drawingAnnotsetMode);
+      if (tab.module === "drawing") {
+        setAnnotationsOverlayOpen(Boolean(tab.annotationsOverlayOpen));
+      }
+      setActiveMetrologyDesignId(tab.metrologyDesignId);
+      setActiveMetrologySubModule(tab.metrologySubModule);
+      setActiveMetrologyDimensionId(tab.metrologyDimensionId);
+      setMetrologySidebarView(tab.metrologySidebarView ?? "designs");
+      setActiveMeasurementDatasetId(tab.measurementDatasetId);
+      setMeasurementKindTab(tab.measurementKindTab);
+    },
+    [activeDrawingId],
+  );
+  const applyTabViewStateRef = useRef(applyTabViewState);
+  applyTabViewStateRef.current = applyTabViewState;
+
+  const handleSelectTab = useCallback(
+    (tabId: string) => {
+      if (!isTabbedModule(activeModule)) return;
+      const currentActiveId = activeTabIdByModuleRef.current[activeModule];
+      if (currentActiveId === tabId) return;
+      const target = tabsByModuleRef.current[activeModule].find(
+        (t) => t.id === tabId && !t.detachedWindowLabel,
+      );
+      if (!target) return;
+      if (currentActiveId) {
+        saveCurrentTabViewport(activeModule, currentActiveId);
+      }
+      activeTabIdByModuleRef.current = {
+        ...activeTabIdByModuleRef.current,
+        [activeModule]: tabId,
+      };
+      setActiveTabIdByModule((prev) => ({ ...prev, [activeModule]: tabId }));
+      applyTabViewState(target);
+      restoreTabViewport(target);
+    },
+    [activeModule, saveCurrentTabViewport, applyTabViewState, restoreTabViewport],
+  );
+
+  const handleNewTab = useCallback(() => {
+    if (!isTabbedModule(activeModule)) return;
+    const currentActiveId = activeTabIdByModuleRef.current[activeModule];
+    if (currentActiveId) {
+      saveCurrentTabViewport(activeModule, currentActiveId);
+    }
+    const freshViewport = createDefaultTabViewport();
+    const newTab = createWorkspaceTab(activeModule, {
+      partId: activePartId,
+      drawingId: activeDrawingId,
+      annotsetId: activeAnnotsetId,
+      currentPage: 1,
+      metrologyDesignId: activeMetrologyDesignId,
+      metrologySubModule: activeMetrologySubModule,
+      measurementDatasetId: activeMeasurementDatasetId,
+      measurementKindTab,
+      viewport: freshViewport,
+    });
+    tabViewportMapRef.current[newTab.id] = freshViewport;
+    activeTabIdByModuleRef.current = {
+      ...activeTabIdByModuleRef.current,
+      [activeModule]: newTab.id,
+    };
+    setTabsByModule((prev) => ({
+      ...prev,
+      [activeModule]: addWorkspaceTab(
+        prev[activeModule],
+        newTab,
+        currentActiveId,
+      ),
+    }));
+    setActiveTabIdByModule((prev) => ({
+      ...prev,
+      [activeModule]: newTab.id,
+    }));
+    applyTabViewState(newTab);
+    restoreTabViewport(newTab);
+  }, [
+    activeModule,
+    activePartId,
+    activeDrawingId,
+    activeAnnotsetId,
+    activeMetrologyDesignId,
+    activeMetrologySubModule,
+    activeMeasurementDatasetId,
+    measurementKindTab,
+    saveCurrentTabViewport,
+    applyTabViewState,
+    restoreTabViewport,
+  ]);
+
+  const handleDuplicateTab = useCallback(
+    (tabId: string) => {
+      if (!isTabbedModule(activeModule)) return;
+      const currentActiveId = activeTabIdByModuleRef.current[activeModule];
+      if (currentActiveId) {
+        saveCurrentTabViewport(activeModule, currentActiveId);
+      }
+      const source = tabsByModuleRef.current[activeModule].find(
+        (t) => t.id === tabId,
+      );
+      if (!source) return;
+      const sourceVp = cloneTabViewport(
+        tabViewportMapRef.current[tabId] ?? source.viewport,
+      );
+      const { id: _id, detachedWindowLabel: _det, ...rest } = source;
+      const cloned = createWorkspaceTab(activeModule, {
+        ...rest,
+        viewport: sourceVp,
+      });
+      tabViewportMapRef.current[cloned.id] = sourceVp;
+      activeTabIdByModuleRef.current = {
+        ...activeTabIdByModuleRef.current,
+        [activeModule]: cloned.id,
+      };
+      setTabsByModule((prev) => ({
+        ...prev,
+        [activeModule]: addWorkspaceTab(prev[activeModule], cloned, tabId),
+      }));
+      setActiveTabIdByModule((prev) => ({
+        ...prev,
+        [activeModule]: cloned.id,
+      }));
+      applyTabViewState(cloned);
+      restoreTabViewport(cloned);
+    },
+    [activeModule, saveCurrentTabViewport, applyTabViewState, restoreTabViewport],
+  );
+
+  const handleCloseTab = useCallback(
+    (tabId: string) => {
+      if (!isTabbedModule(activeModule)) return;
+      const currentList = tabsByModuleRef.current[activeModule];
+      const currentActive = activeTabIdByModuleRef.current[activeModule];
+      const { tabs, activeTabId } = closeWorkspaceTab(
+        currentList,
+        tabId,
+        currentActive,
+      );
+      delete tabViewportMapRef.current[tabId];
+      setTabsByModule((prev) => ({ ...prev, [activeModule]: tabs }));
+      if (activeTabId !== currentActive) {
+        activeTabIdByModuleRef.current = {
+          ...activeTabIdByModuleRef.current,
+          [activeModule]: activeTabId,
+        };
+        setActiveTabIdByModule((prev) => ({
+          ...prev,
+          [activeModule]: activeTabId,
+        }));
+        const nextTab = tabs.find((t) => t.id === activeTabId);
+        if (nextTab) {
+          applyTabViewState(nextTab);
+          restoreTabViewport(nextTab);
+        }
+      }
+    },
+    [activeModule, applyTabViewState, restoreTabViewport],
+  );
+
+  const handleReorderTabs = useCallback(
+    (fromId: string, toId: string) => {
+      if (!isTabbedModule(activeModule)) return;
+      setTabsByModule((prev) => ({
+        ...prev,
+        [activeModule]: reorderWorkspaceTabs(prev[activeModule], fromId, toId),
+      }));
+    },
+    [activeModule],
+  );
+
+  const handleDetachTab = useCallback(
+    async (tabId: string) => {
+      if (!project || remoteSession || !isTabbedModule(activeModule)) return;
+      const mod = activeModule;
+      if (activeTabIdByModuleRef.current[mod] === tabId) {
+        saveCurrentTabViewport(mod, tabId);
+      }
+      const list = tabsByModuleRef.current[mod];
+      const targetTab = list.find((t) => t.id === tabId);
+      if (!targetTab) return;
+      const targetVp = cloneTabViewport(
+        tabViewportMapRef.current[tabId] ?? targetTab.viewport,
+      );
+      const { title } = formatWorkspaceTabTitle(
+        targetTab,
+        project,
+        moduleDisplayLabel(mod),
+      );
+      try {
+        const childLabel = await openModuleWindow({
+          module: mod,
+          projectName: windowTitleLabel,
+          moduleLabel: `${moduleDisplayLabel(mod)} · ${title}`,
+          tabId,
+        });
+        if (!childLabel) return;
+        const dockedRemaining = list.filter(
+          (t) => !t.detachedWindowLabel && t.id !== tabId,
+        );
+        let fallbackTab = dockedRemaining[0] ?? null;
+        let nextList = list.map((t) =>
+          t.id === tabId
+            ? { ...t, detachedWindowLabel: childLabel, viewport: targetVp }
+            : t,
+        );
+        if (!fallbackTab) {
+          const { id: _id, detachedWindowLabel: _det, ...seedRest } = targetTab;
+          const freshVp = createDefaultTabViewport();
+          fallbackTab = createWorkspaceTab(mod, {
+            ...seedRest,
+            viewport: freshVp,
+          });
+          tabViewportMapRef.current[fallbackTab.id] = freshVp;
+          nextList = [...nextList, fallbackTab];
+        }
+        setTabsByModule((prev) => ({ ...prev, [mod]: nextList }));
+        if (activeTabIdByModuleRef.current[mod] === tabId && fallbackTab) {
+          activeTabIdByModuleRef.current = {
+            ...activeTabIdByModuleRef.current,
+            [mod]: fallbackTab.id,
+          };
+          setActiveTabIdByModule((prev) => ({
+            ...prev,
+            [mod]: fallbackTab!.id,
+          }));
+          applyTabViewState(fallbackTab);
+          restoreTabViewport(fallbackTab);
+        }
+      } catch (err) {
+        showStatus("error", err instanceof Error ? err.message : String(err));
+      }
+    },
+    [
+      project,
+      remoteSession,
+      activeModule,
+      moduleDisplayLabel,
+      saveCurrentTabViewport,
+      applyTabViewState,
+      restoreTabViewport,
+      showStatus,
+    ],
+  );
+
+  const handleFocusDetachedTab = useCallback((windowLabel: string) => {
+    void focusWindowByLabel(windowLabel);
+  }, []);
+
+  const handleOpenInSeparateWindow = useCallback(
+    async (mod: DetachableModule) => {
+      if (!project || remoteSession) return;
+      try {
+        await openModuleWindow({
+          module: mod,
+          projectName: windowTitleLabel,
+          moduleLabel: moduleDisplayLabel(mod),
+        });
+        setDetachedModules((prev) => {
+          const next = new Set(prev);
+          next.add(mod);
+          return next;
+        });
+      } catch (err) {
+        showStatus("error", err instanceof Error ? err.message : String(err));
+      }
+    },
+    [project, remoteSession, moduleDisplayLabel, showStatus],
+  );
+
+  const handleFocusSeparateWindow = useCallback(
+    async (mod: DetachableModule) => {
+      if (!project) return;
+      await openModuleWindow({
+        module: mod,
+        projectName: windowTitleLabel,
+        moduleLabel: moduleDisplayLabel(mod),
+      });
+    },
+    [project, moduleDisplayLabel],
+  );
+
+  const handleDockBackToMain = useCallback(async (mod: DetachableModule) => {
+    await closeModuleWindow(mod);
+    setDetachedModules((prev) => {
+      if (!prev.has(mod)) return prev;
+      const next = new Set(prev);
+      next.delete(mod);
+      return next;
+    });
+    setActiveModuleState(mod);
+  }, []);
+
+  const isActiveModuleDetached =
+    !isDetachedWindow && detachedModules.has(activeModule);
+
+  useEffect(() => {
+    if (!annotationsOverlayOpen || activeModule !== "drawing" || isActiveModuleDetached) {
+      return;
+    }
+    const handleKeyDown = (e: KeyboardEvent) => {
+      if (e.isComposing || e.defaultPrevented || e.key !== "Escape") return;
+      const target = e.target;
+      if (
+        target instanceof HTMLElement &&
+        (target.tagName === "INPUT" ||
+          target.tagName === "TEXTAREA" ||
+          target.tagName === "SELECT" ||
+          target.isContentEditable)
+      ) {
+        return;
+      }
+      setAnnotationsOverlayOpen(false);
+    };
+    window.addEventListener("keydown", handleKeyDown);
+    return () => {
+      window.removeEventListener("keydown", handleKeyDown);
+    };
+  }, [annotationsOverlayOpen, activeModule, isActiveModuleDetached]);
 
   return (
-    <div className="flex h-full flex-col bg-neutral-950 text-neutral-100">
+    <I18nProvider language={appSettings.language}>
+      <PdfDisplayProvider
+        displaySettings={appSettings.pdfDisplay}
+        onUpdateDisplaySettings={handleUpdatePdfDisplay}
+      >
+        <div className="flex h-full flex-col bg-neutral-950 text-neutral-100">
+      {isDetachedWindow && detachedContext ? (
+        <header className="flex h-9 shrink-0 select-none items-center justify-between border-b border-border-subtle bg-surface-chrome px-3 text-xs text-ink-primary">
+          <div className="flex min-w-0 items-center gap-2">
+            <QOneLogo className="h-[18px] w-[18px] shrink-0 text-ink-primary" />
+            <span className="font-semibold text-ink-primary">
+              {moduleDisplayLabel(detachedContext.module)}
+            </span>
+            <span className="text-ink-muted">—</span>
+            <span className="truncate font-mono text-ink-secondary">
+              {displayedProjectName}
+            </span>
+            {isDirty && (
+              <span
+                className="h-2 w-2 shrink-0 rounded-full bg-accent-warning"
+                title={t("app.unsavedChangesTitle")}
+              />
+            )}
+          </div>
+          <div className="flex items-center gap-2">
+            <Button
+              variant="secondary"
+              size="sm"
+              disabled={!project}
+              onClick={handleSave}
+            >
+              <Save className="h-3.5 w-3.5" />
+              {t("menu.save")}
+            </Button>
+            <Button
+              variant="secondary"
+              size="sm"
+              onClick={() => {
+                void focusHostWindow();
+                void closeModuleWindow(
+                  detachedContext.module,
+                  detachedContext.tabId,
+                );
+              }}
+            >
+              <Minimize2 className="h-3.5 w-3.5" />
+              {t("activity.dockBackToMain")}
+            </Button>
+          </div>
+        </header>
+      ) : isPartWindow && partWindowContext ? (
+        <header className="flex h-9 shrink-0 select-none items-center justify-between border-b border-border-subtle bg-surface-chrome px-3 text-xs text-ink-primary">
+          <div className="flex min-w-0 items-center gap-2">
+            <QOneLogo className="h-[18px] w-[18px] shrink-0 text-ink-primary" />
+            <span className="inline-flex items-center gap-1.5 rounded-full bg-emerald-500/15 px-2 py-0.5 text-[11px] font-medium text-emerald-300 ring-1 ring-emerald-500/40">
+              <span className="h-1.5 w-1.5 rounded-full bg-emerald-400" />
+              <span className="max-w-[220px] truncate">
+                {activePart?.name.trim() || t("app.untitledPart")}
+              </span>
+            </span>
+            <span className="text-ink-muted">—</span>
+            <span className="truncate font-mono text-ink-secondary">
+              {displayedProjectName}
+            </span>
+            {isDirty && (
+              <span
+                className="h-2 w-2 shrink-0 rounded-full bg-accent-warning"
+                title={t("app.unsavedChangesTitle")}
+              />
+            )}
+          </div>
+          <div className="flex items-center gap-2">
+            <Button
+              variant="secondary"
+              size="sm"
+              disabled={!project}
+              onClick={handleSave}
+            >
+              <Save className="h-3.5 w-3.5" />
+              {t("menu.save")}
+            </Button>
+            <Button
+              variant="secondary"
+              size="sm"
+              onClick={() => void focusHostWindow()}
+            >
+              <ExternalLink className="h-3.5 w-3.5" />
+              {t("activity.focusSeparateWindow")}
+            </Button>
+          </div>
+        </header>
+      ) : (
       <MenuBar
         projectName={displayedProjectName}
         partName={activePart ? activePart.name.trim() || "Untitled Part" : null}
-        drawingLabel={
-          activeDrawing
-            ? activeDrawing.version?.trim()
-              ? `Version ${activeDrawing.version.trim()}`
-              : activeDrawing.filename
-            : null
-        }
-        reviewLabel={
-          activeDrawing ? (activeAnnotationRevision?.name ?? "Review 1") : null
-        }
+        drawingLabel={menuBarBreadcrumb.drawingLabel}
+        reviewLabel={menuBarBreadcrumb.reviewLabel}
         isDirty={isDirty}
+        isEncrypted={isProjectEncrypted}
         hasProject={project !== null}
+        onNewWindow={() =>
+          void createNewWindow().catch((err) =>
+            showStatus("error", err instanceof Error ? err.message : String(err)),
+          )
+        }
         onNewProject={() => void handleNewProject()}
         onOpenProject={() => void handleOpenProject()}
+        onConnectServer={() => setServerConnectOpen(true)}
         onSave={handleSave}
         onSaveAs={handleSaveAs}
+        onProjectPassword={() => setPasswordModalState({ mode: "manage" })}
         onCloseProject={() => void handleCloseProject()}
         onOpenPreferences={() => setPreferencesOpen(true)}
         onOpenAbout={() => setAboutModalMode("about")}
         onCheckUpdates={() => setAboutModalMode("update")}
+        updateState={updateState}
       />
+      )}
+
+      {remoteSession && (
+        <div className="flex h-8 shrink-0 items-center justify-between border-b border-border-subtle bg-surface-chrome px-3 text-xs">
+          <div className="flex items-center gap-2">
+            <Server className="h-3.5 w-3.5 text-ink-secondary" />
+            <span className="font-medium text-ink-primary">
+              {remoteSession.connection.label}
+            </span>
+            <Badge tone="active">
+              <ShieldCheck className="h-3 w-3" /> E2EE
+            </Badge>
+            <span className="font-mono text-[11px] text-ink-muted">
+              @{remoteSession.user.username}
+            </span>
+            {remotePresence.length > 0 && (
+              <div className="flex items-center gap-1 pl-2">
+                {remotePresence.map((p) => (
+                  <Badge key={p.userId} tone="accent">
+                    {p.username}
+                  </Badge>
+                ))}
+              </div>
+            )}
+          </div>
+          <div className="flex items-center gap-1.5">
+            <Button
+              type="button"
+              variant="ghost"
+              size="sm"
+              onClick={() => setHistoryOpen(true)}
+            >
+              <History className="h-3.5 w-3.5" /> History
+            </Button>
+            <Button
+              type="button"
+              variant="ghost"
+              size="sm"
+              onClick={() => setShareOpen(true)}
+            >
+              <Users className="h-3.5 w-3.5" /> Share
+            </Button>
+            <Button
+              type="button"
+              variant="ghost"
+              size="sm"
+              onClick={() => setRemoteExportOpen(true)}
+            >
+              <Download className="h-3.5 w-3.5" /> .qone
+            </Button>
+            <Button
+              type="button"
+              variant="ghost"
+              size="sm"
+              onClick={async () => {
+                const confirmed = await confirmAction(
+                  t("server.confirmDisconnect", {
+                    label: remoteSession.connection.label,
+                  }),
+                  { title: t("server.disconnect"), kind: "warning" },
+                );
+                if (!confirmed) return;
+                void handleCloseProject();
+              }}
+            >
+              {t("server.disconnect")}
+            </Button>
+          </div>
+        </div>
+      )}
+
+      {remoteConflict && remoteSession && (
+        <div className="flex items-center justify-between border-b border-accent-warning/40 bg-accent-warning/10 px-4 py-1.5 text-xs text-accent-warning">
+          <span>
+            {t("server.conflictBanner").replace("{unitKey}", remoteConflict.unitKey)}
+          </span>
+          <div className="flex items-center gap-2">
+            <Button
+              type="button"
+              variant="secondary"
+              size="sm"
+              onClick={() => {
+                remoteUnitVersionsRef.current[remoteConflict.unitKey] =
+                  remoteConflict.currentVersion;
+                lastSyncedUnitsRef.current[remoteConflict.unitKey] =
+                  remoteConflict.latestSnapshot;
+                applyingRemoteRef.current = true;
+                setProject((prev) =>
+                  prev
+                    ? applyRemoteUnitUpdate(
+                        prev,
+                        remoteConflict.unitKey,
+                        remoteConflict.latestSnapshot,
+                      )
+                    : prev,
+                );
+                window.setTimeout(() => {
+                  applyingRemoteRef.current = false;
+                }, 0);
+                setRemoteConflict(null);
+              }}
+            >
+              {t("server.reloadLatest")}
+            </Button>
+          </div>
+        </div>
+      )}
 
       {status && (
         <div
@@ -4042,7 +9345,7 @@ export default function App() {
           </span>
           <button
             type="button"
-            aria-label="Dismiss notification"
+            aria-label={t("app.dismissNotification")}
             onClick={() => setStatus(null)}
             className="shrink-0 rounded p-0.5 text-neutral-400 transition-colors hover:bg-white/10 hover:text-white"
           >
@@ -4052,99 +9355,226 @@ export default function App() {
       )}
 
       <div className="flex min-h-0 flex-1">
-        <ActivityBar
-          activeModule={activeModule}
-          onSelectModule={handleSelectModule}
-          hasActiveDrawing={activeDrawingId !== null}
-          hasAnnotations={activeDrawingDimensions.length > 0}
-        />
+        {!isDetachedWindow && (
+          <ActivityBar
+            activeModule={activeModule}
+            onSelectModule={handleSelectModule}
+            detachedModules={detachedModules}
+            canDetachModules={project !== null && !remoteSession && !isPartWindow}
+            detachDisabledReason={
+              remoteSession ? t("activity.remoteDetachDisabled") : undefined
+            }
+            onOpenInSeparateWindow={(mod) => void handleOpenInSeparateWindow(mod)}
+            onFocusSeparateWindow={(mod) => void handleFocusSeparateWindow(mod)}
+            onDockBackToMain={(mod) => void handleDockBackToMain(mod)}
+          />
+        )}
 
         {!project ? (
           <main className="relative flex flex-1 items-center justify-center overflow-hidden bg-surface-canvas p-8">
             <WelcomeBlueprintBackdrop />
-            <EmptyState
-              size="lg"
-              className="relative z-10 bg-surface-chrome/95 backdrop-blur-[2px]"
-              icon={<QOneLogo className="h-7 w-7 text-ink-primary" />}
-              title="Q-One"
-              actions={
-                <>
-                  <Button
-                    variant="primary"
-                    size="md"
-                    onClick={() => void handleNewProject()}
-                  >
-                    <FolderPlus className="h-4 w-4" />
-                    New Project
-                  </Button>
-                  <Button
-                    variant="secondary"
-                    size="md"
-                    onClick={() => void handleOpenProject()}
-                  >
-                    <FolderOpen className="h-4 w-4 text-accent-warning" />
-                    Open Project (.qone)
-                  </Button>
-                </>
-              }
+            <WelcomeScreen
+              recentProjects={appSettings.recentProjects}
+              savedServers={appSettings.savedServers}
+              serverConnectOpen={serverConnectOpen}
+              onNewProject={() => void handleNewProject()}
+              onOpenProject={() => void handleOpenProject()}
+              onOpenServerManager={() => setServerConnectOpen(true)}
+              onOpenRecentLocal={async (entry) => {
+                if (!entry.filePath) return;
+                await openProjectFromPath(entry.filePath);
+              }}
+              onOpenRecentRemote={async (entry) => {
+                if (!entry.serverId || !entry.projectId) return;
+                const conn = appSettings.savedServers.find(
+                  (s) => s.id === entry.serverId,
+                );
+                if (!conn) {
+                  showStatus("error", t("app.recentServerDisconnected"));
+                  return;
+                }
+                try {
+                  const ctx = await connectAndResolveRemoteProject(
+                    conn,
+                    entry.projectId,
+                  );
+                  await handleOpenRemoteProject(ctx);
+                } catch (err) {
+                  const msg = err instanceof Error ? err.message : String(err);
+                  showStatus(
+                    "error",
+                    t("app.recentRemoteOpenFailed", { error: msg }),
+                  );
+                }
+              }}
+              onRemoveRecent={handleRemoveRecentProject}
             />
           </main>
         ) : (
-          <>
+          <div className="flex min-h-0 min-w-0 flex-1 flex-col">
+            {!isDetachedWindow &&
+              isTabbedModule(activeModule) &&
+              !isActiveModuleDetached && (
+                <WorkspaceTabBar
+                  module={activeModule}
+                  moduleLabel={moduleDisplayLabel(activeModule)}
+                  tabs={tabsByModule[activeModule]}
+                  activeTabId={activeTabIdByModule[activeModule]}
+                  project={project}
+                  canDetachTabs={!remoteSession && !isPartWindow}
+                  onSelectTab={handleSelectTab}
+                  onNewTab={handleNewTab}
+                  onDuplicateTab={handleDuplicateTab}
+                  onCloseTab={handleCloseTab}
+                  onReorderTabs={handleReorderTabs}
+                  onDetachTab={(id) => void handleDetachTab(id)}
+                  onFocusDetachedTab={handleFocusDetachedTab}
+                />
+              )}
+            {isActiveModuleDetached && isDetachableModule(activeModule) && (
+              <main className="flex min-h-0 min-w-0 flex-1 items-center justify-center bg-surface-canvas p-8">
+                <EmptyState
+                  size="lg"
+                  icon={<ExternalLink className="h-6 w-6 text-accent-blue" />}
+                  title={t("activity.openedInSeparateWindow", {
+                    module: moduleDisplayLabel(activeModule),
+                  })}
+                  description={t("activity.separateWindowHint")}
+                  actions={
+                    <>
+                      <Button
+                        variant="primary"
+                        size="md"
+                        onClick={() => void handleFocusSeparateWindow(activeModule)}
+                      >
+                        <ExternalLink className="h-4 w-4" />
+                        {t("activity.focusSeparateWindow")}
+                      </Button>
+                      <Button
+                        variant="secondary"
+                        size="md"
+                        onClick={() => void handleDockBackToMain(activeModule)}
+                      >
+                        <Minimize2 className="h-4 w-4" />
+                        {t("activity.dockBackToMain")}
+                      </Button>
+                    </>
+                  }
+                />
+              </main>
+            )}
+
             <div
               className={
-                activeModule === "project"
+                !isActiveModuleDetached && activeModule === "project"
                   ? "flex min-h-0 min-w-0 flex-1"
                   : "hidden"
               }
             >
-              <ProjectWorkspace
-                project={project}
-                selectedPartId={selectedPartId}
-                activePartId={activePartId}
-                onSelectPart={setSelectedPartId}
-                onActivatePart={(id) => void handleActivatePart(id)}
-                onRenameProject={handleRenameProject}
-                onAddPart={handleAddPart}
-                onUpdatePart={handleUpdatePart}
-                onReparentPart={handleReparentPart}
-                onDeletePart={(id) => void handleDeletePart(id)}
-                onAttachPdf={(id) => void handleAttachPdf(id)}
-                onDetachPdf={(partId, drwId) =>
-                  void handleDetachPdf(partId, drwId)
+              {projectForWorkspace && (
+                <ProjectWorkspace
+                  project={projectForWorkspace}
+                  readOnly={Boolean(remoteSession)}
+                  selectedPartId={selectedPartId}
+                  activePartId={activePartId}
+                  onSelectPart={setSelectedPartId}
+                  onActivatePart={handleActivatePartCb}
+                  onActivatePartInNewWindow={
+                    !remoteSession && !isSubWindow
+                      ? (id) => void handleActivatePartInNewWindow(id)
+                      : undefined
+                  }
+                  openPartWindowIds={openPartWindowIds}
+                  onRenameProject={handleRenameProject}
+                  onAddPart={handleAddPart}
+                  onUpdatePart={handleUpdatePart}
+                  onReparentPart={handleReparentPart}
+                  onDeletePart={handleDeletePartCb}
+                  onAttachPdf={handleAttachPdfCb}
+                  onDetachPdf={handleDetachPdfCb}
+                  onOpenDrawing={handleOpenDrawingCb}
+                  restoreViewportState={projectRestoreViewport}
+                  onViewportChange={handleProjectViewportChange}
+                />
+              )}
+            </div>
+
+            <div
+              className={
+                !isActiveModuleDetached && activeModule === "metrology"
+                  ? "flex min-h-0 min-w-0 flex-1"
+                  : "hidden"
+              }
+            >
+              <MetrologyWorkspace
+                key={
+                  isDetachedWindow
+                    ? "detached"
+                    : activeTabIdByModule.metrology
                 }
-                onOpenDrawing={(drwId) => void handleOpenDrawing(drwId)}
-                restoreViewportState={projectRestoreViewport}
-                onViewportChange={handleProjectViewportChange}
+                activePart={activePart}
+                readOnly={!canEditMetrology}
+                drawings={project.drawings}
+                dimensions={project.dimensions}
+                pointGroups={project.pointGroups ?? EMPTY_POINT_GROUPS}
+                designs={project.metrologyDesigns ?? EMPTY_METROLOGY_DESIGNS}
+                activeDesignId={activeMetrologyDesignId}
+                activeSubModule={activeMetrologySubModule}
+                activeDimensionId={activeMetrologyDimensionId}
+                sidebarLevel={metrologySidebarView}
+                onSidebarLevelChange={setMetrologySidebarView}
+                onSelectDesign={setActiveMetrologyDesignId}
+                onSelectSubModule={setActiveMetrologySubModule}
+                onSelectDimension={setActiveMetrologyDimensionId}
+                onCreateDesign={handleCreateMetrologyDesign}
+                onUpdateDesign={handleUpdateMetrologyDesign}
+                onRenameDesign={handleRenameMetrologyDesign}
+                onDuplicateDesign={handleDuplicateMetrologyDesign}
+                onRebindDesign={handleRebindMetrologyDesign}
+                onDeleteDesign={handleDeleteMetrologyDesign}
+                onImportImageFile={handleImportMetrologyImageFile}
+                onGoToProject={handleGoToProject}
+                onGoToDrawing={handleMeasurementGoToDrawing}
+                onLocateDimensionInDrawing={handleMeasurementLocateInDrawing}
+                onNotify={showStatus}
               />
             </div>
 
             <div
               className={
-                activeModule === "annotations"
+                !isActiveModuleDetached && activeModule === "measurement"
                   ? "flex min-h-0 min-w-0 flex-1"
                   : "hidden"
               }
             >
-              <AnnotationsWorkspace
-                isActive={activeModule === "annotations"}
-                activeDrawing={activeDrawing}
-                drawingOptions={drawingSwitchOptions}
-                dimensions={activeDrawingDimensions}
-                pointGroups={activeDrawingPointGroups}
-                onSwitchDrawing={(drwId) =>
-                  void handleSwitchDrawingInAnnotations(drwId)
+              <MeasurementWorkspace
+                isActive={!isActiveModuleDetached && activeModule === "measurement"}
+                readOnly={!canEditMeasurements}
+                activePart={activePart}
+                drawings={project.drawings}
+                dimensions={project.dimensions}
+                pointGroups={project.pointGroups ?? EMPTY_POINT_GROUPS}
+                datasets={project.measurements ?? EMPTY_MEASUREMENTS}
+                activeDatasetId={activeMeasurementDatasetId}
+                activeKindTab={measurementKindTab}
+                onSelectDataset={setActiveMeasurementDatasetId}
+                onSelectKindTab={setMeasurementKindTab}
+                onCreateDataset={handleCreateMeasurementDataset}
+                onUpdateDataset={handleUpdateMeasurementDataset}
+                onRenameDataset={handleRenameMeasurementDataset}
+                onDuplicateDataset={handleDuplicateMeasurementDataset}
+                onChangeDatasetType={handleChangeMeasurementDatasetType}
+                onRebindDataset={handleRebindMeasurementDataset}
+                onDeleteDataset={handleDeleteMeasurementDatasetCb}
+                onGoToProject={handleGoToProject}
+                onGoToDrawing={handleMeasurementGoToDrawing}
+                onLocateDimensionInDrawing={handleMeasurementLocateInDrawing}
+                onLocateDimensionInAnnotations={
+                  handleMeasurementLocateInAnnotations
                 }
-                onGoToProject={() => setActiveModule("project")}
-                onReplaceDrawingDimensions={handleReplaceDrawingDimensions}
-                onAddAnnotationRow={handleAddAnnotationRow}
-                onInsertAnnotationRows={handleInsertAnnotationRows}
-                onDuplicateRows={handleDuplicateDimensions}
-                onDeleteRows={(ids) => void handleDeleteDimensionsBatch(ids)}
-                onLocateOnDrawing={handleLocateAnnotationOnDrawing}
+                restoreScrollState={measurementRestoreScroll}
+                onScrollStateChange={handleMeasurementScrollStateChange}
                 onNotify={showStatus}
-                restoreState={annotationsRestoreState}
-                onStateChange={handleAnnotationsStateChange}
               />
             </div>
 
@@ -4159,8 +9589,8 @@ export default function App() {
               return (
             <div
               className={
-                activeModule === "drawing"
-                  ? "flex min-h-0 min-w-0 flex-1"
+                !isActiveModuleDetached && activeModule === "drawing"
+                  ? "relative flex min-h-0 min-w-0 flex-1"
                   : "hidden"
               }
             >
@@ -4170,18 +9600,18 @@ export default function App() {
                 compareBasePdfBytes &&
                 activeDrawing &&
                 pdfBytes && (
-                  <ReviewCompareView
+                  <AnnotsetCompareView
                     baseDrawingId={compareBaseDrawing.id}
-                    baseRevisionId={compareTarget.revisionId}
+                    baseAnnotsetId={compareTarget.revisionId}
                     baseDrawingLabel={
                       compareBaseDrawing.version?.trim()
                         ? `Version: ${compareBaseDrawing.version.trim()}`
                         : compareBaseDrawing.filename
                     }
-                    baseRevisionLabel={
-                      compareBaseDrawing.annotationRevisions?.find(
+                    baseAnnotsetLabel={
+                      compareBaseDrawing.annotsets?.find(
                         (r) => r.id === compareTarget.revisionId,
-                      )?.name ?? "Review 1"
+                      )?.name ?? "Annotset 1"
                     }
                     basePdfBytes={compareBasePdfBytes}
                     basePageCount={compareBaseDrawing.pageCount || 1}
@@ -4192,15 +9622,15 @@ export default function App() {
                         ? `Version: ${activeDrawing.version.trim()}`
                         : activeDrawing.filename
                     }
-                    currentRevisionLabel={
-                      activeDrawing.annotationRevisions?.find(
+                    currentAnnotsetLabel={
+                      activeDrawing.annotsets?.find(
                         (r) => r.id === resolvedActiveRevisionId,
-                      )?.name ?? "Review 1"
+                      )?.name ?? "Annotset 1"
                     }
                     currentPdfBytes={pdfBytes}
                     currentPageCount={pageCount}
                     currentDimensions={activeDrawingDimensions}
-                    compareOptions={compareReviewOptions}
+                    compareOptions={compareAnnotsetOptions}
                     initialScrollTop={
                       viewportSnapshotRef.current.dimensionSidebarScrollTop ?? 0
                     }
@@ -4214,7 +9644,7 @@ export default function App() {
                         viewportSnapshotRef.current.pdfCurrentPage ??
                         currentPage,
                     }}
-                    onSwitchBaseReview={(dId, rId) =>
+                    onSwitchBaseAnnotset={(dId, rId) =>
                       void handleStartCompare(dId, rId)
                     }
                     onExit={(exitScrollTop) => {
@@ -4241,16 +9671,20 @@ export default function App() {
                   isComparing ? "hidden" : "flex min-h-0 min-w-0 flex-1"
                 }
               >
-              <aside className="relative flex w-[356px] shrink-0 flex-col overflow-hidden border-r border-neutral-800 bg-neutral-950">
+              <aside
+                style={{ width: drawingSidebarWidth }}
+                className="relative flex shrink-0 flex-col border-r border-neutral-800 bg-neutral-950"
+              >
+                <div className="flex h-full min-h-0 w-full flex-col overflow-hidden">
                 {(() => {
                   const isShowingDimensions =
                     drawingSidebarView === "dimensions" &&
                     Boolean(activeDrawing);
                   return (
                     <div
-                      className={`flex h-full min-h-0 w-[200%] will-change-transform transition-transform duration-300 ease-[cubic-bezier(0.22,1,0.36,1)] ${
+                      className={`flex h-full min-h-0 w-[200%] transition-transform duration-300 ease-[cubic-bezier(0.22,1,0.36,1)] ${
                         isShowingDimensions
-                          ? "translate-x-0"
+                          ? "translate-none"
                           : "-translate-x-1/2"
                       }`}
                     >
@@ -4261,13 +9695,99 @@ export default function App() {
                           isShowingDimensions ? "" : "pointer-events-none"
                         }`}
                       >
+                        {(() => {
+                          if (drawingAnnotsetMode === "pages") {
+                            return (
+                              <PagesSidebar
+                                isActive={
+                                  activeModule === "drawing" &&
+                                  !isComparing &&
+                                  isShowingDimensions
+                                }
+                                pdfBytes={pdfBytes}
+                                drawingId={activeDrawingId}
+                                pageCount={pageCount}
+                                currentPage={currentPage}
+                                activeDrawingFilename={reviewHeaderFilename}
+                                pageGrids={activePageGrids}
+                                annotationCount={activeDrawingDimensions.length}
+                                openDiscussionCount={openDiscussionCount}
+                                onSelectMode={handleSelectAnnotsetMode}
+                                onJumpToPage={handleJumpToPage}
+                                onBackToDrawings={handleBackToDrawings}
+                              />
+                            );
+                          }
+
+                          if (drawingAnnotsetMode === "grid") {
+                            return (
+                              <GridSidebar
+                                readOnly={isActiveRevisionLocked}
+                                pageCount={pageCount}
+                                currentPage={currentPage}
+                                pageGrids={activePageGrids}
+                                dimensions={activeDrawingDimensions}
+                                activeDrawingFilename={reviewHeaderFilename}
+                                openDiscussionCount={openDiscussionCount}
+                                onSelectMode={handleSelectAnnotsetMode}
+                                onJumpToPage={handleJumpToPage}
+                                copiedGridSummary={
+                                  copiedPageGrid?.sourceLabel ?? null
+                                }
+                                onCopyPageGrid={handleCopyPageGrid}
+                                onPastePageGrid={handlePastePageGrid}
+                                onClearPageGrid={handleClearPageGrid}
+                                onRemoveGridLine={handleRemoveGridLine}
+                                onTogglePageDirection={
+                                  handleTogglePageDirection
+                                }
+                                onRenameGridLabel={handleRenameGridLabel}
+                                onBackToDrawings={handleBackToDrawings}
+                              />
+                            );
+                          }
+
+                          if (drawingAnnotsetMode === "discussion") {
+                            return (
+                              <DiscussionSidebar
+                                readOnly={
+                                  isActiveRevisionLocked || !canEditAnnotsets
+                                }
+                                pageCount={pageCount}
+                                pageGrids={activePageGrids}
+                                dimensions={activeDrawingDimensions}
+                                discussions={activeDiscussions}
+                                activeDrawingFilename={reviewHeaderFilename}
+                                onSelectMode={handleSelectAnnotsetMode}
+                                onAddDiscussion={handleAddDiscussion}
+                                onAddComment={handleAddDiscussionComment}
+                                onToggleResolved={
+                                  handleToggleDiscussionResolved
+                                }
+                                onDeleteDiscussion={handleDeleteDiscussion}
+                                onDeleteComment={handleDeleteDiscussionComment}
+                                onFocusMention={handleFocusDiscussionMention}
+                                onBackToDrawings={handleBackToDrawings}
+                              />
+                            );
+                          }
+
+                          return (
                         <DimensionSidebar
                           isActive={
                             activeModule === "drawing" &&
                             !isComparing &&
                             isShowingDimensions
                           }
+                          readOnly={isActiveRevisionLocked || !canEditAnnotsets}
+                          pageGrids={activePageGrids}
+                          annotsetMode={drawingAnnotsetMode}
+                          onSelectAnnotsetMode={handleSelectAnnotsetMode}
+                          openDiscussionCount={openDiscussionCount}
+                          onDuplicateToEdit={handleDuplicateActiveRevisionToEdit}
                           dimensions={activeDrawingDimensions}
+                          dimensionFilter={dimensionFilter}
+                          onDimensionFilterChange={setDimensionFilter}
                           pointGroups={activeDrawingPointGroups}
                           selectedDimensionId={selectedDimensionId}
                           selectedDimensionIds={selectedDimensionIds}
@@ -4282,26 +9802,8 @@ export default function App() {
                           pageCount={pageCount}
                           scrollToDimensionRequest={scrollSidebarRequest}
                           onJumpToPage={handleJumpToPage}
-                          activeDrawingFilename={
-                            activeDrawing
-                              ? (() => {
-                                  const drwLabel = activeDrawing.version?.trim()
-                                    ? `Version: ${activeDrawing.version.trim()}`
-                                    : activeDrawing.filename;
-                                  const revLabel =
-                                    activeAnnotationRevision?.name?.trim();
-                                  return revLabel
-                                    ? `${drwLabel} · ${revLabel}`
-                                    : drwLabel;
-                                })()
-                              : undefined
-                          }
-                          onBackToDrawings={() => {
-                            if (editingDimensionId) {
-                              handleCancelEditing();
-                            }
-                            setDrawingSidebarView("drawings");
-                          }}
+                          activeDrawingFilename={reviewHeaderFilename}
+                          onBackToDrawings={handleBackToDrawings}
                           onAddDimension={handleAddDimension}
                           onSortDimensions={handleSortDimensions}
                           onReorderDimensions={handleReorderDimensions}
@@ -4321,29 +9823,26 @@ export default function App() {
                           onSetAllPointGroupsCollapsed={
                             handleSetAllPointGroupsCollapsed
                           }
-                          onDeletePointGroup={(id) =>
-                            void handleDeletePointGroup(id)
-                          }
+                          onDeletePointGroup={handleDeletePointGroupCb}
                           onResumePointEntryForGroup={
                             handleResumePointEntryForGroup
                           }
                           onAddPointsToGroup={handleAddPointsToGroup}
                           onRemovePointsFromGroups={handleRemovePointsFromGroups}
-                          onDeleteDimension={(id) =>
-                            void handleDeleteDimension(id)
-                          }
+                          onDeleteDimension={handleDeleteDimensionCb}
                           onStartPlacing={setPlacingDimensionId}
                           onClearMarker={handleClearMarker}
                           onAutoRecognizeDimension={handleAutoRecognizeDimension}
                           reviewResults={activeReviewResults}
                           onAcceptReview={handleAcceptReview}
                           onFlagReview={handleFlagReview}
-                          onDismissFlaggedReview={(id) =>
-                            void handleDismissFlaggedReview(id)
-                          }
+                          onDismissFlaggedReview={handleDismissFlaggedReviewCb}
                           restoreScrollTop={dimSidebarRestoreScroll}
                           onScrollTopChange={handleDimSidebarScrollChange}
+                          onOpenAnnotationsOverlay={openAnnotationsOverlay}
                         />
+                          );
+                        })()}
                       </div>
 
                       {/* Level 1 (right slot): pushes right when entering Level 2, pulls back in from right on Back */}
@@ -4355,31 +9854,20 @@ export default function App() {
                       >
                         <DrawingListSidebar
                           activePart={activePart}
+                          canManageDrawings={canEditDrawings}
+                          canManageAnnotsets={canEditAnnotsets}
                           drawings={activePartDrawings}
                           activeDrawingId={activeDrawingId}
-                          activeAnnotationRevisionId={resolvedActiveRevisionId}
+                          activeAnnotsetId={resolvedActiveRevisionId}
                           latestDrawingId={activePartLatestDrawingId}
                           dimCountByRevision={dimCountByRevision}
-                          onUploadPdf={() => {
-                            if (activePart) void handleAttachPdf(activePart.id);
-                          }}
-                          onSelectDrawing={(drwId, revId) =>
-                            void handleOpenDrawing(drwId, revId)
-                          }
+                          onUploadPdf={handleDrawingSidebarUploadPdf}
+                          onSelectDrawing={handleDrawingSidebarSelectDrawing}
                           onUpdateDrawingVersion={handleUpdateDrawingVersion}
-                          onReorderDrawings={(orderedIds) => {
-                            if (activePart)
-                              handleReorderDrawings(activePart.id, orderedIds);
-                          }}
-                          onMarkLatest={(drwId) => {
-                            if (activePart)
-                              handleMarkLatestDrawing(activePart.id, drwId);
-                          }}
-                          onRemoveDrawing={(drwId) => {
-                            if (activePart)
-                              void handleDetachPdf(activePart.id, drwId);
-                          }}
-                          copiedReviewName={copiedReview?.reviewName ?? null}
+                          onReorderDrawings={handleDrawingSidebarReorderDrawings}
+                          onMarkLatest={handleDrawingSidebarMarkLatest}
+                          onRemoveDrawing={handleDrawingSidebarRemoveDrawing}
+                          copiedAnnotsetName={copiedAnnotsetName}
                           onCopyAnnotationRevision={
                             handleCopyAnnotationRevision
                           }
@@ -4398,39 +9886,55 @@ export default function App() {
                           onMarkLatestAnnotationRevision={
                             handleMarkLatestAnnotationRevision
                           }
-                          onDeleteAnnotationRevision={(drwId, revId) =>
-                            void handleDeleteAnnotationRevision(drwId, revId)
-                          }
+                          onLockAnnotationRevision={handleLockRevisionCb}
+                          onDeleteAnnotationRevision={handleDeleteRevisionCb}
                           sortMode={projectDrawingSortMode}
-                          onSortModeChange={(mode) => {
-                            setProjectDrawingSortMode(mode);
-                            handleUpdateAppSettings({ drawingSortMode: mode });
-                            markDirty();
-                          }}
+                          onSortModeChange={handleDrawingSortModeChange}
                           expandedDrawingIds={expandedDrawingIds}
                           onExpandedDrawingIdsChange={setExpandedDrawingIds}
-                          onGoToProject={() => setActiveModule("project")}
+                          isVisible={
+                            activeModule === "drawing" &&
+                            !isComparing &&
+                            !isShowingDimensions
+                          }
+                          autoEditVersionRequest={autoEditDrawingVersionRequest}
+                          onGoToProject={handleGoToProject}
                         />
                       </div>
                     </div>
                   );
                 })()}
+                </div>
+                <SidebarResizeHandle
+                  edge="right"
+                  width={drawingSidebarWidth}
+                  minWidth={DRAWING_LEFT_SIDEBAR_CONFIG.minWidth}
+                  maxWidth={DRAWING_LEFT_SIDEBAR_CONFIG.maxWidth}
+                  defaultWidth={DRAWING_LEFT_SIDEBAR_CONFIG.defaultWidth}
+                  onWidthChange={setDrawingSidebarWidth}
+                  ariaLabel={t("common.resizeLeftSidebarAria")}
+                />
               </aside>
 
             {activeDrawing && pdfBytes ? (
               <PdfViewer
-                isActive={activeModule === "drawing" && !isComparing}
+                isActive={
+                  !isActiveModuleDetached &&
+                  activeModule === "drawing" &&
+                  !isComparing &&
+                  !annotationsOverlayOpen
+                }
                 pdfBytes={pdfBytes}
                 drawingId={activeDrawing.id}
                 drawingFilename={activeDrawing.filename}
                 drawingOptions={drawingSwitchOptions}
-                onSwitchDrawing={(drwId) => void handleOpenDrawing(drwId)}
+                onSwitchDrawing={handleOpenDrawingCb}
                 currentPage={currentPage}
                 pageCount={pageCount}
                 zoom={zoom}
                 fitRequestKey={fitRequestKey}
                 scrollToPageRequest={scrollToPageRequest}
-                dimensions={activeDrawingDimensions}
+                dimensions={filteredDrawingDimensions}
                 selectedDimensionId={selectedDimensionId}
                 selectedDimensionIds={selectedDimensionIds}
                 editingDimensionId={editingDimensionId}
@@ -4441,39 +9945,30 @@ export default function App() {
                     ? POINT_CAPTURE_STEPS[pointCaptureState.stepIndex]
                     : null
                 }
-                pointCaptureRegions={
-                  pointCaptureState
-                    ? (
-                        Object.entries(pointCaptureState.boxes) as Array<
-                          [
-                            PointCaptureField,
-                            {
-                              page: number;
-                              x: number;
-                              y: number;
-                              width: number;
-                              height: number;
-                            },
-                          ]
-                        >
-                      ).map(([field, box]) => ({
-                        field,
-                        label: field.toUpperCase(),
-                        ...box,
-                      }))
-                    : []
-                }
+                pointCaptureRegions={pointCaptureRegions}
                 onPageCountLoaded={handlePageCountLoaded}
                 onPageChange={handlePdfPageChange}
                 onZoomChange={setZoom}
-                onFitToView={() => setFitRequestKey((k) => k + 1)}
-                onPlaceMarker={handlePlaceMarker}
+                onFitToView={handleFitToView}
+                onPlaceMarker={
+                  isActiveRevisionLocked || !canEditAnnotsets
+                    ? noopVoid
+                    : handlePlaceMarker
+                }
                 onAddPointCaptureRegion={handleAddPointCaptureRegion}
                 onAdvancePointCaptureStep={handleAdvancePointCaptureStep}
-                onApplyPointCapture={() => void handleApplyPointCapture()}
+                onApplyPointCapture={handleApplyPointCaptureCb}
                 onCancelPointCapture={handleCancelPointCapture}
-                pointEntrySession={pointEntrySession}
-                onTogglePointEntry={handleTogglePointEntry}
+                pointEntrySession={
+                  isActiveRevisionLocked || !canEditAnnotsets
+                    ? null
+                    : pointEntrySession
+                }
+                onTogglePointEntry={
+                  isActiveRevisionLocked || !canEditAnnotsets
+                    ? undefined
+                    : handleTogglePointEntry
+                }
                 onUpdatePointEntry={handleUpdatePointEntry}
                 onUpdatePointEntryCalibration={
                   handleUpdatePointEntryCalibration
@@ -4481,26 +9976,47 @@ export default function App() {
                 hasCopiedPointEntryCalibration={copiedPointCalibration !== null}
                 onCopyPointEntryCalibration={handleCopyPointEntryCalibration}
                 onPastePointEntryCalibration={handlePastePointEntryCalibration}
-                onRecalculatePointGroupCoords={() =>
-                  void handleRecalculatePointGroupCoords()
-                }
+                onRecalculatePointGroupCoords={handleRecalculatePointGroupCoordsCb}
                 onPointEntryClick={handlePointEntryClick}
-                onClosePointEntry={() => setPointEntrySession(null)}
+                onClosePointEntry={handleClosePointEntry}
                 onSelectDimension={handleSelectFromDrawing}
                 onClearSelection={clearSelection}
-                onMoveMarker={handleMoveMarker}
-                onBatchMoveMarkers={handleBatchMoveMarkers}
+                onMoveMarker={isActiveRevisionLocked ? noopVoid : handleMoveMarker}
+                onBatchMoveMarkers={
+                  isActiveRevisionLocked || !canEditAnnotsets
+                    ? undefined
+                    : handleBatchMoveMarkers
+                }
                 reviewCount={activeReviewCount}
                 autoReviewCount={activeAutoReviewCount}
                 reviewRunning={reviewRunning}
-                onRunReview={handleRunReview}
-                onAddManualReview={handleAddManualReview}
-                onClearAutoReview={() => void handleClearAutoReview()}
-                compareReviewOptions={compareReviewOptions}
-                onStartCompare={(dId, rId) => void handleStartCompare(dId, rId)}
+                onRunReview={isActiveRevisionLocked ? undefined : handleRunReview}
+                onAddManualReview={isActiveRevisionLocked ? undefined : handleAddManualReview}
+                onClearAutoReview={
+                  isActiveRevisionLocked ? undefined : handleClearAutoReviewCb
+                }
+                compareAnnotsetOptions={compareAnnotsetOptions}
+                onStartCompare={handleStartCompareCb}
                 restoreViewportState={pdfRestoreState}
                 onViewportChange={handlePdfViewportChange}
-                onCancelPlacing={() => setPlacingDimensionId(null)}
+                onCancelPlacing={handleCancelPlacing}
+                readOnly={isActiveRevisionLocked}
+                annotsetMode={
+                  drawingSidebarView === "dimensions"
+                    ? drawingAnnotsetMode
+                    : "annotation"
+                }
+                pageGrids={activePageGrids}
+                gridAddAxis={gridAddAxis}
+                onSetGridAddAxis={setGridAddAxis}
+                onCancelGridAddAxis={handleCancelGridAddAxis}
+                onAutoGridCurrentPage={handleAutoGridCurrentPage}
+                onAutoGridAllPages={handleAutoGridAllPagesCb}
+                highlightedGridCell={highlightedGridCell}
+                highlightedPage={highlightedPage}
+                onAddGridLine={handleAddGridLine}
+                onMoveGridLine={handleMoveGridLine}
+                onRemoveGridLine={handleRemoveGridLine}
               />
             ) : (
               <main className="flex flex-1 items-center justify-center bg-surface-canvas p-8">
@@ -4508,26 +10024,17 @@ export default function App() {
                   size="sm"
                   icon={<Network className="h-5 w-5" />}
                   title={
-                    activePart ? "No Drawing Attached" : "No Drawing Active"
+                    activePart
+                      ? t("app.noDrawingAttachedTitle")
+                      : t("app.noDrawingActiveTitle")
                   }
                   description={
-                    activePart ? (
-                      <>
-                        Active part{" "}
-                        <span className="font-medium text-ink-primary">
-                          {activePart.name.trim() || "Untitled Part"}
-                        </span>{" "}
-                        has no PDF drawing attached yet.
-                      </>
-                    ) : (
-                      <>
-                        Activate a part in the{" "}
-                        <span className="font-medium text-ink-primary">
-                          Project
-                        </span>{" "}
-                        module to display its PDF drawing here.
-                      </>
-                    )
+                    activePart
+                      ? t("app.noDrawingAttachedDesc", {
+                          partName:
+                            activePart.name.trim() || t("app.untitledPart"),
+                        })
+                      : t("app.noDrawingActiveDesc")
                   }
                   actions={
                     <>
@@ -4539,7 +10046,7 @@ export default function App() {
                           className="px-3.5"
                         >
                           <FilePlus2 className="h-3.5 w-3.5" />
-                          Attach PDF
+                          {t("app.attachPdf")}
                         </Button>
                       )}
                       <Button
@@ -4549,25 +10056,119 @@ export default function App() {
                         className="px-3.5"
                       >
                         <Network className="h-3.5 w-3.5" />
-                        Go to Project
+                        {t("app.goToProject")}
                       </Button>
                     </>
                   }
                 />
               </main>
             )}
+            {annotationsOverlayOpen && (
+              <div
+                className="absolute inset-0 z-40 flex bg-black/55 p-3 backdrop-blur-[1px]"
+              >
+                <div
+                  role="dialog"
+                  aria-modal="true"
+                  aria-label={t("activity.annotations")}
+                  className="flex min-h-0 min-w-0 flex-1 overflow-hidden rounded-xl border border-border-default bg-surface-canvas shadow-2xl"
+                >
+                  <AnnotationsWorkspace
+                    isActive={
+                      !isActiveModuleDetached &&
+                      activeModule === "drawing" &&
+                      annotationsOverlayOpen
+                    }
+                    onClose={() => setAnnotationsOverlayOpen(false)}
+                    readOnly={isActiveRevisionLocked || !canEditAnnotsets}
+                    onDuplicateToEdit={handleDuplicateActiveRevisionToEdit}
+                    activeDrawing={activeDrawing}
+                    drawingOptions={drawingSwitchOptions}
+                    dimensions={activeDrawingDimensions}
+                    pointGroups={activeDrawingPointGroups}
+                    pageGrids={activePageGrids}
+                    onSwitchDrawing={handleSwitchDrawingInAnnotationsCb}
+                    onGoToProject={handleGoToProject}
+                    onReplaceDrawingDimensions={handleReplaceDrawingDimensions}
+                    onAddAnnotationRow={handleAddAnnotationRow}
+                    onInsertAnnotationRows={handleInsertAnnotationRows}
+                    onDuplicateRows={handleDuplicateDimensions}
+                    onDeleteRows={handleDeleteDimensionsBatchCb}
+                    onLocateOnDrawing={handleLocateAnnotationOnDrawing}
+                    locateDimensionRequest={annotationsLocateRequest}
+                    onNotify={showStatus}
+                    restoreState={annotationsRestoreState}
+                    onStateChange={handleAnnotationsStateChange}
+                  />
+                </div>
+              </div>
+            )}
               </div>
           </div>
               );
             })()}
-          </>
+          </div>
         )}
       </div>
+
+      {fileDropOverlay && (
+        <div
+          className="pointer-events-none fixed inset-0 z-[90] flex items-center justify-center bg-surface-chrome/75 p-6 backdrop-blur-xs"
+          aria-live="polite"
+        >
+          <div
+            className={`flex w-full max-w-md flex-col items-center gap-3 rounded-xl border-2 border-dashed bg-surface-chrome/95 px-6 py-7 text-center shadow-2xl ${
+              fileDropOverlay.kind === "valid"
+                ? "border-accent-selection"
+                : "border-accent-danger"
+            }`}
+          >
+            <div
+              className={`flex h-12 w-12 items-center justify-center rounded-full ${
+                fileDropOverlay.kind === "valid"
+                  ? "bg-accent-selection/15 text-accent-selection"
+                  : "bg-accent-danger/15 text-accent-danger"
+              }`}
+            >
+              {fileDropOverlay.kind === "valid" ? (
+                <FolderOpen className="h-6 w-6" />
+              ) : (
+                <FileWarning className="h-6 w-6" />
+              )}
+            </div>
+            <div className="space-y-1">
+              <div className="text-sm font-semibold text-ink-primary">
+                {fileDropOverlay.kind === "valid"
+                  ? t("app.dropProjectTitle")
+                  : t("app.dropProjectUnsupportedTitle")}
+              </div>
+              <div
+                className={`truncate font-mono text-xs ${
+                  fileDropOverlay.kind === "valid"
+                    ? "text-ink-primary"
+                    : "text-ink-secondary"
+                }`}
+              >
+                {fileDropOverlay.kind === "valid"
+                  ? fileDropOverlay.filename
+                  : fileDropOverlay.firstFilename}
+              </div>
+              <div className="text-xs text-ink-muted">
+                {fileDropOverlay.kind === "valid"
+                  ? t("app.dropProjectHint")
+                  : t("app.dropProjectUnsupportedDesc")}
+              </div>
+            </div>
+          </div>
+        </div>
+      )}
 
       <PreferencesModal
         open={preferencesOpen}
         settings={appSettings}
         onUpdateSettings={handleUpdateAppSettings}
+        mcpStatus={mcpStatus}
+        onApplyMcpSettings={handleApplyMcpSettings}
         onClose={() => setPreferencesOpen(false)}
       />
 
@@ -4575,9 +10176,122 @@ export default function App() {
         open={aboutModalMode !== null}
         initialMode={aboutModalMode ?? "about"}
         receivePreReleases={appSettings.receivePreReleases}
+        updateState={updateState}
+        onCheckForUpdates={handleCheckForUpdates}
+        onDownloadUpdate={handleDownloadUpdate}
+        onInstallUpdate={handleInstallUpdate}
         onOpenPreferences={() => setPreferencesOpen(true)}
         onClose={() => setAboutModalMode(null)}
       />
-    </div>
+
+      <ProjectLockModal
+        conflict={pendingLockConflict}
+        busy={isForceUnlocking}
+        onCancel={() => setPendingLockConflict(null)}
+        onForceUnlock={() => void handleForceUnlockOpen()}
+      />
+
+      <ProjectPasswordModal
+        state={passwordModalState}
+        isEncrypted={isProjectEncrypted}
+        isSubmitting={isPasswordSubmitting}
+        onClose={() => setPasswordModalState(null)}
+        onUnlockSubmit={async (password) => {
+          if (passwordModalState?.mode !== "unlock") return;
+          setIsPasswordSubmitting(true);
+          try {
+            await openProjectFromPath(passwordModalState.path, {
+              forceUnlock: passwordModalState.forceUnlock,
+              password,
+            });
+          } finally {
+            setIsPasswordSubmitting(false);
+          }
+        }}
+        onSetOrChangePassword={async ({ currentPassword, newPassword }) => {
+          setIsPasswordSubmitting(true);
+          try {
+            const encrypted = await setProjectPassword({
+              path: projectFilePath,
+              currentPassword,
+              newPassword,
+            });
+            setIsProjectEncrypted(encrypted);
+            setPasswordModalState(null);
+            return null;
+          } catch (err) {
+            return parseQonePasswordError(err) === "wrong_password"
+              ? t("security.wrongPassword")
+              : err instanceof Error
+                ? err.message
+                : String(err);
+          } finally {
+            setIsPasswordSubmitting(false);
+          }
+        }}
+        onRemovePassword={async (currentPassword) => {
+          setIsPasswordSubmitting(true);
+          try {
+            const encrypted = await setProjectPassword({
+              path: projectFilePath,
+              currentPassword,
+              newPassword: null,
+            });
+            setIsProjectEncrypted(encrypted);
+            setPasswordModalState(null);
+            return null;
+          } catch (err) {
+            return parseQonePasswordError(err) === "wrong_password"
+              ? t("security.wrongPassword")
+              : err instanceof Error
+                ? err.message
+                : String(err);
+          } finally {
+            setIsPasswordSubmitting(false);
+          }
+        }}
+      />
+
+      <ServerConnectModal
+        open={serverConnectOpen}
+        savedServers={appSettings.savedServers}
+        onSaveServers={async (next) => {
+          setAppSettings((prev) => ({ ...prev, savedServers: next }));
+          await saveAppSettings({ savedServers: next });
+        }}
+        onOpenRemoteProject={handleOpenRemoteProject}
+        onClose={() => setServerConnectOpen(false)}
+      />
+
+      <AuditHistoryModal
+        open={historyOpen}
+        client={remoteSession?.client ?? null}
+        projectId={remoteSession?.projectSummary.id ?? null}
+        onClose={() => setHistoryOpen(false)}
+      />
+
+      <SharePermissionsModal
+        open={shareOpen}
+        client={remoteSession?.client ?? null}
+        projectId={remoteSession?.projectSummary.id ?? null}
+        canManageProjectMembers={
+          Boolean(remoteSession?.user.isServerAdmin || remoteSession?.projectSummary.isProjectAdmin)
+        }
+        onClose={() => setShareOpen(false)}
+      />
+
+      <RemoteExportModal
+        open={remoteExportOpen}
+        client={remoteSession?.client ?? null}
+        projectId={remoteSession?.projectSummary.id ?? null}
+        projectName={remoteSession?.projectSummary.name ?? "project"}
+        requirePassword={
+          Boolean(remoteSession?.serverInfo.encryptedMode && !remoteSession?.user.isServerAdmin)
+        }
+        onClose={() => setRemoteExportOpen(false)}
+      />
+        </div>
+      </PdfDisplayProvider>
+    </I18nProvider>
   );
 }

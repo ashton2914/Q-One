@@ -7,11 +7,15 @@ import {
   getGdtRules,
   sanitizeGdtSpec,
 } from "./annotations";
-import { getAnnotationPage } from "./dimensions";
+import {
+  getAnnotationPage,
+  isPageScopedKind,
+  suggestDuplicateName,
+  validateDimensionId,
+} from "./dimensions";
 import { evaluateFormulaInput } from "./mathEval";
 import {
   addPointsToGroup,
-  hasPointIdCollisionOnPage,
   rebindSamePageLinkedPoints,
   removePointsFromGroups,
 } from "./pointGroups";
@@ -91,13 +95,6 @@ export interface CellEdit {
   value: string;
 }
 
-const UNIT_OPTIONS: readonly GridSelectOption[] = [
-  { value: "", label: "—" },
-  { value: "mm", label: "mm" },
-  { value: "in", label: "in" },
-  { value: "deg", label: "deg" },
-];
-
 const GDT_SELECT_OPTIONS: readonly GridSelectOption[] = GDT_SYMBOL_OPTIONS.map(
   (opt) => ({
     value: opt.value,
@@ -141,11 +138,9 @@ function parseOptionalPositiveInt(raw: string, fallback: number): number {
   return parsed;
 }
 
-function parseUnit(raw: string, fallback: DimensionUnit): DimensionUnit {
-  const lower = raw.trim().toLowerCase();
-  if (!lower || lower === "—") return "";
-  if (lower === "mm" || lower === "in" || lower === "deg") return lower;
-  return fallback;
+function parseUnit(raw: string): DimensionUnit {
+  const trimmed = raw.trim();
+  return trimmed === "—" ? "" : trimmed;
 }
 
 function parseGdtSymbol(raw: string, fallback: GdtSymbol): GdtSymbol {
@@ -653,12 +648,11 @@ const UNIT_COL: AnnotationColumnDef = {
   mono: true,
   align: "center",
   editable: true,
-  editorType: "select",
-  options: UNIT_OPTIONS,
+  editorType: "text",
   getValue: (dim) => dim.unit,
   applyValue: (dim, raw) => ({
     ...dim,
-    unit: parseUnit(raw, dim.unit),
+    unit: parseUnit(raw),
   }),
 };
 
@@ -917,7 +911,7 @@ export function getColumnsForKind(
         NOTES_COL,
       ];
 
-    case "non_dimensional":
+    case "requirement":
       return [
         ID_COL,
         TYPE_COL,
@@ -1170,17 +1164,86 @@ export function computePasteEdits(
   return edits;
 }
 
+export interface PasteOverwriteCell {
+  row: number;
+  col: number;
+  currentValue: string;
+  nextValue: string;
+}
+
+/**
+ * Returns writable target cells whose existing non-empty trimmed content
+ * differs from the pasted value.
+ */
+export function findPasteOverwrites(
+  edits: readonly CellEdit[],
+  rows: readonly (readonly string[])[],
+  columns: readonly AnnotationColumnDef[],
+): PasteOverwriteCell[] {
+  const overwrites: PasteOverwriteCell[] = [];
+  for (const edit of edits) {
+    const col = columns[edit.col];
+    if (!col || (!col.editable && !col.pasteable)) continue;
+    const currentValue = rows[edit.row]?.[edit.col] ?? "";
+    if (currentValue.trim() === "") continue;
+    if (currentValue.trim() === edit.value.trim()) continue;
+    overwrites.push({
+      row: edit.row,
+      col: edit.col,
+      currentValue,
+      nextValue: edit.value,
+    });
+  }
+  return overwrites;
+}
+
+export type DuplicateIdStrategy = "reject" | "auto-rename";
+
+export interface DuplicateIdConflict {
+  dimensionId: string;
+  row: number;
+  col: number;
+  currentName: string;
+  attemptedName: string;
+  suggestedName: string;
+  kind: AnnotationKind;
+  page: number | null;
+}
+
+export interface ApplyTableCellEditsOptions {
+  duplicateIdStrategy?: DuplicateIdStrategy;
+}
+
 export interface ApplyEditsResult {
   updatedDimensions: Dimension[];
   updatedPointGroups: PointGroup[];
   changedCount: number;
   skippedDuplicatePointIds: string[];
+  skippedDuplicateIds: string[];
+  duplicateIdConflicts: DuplicateIdConflict[];
+  autoRenamedIds: Array<{ from: string; to: string }>;
+}
+
+function suggestUniqueAnnotationName(
+  attemptedName: string,
+  target: Dimension,
+  kind: AnnotationKind,
+  pool: readonly Dimension[],
+): string {
+  const targetPage = getAnnotationPage(target);
+  const scopedPool = isPageScopedKind(kind)
+    ? pool.filter(
+        (d) => d.id !== target.id && getAnnotationPage(d) === targetPage,
+      )
+    : pool.filter((d) => d.id !== target.id);
+  return suggestDuplicateName(attemptedName, scopedPool, kind);
 }
 
 /**
  * Applies a batch of spreadsheet cell edits to the full drawing dimensions list
  * (and point groups when pasting into the `pointGroup` column).
- * Enforces same-page Point ID uniqueness and validates paste-only columns against existing entities.
+ * Enforces annotation ID uniqueness (with reject or auto-rename strategy) and
+ * validates paste-only columns against existing entities.
  */
 export function applyTableCellEdits(
   allDrawingDimensions: readonly Dimension[],
@@ -1189,12 +1252,19 @@ export function applyTableCellEdits(
   edits: readonly CellEdit[],
   pointGroups: readonly PointGroup[] = [],
   pageCount?: number,
+  options?: ApplyTableCellEditsOptions,
 ): ApplyEditsResult {
+  const strategy: DuplicateIdStrategy =
+    options?.duplicateIdStrategy ?? "reject";
   const working = allDrawingDimensions.map((d) => d);
+  const reservedPreview = allDrawingDimensions.map((d) => d);
   let workingGroups: PointGroup[] = pointGroups.map((g) => g);
   const indexById = new Map(working.map((d, i) => [d.id, i]));
   let changedCount = 0;
   const skippedDuplicatePointIds: string[] = [];
+  const skippedDuplicateIds: string[] = [];
+  const duplicateIdConflicts: DuplicateIdConflict[] = [];
+  const autoRenamedIds: Array<{ from: string; to: string }> = [];
 
   for (const edit of edits) {
     const rowDim = visibleCategoryRows[edit.row];
@@ -1252,31 +1322,77 @@ export function applyTableCellEdits(
     };
     const next = col.applyValue(current, edit.value, ctx);
 
-    // Enforce same-page Point ID uniqueness
-    if (
-      col.key === "name" &&
-      getAnnotationKind(next) === "point" &&
-      next.name.trim()
-    ) {
-      const page = getAnnotationPage(next);
-      if (page !== null) {
-        const otherNamesOnPage = working
-          .filter(
-            (d) =>
-              d.id !== next.id &&
-              getAnnotationKind(d) === "point" &&
-              getAnnotationPage(d) === page,
-          )
-          .map((d) => d.name);
-        if (hasPointIdCollisionOnPage(next.name, otherNamesOnPage)) {
-          skippedDuplicatePointIds.push(next.name.trim());
+    // Enforce annotation ID uniqueness (page-scoped for point/note; drawing-scoped for others)
+    const nextKind = getAnnotationKind(next);
+    if (col.key === "name") {
+      if (!next.name.trim()) {
+        continue;
+      }
+      const idErr = validateDimensionId(next.name, next.id, working, nextKind);
+      if (idErr) {
+        const trimmedName = next.name.trim();
+        const suggestionPool =
+          strategy === "auto-rename" ? working : reservedPreview;
+        const suggestedName = suggestUniqueAnnotationName(
+          trimmedName,
+          next,
+          nextKind,
+          suggestionPool,
+        );
+        if (strategy === "auto-rename" && suggestedName) {
+          const renamed: Dimension = { ...next, name: suggestedName };
+          working[fullIdx] = renamed;
+          reservedPreview[fullIdx] = renamed;
+          changedCount += 1;
+          autoRenamedIds.push({ from: trimmedName, to: suggestedName });
           continue;
         }
+        skippedDuplicateIds.push(trimmedName);
+        if (nextKind === "point") {
+          skippedDuplicatePointIds.push(trimmedName);
+        }
+        duplicateIdConflicts.push({
+          dimensionId: current.id,
+          row: edit.row,
+          col: edit.col,
+          currentName: current.name,
+          attemptedName: trimmedName,
+          suggestedName,
+          kind: nextKind,
+          page: getAnnotationPage(next),
+        });
+        if (suggestedName) {
+          reservedPreview[fullIdx] = { ...next, name: suggestedName };
+        }
+        continue;
+      }
+    } else if (
+      col.key === "page" &&
+      (nextKind === "point" || nextKind === "note") &&
+      next.name.trim()
+    ) {
+      const candidateWorking = working.map((d, idx) =>
+        idx === fullIdx ? next : d,
+      );
+      const idErr = validateDimensionId(
+        next.name,
+        next.id,
+        candidateWorking,
+        nextKind,
+      );
+      if (idErr) {
+        const trimmedName = next.name.trim();
+        skippedDuplicateIds.push(trimmedName);
+        if (nextKind === "point") {
+          skippedDuplicatePointIds.push(trimmedName);
+        }
+        continue;
       }
     }
 
     if (next !== current) {
       working[fullIdx] = next;
+      reservedPreview[fullIdx] = next;
       changedCount += 1;
     }
   }
@@ -1287,5 +1403,8 @@ export function applyTableCellEdits(
     updatedPointGroups: workingGroups,
     changedCount,
     skippedDuplicatePointIds,
+    skippedDuplicateIds,
+    duplicateIdConflicts,
+    autoRenamedIds,
   };
 }

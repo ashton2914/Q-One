@@ -3,13 +3,14 @@ import {
   canReparentPart,
   createEmptyProject,
   createPart,
-  deletePartSubtree,
+  deletePart,
   layoutPartTree,
   normalizeLoadedProject,
   reorderDrawingIds,
   sortDrawings,
   reparentPart,
   resolveLatestDrawingId,
+  shouldStartCanvasPan,
 } from "../partTree";
 import type { Part, ProjectData } from "../../types/project";
 
@@ -20,7 +21,6 @@ describe("partTree", () => {
       parentId: null,
       name: "Assembly A",
       partNumber: "A-001",
-      revision: "Rev B",
       notes: "",
       drawingIds: ["d-1"],
     },
@@ -29,7 +29,6 @@ describe("partTree", () => {
       parentId: "root-a",
       name: "Sub-part 1",
       partNumber: "A-101",
-      revision: "Rev A",
       notes: "",
       drawingIds: ["d-2"],
     },
@@ -38,7 +37,6 @@ describe("partTree", () => {
       parentId: "child-1",
       name: "Leaf Part",
       partNumber: "",
-      revision: "",
       notes: "",
       drawingIds: ["d-3"],
     },
@@ -47,7 +45,6 @@ describe("partTree", () => {
       parentId: null,
       name: "Assembly B",
       partNumber: "B-001",
-      revision: "",
       notes: "",
       drawingIds: [],
     },
@@ -72,14 +69,67 @@ describe("partTree", () => {
     expect(unchanged.find((p) => p.id === "root-a")?.parentId).toBeNull();
   });
 
-  it("deletes a part along with its entire descendant subtree and returns removed drawing IDs", () => {
-    const result = deletePartSubtree(sampleParts, "child-1");
+  it("deletes only the target part and detaches its direct children as root parts", () => {
+    const result = deletePart(sampleParts, "child-1");
+    expect(result.removedPartIds).toEqual(["child-1"]);
+    expect(result.removedDrawingIds).toEqual(["d-2"]);
+    expect(result.detachedChildIds).toEqual(["grandchild-1"]);
     expect(result.remainingParts.map((p) => p.id)).toEqual([
       "root-a",
+      "grandchild-1",
       "root-b",
     ]);
-    expect(result.removedPartIds.sort()).toEqual(["child-1", "grandchild-1"]);
-    expect(result.removedDrawingIds.sort()).toEqual(["d-2", "d-3"]);
+    expect(
+      result.remainingParts.find((p) => p.id === "grandchild-1")?.parentId,
+    ).toBeNull();
+  });
+
+  it("detaches multiple direct children of a deleted root while preserving deeper subtrees", () => {
+    const multiChildParts: Part[] = [
+      ...sampleParts,
+      {
+        id: "child-2",
+        parentId: "root-a",
+        name: "Sub-part 2",
+        partNumber: "A-102",
+        notes: "",
+        drawingIds: ["d-4"],
+      },
+    ];
+    const result = deletePart(multiChildParts, "root-a");
+    expect(result.removedPartIds).toEqual(["root-a"]);
+    expect(result.removedDrawingIds).toEqual(["d-1"]);
+    expect(result.detachedChildIds).toEqual(["child-1", "child-2"]);
+    expect(
+      result.remainingParts.find((p) => p.id === "child-1")?.parentId,
+    ).toBeNull();
+    expect(
+      result.remainingParts.find((p) => p.id === "child-2")?.parentId,
+    ).toBeNull();
+    // Grandchild keeps its connection to child-1
+    expect(
+      result.remainingParts.find((p) => p.id === "grandchild-1")?.parentId,
+    ).toBe("child-1");
+  });
+
+  it("deletes a leaf part cleanly with no detached children", () => {
+    const result = deletePart(sampleParts, "grandchild-1");
+    expect(result.removedPartIds).toEqual(["grandchild-1"]);
+    expect(result.removedDrawingIds).toEqual(["d-3"]);
+    expect(result.detachedChildIds).toEqual([]);
+    expect(result.remainingParts.map((p) => p.id)).toEqual([
+      "root-a",
+      "child-1",
+      "root-b",
+    ]);
+  });
+
+  it("returns unchanged parts when deleting a non-existent part ID", () => {
+    const result = deletePart(sampleParts, "missing-id");
+    expect(result.removedPartIds).toEqual([]);
+    expect(result.removedDrawingIds).toEqual([]);
+    expect(result.detachedChildIds).toEqual([]);
+    expect(result.remainingParts).toEqual(sampleParts);
   });
 
   it("computes deterministic non-overlapping left-to-right tree layout and respects collapsed subtrees", () => {
@@ -255,5 +305,134 @@ describe("partTree", () => {
       "d-2",
       "d-3",
     ]);
+  });
+
+  it("migrates legacy non_dimensional kind and nonDim* fields to requirement on load", () => {
+    const legacy = {
+      schemaVersion: 1,
+      projectId: "proj-legacy-nd",
+      name: "Legacy Req",
+      createdAt: "2026-12-01T00:00:00Z",
+      updatedAt: "2026-12-01T00:00:00Z",
+      parts: [],
+      drawings: [
+        {
+          id: "drw-1",
+          filename: "d1.pdf",
+          archivePath: "drawings/d1.pdf",
+          pageCount: 1,
+        },
+      ],
+      dimensions: [
+        {
+          id: "dim-legacy-1",
+          drawingId: "drw-1",
+          kind: "non_dimensional",
+          balloonNumber: 1,
+          dimensionType: "",
+          name: "101",
+          quantity: 1,
+          nominal: "",
+          upperTol: "",
+          lowerTol: "",
+          unit: "mm",
+          notes: "Torque 5 Nm",
+          nonDimInputMode: "boolean",
+          marker: null,
+        },
+      ],
+      measurements: [
+        {
+          id: "meas-1",
+          partId: "part-1",
+          drawingId: "drw-1",
+          annotationRevisionId: "rev-1",
+          type: "fai",
+          name: "FAI 1",
+          createdAt: "2026-12-01T00:00:00Z",
+          attributeColumns: [],
+          rows: [],
+          nonDimColumnModes: { "dim-legacy-1": "text" },
+        },
+      ],
+      workspaceState: {
+        annotationsCategory: "non_dimensional",
+        measurementKindTab: "non_dimensional",
+      },
+    } as unknown as ProjectData;
+
+    const normalized = normalizeLoadedProject(legacy);
+    expect(normalized.dimensions[0].kind).toBe("requirement");
+    expect(normalized.dimensions[0].requirementInputMode).toBe("boolean");
+    expect(
+      (normalized.dimensions[0] as unknown as Record<string, unknown>)
+        .nonDimInputMode,
+    ).toBeUndefined();
+    expect(normalized.measurements?.[0].requirementColumnModes).toEqual({
+      "dim-legacy-1": "text",
+    });
+    expect(
+      (normalized.measurements?.[0] as unknown as Record<string, unknown>)
+        .nonDimColumnModes,
+    ).toBeUndefined();
+    expect(normalized.workspaceState?.annotationsCategory).toBe("requirement");
+    expect(normalized.workspaceState?.measurementKindTab).toBe("requirement");
+  });
+});
+
+describe("shouldStartCanvasPan", () => {
+  const makeTarget = (matchedSelectors: string[]) => ({
+    closest: (selector: string) => {
+      const selectors = selector.split(",").map((s) => s.trim());
+      return selectors.some((s) => matchedSelectors.includes(s))
+        ? {}
+        : null;
+    },
+  });
+
+  it("returns false when the canvas has no parts", () => {
+    expect(shouldStartCanvasPan(makeTarget([]), 0)).toBe(false);
+    expect(shouldStartCanvasPan(makeTarget(["button"]), 0)).toBe(false);
+  });
+
+  it("returns false when target is null or undefined", () => {
+    expect(shouldStartCanvasPan(null, 2)).toBe(false);
+    expect(shouldStartCanvasPan(undefined, 2)).toBe(false);
+  });
+
+  it("returns false when target is inside an interactive or no-pan element", () => {
+    for (const sel of [
+      "[data-part-card-id]",
+      '[data-no-pan="true"]',
+      "button",
+      "a",
+      "input",
+      "textarea",
+      "select",
+      '[role="button"]',
+    ]) {
+      expect(shouldStartCanvasPan(makeTarget([sel]), 3)).toBe(false);
+    }
+  });
+
+  it("returns true when parts exist and target is the open canvas background", () => {
+    expect(shouldStartCanvasPan(makeTarget([]), 1)).toBe(true);
+  });
+
+  it("creates parts without revision and strips legacy revision on normalizeLoadedProject", () => {
+    const created = createPart(null, "Bracket");
+    expect("revision" in created).toBe(false);
+
+    const legacyProject = createEmptyProject("Legacy");
+    legacyProject.parts = [
+      {
+        ...(created as Part),
+        revision: "Rev B",
+      } as unknown as Part,
+    ];
+    const normalized = normalizeLoadedProject(legacyProject);
+    expect(normalized.parts).toHaveLength(1);
+    expect("revision" in normalized.parts[0]).toBe(false);
+    expect(normalized.parts[0].name).toBe("Bracket");
   });
 });

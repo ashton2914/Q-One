@@ -7,6 +7,7 @@ export interface PdfDisplaySettings {
   /** Target stroke width in CSS pixels when lineWeightMode === "custom" (0.25 .. 4.0) */
   customLineWidth: number;
   highContrast: boolean;
+  showGrid: boolean;
 }
 
 export const DEFAULT_PDF_DISPLAY_SETTINGS: PdfDisplaySettings = {
@@ -14,6 +15,7 @@ export const DEFAULT_PDF_DISPLAY_SETTINGS: PdfDisplaySettings = {
   lineWeightMode: "original",
   customLineWidth: 1.5,
   highContrast: false,
+  showGrid: false,
 };
 
 export const MIN_CUSTOM_LINE_WIDTH = 0.25;
@@ -41,6 +43,7 @@ export function normalizePdfDisplaySettings(
     lineWeightMode,
     customLineWidth,
     highContrast: Boolean(raw.highContrast),
+    showGrid: Boolean(raw.showGrid),
   };
 }
 
@@ -50,8 +53,37 @@ export function hasCustomPdfDisplaySettings(
   return (
     settings.theme !== DEFAULT_PDF_DISPLAY_SETTINGS.theme ||
     settings.lineWeightMode !== DEFAULT_PDF_DISPLAY_SETTINGS.lineWeightMode ||
-    settings.highContrast !== DEFAULT_PDF_DISPLAY_SETTINGS.highContrast
+    settings.highContrast !== DEFAULT_PDF_DISPLAY_SETTINGS.highContrast ||
+    settings.showGrid !== DEFAULT_PDF_DISPLAY_SETTINGS.showGrid
   );
+}
+
+/**
+ * Merges a partial PDF display settings update into `current` and normalizes
+ * all fields (clamping customLineWidth, validating enum values).
+ */
+export function updatePdfDisplaySettings(
+  current: PdfDisplaySettings,
+  patch: Partial<PdfDisplaySettings>,
+): PdfDisplaySettings {
+  return normalizePdfDisplaySettings({
+    ...current,
+    ...patch,
+  });
+}
+
+/**
+ * Builds a cache key for Canvas2D PDF rendering. Only vector stroke settings
+ * (lineWeightMode, customLineWidth, highContrast) require canvas re-rendering;
+ * theme and showGrid are applied via CSS filter / overlay without re-rendering.
+ */
+export function getPdfDisplayCanvasRenderKey(
+  settings: Pick<
+    PdfDisplaySettings,
+    "lineWeightMode" | "customLineWidth" | "highContrast"
+  >,
+): string {
+  return `${settings.lineWeightMode}:${settings.customLineWidth}:${settings.highContrast ? 1 : 0}`;
 }
 
 /**

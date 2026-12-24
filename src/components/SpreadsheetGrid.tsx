@@ -21,6 +21,7 @@ import {
 import {
   buildGridTsv,
   computePasteEdits,
+  findPasteOverwrites,
   formatCellDisplayValue,
   normalizeGridRange,
   parseClipboardTsv,
@@ -29,6 +30,8 @@ import {
   type GridPosition,
   type GridRange,
 } from "../lib/annotationTable";
+import { confirmAction } from "../lib/confirm";
+import { useI18n } from "../contexts/I18nContext";
 import { FloatingMenu } from "./ui";
 
 export interface SpreadsheetGridProps {
@@ -54,6 +57,11 @@ export interface SpreadsheetGridProps {
     rowCount: number;
     colCount: number;
   }) => void;
+  restoreKey?: number;
+  initialScroll?: { left: number; top: number };
+  onScrollChange?: (scroll: { left: number; top: number }) => void;
+  initialColWidths?: Record<string, number>;
+  onColWidthsChange?: (colWidths: Record<string, number>) => void;
   onNotify?: (kind: "info" | "error", text: string) => void;
 }
 
@@ -79,18 +87,29 @@ export function SpreadsheetGrid({
   onDuplicateRows,
   onDeleteRows,
   onSelectionChange,
+  restoreKey,
+  initialScroll,
+  onScrollChange,
+  initialColWidths,
+  onColWidthsChange,
   onNotify,
 }: SpreadsheetGridProps) {
+  const { t } = useI18n();
   const containerRef = useRef<HTMLDivElement>(null);
   const savedScrollRef = useRef<{ left: number; top: number }>({
-    left: 0,
-    top: 0,
+    left: Math.max(0, initialScroll?.left ?? 0),
+    top: Math.max(0, initialScroll?.top ?? 0),
   });
   const editInputRef = useRef<HTMLInputElement>(null);
   const editSelectRef = useRef<HTMLSelectElement>(null);
   const skipNextBlurCommitRef = useRef(false);
 
-  const [colWidths, setColWidths] = useState<Record<string, number>>({});
+  const [colWidths, setColWidths] = useState<Record<string, number>>(() =>
+    initialColWidths ? { ...initialColWidths } : {},
+  );
+  const colWidthsRef = useRef<Record<string, number>>(colWidths);
+  colWidthsRef.current = colWidths;
+  const lastRestoreKeyRef = useRef<number | undefined>(restoreKey);
   const [activeCell, setActiveCell] = useState<GridPosition | null>(
     rows.length > 0 && columns.length > 0 ? { row: 0, col: 0 } : null,
   );
@@ -232,6 +251,25 @@ export function SpreadsheetGrid({
     el.scrollTop = savedScrollRef.current.top;
   }, [isActive]);
 
+  useEffect(() => {
+    if (restoreKey === undefined || restoreKey === lastRestoreKeyRef.current) {
+      return;
+    }
+    lastRestoreKeyRef.current = restoreKey;
+    const nextScroll = {
+      left: Math.max(0, initialScroll?.left ?? 0),
+      top: Math.max(0, initialScroll?.top ?? 0),
+    };
+    savedScrollRef.current = nextScroll;
+    if (containerRef.current) {
+      containerRef.current.scrollLeft = nextScroll.left;
+      containerRef.current.scrollTop = nextScroll.top;
+    }
+    const nextWidths = initialColWidths ? { ...initialColWidths } : {};
+    colWidthsRef.current = nextWidths;
+    setColWidths(nextWidths);
+  }, [restoreKey, initialScroll, initialColWidths]);
+
   // Close context menu on outside click
   useEffect(() => {
     if (!contextMenu) return;
@@ -350,11 +388,11 @@ export function SpreadsheetGrid({
         await navigator.clipboard.writeText(tsv);
         return true;
       } catch {
-        onNotify?.("error", "Failed to write to clipboard");
+        onNotify?.("error", t("grid.clipboardWriteFailed"));
         return false;
       }
     },
-    [resolveSelectionCells, columns, rows, onNotify],
+    [resolveSelectionCells, columns, rows, onNotify, t],
   );
 
   const handleClearSelection = useCallback(() => {
@@ -381,7 +419,7 @@ export function SpreadsheetGrid({
   }, [handleCopy, handleClearSelection]);
 
   const applyPasteText = useCallback(
-    (text: string) => {
+    async (text: string) => {
       if (!text) return;
       const matrix = parseClipboardTsv(text);
       if (matrix.length === 0) return;
@@ -410,22 +448,37 @@ export function SpreadsheetGrid({
         rowCount,
         colCount,
       );
-      if (edits.length > 0) {
-        onApplyEdits(edits);
-        // Highlight pasted area
-        const minR = Math.min(...edits.map((e) => e.row));
-        const maxR = Math.max(...edits.map((e) => e.row));
-        const minC = Math.min(...edits.map((e) => e.col));
-        const maxC = Math.max(...edits.map((e) => e.col));
-        setActiveCell({ row: minR, col: minC });
-        setSelection(
-          minR === maxR && minC === maxC
-            ? null
-            : { startRow: minR, startCol: minC, endRow: maxR, endCol: maxC },
-        );
-        setSelectedRows(new Set());
-        setSelectedCols(new Set());
+      if (edits.length === 0) return;
+
+      const overwrites = findPasteOverwrites(edits, rows, columns);
+      if (overwrites.length > 0) {
+        const message =
+          overwrites.length === 1
+            ? t("grid.pasteOverwriteConfirmSingle")
+            : t("grid.pasteOverwriteConfirmPlural", {
+                count: overwrites.length,
+              });
+        const ok = await confirmAction(message, {
+          title: t("grid.pasteOverwriteTitle"),
+          kind: "warning",
+        });
+        if (!ok) return;
       }
+
+      onApplyEdits(edits);
+      // Highlight pasted area
+      const minR = Math.min(...edits.map((e) => e.row));
+      const maxR = Math.max(...edits.map((e) => e.row));
+      const minC = Math.min(...edits.map((e) => e.col));
+      const maxC = Math.max(...edits.map((e) => e.col));
+      setActiveCell({ row: minR, col: minC });
+      setSelection(
+        minR === maxR && minC === maxC
+          ? null
+          : { startRow: minR, startCol: minC, endRow: maxR, endCol: maxC },
+      );
+      setSelectedRows(new Set());
+      setSelectedCols(new Set());
     },
     [
       activeCell,
@@ -434,6 +487,9 @@ export function SpreadsheetGrid({
       selection,
       rowCount,
       colCount,
+      rows,
+      columns,
+      t,
       onApplyEdits,
     ],
   );
@@ -454,7 +510,7 @@ export function SpreadsheetGrid({
       const text = e.clipboardData.getData("text/plain");
       if (!text) return;
       e.preventDefault();
-      applyPasteText(text);
+      void applyPasteText(text);
     },
     [editCell, applyPasteText],
   );
@@ -462,11 +518,11 @@ export function SpreadsheetGrid({
   const handlePasteFromClipboardApi = useCallback(async () => {
     try {
       const text = await navigator.clipboard.readText();
-      if (text) applyPasteText(text);
+      if (text) await applyPasteText(text);
     } catch {
-      onNotify?.("error", "Unable to read clipboard");
+      onNotify?.("error", t("grid.clipboardReadFailed"));
     }
-  }, [applyPasteText, onNotify]);
+  }, [applyPasteText, onNotify, t]);
 
   const handleFillDown = useCallback(() => {
     if (!normalizedSelection) return;
@@ -727,16 +783,19 @@ export function SpreadsheetGrid({
 
       const onPointerMove = (ev: PointerEvent) => {
         const nextW = Math.max(minW, Math.round(startW + (ev.clientX - startX)));
-        setColWidths((prev) => ({ ...prev, [col.key]: nextW }));
+        const next = { ...colWidthsRef.current, [col.key]: nextW };
+        colWidthsRef.current = next;
+        setColWidths(next);
       };
       const onPointerUp = () => {
         window.removeEventListener("pointermove", onPointerMove);
         window.removeEventListener("pointerup", onPointerUp);
+        onColWidthsChange?.({ ...colWidthsRef.current });
       };
       window.addEventListener("pointermove", onPointerMove);
       window.addEventListener("pointerup", onPointerUp);
     },
-    [getColumnWidth],
+    [getColumnWidth, onColWidthsChange],
   );
 
   // Keyboard navigation & shortcuts (IME-safe)
@@ -955,22 +1014,29 @@ export function SpreadsheetGrid({
   );
 
   return (
-    <div
-      ref={containerRef}
-      tabIndex={0}
-      onKeyDown={handleKeyDown}
-      onPaste={handlePasteEvent}
-      onScroll={(e) => {
-        if (!isActive) return;
-        const el = e.currentTarget;
-        if (el.clientHeight > 0) {
-          savedScrollRef.current = { left: el.scrollLeft, top: el.scrollTop };
-        }
-      }}
-      className="relative flex-1 overflow-auto bg-surface-canvas outline-none select-none"
-    >
+    <div className="relative flex min-h-0 min-w-0 flex-1 flex-col">
+      <div
+        aria-hidden="true"
+        className="pointer-events-none absolute -top-px right-0 left-0 z-30 h-[3px] border-t border-border-subtle bg-surface-chrome"
+      />
+      <div
+        ref={containerRef}
+        tabIndex={0}
+        onKeyDown={handleKeyDown}
+        onPaste={handlePasteEvent}
+        onScroll={(e) => {
+          if (!isActive) return;
+          const el = e.currentTarget;
+          if (el.clientHeight > 0) {
+            const nextScroll = { left: el.scrollLeft, top: el.scrollTop };
+            savedScrollRef.current = nextScroll;
+            onScrollChange?.(nextScroll);
+          }
+        }}
+        className="relative flex-1 overflow-auto bg-surface-canvas outline-none select-none"
+      >
       <table
-        className="border-collapse table-fixed text-xs"
+        className="border-separate border-spacing-0 table-fixed text-xs"
         style={{ width: totalTableWidth }}
       >
         <colgroup>
@@ -979,7 +1045,7 @@ export function SpreadsheetGrid({
             <col key={col.key} style={{ width: getColumnWidth(col) }} />
           ))}
         </colgroup>
-        <thead className="sticky top-0 z-20 bg-surface-chrome">
+        <thead>
           <tr>
             <th
               onClick={() => {
@@ -996,8 +1062,8 @@ export function SpreadsheetGrid({
                   containerRef.current?.focus();
                 }
               }}
-              title="Select All"
-              className="sticky left-0 z-30 h-7 cursor-pointer border-b border-r border-border-subtle bg-surface-chrome text-center font-mono text-[10px] font-medium text-ink-subtle hover:bg-surface-raised"
+              title={t("grid.selectAll")}
+              className="sticky top-0 left-0 z-30 h-7 cursor-pointer border-b border-r border-border-subtle bg-surface-chrome text-center font-mono text-[10px] font-medium text-ink-subtle hover:bg-surface-raised"
             >
               #
             </th>
@@ -1012,7 +1078,7 @@ export function SpreadsheetGrid({
                 <th
                   key={col.key}
                   onPointerDown={(e) => handleColHeaderPointerDown(e, ci)}
-                  className={`group relative h-7 cursor-pointer border-b border-r border-border-subtle px-2 text-left text-[11px] font-medium transition-colors ${
+                  className={`group sticky top-0 z-20 h-7 cursor-pointer border-b border-r border-border-subtle px-2 text-left text-[11px] font-medium transition-colors ${
                     isColSel
                       ? "bg-blue-500/20 text-blue-200"
                       : isColActive
@@ -1026,8 +1092,8 @@ export function SpreadsheetGrid({
                       <span
                         title={
                           col.pasteable
-                            ? "Paste / Fill existing values only"
-                            : "Read-only"
+                            ? t("grid.pasteFillOnly")
+                            : t("grid.readOnly")
                         }
                         className="shrink-0 text-ink-disabled"
                       >
@@ -1213,7 +1279,7 @@ export function SpreadsheetGrid({
                       {showFillHandle && (
                         <div
                           onPointerDown={handleFillHandlePointerDown}
-                          title="Drag to fill"
+                          title={t("grid.dragToFill")}
                           className="absolute -bottom-[3px] -right-[3px] z-20 h-2 w-2 cursor-crosshair border border-surface-chrome bg-accent-selection"
                         />
                       )}
@@ -1244,7 +1310,7 @@ export function SpreadsheetGrid({
           >
             <span className="flex items-center gap-2">
               <ClipboardCopy className="h-3.5 w-3.5 text-ink-muted" />
-              Copy
+              {t("grid.copy")}
             </span>
             <span className="font-mono text-[10px] text-ink-subtle">⌘C</span>
           </button>
@@ -1258,7 +1324,7 @@ export function SpreadsheetGrid({
           >
             <span className="flex items-center gap-2">
               <ClipboardCopy className="h-3.5 w-3.5 text-ink-muted" />
-              Copy with Headers
+              {t("grid.copyWithHeaders")}
             </span>
           </button>
           <button
@@ -1271,7 +1337,7 @@ export function SpreadsheetGrid({
           >
             <span className="flex items-center gap-2">
               <Scissors className="h-3.5 w-3.5 text-ink-muted" />
-              Cut
+              {t("grid.cut")}
             </span>
             <span className="font-mono text-[10px] text-ink-subtle">⌘X</span>
           </button>
@@ -1285,7 +1351,7 @@ export function SpreadsheetGrid({
           >
             <span className="flex items-center gap-2">
               <ClipboardPaste className="h-3.5 w-3.5 text-ink-muted" />
-              Paste
+              {t("grid.paste")}
             </span>
             <span className="font-mono text-[10px] text-ink-subtle">⌘V</span>
           </button>
@@ -1299,7 +1365,7 @@ export function SpreadsheetGrid({
           >
             <span className="flex items-center gap-2">
               <Eraser className="h-3.5 w-3.5 text-ink-muted" />
-              Clear Cells
+              {t("grid.clearCells")}
             </span>
             <span className="font-mono text-[10px] text-ink-subtle">Del</span>
           </button>
@@ -1315,7 +1381,7 @@ export function SpreadsheetGrid({
               >
                 <span className="flex items-center gap-2">
                   <Copy className="h-3.5 w-3.5 text-ink-muted" />
-                  Fill Down
+                  {t("grid.fillDown")}
                 </span>
                 <span className="font-mono text-[10px] text-ink-subtle">⌘D</span>
               </button>
@@ -1332,7 +1398,7 @@ export function SpreadsheetGrid({
               className="flex w-full items-center gap-2 px-3 py-1.5 text-left text-ink-secondary hover:bg-surface-raised hover:text-ink-primary"
             >
               <Crosshair className="h-3.5 w-3.5 text-accent-selection" />
-              Locate on Drawing
+              {t("grid.locateOnDrawing")}
             </button>
           )}
           {onInsertRows && contextRowIds.length > 0 && (
@@ -1348,7 +1414,9 @@ export function SpreadsheetGrid({
                 className="flex w-full items-center gap-2 px-3 py-1.5 text-left text-ink-secondary hover:bg-surface-raised hover:text-ink-primary"
               >
                 <ArrowUpToLine className="h-3.5 w-3.5 text-ink-muted" />
-                Insert {contextRowIds.length > 1 ? `${contextRowIds.length} Rows` : "Row"} Above
+                {contextRowIds.length > 1
+                  ? t("grid.insertRowsAbove", { count: contextRowIds.length })
+                  : t("grid.insertRowAbove")}
               </button>
               <button
                 type="button"
@@ -1361,7 +1429,9 @@ export function SpreadsheetGrid({
                 className="flex w-full items-center gap-2 px-3 py-1.5 text-left text-ink-secondary hover:bg-surface-raised hover:text-ink-primary"
               >
                 <ArrowDownToLine className="h-3.5 w-3.5 text-ink-muted" />
-                Insert {contextRowIds.length > 1 ? `${contextRowIds.length} Rows` : "Row"} Below
+                {contextRowIds.length > 1
+                  ? t("grid.insertRowsBelow", { count: contextRowIds.length })
+                  : t("grid.insertRowBelow")}
               </button>
             </>
           )}
@@ -1375,7 +1445,9 @@ export function SpreadsheetGrid({
               className="flex w-full items-center gap-2 px-3 py-1.5 text-left text-ink-secondary hover:bg-surface-raised hover:text-ink-primary"
             >
               <Copy className="h-3.5 w-3.5 text-ink-muted" />
-              Duplicate Row{contextRowIds.length > 1 ? `s (${contextRowIds.length})` : ""}
+              {contextRowIds.length > 1
+                ? t("grid.duplicateRows", { count: contextRowIds.length })
+                : t("grid.duplicateRow")}
             </button>
           )}
           {onDeleteRows && contextRowIds.length > 0 && (
@@ -1388,11 +1460,14 @@ export function SpreadsheetGrid({
               className="flex w-full items-center gap-2 px-3 py-1.5 text-left text-accent-danger hover:bg-rose-950/60"
             >
               <Trash2 className="h-3.5 w-3.5" />
-              Delete Row{contextRowIds.length > 1 ? `s (${contextRowIds.length})` : ""}
+              {contextRowIds.length > 1
+                ? t("grid.deleteRows", { count: contextRowIds.length })
+                : t("grid.deleteRow")}
             </button>
           )}
         </FloatingMenu>
       )}
+      </div>
     </div>
   );
 }

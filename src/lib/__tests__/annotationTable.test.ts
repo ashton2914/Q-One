@@ -3,6 +3,7 @@ import {
   applyTableCellEdits,
   buildGridTsv,
   computePasteEdits,
+  findPasteOverwrites,
   formatMarkerPosition,
   getColumnsForKind,
   parseClipboardTsv,
@@ -325,5 +326,279 @@ describe("annotationTable", () => {
     expect(updatedDst.linkedPointSets?.map((s) => s.pointIds)).toEqual([
       ["p1", "p2"],
     ]);
+  });
+
+  it("rejects duplicate annotation IDs across linear, gdt, datum, requirement, and same-page note", () => {
+    const l1 = makeDim({ id: "l1", kind: "linear", name: "319-CL5", page: 1 });
+    const l2 = makeDim({ id: "l2", kind: "linear", name: "319-CL6", page: 1 });
+    const g1 = makeDim({ id: "g1", kind: "gdt", name: "201", page: 1 });
+    const g2 = makeDim({ id: "g2", kind: "gdt", name: "202", page: 2 });
+    const n1 = makeDim({ id: "n1", kind: "note", name: "N1", page: 1 });
+    const n2 = makeDim({ id: "n2", kind: "note", name: "N2", page: 1 });
+    const n3 = makeDim({ id: "n3", kind: "note", name: "N3", page: 2 });
+
+    const all = [l1, l2, g1, g2, n1, n2, n3];
+
+    // Linear duplicate (case-insensitive) is skipped
+    const linearCols = getColumnsForKind("linear");
+    const linearNameCol = linearCols.findIndex((c) => c.key === "name");
+    const linearRes = applyTableCellEdits(
+      all,
+      [l1, l2],
+      linearCols,
+      [{ row: 1, col: linearNameCol, value: "319-cl5" }],
+      [],
+      5,
+    );
+    expect(linearRes.changedCount).toBe(0);
+    expect(linearRes.skippedDuplicateIds).toEqual(["319-cl5"]);
+    expect(linearRes.updatedDimensions.find((d) => d.id === "l2")?.name).toBe("319-CL6");
+
+    // Unique linear rename succeeds
+    const linearOk = applyTableCellEdits(
+      all,
+      [l1, l2],
+      linearCols,
+      [{ row: 1, col: linearNameCol, value: "319-CL7" }],
+      [],
+      5,
+    );
+    expect(linearOk.changedCount).toBe(1);
+    expect(linearOk.skippedDuplicateIds).toEqual([]);
+    expect(linearOk.updatedDimensions.find((d) => d.id === "l2")?.name).toBe("319-CL7");
+
+    // GD&T duplicate across pages is skipped (drawing-scoped)
+    const gdtCols = getColumnsForKind("gdt");
+    const gdtNameCol = gdtCols.findIndex((c) => c.key === "name");
+    const gdtRes = applyTableCellEdits(
+      all,
+      [g1, g2],
+      gdtCols,
+      [{ row: 1, col: gdtNameCol, value: "201" }],
+      [],
+      5,
+    );
+    expect(gdtRes.changedCount).toBe(0);
+    expect(gdtRes.skippedDuplicateIds).toEqual(["201"]);
+
+    // Note duplicate on same page is skipped, but same note ID on different page is allowed
+    const noteCols = getColumnsForKind("note");
+    const noteNameCol = noteCols.findIndex((c) => c.key === "name");
+    const noteSamePage = applyTableCellEdits(
+      all,
+      [n1, n2, n3],
+      noteCols,
+      [{ row: 1, col: noteNameCol, value: "N1" }],
+      [],
+      5,
+    );
+    expect(noteSamePage.changedCount).toBe(0);
+    expect(noteSamePage.skippedDuplicateIds).toEqual(["N1"]);
+
+    const noteDiffPage = applyTableCellEdits(
+      all,
+      [n1, n2, n3],
+      noteCols,
+      [{ row: 2, col: noteNameCol, value: "N1" }],
+      [],
+      5,
+    );
+    expect(noteDiffPage.changedCount).toBe(0);
+    expect(noteDiffPage.skippedDuplicateIds).toEqual(["N1"]);
+    expect(noteDiffPage.duplicateIdConflicts).toHaveLength(1);
+    expect(noteDiffPage.updatedDimensions.find((d) => d.id === "n3")?.name).toBe("N3");
+  });
+
+  it("reports duplicate ID conflicts with sequential suggestions and supports auto-rename strategy", () => {
+    const l1 = makeDim({ id: "l1", kind: "linear", name: "319-CL5", page: 1 });
+    const l2 = makeDim({ id: "l2", kind: "linear", name: "319-CL6", page: 1 });
+    const l3 = makeDim({ id: "l3", kind: "linear", name: "319-CL8", page: 1 });
+    const l4 = makeDim({ id: "l4", kind: "linear", name: "319-CL9", page: 1 });
+    const all = [l1, l2, l3, l4];
+    const cols = getColumnsForKind("linear");
+    const nameCol = cols.findIndex((c) => c.key === "name");
+
+    // Batch paste setting l3 and l4 to "319-CL5" (with 319-CL6 already taken)
+    const edits = [
+      { row: 2, col: nameCol, value: "319-CL5" },
+      { row: 3, col: nameCol, value: "319-CL5" },
+    ];
+
+    const rejected = applyTableCellEdits(all, all, cols, edits, [], 5, {
+      duplicateIdStrategy: "reject",
+    });
+    expect(rejected.changedCount).toBe(0);
+    expect(rejected.duplicateIdConflicts).toHaveLength(2);
+    expect(rejected.duplicateIdConflicts[0]).toMatchObject({
+      dimensionId: "l3",
+      attemptedName: "319-CL5",
+      suggestedName: "319-CL7",
+    });
+    expect(rejected.duplicateIdConflicts[1]).toMatchObject({
+      dimensionId: "l4",
+      attemptedName: "319-CL5",
+      suggestedName: "319-CL8",
+    });
+
+    const renamed = applyTableCellEdits(all, all, cols, edits, [], 5, {
+      duplicateIdStrategy: "auto-rename",
+    });
+    expect(renamed.changedCount).toBe(2);
+    expect(renamed.duplicateIdConflicts).toEqual([]);
+    expect(renamed.autoRenamedIds).toEqual([
+      { from: "319-CL5", to: "319-CL7" },
+      { from: "319-CL5", to: "319-CL8" },
+    ]);
+    expect(renamed.updatedDimensions.find((d) => d.id === "l3")?.name).toBe("319-CL7");
+    expect(renamed.updatedDimensions.find((d) => d.id === "l4")?.name).toBe("319-CL8");
+  });
+
+  it("enforces global point uniqueness across pages and auto-renames past cross-page collisions", () => {
+    const p1 = makeDim({ id: "p1", kind: "point", name: "P1", page: 1 });
+    const p2 = makeDim({ id: "p2", kind: "point", name: "P2", page: 1 });
+    const p3 = makeDim({ id: "p3", kind: "point", name: "P4", page: 1 });
+    const p4 = makeDim({ id: "p4", kind: "point", name: "P3", page: 2 });
+    const all = [p1, p2, p3, p4];
+    const cols = getColumnsForKind("point");
+    const nameCol = cols.findIndex((c) => c.key === "name");
+
+    // Rejecting cross-page duplicate produces a conflict for user prompt
+    const rejected = applyTableCellEdits(
+      all,
+      all,
+      cols,
+      [{ row: 2, col: nameCol, value: "P3" }],
+      [],
+      5,
+      { duplicateIdStrategy: "reject" },
+    );
+    expect(rejected.changedCount).toBe(0);
+    expect(rejected.duplicateIdConflicts).toHaveLength(1);
+    expect(rejected.duplicateIdConflicts[0].attemptedName).toBe("P3");
+
+    // Auto-rename skips P1, P2, and P3 (on P2) and picks P4
+    const renamed = applyTableCellEdits(
+      all,
+      all,
+      cols,
+      [{ row: 2, col: nameCol, value: "P1" }],
+      [],
+      5,
+      { duplicateIdStrategy: "auto-rename" },
+    );
+    expect(renamed.changedCount).toBe(1);
+    expect(renamed.autoRenamedIds).toEqual([{ from: "P1", to: "P4" }]);
+    expect(renamed.updatedDimensions.find((d) => d.id === "p3")?.name).toBe("P4");
+  });
+
+  it("enforces global note uniqueness across pages and auto-renames past cross-page collisions", () => {
+    const n1 = makeDim({ id: "n1", kind: "note", name: "N1", page: 1 });
+    const n2 = makeDim({ id: "n2", kind: "note", name: "N3", page: 1 });
+    const n3 = makeDim({ id: "n3", kind: "note", name: "N2", page: 2 });
+    const all = [n1, n2, n3];
+    const cols = getColumnsForKind("note");
+    const nameCol = cols.findIndex((c) => c.key === "name");
+
+    const rejected = applyTableCellEdits(
+      all,
+      all,
+      cols,
+      [{ row: 1, col: nameCol, value: "N2" }],
+      [],
+      5,
+      { duplicateIdStrategy: "reject" },
+    );
+    expect(rejected.changedCount).toBe(0);
+    expect(rejected.duplicateIdConflicts).toHaveLength(1);
+    expect(rejected.duplicateIdConflicts[0].attemptedName).toBe("N2");
+
+    const renamed = applyTableCellEdits(
+      all,
+      all,
+      cols,
+      [{ row: 1, col: nameCol, value: "N1" }],
+      [],
+      5,
+      { duplicateIdStrategy: "auto-rename" },
+    );
+    expect(renamed.changedCount).toBe(1);
+    expect(renamed.autoRenamedIds).toEqual([{ from: "N1", to: "N3" }]);
+    expect(renamed.updatedDimensions.find((d) => d.id === "n2")?.name).toBe("N3");
+  });
+
+  it("detects paste overwrites only when writable non-empty cells change value", () => {
+    const cols = getColumnsForKind("linear");
+    const nameCol = cols.findIndex((c) => c.key === "name");
+    const nominalCol = cols.findIndex((c) => c.key === "nominal");
+    const notesCol = cols.findIndex((c) => c.key === "notes");
+    const typeCol = cols.findIndex((c) => c.key === "dimensionType");
+    const readonlyCol = cols.findIndex((c) => !c.editable && !c.pasteable);
+
+    const rows: string[][] = [
+      cols.map((c) => {
+        if (c.key === "name") return "101";
+        if (c.key === "nominal") return "10.00";
+        if (c.key === "notes") return "";
+        if (c.key === "dimensionType") return "Linear";
+        return "locked";
+      }),
+    ];
+
+    const overwrites = findPasteOverwrites(
+      [
+        { row: 0, col: nameCol, value: " 101 " },
+        { row: 0, col: nominalCol, value: "12.50" },
+        { row: 0, col: notesCol, value: "Chamfer" },
+        { row: 0, col: typeCol, value: "" },
+        ...(readonlyCol >= 0
+          ? [{ row: 0, col: readonlyCol, value: "changed" }]
+          : []),
+      ],
+      rows,
+      cols,
+    );
+
+    expect(overwrites).toEqual([
+      {
+        row: 0,
+        col: nominalCol,
+        currentValue: "10.00",
+        nextValue: "12.50",
+      },
+      {
+        row: 0,
+        col: typeCol,
+        currentValue: "Linear",
+        nextValue: "",
+      },
+    ]);
+  });
+
+  it("accepts free-text custom units and empty unit values in UNIT_COL", () => {
+    const d1 = makeDim({ id: "d1", kind: "linear", unit: "mm" });
+    const cols = getColumnsForKind("linear");
+    const unitCol = cols.findIndex((c) => c.key === "unit");
+    expect(unitCol).toBeGreaterThanOrEqual(0);
+    expect(cols[unitCol].editorType).toBe("text");
+
+    const custom = applyTableCellEdits(
+      [d1],
+      [d1],
+      cols,
+      [{ row: 0, col: unitCol, value: " um " }],
+      [],
+      1,
+    );
+    expect(custom.updatedDimensions[0].unit).toBe("um");
+
+    const cleared = applyTableCellEdits(
+      custom.updatedDimensions,
+      custom.updatedDimensions,
+      cols,
+      [{ row: 0, col: unitCol, value: "" }],
+      [],
+      1,
+    );
+    expect(cleared.updatedDimensions[0].unit).toBe("");
   });
 });

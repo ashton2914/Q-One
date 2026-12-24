@@ -41,13 +41,14 @@ export type ViewerKeyAction =
   | { type: "compare" }
   | { type: "zoom"; direction: "in" | "out" }
   | { type: "fit" }
+  | { type: "focus" }
   | { type: "pan"; key: ViewerPanKey };
 
 /**
  * Resolves single-key PDF viewer shortcuts:
  * - C: Pan (Hand), V: Text Selection, P: Points, M: Batch Move, K: Review, L: Compare
  * - W/A/S/D: Smooth viewport panning
- * - Q: Zoom Out, E: Zoom In, R: Fit
+ * - Q: Zoom Out, E: Zoom In, R: Fit, F: Cycle Focus
  * Ignores events inside text inputs, during IME composition, or with modifier keys.
  */
 export function resolveViewerKeyAction(
@@ -75,6 +76,56 @@ export function resolveViewerKeyAction(
   if (lower === "q") return { type: "zoom", direction: "out" };
   if (lower === "e") return { type: "zoom", direction: "in" };
   if (lower === "r") return { type: "fit" };
+  if (lower === "f") return { type: "focus" };
+  if (lower === "w" || lower === "a" || lower === "s" || lower === "d") {
+    return { type: "pan", key: lower };
+  }
+  return null;
+}
+
+/**
+ * Returns whether the read-only Compare tool (toolbar button & `L` shortcut)
+ * is available in the current viewer mode, regardless of drawing/annotset lock state.
+ */
+export function canUseCompareTool(params: {
+  annotsetMode: string;
+  hasStartCompare: boolean;
+}): boolean {
+  return params.annotsetMode === "annotation" && params.hasStartCompare;
+}
+
+export type PreviewKeyAction =
+  | { type: "focus" }
+  | { type: "zoom"; direction: "in" | "out" }
+  | { type: "fit" }
+  | { type: "pan"; key: ViewerPanKey };
+
+/**
+ * Resolves single-key shortcuts for the Measurement sidebar Drawing Preview:
+ * - F: Cycle Focus, Q: Zoom Out, E: Zoom In, R: Fit/Reset, W/A/S/D: Smooth Pan.
+ * Ignores events inside text inputs, during IME composition, or with modifier keys.
+ */
+export function resolvePreviewKeyAction(
+  event: ToolShortcutEventLike,
+): PreviewKeyAction | null {
+  if (event.metaKey || event.ctrlKey || event.altKey || event.isComposing) {
+    return null;
+  }
+  const tag = event.targetTagName?.toUpperCase();
+  if (
+    tag === "INPUT" ||
+    tag === "TEXTAREA" ||
+    tag === "SELECT" ||
+    event.targetIsContentEditable
+  ) {
+    return null;
+  }
+  const lower = event.key.toLowerCase();
+  if (lower === "f") return { type: "focus" };
+  if (lower === "q") return { type: "zoom", direction: "out" };
+  if (lower === "e") return { type: "zoom", direction: "in" };
+  if (lower === "r") return { type: "fit" };
+  if (lower === "f") return { type: "focus" };
   if (lower === "w" || lower === "a" || lower === "s" || lower === "d") {
     return { type: "pan", key: lower };
   }
@@ -465,4 +516,405 @@ export function computeHighlightAutoZoom(
   const clampedFit = Math.max(minZoom, Math.min(maxZoom, fitZoom));
 
   return currentZoom > clampedFit ? clampedFit : currentZoom;
+}
+
+export interface ContainedScrollTopInput {
+  scrollTop: number;
+  scrollHeight: number;
+  clientHeight: number;
+  containerTop: number;
+  elementTop: number;
+  elementHeight: number;
+  block?: ScrollLogicalPosition;
+  marginTop?: number;
+  marginBottom?: number;
+}
+
+/**
+ * Computes the target `scrollTop` strictly within a single scroll container so
+ * callers can use `scroller.scrollTo({ top, behavior: "smooth" })` instead of
+ * `element.scrollIntoView(...)`, avoiding inadvertent scrolling of outer
+ * `overflow: hidden` ancestors in WebKit / WKWebView.
+ *
+ * Returns `null` for `block: "nearest"` when the element is already fully
+ * visible within the requested margins.
+ */
+export function computeContainedScrollTop(
+  input: ContainedScrollTopInput,
+): number | null {
+  const {
+    scrollTop,
+    scrollHeight,
+    clientHeight,
+    containerTop,
+    elementTop,
+    elementHeight,
+    block = "start",
+    marginTop = 0,
+    marginBottom = 0,
+  } = input;
+
+  const maxScroll = Math.max(0, scrollHeight - clientHeight);
+  const clamp = (value: number) => Math.min(maxScroll, Math.max(0, value));
+  const elContentTop = scrollTop + (elementTop - containerTop);
+  const elContentBottom = elContentTop + elementHeight;
+
+  if (block === "nearest") {
+    const visibleTop = scrollTop + marginTop;
+    const visibleBottom = scrollTop + clientHeight - marginBottom;
+    if (elContentTop < visibleTop) {
+      return clamp(elContentTop - marginTop);
+    }
+    if (elContentBottom > visibleBottom) {
+      if (elementHeight >= Math.max(0, clientHeight - marginTop - marginBottom)) {
+        return clamp(elContentTop - marginTop);
+      }
+      return clamp(elContentBottom - clientHeight + marginBottom);
+    }
+    return null;
+  }
+
+  if (block === "center") {
+    return clamp(elContentTop - (clientHeight - elementHeight) / 2);
+  }
+
+  if (block === "end") {
+    return clamp(elContentBottom - clientHeight + marginBottom);
+  }
+
+  return clamp(elContentTop - marginTop);
+}
+
+/**
+ * Returns true when an external scroll-to-page/marker request should be applied:
+ * the request has a fresh key, the viewer is active and laid out with a non-zero
+ * viewport, and the target page element is ready.
+ */
+export function shouldApplyScrollToPageRequest(
+  requestKey: number | null | undefined,
+  appliedKey: number | null,
+  isActive: boolean,
+  hasPageTarget: boolean,
+  viewportWidth: number,
+  viewportHeight: number,
+): boolean {
+  if (requestKey === null || requestKey === undefined) return false;
+  if (requestKey === appliedKey) return false;
+  if (!isActive || !hasPageTarget) return false;
+  if (viewportWidth <= 0 || viewportHeight <= 0) return false;
+  return true;
+}
+
+export interface HighlightMarkerLike {
+  drawingId: string;
+  page: number;
+  x: number;
+  y: number;
+  width: number;
+  height: number;
+}
+
+export interface HighlightDimensionLike {
+  id: string;
+  marker?: HighlightMarkerLike | null;
+  linkedPointIds?: readonly string[];
+  linkedNoteIds?: readonly string[];
+}
+
+export interface DimensionHighlightScrollRequest {
+  page: number;
+  marker: HighlightMarkerLike;
+  key: number;
+}
+
+/**
+ * Builds a scroll-and-highlight request for a primary dimension (plus any
+ * same-page linked Points/Notes and extra selected dimensions) from the
+ * provided dimension list.
+ */
+export function buildDimensionHighlightScrollRequest(
+  dimensions: readonly HighlightDimensionLike[],
+  primaryId: string,
+  extraIds?: readonly string[],
+  key: number = Date.now(),
+): DimensionHighlightScrollRequest | null {
+  const byId = new Map(dimensions.map((d) => [d.id, d]));
+  const primaryDim = byId.get(primaryId);
+  if (!primaryDim?.marker) return null;
+
+  const targetPage = primaryDim.marker.page;
+  const relatedMarkers: NormalizedRegion[] = [];
+
+  const collectLinked = (dim: HighlightDimensionLike) => {
+    for (const pid of dim.linkedPointIds ?? []) {
+      const pt = byId.get(pid);
+      if (pt?.marker && pt.marker.page === targetPage) {
+        relatedMarkers.push(pt.marker);
+      }
+    }
+    for (const nid of dim.linkedNoteIds ?? []) {
+      const nt = byId.get(nid);
+      if (nt?.marker && nt.marker.page === targetPage) {
+        relatedMarkers.push(nt.marker);
+      }
+    }
+  };
+
+  collectLinked(primaryDim);
+  if (extraIds) {
+    for (const id of extraIds) {
+      if (id === primaryDim.id) continue;
+      const other = byId.get(id);
+      if (other?.marker && other.marker.page === targetPage) {
+        relatedMarkers.push(other.marker);
+        collectLinked(other);
+      }
+    }
+  }
+
+  const union = computeHighlightUnionRegion(
+    primaryDim.marker,
+    relatedMarkers,
+  );
+  return {
+    page: targetPage,
+    marker: {
+      drawingId: primaryDim.marker.drawingId,
+      page: targetPage,
+      x: union.x,
+      y: union.y,
+      width: union.width,
+      height: union.height,
+    },
+    key,
+  };
+}
+
+export interface DrawingDimensionShortcutContext {
+  activeModule: string;
+  drawingSidebarView: string;
+  drawingAnnotsetMode: string;
+  activeDrawingId: string | null;
+  editingDimensionId: string | null;
+}
+
+/**
+ * Returns true when single-key Drawing dimension shortcuts (`N`, `Enter`,
+ * `ArrowUp`/`ArrowDown`) should be handled — only in the Drawing module's
+ * annotation mode (not in Grid, Pages, or Discussion modes).
+ */
+export function shouldHandleDrawingDimensionShortcut(
+  ctx: DrawingDimensionShortcutContext,
+): boolean {
+  return (
+    ctx.activeModule === "drawing" &&
+    ctx.drawingSidebarView === "dimensions" &&
+    ctx.drawingAnnotsetMode === "annotation" &&
+    ctx.activeDrawingId !== null &&
+    ctx.editingDimensionId === null
+  );
+}
+
+/**
+ * Returns true only when `displayZoom` and `renderZoom` have settled to the same
+ * scale (within `tolerance`), preventing Layer 2 detail tiles from rendering in
+ * mismatched coordinate spaces during smooth zoom animations.
+ */
+export function shouldRenderDetailTile(
+  displayZoom: number,
+  renderZoom: number,
+  tolerance = 0.001,
+): boolean {
+  if (
+    !Number.isFinite(displayZoom) ||
+    !Number.isFinite(renderZoom) ||
+    displayZoom <= 0 ||
+    renderZoom <= 0
+  ) {
+    return false;
+  }
+  return Math.abs(displayZoom - renderZoom) <= tolerance;
+}
+
+/**
+ * Maps a `PageCrop` measured in `pageRect` (`displayZoom`) pixel space into
+ * `renderZoom` pixel space and clamps it to the page's `renderZoom` bounds.
+ * Returns `null` if inputs are invalid or the resulting crop is empty.
+ */
+export function scaleCropToRenderZoom(
+  crop: PageCrop,
+  pageRectWidth: number,
+  pageRectHeight: number,
+  baseWidth: number,
+  baseHeight: number,
+  renderZoom: number,
+): PageCrop | null {
+  if (
+    !Number.isFinite(pageRectWidth) ||
+    !Number.isFinite(pageRectHeight) ||
+    !Number.isFinite(baseWidth) ||
+    !Number.isFinite(baseHeight) ||
+    !Number.isFinite(renderZoom) ||
+    pageRectWidth <= 0 ||
+    pageRectHeight <= 0 ||
+    baseWidth <= 0 ||
+    baseHeight <= 0 ||
+    renderZoom <= 0
+  ) {
+    return null;
+  }
+
+  const targetPageW = Math.max(1, Math.ceil(baseWidth * renderZoom));
+  const targetPageH = Math.max(1, Math.ceil(baseHeight * renderZoom));
+  const scaleX = (baseWidth * renderZoom) / pageRectWidth;
+  const scaleY = (baseHeight * renderZoom) / pageRectHeight;
+
+  const x = Math.max(0, Math.min(targetPageW - 1, Math.floor(crop.x * scaleX)));
+  const y = Math.max(0, Math.min(targetPageH - 1, Math.floor(crop.y * scaleY)));
+  const right = Math.min(
+    targetPageW,
+    Math.ceil((crop.x + crop.width) * scaleX),
+  );
+  const bottom = Math.min(
+    targetPageH,
+    Math.ceil((crop.y + crop.height) * scaleY),
+  );
+  const width = right - x;
+  const height = bottom - y;
+
+  if (width <= 0 || height <= 0) {
+    return null;
+  }
+  return { x, y, width, height };
+}
+
+export interface NormalizedViewportWindow {
+  minX: number;
+  minY: number;
+  maxX: number;
+  maxY: number;
+}
+
+/**
+ * Computes the visible portion of a page in normalized `[0, 1]` coordinates,
+ * expanded by `overscanRatio` of the visible span on each side so DOM-culled
+ * overlays retain an offscreen buffer during panning. Returns `null` when the
+ * page does not intersect the container.
+ */
+export function computeBufferedViewportNorm(
+  pageRect: PageRect,
+  containerRect: PageRect,
+  overscanRatio = 0.45,
+): NormalizedViewportWindow | null {
+  if (
+    pageRect.width <= 0 ||
+    pageRect.height <= 0 ||
+    containerRect.width <= 0 ||
+    containerRect.height <= 0
+  ) {
+    return null;
+  }
+
+  const visLeft = Math.max(pageRect.left, containerRect.left);
+  const visTop = Math.max(pageRect.top, containerRect.top);
+  const visRight = Math.min(
+    pageRect.left + pageRect.width,
+    containerRect.left + containerRect.width,
+  );
+  const visBottom = Math.min(
+    pageRect.top + pageRect.height,
+    containerRect.top + containerRect.height,
+  );
+
+  if (visRight <= visLeft || visBottom <= visTop) {
+    return null;
+  }
+
+  const rawMinX = (visLeft - pageRect.left) / pageRect.width;
+  const rawMaxX = (visRight - pageRect.left) / pageRect.width;
+  const rawMinY = (visTop - pageRect.top) / pageRect.height;
+  const rawMaxY = (visBottom - pageRect.top) / pageRect.height;
+
+  const spanX = rawMaxX - rawMinX;
+  const spanY = rawMaxY - rawMinY;
+  const padX = Math.max(0, overscanRatio) * spanX;
+  const padY = Math.max(0, overscanRatio) * spanY;
+
+  return {
+    minX: Math.max(0, rawMinX - padX),
+    minY: Math.max(0, rawMinY - padY),
+    maxX: Math.min(1, rawMaxX + padX),
+    maxY: Math.min(1, rawMaxY + padY),
+  };
+}
+
+/**
+ * Hysteresis check for buffered viewport culling: returns `true` only when the
+ * unbuffered visible region approaches within `marginThreshold` of a buffered
+ * window edge (or when `currentWindow` is null), avoiding React state churn on
+ * small pans.
+ */
+export function shouldUpdateCullWindow(
+  currentWindow: NormalizedViewportWindow | null,
+  visibleNorm: NormalizedViewportWindow | null,
+  marginThreshold = 0.12,
+): boolean {
+  if (!visibleNorm) return currentWindow !== null;
+  if (!currentWindow) return true;
+
+  const visSpanX = Math.max(0.001, visibleNorm.maxX - visibleNorm.minX);
+  const visSpanY = Math.max(0.001, visibleNorm.maxY - visibleNorm.minY);
+  const marginX = visSpanX * marginThreshold;
+  const marginY = visSpanY * marginThreshold;
+
+  if (currentWindow.minX > 0 && visibleNorm.minX < currentWindow.minX + marginX) {
+    return true;
+  }
+  if (currentWindow.maxX < 1 && visibleNorm.maxX > currentWindow.maxX - marginX) {
+    return true;
+  }
+  if (currentWindow.minY > 0 && visibleNorm.minY < currentWindow.minY + marginY) {
+    return true;
+  }
+  if (currentWindow.maxY < 1 && visibleNorm.maxY > currentWindow.maxY - marginY) {
+    return true;
+  }
+  return false;
+}
+
+export function isMiddleMouseButton(button: number): boolean {
+  return button === 1;
+}
+
+export function resolvePdfViewportCursorClass(params: {
+  isPanning: boolean;
+  isCrosshairMode: boolean;
+  viewerTool: "hand" | "text";
+}): string {
+  if (params.isPanning) {
+    return "cursor-grabbing select-none";
+  }
+  if (params.isCrosshairMode) {
+    return "cursor-crosshair select-none";
+  }
+  if (params.viewerTool === "hand") {
+    return "cursor-grab select-none";
+  }
+  return "cursor-default";
+}
+
+/**
+ * Determines whether the Drawing top toolbar should collapse button text labels
+ * and shortcut hints into icon-only mode based on a deterministic width threshold
+ * so ResizeObserver never oscillates.
+ */
+export function resolveDrawingToolbarCompact(params: {
+  toolbarWidth: number;
+  visibleToolCount: number;
+  hasFocusPill: boolean;
+}): boolean {
+  if (params.toolbarWidth <= 0) return false;
+  const requiredWidth =
+    420 + params.visibleToolCount * 82 + (params.hasFocusPill ? 150 : 0);
+  return params.toolbarWidth < requiredWidth;
 }

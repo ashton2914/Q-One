@@ -1,6 +1,16 @@
-import type { DrawingEntry, Part, ProjectData } from "../types/project";
-import { CURRENT_SCHEMA_VERSION } from "./dimensions";
-import { ensureDrawingAnnotationRevisions } from "./annotationRevisions";
+import type {
+  Dimension,
+  DrawingEntry,
+  MeasurementDataset,
+  Part,
+  ProjectData,
+} from "../types/project";
+import {
+  CURRENT_SCHEMA_VERSION,
+  deduplicateDrawingNoteIds,
+  deduplicateDrawingPointIds,
+} from "./dimensions";
+import { ensureDrawingAnnotsets } from "./annotsets";
 import { rebindSamePageLinkedPoints } from "./pointGroups";
 
 function generateId(): string {
@@ -22,6 +32,7 @@ export function createEmptyProject(name = "Untitled Project"): ProjectData {
     drawings: [],
     dimensions: [],
     pointGroups: [],
+    measurements: [],
   };
 }
 
@@ -34,7 +45,6 @@ export function createPart(
     parentId,
     name,
     partNumber: "",
-    revision: "",
     notes: "",
     drawingIds: [],
     latestDrawingId: null,
@@ -95,29 +105,36 @@ export interface DeletePartResult {
   remainingParts: Part[];
   removedPartIds: string[];
   removedDrawingIds: string[];
+  detachedChildIds: string[];
 }
 
-export function deletePartSubtree(
+/**
+ * Deletes only the target part and detaches its direct children as root parts
+ * (`parentId: null`), preserving all downstream subtrees intact.
+ */
+export function deletePart(
   parts: readonly Part[],
-  rootPartId: string,
+  partId: string,
 ): DeletePartResult {
-  const toRemove = new Set<string>([rootPartId]);
-  let expanded = true;
-  while (expanded) {
-    expanded = false;
-    for (const p of parts) {
-      if (p.parentId !== null && toRemove.has(p.parentId) && !toRemove.has(p.id)) {
-        toRemove.add(p.id);
-        expanded = true;
-      }
-    }
+  const target = parts.find((p) => p.id === partId);
+  if (!target) {
+    return {
+      remainingParts: [...parts],
+      removedPartIds: [],
+      removedDrawingIds: [],
+      detachedChildIds: [],
+    };
   }
 
-  const removedDrawingIds: string[] = [];
   const remainingParts: Part[] = [];
+  const detachedChildIds: string[] = [];
   for (const p of parts) {
-    if (toRemove.has(p.id)) {
-      removedDrawingIds.push(...p.drawingIds);
+    if (p.id === partId) {
+      continue;
+    }
+    if (p.parentId === partId) {
+      detachedChildIds.push(p.id);
+      remainingParts.push({ ...p, parentId: null });
     } else {
       remainingParts.push(p);
     }
@@ -125,8 +142,9 @@ export function deletePartSubtree(
 
   return {
     remainingParts,
-    removedPartIds: Array.from(toRemove),
-    removedDrawingIds,
+    removedPartIds: [partId],
+    removedDrawingIds: [...target.drawingIds],
+    detachedChildIds,
   };
 }
 
@@ -335,31 +353,52 @@ export function reorderDrawingIds(
 
 export function normalizeLoadedProject(project: ProjectData): ProjectData {
   const drawings: DrawingEntry[] = project.drawings.map((drw) => {
-    const { revisions, latestRevisionId } = ensureDrawingAnnotationRevisions(
-      drw,
+    const rawDrw = drw as DrawingEntry & {
+      annotationRevisions?: DrawingEntry["annotsets"];
+      latestAnnotationRevisionId?: string | null;
+    };
+    const {
+      annotationRevisions: legacyAnnotsets,
+      latestAnnotationRevisionId: legacyLatestId,
+      ...restDrw
+    } = rawDrw;
+    const candidateDrw: DrawingEntry = {
+      ...restDrw,
+      annotsets: restDrw.annotsets ?? legacyAnnotsets,
+      latestAnnotsetId: restDrw.latestAnnotsetId ?? legacyLatestId,
+    };
+    const { annotsets, latestAnnotsetId } = ensureDrawingAnnotsets(
+      candidateDrw,
       project.createdAt,
     );
     return {
-      ...drw,
-      annotationRevisions: revisions,
-      latestAnnotationRevisionId: latestRevisionId,
+      ...candidateDrw,
+      annotsets,
+      latestAnnotsetId,
     };
   });
 
   const defaultDrawingId = drawings[0]?.id ?? null;
-  const revisionIdsByDrawing = new Map<string, Set<string>>();
-  const latestRevisionByDrawing = new Map<string, string>();
+  const annotsetIdsByDrawing = new Map<string, Set<string>>();
+  const latestAnnotsetByDrawing = new Map<string, string>();
   for (const drw of drawings) {
-    revisionIdsByDrawing.set(
+    annotsetIdsByDrawing.set(
       drw.id,
-      new Set((drw.annotationRevisions ?? []).map((r) => r.id)),
+      new Set((drw.annotsets ?? []).map((r) => r.id)),
     );
-    if (drw.latestAnnotationRevisionId) {
-      latestRevisionByDrawing.set(drw.id, drw.latestAnnotationRevisionId);
+    if (drw.latestAnnotsetId) {
+      latestAnnotsetByDrawing.set(drw.id, drw.latestAnnotsetId);
     }
   }
 
-  let parts = Array.isArray(project.parts) ? [...project.parts] : [];
+  let parts: Part[] = Array.isArray(project.parts)
+    ? project.parts.map((p) => {
+        const { revision: _legacyRevision, ...rest } = p as Part & {
+          revision?: unknown;
+        };
+        return rest;
+      })
+    : [];
   if (parts.length === 0 && drawings.length > 0) {
     parts = [
       {
@@ -367,50 +406,141 @@ export function normalizeLoadedProject(project: ProjectData): ProjectData {
         parentId: null,
         name: project.name || "Main Assembly",
         partNumber: "",
-        revision: "",
         notes: "",
         drawingIds: drawings.map((d) => d.id),
       },
     ];
   }
 
-  const resolveRevisionId = (
+  const resolveAnnotsetId = (
     drawingId: string | null,
-    existingRevisionId?: string | null,
+    existingAnnotsetId?: string | null,
   ): string | null => {
-    if (!drawingId) return existingRevisionId ?? null;
-    const validIds = revisionIdsByDrawing.get(drawingId);
-    if (existingRevisionId && validIds?.has(existingRevisionId)) {
-      return existingRevisionId;
+    if (!drawingId) return existingAnnotsetId ?? null;
+    const validIds = annotsetIdsByDrawing.get(drawingId);
+    if (existingAnnotsetId && validIds?.has(existingAnnotsetId)) {
+      return existingAnnotsetId;
     }
-    return latestRevisionByDrawing.get(drawingId) ?? null;
+    return latestAnnotsetByDrawing.get(drawingId) ?? null;
   };
 
-  const dimensions = rebindSamePageLinkedPoints(
-    project.dimensions.map((d) => {
-      const drawingId = d.drawingId ?? d.marker?.drawingId ?? defaultDrawingId;
-      return {
-        ...d,
-        drawingId,
-        annotationRevisionId: resolveRevisionId(
+  const { dimensions: dedupedPoints } = deduplicateDrawingPointIds(
+    rebindSamePageLinkedPoints(
+      project.dimensions.map((d) => {
+        const rawDim = d as typeof d & {
+          annotationRevisionId?: string | null;
+          nonDimInputMode?: Dimension["requirementInputMode"];
+        };
+        const {
+          annotationRevisionId: legacyAnnotsetId,
+          nonDimInputMode: legacyInputMode,
+          ...restDim
+        } = rawDim;
+        const drawingId =
+          restDim.drawingId ?? restDim.marker?.drawingId ?? defaultDrawingId;
+        const migratedKind =
+          (restDim.kind as string | undefined) === "non_dimensional"
+            ? ("requirement" as const)
+            : restDim.kind;
+        const requirementInputMode =
+          restDim.requirementInputMode ?? legacyInputMode;
+        return {
+          ...restDim,
+          ...(migratedKind !== undefined ? { kind: migratedKind } : {}),
+          ...(requirementInputMode !== undefined
+            ? { requirementInputMode }
+            : {}),
           drawingId,
-          d.annotationRevisionId,
-        ),
-        dimensionType: d.dimensionType ?? "",
-        quantity: d.quantity && d.quantity > 0 ? d.quantity : 1,
-      };
-    }),
+          annotsetId: resolveAnnotsetId(
+            drawingId,
+            restDim.annotsetId ?? legacyAnnotsetId,
+          ),
+          dimensionType: restDim.dimensionType ?? "",
+          quantity:
+            restDim.quantity && restDim.quantity > 0 ? restDim.quantity : 1,
+        };
+      }),
+    ),
   );
+  const { dimensions } = deduplicateDrawingNoteIds(dedupedPoints);
 
   const pointGroups = (
     Array.isArray(project.pointGroups) ? project.pointGroups : []
-  ).map((g) => ({
-    ...g,
-    annotationRevisionId: resolveRevisionId(
-      g.drawingId,
-      g.annotationRevisionId,
-    ),
-  }));
+  ).map((g) => {
+    const rawGrp = g as typeof g & { annotationRevisionId?: string | null };
+    const { annotationRevisionId: legacyAnnotsetId, ...restGrp } = rawGrp;
+    return {
+      ...restGrp,
+      annotsetId: resolveAnnotsetId(
+        restGrp.drawingId,
+        restGrp.annotsetId ?? legacyAnnotsetId,
+      ),
+    };
+  });
+
+  const measurements = (
+    Array.isArray(project.measurements) ? project.measurements : []
+  ).map((m) => {
+    const rawM = m as typeof m & {
+      annotationRevisionId?: string;
+      nonDimColumnModes?: MeasurementDataset["requirementColumnModes"];
+    };
+    const {
+      annotationRevisionId: legacyAnnotsetId,
+      nonDimColumnModes: legacyColumnModes,
+      ...restM
+    } = rawM;
+    const requirementColumnModes =
+      restM.requirementColumnModes ?? legacyColumnModes;
+    return {
+      ...restM,
+      annotsetId: restM.annotsetId ?? legacyAnnotsetId ?? "",
+      ...(requirementColumnModes !== undefined
+        ? { requirementColumnModes }
+        : {}),
+      attributeColumns: Array.isArray(restM.attributeColumns)
+        ? restM.attributeColumns
+        : [],
+      rows: Array.isArray(restM.rows)
+        ? restM.rows.map((r) => ({
+            ...r,
+            attributes: r.attributes ?? {},
+            values: r.values ?? {},
+          }))
+        : [],
+    };
+  });
+
+  const workspaceState = project.workspaceState
+    ? (() => {
+        const rawWs = project.workspaceState as NonNullable<
+          ProjectData["workspaceState"]
+        > & {
+          activeAnnotationRevisionId?: string | null;
+          drawingReviewMode?: ProjectData["workspaceState"] extends infer W
+            ? W extends { drawingAnnotsetMode?: infer M }
+              ? M
+              : never
+            : never;
+        };
+        const {
+          activeAnnotationRevisionId: legacyActiveId,
+          drawingReviewMode: legacyMode,
+          ...restWs
+        } = rawWs;
+        return {
+          ...restWs,
+          activeAnnotsetId: restWs.activeAnnotsetId ?? legacyActiveId,
+          drawingAnnotsetMode: restWs.drawingAnnotsetMode ?? legacyMode,
+          ...(restWs.annotationsCategory === "non_dimensional"
+            ? { annotationsCategory: "requirement" }
+            : {}),
+          ...(restWs.measurementKindTab === "non_dimensional"
+            ? { measurementKindTab: "requirement" }
+            : {}),
+        };
+      })()
+    : project.workspaceState;
 
   return {
     ...project,
@@ -418,5 +548,28 @@ export function normalizeLoadedProject(project: ProjectData): ProjectData {
     drawings,
     dimensions,
     pointGroups,
+    measurements,
+    ...(workspaceState !== undefined ? { workspaceState } : {}),
   };
+}
+
+export const CANVAS_PAN_IGNORE_SELECTOR =
+  '[data-part-card-id], [data-no-pan="true"], button, a, input, textarea, select, [role="button"]';
+
+/**
+ * Returns true only when a pointerdown on the BOM canvas should begin
+ * panning (and capture the pointer), avoiding empty canvases and interactive controls.
+ */
+export function shouldStartCanvasPan(
+  target: { closest?: (selector: string) => unknown } | null | undefined,
+  partCount: number,
+): boolean {
+  if (partCount <= 0 || !target) return false;
+  if (
+    typeof target.closest === "function" &&
+    target.closest(CANVAS_PAN_IGNORE_SELECTOR)
+  ) {
+    return false;
+  }
+  return true;
 }

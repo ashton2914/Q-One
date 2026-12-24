@@ -1,15 +1,25 @@
 import { useEffect, useRef, useState } from "react";
 import {
+  AppWindow,
   Download,
   FolderOpen,
   FolderPlus,
   Info,
+  KeyRound,
+  Lock,
   Save,
   SaveAll,
+  Server,
   Settings,
   XCircle,
 } from "lucide-react";
 import { QOneLogo } from "./QOneLogo";
+import { useI18n } from "../contexts/I18nContext";
+import {
+  getUpdateBadgeTone,
+  hasUpdateBadge,
+  type UpdateStateSnapshot,
+} from "../lib/updateState";
 
 export interface MenuBarProps {
   projectName: string | null;
@@ -17,15 +27,20 @@ export interface MenuBarProps {
   drawingLabel?: string | null;
   reviewLabel?: string | null;
   isDirty: boolean;
+  isEncrypted?: boolean;
   hasProject: boolean;
+  onNewWindow?: () => void;
   onNewProject: () => void;
   onOpenProject: () => void;
+  onConnectServer?: () => void;
   onSave: () => void;
   onSaveAs: () => void;
+  onProjectPassword: () => void;
   onCloseProject: () => void;
   onOpenPreferences: () => void;
   onOpenAbout: () => void;
   onCheckUpdates: () => void;
+  updateState?: UpdateStateSnapshot;
 }
 
 function truncateMiddle(text: string, maxLength = 22): string {
@@ -43,16 +58,24 @@ export function MenuBar({
   drawingLabel,
   reviewLabel,
   isDirty,
+  isEncrypted = false,
   hasProject,
+  onNewWindow,
   onNewProject,
   onOpenProject,
+  onConnectServer,
   onSave,
   onSaveAs,
+  onProjectPassword,
   onCloseProject,
   onOpenPreferences,
   onOpenAbout,
   onCheckUpdates,
+  updateState,
 }: MenuBarProps) {
+  const { t } = useI18n();
+  const badgeTone = getUpdateBadgeTone(updateState);
+  const showUpdateBadge = hasUpdateBadge(updateState);
   const [openMenu, setOpenMenu] = useState<"file" | "about" | null>(null);
   const menuRef = useRef<HTMLDivElement | null>(null);
 
@@ -103,7 +126,7 @@ export function MenuBar({
                 : "text-neutral-300 hover:bg-neutral-800/80 hover:text-white"
             }`}
           >
-            File
+            {t("menu.file")}
           </button>
 
           {openMenu === "file" && (
@@ -111,6 +134,26 @@ export function MenuBar({
               role="menu"
               className="absolute left-0 top-full mt-1 w-56 rounded-md border border-neutral-700/90 bg-neutral-900 py-1 shadow-2xl"
             >
+              {onNewWindow && (
+                <>
+                  <button
+                    type="button"
+                    role="menuitem"
+                    onClick={() => runAction(onNewWindow)}
+                    className="flex w-full items-center justify-between px-3 py-1.5 text-left text-xs text-neutral-200 hover:bg-neutral-800 hover:text-white"
+                  >
+                    <span className="inline-flex items-center gap-2">
+                      <AppWindow className="h-3.5 w-3.5 text-neutral-400" />
+                      {t("menu.newWindow")}
+                    </span>
+                    <span className="font-mono text-[10px] text-neutral-500">
+                      ⌘/Ctrl+Shift+N
+                    </span>
+                  </button>
+                  <div className="my-1 border-t border-neutral-800" />
+                </>
+              )}
+
               <button
                 type="button"
                 role="menuitem"
@@ -119,7 +162,7 @@ export function MenuBar({
               >
                 <span className="inline-flex items-center gap-2">
                   <FolderPlus className="h-3.5 w-3.5 text-neutral-400" />
-                  New Project
+                  {t("menu.newProject")}
                 </span>
               </button>
 
@@ -131,9 +174,23 @@ export function MenuBar({
               >
                 <span className="inline-flex items-center gap-2">
                   <FolderOpen className="h-3.5 w-3.5 text-neutral-400" />
-                  Open Project…
+                  {t("menu.openProject")}
                 </span>
               </button>
+
+              {onConnectServer && (
+                <button
+                  type="button"
+                  role="menuitem"
+                  onClick={() => runAction(onConnectServer)}
+                  className="flex w-full items-center justify-between px-3 py-1.5 text-left text-xs text-neutral-200 hover:bg-neutral-800 hover:text-white"
+                >
+                  <span className="inline-flex items-center gap-2">
+                    <Server className="h-3.5 w-3.5 text-neutral-400" />
+                    {t("menu.connectServer")}
+                  </span>
+                </button>
+              )}
 
               <div className="my-1 border-t border-neutral-800" />
 
@@ -146,7 +203,7 @@ export function MenuBar({
               >
                 <span className="inline-flex items-center gap-2">
                   <Save className="h-3.5 w-3.5 text-neutral-400" />
-                  Save
+                  {t("menu.save")}
                 </span>
                 <span className="font-mono text-[10px] text-neutral-500">
                   ⌘/Ctrl+S
@@ -162,8 +219,24 @@ export function MenuBar({
               >
                 <span className="inline-flex items-center gap-2">
                   <SaveAll className="h-3.5 w-3.5 text-neutral-400" />
-                  Save As…
+                  {t("menu.saveAs")}
                 </span>
+              </button>
+
+              <button
+                type="button"
+                role="menuitem"
+                disabled={!hasProject}
+                onClick={() => runAction(onProjectPassword)}
+                className="flex w-full items-center justify-between px-3 py-1.5 text-left text-xs text-neutral-200 hover:bg-neutral-800 hover:text-white disabled:cursor-not-allowed disabled:text-neutral-600 disabled:hover:bg-transparent"
+              >
+                <span className="inline-flex items-center gap-2">
+                  <KeyRound className="h-3.5 w-3.5 text-neutral-400" />
+                  {t("menu.projectPassword")}
+                </span>
+                {isEncrypted && (
+                  <Lock className="h-3 w-3 text-emerald-400" />
+                )}
               </button>
 
               <div className="my-1 border-t border-neutral-800" />
@@ -177,7 +250,7 @@ export function MenuBar({
               >
                 <span className="inline-flex items-center gap-2">
                   <XCircle className="h-3.5 w-3.5 text-neutral-400" />
-                  Close Project
+                  {t("menu.closeProject")}
                 </span>
               </button>
 
@@ -191,7 +264,7 @@ export function MenuBar({
               >
                 <span className="inline-flex items-center gap-2">
                   <Settings className="h-3.5 w-3.5 text-neutral-400" />
-                  Preferences…
+                  {t("menu.preferences")}
                 </span>
                 <span className="font-mono text-[10px] text-neutral-500">
                   ⌘/Ctrl+,
@@ -209,19 +282,27 @@ export function MenuBar({
             onClick={() =>
               setOpenMenu((m) => (m === "about" ? null : "about"))
             }
-            className={`rounded px-2.5 py-1 text-xs font-medium transition-colors ${
+            className={`inline-flex items-center gap-1.5 rounded px-2.5 py-1 text-xs font-medium transition-colors ${
               openMenu === "about"
                 ? "bg-neutral-800 text-white"
                 : "text-neutral-300 hover:bg-neutral-800/80 hover:text-white"
             }`}
           >
-            About
+            <span>{t("menu.about")}</span>
+            {showUpdateBadge && (
+              <span
+                aria-label={t("about.updateAvailable")}
+                className={`h-1.5 w-1.5 rounded-full ${
+                  badgeTone === "ready" ? "bg-emerald-400" : "bg-blue-400"
+                }`}
+              />
+            )}
           </button>
 
           {openMenu === "about" && (
             <div
               role="menu"
-              className="absolute left-0 top-full mt-1 w-52 rounded-md border border-neutral-700/90 bg-neutral-900 py-1 shadow-2xl"
+              className="absolute left-0 top-full mt-1 w-64 rounded-md border border-neutral-700/90 bg-neutral-900 py-1 shadow-2xl"
             >
               <button
                 type="button"
@@ -230,17 +311,35 @@ export function MenuBar({
                 className="flex w-full items-center gap-2 px-3 py-1.5 text-left text-xs text-neutral-200 hover:bg-neutral-800 hover:text-white"
               >
                 <Info className="h-3.5 w-3.5 text-neutral-400" />
-                About Q-One
+                {t("menu.aboutApp")}
               </button>
 
               <button
                 type="button"
                 role="menuitem"
                 onClick={() => runAction(onCheckUpdates)}
-                className="flex w-full items-center gap-2 px-3 py-1.5 text-left text-xs text-neutral-200 hover:bg-neutral-800 hover:text-white"
+                className="flex w-full items-center justify-between gap-2 px-3 py-1.5 text-left text-xs text-neutral-200 hover:bg-neutral-800 hover:text-white"
               >
-                <Download className="h-3.5 w-3.5 text-neutral-400" />
-                Check Update…
+                <span className="inline-flex items-center gap-2">
+                  <Download className="h-3.5 w-3.5 text-neutral-400" />
+                  {t("menu.checkUpdate")}
+                </span>
+                {showUpdateBadge && (
+                  <span
+                    className={`inline-flex items-center gap-1 rounded border px-1.5 py-0.5 font-mono text-[10px] font-medium ${
+                      badgeTone === "ready"
+                        ? "border-emerald-500/40 bg-emerald-500/15 text-emerald-300"
+                        : "border-blue-500/40 bg-blue-500/15 text-blue-300"
+                    }`}
+                  >
+                    <span
+                      className={`h-1.5 w-1.5 rounded-full ${
+                        badgeTone === "ready" ? "bg-emerald-400" : "bg-blue-400"
+                      }`}
+                    />
+                    {updateState?.latestTag ?? t("about.badgeNew")}
+                  </span>
+                )}
               </button>
             </div>
           )}
@@ -297,7 +396,7 @@ export function MenuBar({
                 </span>
                 {isDirty && (
                   <span
-                    title="Unsaved changes"
+                    title={t("menu.unsavedChanges")}
                     className="h-2 w-2 shrink-0 rounded-full bg-amber-400"
                   />
                 )}
@@ -305,7 +404,7 @@ export function MenuBar({
             );
           })()
         ) : (
-          <span>No project open</span>
+          <span>{t("menu.noProjectOpen")}</span>
         )}
       </div>
     </header>

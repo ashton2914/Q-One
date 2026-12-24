@@ -1,9 +1,10 @@
 # Dependencies
-node_modules/
+node_modules
 dist/
 dist-ssr/
 
 # Rust / Tauri build outputs
+target/
 src-tauri/target/
 src-tauri/gen/
 

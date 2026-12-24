@@ -10,13 +10,17 @@
     "preview": "vite preview",
     "test": "vitest run",
     "tauri": "tauri",
+    "accept": "node scripts/launch-acceptance.mjs",
     "release:validate": "node scripts/release-validate.mjs",
     "release:mac": "node scripts/build-release.mjs --target macos-arm64",
     "release:win": "node scripts/build-release.mjs --target windows-x64"
   },
   "dependencies": {
-    "@tauri-apps/api": "^2.5.0",
-    "@tauri-apps/plugin-dialog": "^2.2.2",
+    "@noble/ciphers": "^2.4.0",
+    "@noble/curves": "^2.5.0",
+    "@noble/hashes": "^2.5.0",
+    "@tauri-apps/api": "^2.13.0",
+    "@tauri-apps/plugin-dialog": "^2.9.0",
     "lucide-react": "^0.511.0",
     "pdfjs-dist": "^5.2.133",
     "react": "^19.1.0",
@@ -24,7 +28,7 @@
   },
   "devDependencies": {
     "@tailwindcss/vite": "^4.1.8",
-    "@tauri-apps/cli": "^2.5.0",
+    "@tauri-apps/cli": "^2.13.0",
     "@types/react": "^19.1.4",
     "@types/react-dom": "^19.1.4",
     "@vitejs/plugin-react": "^4.5.0",

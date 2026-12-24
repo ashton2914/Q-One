@@ -87,6 +87,56 @@ export function compareReleaseVersions(
   return (a.preNumber ?? 0) - (b.preNumber ?? 0);
 }
 
+const WIX_BETA_OFFSET = 10000;
+
+/**
+ * Computes a Windows Installer (WiX MSI) compatible numeric version for a parsed release tag.
+ *
+ * MSI `ProductVersion` requires `major.minor.patch[.build]` with:
+ * - `major <= 255`, `minor <= 255`, `patch <= 65535`, `build <= 65535`
+ * - No non-numeric pre-release identifiers (e.g. `-alpha.1` is rejected by WiX).
+ *
+ * Returns `null` for stable releases (WiX derives `major.minor.patch` from `tauri.conf.json` `version`),
+ * and `"major.minor.patch.build"` for pre-releases (`alpha.N -> N`, `beta.N -> 10000 + N`).
+ */
+export function computeWixVersion(parsed: ParsedReleaseVersion): string | null {
+  if (parsed.major < 0 || parsed.major > 255) {
+    throw new Error(`MSI major version must be between 0 and 255 (got ${parsed.major}).`);
+  }
+  if (parsed.minor < 0 || parsed.minor > 255) {
+    throw new Error(`MSI minor version must be between 0 and 255 (got ${parsed.minor}).`);
+  }
+  if (parsed.patch < 0 || parsed.patch > 65535) {
+    throw new Error(`MSI patch version must be between 0 and 65535 (got ${parsed.patch}).`);
+  }
+
+  if (!parsed.isPrerelease) {
+    return null;
+  }
+
+  const preNum = parsed.preNumber ?? 0;
+  let build: number;
+  if (parsed.preChannel === "alpha") {
+    if (preNum < 0 || preNum >= WIX_BETA_OFFSET) {
+      throw new Error(
+        `MSI alpha pre-release number must be between 0 and ${WIX_BETA_OFFSET - 1} (got ${preNum}).`,
+      );
+    }
+    build = preNum;
+  } else if (parsed.preChannel === "beta") {
+    build = WIX_BETA_OFFSET + preNum;
+    if (preNum < 0 || build > 65535) {
+      throw new Error(
+        `MSI beta pre-release number must be between 0 and ${65535 - WIX_BETA_OFFSET} (got ${preNum}).`,
+      );
+    }
+  } else {
+    throw new Error(`Unsupported pre-release channel "${String(parsed.preChannel)}" for MSI.`);
+  }
+
+  return `${parsed.major}.${parsed.minor}.${parsed.patch}.${build}`;
+}
+
 export interface TagValidationResult {
   valid: boolean;
   error?: string;
@@ -98,7 +148,11 @@ export interface TagValidationResult {
  * Validates that a release tag:
  * 1. Matches `vX.Y.Z` (on `main`) or `vX.Y.Z-(alpha|beta).N` (on `dev`)
  * 2. Belongs to a commit reachable from `main` or `dev`
- * 3. Is strictly greater than all existing valid tags (prevents version downgrade)
+ * 3. Satisfies monotonicity:
+ *    - Pre-release tags (`dev`) must be strictly greater than all existing valid tags.
+ *    - Stable tags (`main`) must be strictly greater than all existing stable tags and all
+ *      existing tags in the same `major.minor` series (allowing `v0.2.1` on `main` even when
+ *      `dev` already has `v0.3.0-alpha.N`).
  */
 export function validateReleaseTag(params: {
   tag: string;
@@ -142,12 +196,18 @@ export function validateReleaseTag(params: {
     };
   }
 
-  // Monotonicity check: must be strictly greater than all other existing valid tags
+  // Monotonicity check:
+  // - Pre-releases (dev) must strictly exceed all existing valid tags.
+  // - Stable releases (main) must strictly exceed all existing stable tags and same-minor tags.
   let highestExisting: ParsedReleaseVersion | null = null;
   for (const rawExisting of params.existingTags) {
     if (rawExisting.trim() === parsed.raw) continue;
     const ex = parseReleaseTag(rawExisting);
     if (!ex) continue;
+    const shouldCompare = parsed.isPrerelease
+      ? true
+      : !ex.isPrerelease || (ex.major === parsed.major && ex.minor === parsed.minor);
+    if (!shouldCompare) continue;
     if (!highestExisting || compareReleaseVersions(ex, highestExisting) > 0) {
       highestExisting = ex;
     }

@@ -3,6 +3,7 @@ import {
   useCallback,
   useEffect,
   useLayoutEffect,
+  useMemo,
   useRef,
   useState,
 } from "react";
@@ -18,22 +19,26 @@ import {
   ChevronLeft,
   ChevronRight,
   ClipboardPaste,
-  Contrast,
   Copy,
   Crosshair,
+  Focus,
   GitCompareArrows,
+  Grid3X3,
   Hand,
+  Layers,
   LocateFixed,
   Maximize2,
   MessageSquarePlus,
-  Moon,
   Move,
+  MoveHorizontal,
+  MoveVertical,
   RefreshCw,
   RotateCcw,
   ScanSearch,
   ScanText,
   SlidersHorizontal,
-  Sun,
+  Sparkles,
+  Star,
   TextCursor,
   Trash2,
   X,
@@ -41,7 +46,14 @@ import {
   ZoomOut,
 } from "lucide-react";
 import {
+  groupCompareAnnotsetOptions,
+  type CompareAnnotsetOption,
+  type CompareDrawingGroup,
+} from "../lib/annotsetCompare";
+import {
+  canUseCompareTool,
   computeAnchoredScroll,
+  computeBufferedViewportNorm,
   computeCenterRegionScroll,
   computeFitZoom,
   computeHighlightAutoZoom,
@@ -51,25 +63,39 @@ import {
   computeWheelTargetZoom,
   detectWheelZoomInputMode,
   findMostVisiblePage,
+  isMiddleMouseButton,
+  resolveDrawingToolbarCompact,
+  resolvePdfViewportCursorClass,
   resolveViewerKeyAction,
+  scaleCropToRenderZoom,
   shouldApplyFit,
+  shouldApplyScrollToPageRequest,
+  shouldRenderDetailTile,
+  shouldUpdateCullWindow,
+  type NormalizedViewportWindow,
   type PageCrop,
   type PageDimensions,
   type ViewerPanKey,
   type ViewerTool,
 } from "../lib/viewerState";
-import { BalloonOverlay } from "./BalloonOverlay";
-import { FloatingMenu } from "./ui";
 import {
-  DEFAULT_PDF_DISPLAY_SETTINGS,
-  MAX_CUSTOM_LINE_WIDTH,
-  MIN_CUSTOM_LINE_WIDTH,
+  isWindowsPlatform,
+  shouldSmoothWindowsWheel,
+  stepSmoothScroll,
+} from "../lib/smoothWheel";
+import { BalloonOverlay } from "./BalloonOverlay";
+import { GridOverlay } from "./GridOverlay";
+import { FloatingMenu } from "./ui";
+import { PdfDisplayControls } from "./PdfDisplayControls";
+import { useI18n } from "../contexts/I18nContext";
+import { usePdfDisplay } from "../contexts/PdfDisplayContext";
+import {
   buildPdfCanvasFilter,
   configureLineWeightContext,
+  getPdfDisplayCanvasRenderKey,
   hasCustomPdfDisplaySettings,
   type PdfDisplaySettings,
 } from "../lib/pdfDisplay";
-import { loadAppSettings, saveAppSettings } from "../lib/tauriApi";
 import { isReviewEligibleDimension } from "../lib/reviewDiff";
 import { getAnnotationKind } from "../lib/annotations";
 import { getAnnotationPage } from "../lib/dimensions";
@@ -80,9 +106,15 @@ import {
   hasPointIdCollisionOnPage,
 } from "../lib/pointGroups";
 import { evaluateFormulaInput } from "../lib/mathEval";
+import {
+  buildPreviewFocusTargets,
+  computeFocusTargetRegion,
+} from "../lib/cpkDistribution";
 import type {
   Dimension,
+  DrawingAnnotsetMode,
   MarkerPosition,
+  PageGridConfig,
   PointGroupCalibration,
 } from "../types/project";
 
@@ -100,6 +132,7 @@ export interface PointEntrySession {
 GlobalWorkerOptions.workerSrc = pdfWorkerUrl;
 
 const CONTAINER_PADDING_PX = 24;
+const EMPTY_SELECTED_IDS: readonly string[] = [];
 const EMPTY_CAPTURE_REGIONS: Array<{
   x: number;
   y: number;
@@ -119,17 +152,11 @@ export interface DrawingSwitchOption {
   label: string;
 }
 
-export interface CompareReviewOption {
-  drawingId: string;
-  revisionId: string;
-  drawingLabel: string;
-  revisionLabel: string;
-  annotationCount: number;
-  isSameDrawing: boolean;
-}
+export type { CompareAnnotsetOption, CompareDrawingGroup };
 
 export interface PdfViewerProps {
   isActive?: boolean;
+  enableKeyboardShortcuts?: boolean;
   readOnly?: boolean;
   pdfBytes: Uint8Array | null;
   drawingId: string | null;
@@ -200,7 +227,7 @@ export interface PdfViewerProps {
   onRunReview?: (dimensionIds: string[] | "all") => void | Promise<void>;
   onAddManualReview?: (dimensionIds: string[], note: string) => void;
   onClearAutoReview?: () => void;
-  compareReviewOptions?: CompareReviewOption[];
+  compareAnnotsetOptions?: CompareAnnotsetOption[];
   onStartCompare?: (drawingId: string, revisionId: string) => void;
   externalViewportSync?: {
     key: number;
@@ -222,6 +249,23 @@ export interface PdfViewerProps {
     page: number;
   }) => void;
   onCancelPlacing: () => void;
+  annotsetMode?: DrawingAnnotsetMode;
+  pageGrids?: PageGridConfig[];
+  gridAddAxis?: "x" | "y" | null;
+  onSetGridAddAxis?: (axis: "x" | "y" | null) => void;
+  onCancelGridAddAxis?: () => void;
+  onAutoGridCurrentPage?: () => void;
+  onAutoGridAllPages?: () => void;
+  highlightedGridCell?: { page: number; zone: string; key: number } | null;
+  highlightedPage?: { page: number; key: number } | null;
+  onAddGridLine?: (page: number, axis: "x" | "y", value: number) => void;
+  onMoveGridLine?: (
+    page: number,
+    axis: "x" | "y",
+    index: number,
+    nextValue: number,
+  ) => void;
+  onRemoveGridLine?: (page: number, axis: "x" | "y", index: number) => void;
 }
 
 interface PdfPageItemProps {
@@ -278,6 +322,21 @@ interface PdfPageItemProps {
     width: number,
     height: number,
   ) => void;
+  annotsetMode: DrawingAnnotsetMode;
+  readOnly?: boolean;
+  pageGrid?: PageGridConfig | null;
+  gridAddAxis?: "x" | "y" | null;
+  highlightedGridZone?: string | null;
+  isPageHighlighted?: boolean;
+  isPanning?: boolean;
+  onAddGridLine?: (page: number, axis: "x" | "y", value: number) => void;
+  onMoveGridLine?: (
+    page: number,
+    axis: "x" | "y",
+    index: number,
+    nextValue: number,
+  ) => void;
+  onRemoveGridLine?: (page: number, axis: "x" | "y", index: number) => void;
 }
 
 interface DetailTileRect extends PageCrop {
@@ -316,6 +375,16 @@ const PdfPageItem = memo(function PdfPageItem({
   onPointEntryHover,
   onSelectDimension,
   onMoveMarker,
+  annotsetMode,
+  readOnly = false,
+  pageGrid = null,
+  gridAddAxis = null,
+  highlightedGridZone = null,
+  isPageHighlighted = false,
+  isPanning = false,
+  onAddGridLine,
+  onMoveGridLine,
+  onRemoveGridLine,
 }: PdfPageItemProps) {
   const wrapperRef = useRef<HTMLDivElement | null>(null);
   const baseCanvasRef = useRef<HTMLCanvasElement | null>(null);
@@ -326,11 +395,24 @@ const PdfPageItem = memo(function PdfPageItem({
   const baseScaleRef = useRef<number>(0);
   const baseLineWeightKeyRef = useRef<string>("");
   const detailTileRef = useRef<DetailTileRect | null>(null);
-  const baseOffscreenRef = useRef<HTMLCanvasElement | null>(null);
-  const detailOffscreenRef = useRef<HTMLCanvasElement | null>(null);
   const displayZoomRef = useRef<number>(displayZoom);
   displayZoomRef.current = displayZoom;
   const [isVisible, setIsVisible] = useState<boolean>(pageNumber <= 2);
+  const [cullWindow, setCullWindow] =
+    useState<NormalizedViewportWindow | null>(null);
+  const cullWindowRef = useRef<NormalizedViewportWindow | null>(null);
+  cullWindowRef.current = cullWindow;
+
+  // Initialize detail canvas imperative geometry once on mount
+  useLayoutEffect(() => {
+    const target = detailCanvasRef.current;
+    if (!target) return;
+    target.style.left = "0px";
+    target.style.top = "0px";
+    target.style.width = "0px";
+    target.style.height = "0px";
+    target.style.opacity = "0";
+  }, []);
 
   // Keep detail canvas geometry in sync with displayZoom synchronously during zoom animations
   useLayoutEffect(() => {
@@ -370,22 +452,6 @@ const PdfPageItem = memo(function PdfPageItem({
     return () => observer.disconnect();
   }, [scrollContainer]);
 
-  // Release reusable offscreen canvases cleanly on unmount to prevent WKWebView GPU surface leaks
-  useEffect(() => {
-    return () => {
-      if (baseOffscreenRef.current) {
-        baseOffscreenRef.current.width = 0;
-        baseOffscreenRef.current.height = 0;
-        baseOffscreenRef.current = null;
-      }
-      if (detailOffscreenRef.current) {
-        detailOffscreenRef.current.width = 0;
-        detailOffscreenRef.current.height = 0;
-        detailOffscreenRef.current = null;
-      }
-    };
-  }, []);
-
   // Layer 1: Lightweight base overview canvas (always stays visible while panning/zooming)
   useEffect(() => {
     const baseCanvas = baseCanvasRef.current;
@@ -399,14 +465,6 @@ const PdfPageItem = memo(function PdfPageItem({
         detailCanvasRef.current.style.opacity = "0";
         detailCanvasRef.current.width = 0;
         detailCanvasRef.current.height = 0;
-      }
-      if (baseOffscreenRef.current) {
-        baseOffscreenRef.current.width = 0;
-        baseOffscreenRef.current.height = 0;
-      }
-      if (detailOffscreenRef.current) {
-        detailOffscreenRef.current.width = 0;
-        detailOffscreenRef.current.height = 0;
       }
       detailTileRef.current = null;
       return;
@@ -431,7 +489,7 @@ const PdfPageItem = memo(function PdfPageItem({
       0.1,
       Math.min(rawOverviewScale, overviewMaxSide, overviewMaxArea),
     );
-    const lineWeightKey = `${displaySettings.lineWeightMode}:${displaySettings.customLineWidth}:${displaySettings.highContrast ? 1 : 0}`;
+    const lineWeightKey = getPdfDisplayCanvasRenderKey(displaySettings);
     // Avoid re-rendering overview layer once rendered at sufficient overview quality with matching line weights
     if (
       baseCanvas.width > 0 &&
@@ -450,15 +508,16 @@ const PdfPageItem = memo(function PdfPageItem({
       .then((page) => {
         if (cancelled || !baseCanvasRef.current) return;
         const renderViewport = page.getViewport({ scale: targetBaseScale });
-        if (!baseOffscreenRef.current) {
-          baseOffscreenRef.current = document.createElement("canvas");
-        }
-        const offscreen = baseOffscreenRef.current;
+        const offscreen = document.createElement("canvas");
         offscreen.width = Math.max(1, Math.floor(renderViewport.width));
         offscreen.height = Math.max(1, Math.floor(renderViewport.height));
 
         const offCtx = offscreen.getContext("2d");
-        if (!offCtx) return;
+        if (!offCtx) {
+          offscreen.width = 0;
+          offscreen.height = 0;
+          return;
+        }
 
         configureLineWeightContext(offCtx, displaySettings, dpr);
         const task = page.render({
@@ -467,20 +526,30 @@ const PdfPageItem = memo(function PdfPageItem({
           viewport: renderViewport,
         });
         renderTask = task;
-        return task.promise.then(() => {
-          if (cancelled || !baseCanvasRef.current) return;
-          const target = baseCanvasRef.current;
-          target.width = offscreen.width;
-          target.height = offscreen.height;
-          const targetCtx = target.getContext("2d");
-          if (targetCtx) {
-            targetCtx.drawImage(offscreen, 0, 0);
-            baseScaleRef.current = targetBaseScale;
-            baseLineWeightKeyRef.current = lineWeightKey;
-          }
-          offscreen.width = 0;
-          offscreen.height = 0;
-        });
+        return task.promise
+          .then(() => {
+            if (cancelled || !baseCanvasRef.current) return;
+            const target = baseCanvasRef.current;
+            if (
+              target.width !== offscreen.width ||
+              target.height !== offscreen.height
+            ) {
+              target.width = offscreen.width;
+              target.height = offscreen.height;
+            } else {
+              target.getContext("2d")?.clearRect(0, 0, target.width, target.height);
+            }
+            const targetCtx = target.getContext("2d");
+            if (targetCtx) {
+              targetCtx.drawImage(offscreen, 0, 0);
+              baseScaleRef.current = targetBaseScale;
+              baseLineWeightKeyRef.current = lineWeightKey;
+            }
+          })
+          .finally(() => {
+            offscreen.width = 0;
+            offscreen.height = 0;
+          });
       })
       .catch((err: unknown) => {
         if (
@@ -516,6 +585,7 @@ const PdfPageItem = memo(function PdfPageItem({
     const detailCanvas = detailCanvasRef.current;
     const wrapperEl = wrapperRef.current;
     if (!detailCanvas || !wrapperEl || !scrollContainer || !isVisible) return;
+    if (!shouldRenderDetailTile(displayZoomRef.current, renderZoom)) return;
 
     const dpr = Math.min(window.devicePixelRatio || 1, 2);
     const desiredScale = renderZoom * dpr;
@@ -548,7 +618,17 @@ const PdfPageItem = memo(function PdfPageItem({
 
     // Skip re-rendering if existing detail tile at the same zoom already covers the visible viewport
     const existing = detailTileRef.current;
-    const tightCrop = computeVisiblePageCrop(pageRect, containerRect, 0);
+    const rawTightCrop = computeVisiblePageCrop(pageRect, containerRect, 0);
+    const tightCrop = rawTightCrop
+      ? scaleCropToRenderZoom(
+          rawTightCrop,
+          pageRect.width,
+          pageRect.height,
+          baseSize.width,
+          baseSize.height,
+          renderZoom,
+        )
+      : null;
     if (!tightCrop) {
       detailCanvas.style.opacity = "0";
       detailCanvas.width = 0;
@@ -556,7 +636,7 @@ const PdfPageItem = memo(function PdfPageItem({
       detailTileRef.current = null;
       return;
     }
-    const lineWeightKey = `${displaySettings.lineWeightMode}:${displaySettings.customLineWidth}:${displaySettings.highContrast ? 1 : 0}`;
+    const lineWeightKey = getPdfDisplayCanvasRenderKey(displaySettings);
     if (
       existing &&
       existing.lineWeightKey === lineWeightKey &&
@@ -569,7 +649,17 @@ const PdfPageItem = memo(function PdfPageItem({
       return;
     }
 
-    const crop = computeVisiblePageCrop(pageRect, containerRect, 80);
+    const rawCrop = computeVisiblePageCrop(pageRect, containerRect, 160);
+    const crop = rawCrop
+      ? scaleCropToRenderZoom(
+          rawCrop,
+          pageRect.width,
+          pageRect.height,
+          baseSize.width,
+          baseSize.height,
+          renderZoom,
+        )
+      : null;
     if (!crop) {
       detailCanvas.style.opacity = "0";
       detailCanvas.width = 0;
@@ -594,15 +684,16 @@ const PdfPageItem = memo(function PdfPageItem({
       .then((page) => {
         if (cancelled || !detailCanvasRef.current) return;
         const viewport = page.getViewport({ scale: renderZoom });
-        if (!detailOffscreenRef.current) {
-          detailOffscreenRef.current = document.createElement("canvas");
-        }
-        const offscreen = detailOffscreenRef.current;
+        const offscreen = document.createElement("canvas");
         offscreen.width = Math.max(1, Math.floor(crop.width * tileDpr));
         offscreen.height = Math.max(1, Math.floor(crop.height * tileDpr));
 
         const offCtx = offscreen.getContext("2d");
-        if (!offCtx) return;
+        if (!offCtx) {
+          offscreen.width = 0;
+          offscreen.height = 0;
+          return;
+        }
 
         // Translate native PDF vector drawing directly to the visible viewport crop
         configureLineWeightContext(offCtx, displaySettings, tileDpr);
@@ -620,26 +711,36 @@ const PdfPageItem = memo(function PdfPageItem({
           ],
         });
         renderTask = task;
-        return task.promise.then(() => {
-          if (cancelled || !detailCanvasRef.current) return;
-          const target = detailCanvasRef.current;
-          const targetCtx = target.getContext("2d");
-          if (!targetCtx) return;
+        return task.promise
+          .then(() => {
+            if (cancelled || !detailCanvasRef.current) return;
+            const target = detailCanvasRef.current;
+            if (
+              target.width !== offscreen.width ||
+              target.height !== offscreen.height
+            ) {
+              target.width = offscreen.width;
+              target.height = offscreen.height;
+            } else {
+              target.getContext("2d")?.clearRect(0, 0, target.width, target.height);
+            }
+            const targetCtx = target.getContext("2d");
+            if (!targetCtx) return;
 
-          // Atomically update both canvas bitmap AND CSS position in the exact same frame
-          const ratio = displayZoomRef.current / renderZoom;
-          target.width = offscreen.width;
-          target.height = offscreen.height;
-          target.style.left = `${crop.x * ratio}px`;
-          target.style.top = `${crop.y * ratio}px`;
-          target.style.width = `${crop.width * ratio}px`;
-          target.style.height = `${crop.height * ratio}px`;
-          target.style.opacity = "1";
-          targetCtx.drawImage(offscreen, 0, 0);
-          detailTileRef.current = { ...crop, zoom: renderZoom, lineWeightKey };
-          offscreen.width = 0;
-          offscreen.height = 0;
-        });
+            // Draw pixels before revealing the detail canvas, and sync CSS geometry in the same frame
+            targetCtx.drawImage(offscreen, 0, 0);
+            const ratio = displayZoomRef.current / renderZoom;
+            target.style.left = `${crop.x * ratio}px`;
+            target.style.top = `${crop.y * ratio}px`;
+            target.style.width = `${crop.width * ratio}px`;
+            target.style.height = `${crop.height * ratio}px`;
+            target.style.opacity = "1";
+            detailTileRef.current = { ...crop, zoom: renderZoom, lineWeightKey };
+          })
+          .finally(() => {
+            offscreen.width = 0;
+            offscreen.height = 0;
+          });
       })
       .catch((err: unknown) => {
         if (
@@ -742,13 +843,65 @@ const PdfPageItem = memo(function PdfPageItem({
     !captureMode &&
     !pointEntryActive;
 
+  // Hysteresis-buffered viewport DOM culling when zoomed in on dense pages (>60 dimensions)
+  const shouldUseCullWindow = isVisible && dimensions.length > 60;
+  useEffect(() => {
+    if (!shouldUseCullWindow || !scrollContainer || !wrapperRef.current) {
+      if (cullWindowRef.current !== null) {
+        setCullWindow(null);
+      }
+      return;
+    }
+
+    let rafId: number | null = null;
+    const evaluate = () => {
+      rafId = null;
+      const el = wrapperRef.current;
+      if (!el) return;
+      const pRect = el.getBoundingClientRect();
+      const cRect = scrollContainer.getBoundingClientRect();
+      if (pRect.width <= cRect.width && pRect.height <= cRect.height) {
+        if (cullWindowRef.current !== null) {
+          setCullWindow(null);
+        }
+        return;
+      }
+      const unbuffered = computeBufferedViewportNorm(pRect, cRect, 0);
+      if (shouldUpdateCullWindow(cullWindowRef.current, unbuffered)) {
+        const next = computeBufferedViewportNorm(pRect, cRect, 0.45);
+        setCullWindow(next);
+      }
+    };
+
+    const onScrollOrResize = () => {
+      if (rafId === null) {
+        rafId = window.requestAnimationFrame(evaluate);
+      }
+    };
+
+    evaluate();
+    scrollContainer.addEventListener("scroll", onScrollOrResize, {
+      passive: true,
+    });
+    window.addEventListener("resize", onScrollOrResize);
+    return () => {
+      scrollContainer.removeEventListener("scroll", onScrollOrResize);
+      window.removeEventListener("resize", onScrollOrResize);
+      if (rafId !== null) window.cancelAnimationFrame(rafId);
+    };
+  }, [shouldUseCullWindow, scrollContainer, renderZoom, viewportEpoch]);
+
   const canvasFilter = buildPdfCanvasFilter(displaySettings);
 
   return (
     <div
       ref={setRefs}
-      style={{ width, height }}
-      className={`relative shrink-0 overflow-hidden ring-1 ring-neutral-700/80 ${
+      style={{ width, height, contain: "layout paint style" }}
+      className={`relative shrink-0 overflow-hidden ${
+        isPageHighlighted
+          ? "ring-2 ring-blue-400 shadow-[0_0_24px_rgba(59,130,246,0.4)]"
+          : "ring-1 ring-neutral-700/80"
+      } ${
         displaySettings.theme === "dark" ? "bg-[#121212]" : "bg-white"
       }`}
     >
@@ -759,14 +912,7 @@ const PdfPageItem = memo(function PdfPageItem({
       />
       <canvas
         ref={detailCanvasRef}
-        style={{
-          left: 0,
-          top: 0,
-          width: 0,
-          height: 0,
-          opacity: 0,
-          ...(canvasFilter !== "none" ? { filter: canvasFilter } : {}),
-        }}
+        style={canvasFilter !== "none" ? { filter: canvasFilter } : undefined}
         className="pointer-events-none absolute block"
       />
       <div
@@ -783,6 +929,8 @@ const PdfPageItem = memo(function PdfPageItem({
         }`}
       />
       {drawingId &&
+        annotsetMode !== "pages" &&
+        annotsetMode !== "grid" &&
         (isVisible ||
           Boolean(placingDimensionId) ||
           captureMode ||
@@ -806,6 +954,8 @@ const PdfPageItem = memo(function PdfPageItem({
           onToggleBatchMoveIds={onToggleBatchMoveIds}
           onBatchMoveMarkers={onBatchMoveMarkers}
           passthroughMarkers={isTextSelectable}
+          viewportCullWindow={cullWindow}
+          isPanning={isPanning}
           onPlaceMarker={onPlaceMarker}
           onAddCaptureRegion={onAddCaptureRegion}
           onPointEntryClick={onPointEntryClick}
@@ -814,6 +964,24 @@ const PdfPageItem = memo(function PdfPageItem({
           onMoveMarker={onMoveMarker}
         />
       )}
+      {drawingId &&
+        (annotsetMode === "grid" ||
+          ((annotsetMode === "annotation" || annotsetMode === "discussion") &&
+            ((displaySettings.showGrid && Boolean(pageGrid)) ||
+              Boolean(highlightedGridZone)))) && (
+          <GridOverlay
+            page={pageNumber}
+            grid={pageGrid}
+            interactive={annotsetMode === "grid"}
+            subtle={annotsetMode !== "grid" && displaySettings.showGrid}
+            readOnly={readOnly}
+            addAxis={annotsetMode === "grid" ? gridAddAxis : null}
+            highlightedZone={highlightedGridZone}
+            onAddLine={onAddGridLine}
+            onMoveLine={onMoveGridLine}
+            onRemoveLine={onRemoveGridLine}
+          />
+        )}
     </div>
   );
 });
@@ -840,8 +1008,9 @@ interface PanState {
   targetScrollTop: number;
 }
 
-export function PdfViewer({
+export const PdfViewer = memo(function PdfViewer({
   isActive = true,
+  enableKeyboardShortcuts = true,
   readOnly = false,
   pdfBytes,
   drawingId,
@@ -890,13 +1059,32 @@ export function PdfViewer({
   onRunReview,
   onAddManualReview,
   onClearAutoReview,
-  compareReviewOptions = [],
+  compareAnnotsetOptions = [],
   onStartCompare,
   externalViewportSync = null,
   restoreViewportState,
   onViewportChange,
   onCancelPlacing,
+  annotsetMode = "annotation",
+  pageGrids = [],
+  gridAddAxis = null,
+  onSetGridAddAxis,
+  onCancelGridAddAxis,
+  onAutoGridCurrentPage,
+  onAutoGridAllPages,
+  highlightedGridCell = null,
+  highlightedPage = null,
+  onAddGridLine,
+  onMoveGridLine,
+  onRemoveGridLine,
 }: PdfViewerProps) {
+  const { t } = useI18n();
+  const canUseCompare = canUseCompareTool({
+    annotsetMode,
+    hasStartCompare: Boolean(onStartCompare),
+  });
+  const tRef = useRef(t);
+  tRef.current = t;
   const containerRef = useRef<HTMLDivElement | null>(null);
   const pageElsRef = useRef<Map<number, HTMLDivElement>>(new Map());
   const appliedFitKeyRef = useRef<number>(0);
@@ -920,6 +1108,8 @@ export function PdfViewer({
   } | null>(null);
   const appliedRestoreViewportKeyRef = useRef<number>(0);
   const appliedExternalSyncKeyRef = useRef<number>(0);
+  const appliedScrollToPageKeyRef = useRef<number | null>(null);
+  const prevIsActiveForScrollRef = useRef<boolean>(isActive);
   const suppressViewportEmitUntilRef = useRef<number>(0);
   const pendingRestoreScrollRef = useRef<{
     left: number;
@@ -932,9 +1122,20 @@ export function PdfViewer({
     y: number;
   } | null>(null);
   const compareButtonRef = useRef<HTMLButtonElement | null>(null);
+  const compareDrawingGroups = useMemo<CompareDrawingGroup[]>(
+    () => groupCompareAnnotsetOptions(compareAnnotsetOptions),
+    [compareAnnotsetOptions],
+  );
 
   // Active viewer tool: Hand (pan) vs Text Selection
   const [viewerTool, setViewerTool] = useState<ViewerTool>("hand");
+  const [gridToolOpen, setGridToolOpen] = useState<boolean>(false);
+
+  useEffect(() => {
+    if (annotsetMode !== "grid" || readOnly) {
+      setGridToolOpen(false);
+    }
+  }, [annotsetMode, readOnly]);
   const [pointEntryHoverPos, setPointEntryHoverPos] = useState<{
     x: number;
     y: number;
@@ -962,36 +1163,26 @@ export function PdfViewer({
       manualReviewInputRef.current?.focus();
     }
   }, [manualReviewOpen]);
-  const [displaySettings, setDisplaySettings] = useState<PdfDisplaySettings>(
-    DEFAULT_PDF_DISPLAY_SETTINGS,
-  );
-  const displaySettingsHydratedRef = useRef<boolean>(false);
+  const { displaySettings, updateDisplaySettings, resetDisplaySettings } =
+    usePdfDisplay();
   const [displayMenuPos, setDisplayMenuPos] = useState<{
     x: number;
     y: number;
   } | null>(null);
+  const toolbarRef = useRef<HTMLDivElement | null>(null);
+  const [toolbarWidth, setToolbarWidth] = useState<number>(0);
 
-  // Load persisted PDF display settings from ~/.config/qone/settings.json on mount
   useEffect(() => {
-    let cancelled = false;
-    void loadAppSettings().then((loaded) => {
-      if (cancelled) return;
-      setDisplaySettings(loaded.pdfDisplay);
-      displaySettingsHydratedRef.current = true;
+    const el = toolbarRef.current;
+    if (!el || typeof ResizeObserver === "undefined") return;
+    const ro = new ResizeObserver((entries) => {
+      const entry = entries[0];
+      if (!entry) return;
+      setToolbarWidth(entry.contentRect.width);
     });
-    return () => {
-      cancelled = true;
-    };
+    ro.observe(el);
+    return () => ro.disconnect();
   }, []);
-
-  // Persist PDF display settings to ~/.config/qone/settings.json whenever user changes them
-  useEffect(() => {
-    if (!displaySettingsHydratedRef.current) return;
-    const timer = window.setTimeout(() => {
-      void saveAppSettings({ pdfDisplay: displaySettings });
-    }, 180);
-    return () => window.clearTimeout(timer);
-  }, [displaySettings]);
 
   useEffect(() => {
     if (!displayMenuPos) return;
@@ -1040,9 +1231,32 @@ export function PdfViewer({
       setReviewSession(null);
       if (pointEntrySession) onClosePointEntry?.();
       if (placingDimensionId) onCancelPlacing();
-      return { phase: "select", selectedIds: [] };
+      const preselected = new Set<string>();
+      if (selectedDimensionIds && selectedDimensionIds.length > 0) {
+        for (const id of selectedDimensionIds) preselected.add(id);
+      } else if (selectedDimensionId) {
+        preselected.add(selectedDimensionId);
+      }
+      const initialIds = dimensions
+        .filter(
+          (d) =>
+            preselected.has(d.id) &&
+            d.marker &&
+            d.marker.page === currentPage,
+        )
+        .map((d) => d.id);
+      return { phase: "select", selectedIds: initialIds };
     });
-  }, [pointEntrySession, placingDimensionId, onClosePointEntry, onCancelPlacing]);
+  }, [
+    pointEntrySession,
+    placingDimensionId,
+    onClosePointEntry,
+    onCancelPlacing,
+    selectedDimensionIds,
+    selectedDimensionId,
+    dimensions,
+    currentPage,
+  ]);
 
   const handleToggleReviewTool = useCallback(() => {
     setReviewSession((prev) => {
@@ -1099,9 +1313,11 @@ export function PdfViewer({
     [reviewSession],
   );
 
+  const keyboardShortcutsEnabled = isActive && enableKeyboardShortcuts;
+
   // Review tool keyboard shortcut: Esc clears selection or exits review bar
   useEffect(() => {
-    if (!isActive || !reviewSession) return;
+    if (!keyboardShortcutsEnabled || !reviewSession) return;
     const onKeyDown = (e: KeyboardEvent) => {
       if (e.isComposing || e.metaKey || e.ctrlKey || e.altKey) return;
       const target = e.target as HTMLElement | null;
@@ -1125,11 +1341,11 @@ export function PdfViewer({
     };
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);
-  }, [isActive, reviewSession]);
+  }, [keyboardShortcutsEnabled, reviewSession]);
 
   // Batch Move keyboard shortcuts: Space confirms selection -> move phase; Esc clears selection or exits; Enter finishes
   useEffect(() => {
-    if (!isActive || !batchMoveSession) return;
+    if (!keyboardShortcutsEnabled || !batchMoveSession) return;
     const onKeyDown = (e: KeyboardEvent) => {
       if (e.isComposing || e.metaKey || e.ctrlKey || e.altKey) return;
       const target = e.target as HTMLElement | null;
@@ -1183,12 +1399,21 @@ export function PdfViewer({
     };
     window.addEventListener("keydown", onKeyDown, true);
     return () => window.removeEventListener("keydown", onKeyDown, true);
-  }, [isActive, batchMoveSession]);
+  }, [keyboardShortcutsEnabled, batchMoveSession]);
 
   // Smooth drag-pan state & empty-space click detection
   const [isPanning, setIsPanning] = useState<boolean>(false);
   const panRef = useRef<PanState | null>(null);
   const panRafRef = useRef<number | null>(null);
+  const wheelPanRafRef = useRef<number | null>(null);
+  const wheelPanTargetRef = useRef<{ left: number; top: number } | null>(null);
+  const cancelWheelPanAnimation = useCallback(() => {
+    if (wheelPanRafRef.current !== null) {
+      window.cancelAnimationFrame(wheelPanRafRef.current);
+      wheelPanRafRef.current = null;
+    }
+    wheelPanTargetRef.current = null;
+  }, []);
   const emptyClickRef = useRef<{
     pointerId: number;
     startX: number;
@@ -1238,6 +1463,131 @@ export function PdfViewer({
   const [renderError, setRenderError] = useState<string | null>(null);
   const [viewportEpoch, setViewportEpoch] = useState<number>(0);
 
+  const selectedDimension = useMemo(
+    () =>
+      selectedDimensionId
+        ? (dimensions.find((d) => d.id === selectedDimensionId) ?? null)
+        : null,
+    [dimensions, selectedDimensionId],
+  );
+  const focusTargets = useMemo(
+    () =>
+      selectedDimension
+        ? buildPreviewFocusTargets({
+            dimension: selectedDimension,
+            allDimensions: dimensions,
+          })
+        : [],
+    [dimensions, selectedDimension],
+  );
+  const [focusIndex, setFocusIndex] = useState<number | null>(null);
+
+  useEffect(() => {
+    setFocusIndex(null);
+  }, [selectedDimensionId, drawingId, pdfBytes]);
+
+  const activeFocusTarget =
+    focusIndex !== null && focusTargets.length > 0
+      ? (focusTargets[focusIndex % focusTargets.length] ?? null)
+      : null;
+
+  const handleFitToView = useCallback(() => {
+    setFocusIndex(null);
+    onFitToView();
+  }, [onFitToView]);
+
+  const handleCycleFocus = useCallback(() => {
+    if (focusTargets.length === 0) return;
+    const nextIdx =
+      focusIndex === null ? 0 : (focusIndex + 1) % focusTargets.length;
+    const target = focusTargets[nextIdx];
+    if (!target) return;
+    setFocusIndex(nextIdx);
+
+    const region = computeFocusTargetRegion(target);
+    const container = containerRef.current;
+    const pageEl = pageElsRef.current.get(target.page);
+    if (!container || !pageEl) return;
+
+    const containerRect = container.getBoundingClientRect();
+    const baseSize = pageSizes[target.page - 1];
+    if (target.page !== currentPageRef.current) {
+      onPageChange(target.page);
+    }
+
+    if (baseSize && containerRect.width > 0 && containerRect.height > 0) {
+      const currentCommittedZoom = committedDisplayZoomRef.current;
+      const nextZoom = computeHighlightAutoZoom({
+        currentZoom: 5,
+        viewportWidth: containerRect.width,
+        viewportHeight: containerRect.height,
+        basePageWidth: baseSize.width,
+        basePageHeight: baseSize.height,
+        regionWidth: region.width,
+        regionHeight: region.height,
+        maxZoom: 5,
+      });
+
+      if (Math.abs(nextZoom - currentCommittedZoom) > 0.001) {
+        if (zoomRafRef.current !== null) {
+          window.cancelAnimationFrame(zoomRafRef.current);
+          zoomRafRef.current = null;
+        }
+        if (panRafRef.current !== null) {
+          window.cancelAnimationFrame(panRafRef.current);
+          panRafRef.current = null;
+        }
+        pendingAnchorScrollRef.current = null;
+        zoomAnchorRef.current = null;
+        pendingCenterRegionRef.current = {
+          page: target.page,
+          marker: region,
+          expectedZoom: nextZoom,
+        };
+        targetZoomRef.current = nextZoom;
+        displayZoomRef.current = nextZoom;
+        setDisplayZoom(nextZoom);
+        setRenderZoom(nextZoom);
+        onZoomChange(nextZoom);
+        return;
+      }
+    }
+
+    if (zoomRafRef.current !== null) {
+      window.cancelAnimationFrame(zoomRafRef.current);
+      zoomRafRef.current = null;
+    }
+    if (panRafRef.current !== null) {
+      window.cancelAnimationFrame(panRafRef.current);
+      panRafRef.current = null;
+    }
+    pendingCenterRegionRef.current = null;
+    const pRect = pageEl.getBoundingClientRect();
+    const scrollTarget = computeCenterRegionScroll({
+      scrollLeft: container.scrollLeft,
+      scrollTop: container.scrollTop,
+      scrollWidth: container.scrollWidth,
+      scrollHeight: container.scrollHeight,
+      viewportLeft: containerRect.left,
+      viewportTop: containerRect.top,
+      viewportWidth: containerRect.width,
+      viewportHeight: containerRect.height,
+      pageLeft: pRect.left,
+      pageTop: pRect.top,
+      pageWidth: pRect.width,
+      pageHeight: pRect.height,
+      markerX: region.x,
+      markerY: region.y,
+      markerWidth: region.width,
+      markerHeight: region.height,
+    });
+    container.scrollTo({
+      left: scrollTarget.left,
+      top: scrollTarget.top,
+      behavior: "smooth",
+    });
+  }, [focusIndex, focusTargets, onPageChange, onZoomChange, pageSizes]);
+
   const captureZoomAnchor = useCallback(
     (clientX: number, clientY: number): ZoomAnchor | null => {
       const container = containerRef.current;
@@ -1286,6 +1636,7 @@ export function PdfViewer({
   );
 
   const startSmoothZoomAnimation = useCallback(() => {
+    cancelWheelPanAnimation();
     if (zoomRafRef.current !== null) return;
 
     const step = () => {
@@ -1339,7 +1690,7 @@ export function PdfViewer({
   const lastPointerPosRef = useRef<{ x: number; y: number } | null>(null);
 
   useEffect(() => {
-    if (!isActive) {
+    if (!keyboardShortcutsEnabled) {
       activePanKeysRef.current.clear();
       if (keyPanRafRef.current !== null) {
         window.cancelAnimationFrame(keyPanRafRef.current);
@@ -1395,31 +1746,32 @@ export function PdfViewer({
       if (!action) return;
 
       if (action.type === "tool") {
-        if (readOnly) return;
         e.preventDefault();
+        setGridToolOpen(false);
+        onSetGridAddAxis?.(null);
         switchViewerTool(action.tool);
         return;
       }
       if (action.type === "points") {
-        if (!onTogglePointEntry) return;
+        if (annotsetMode !== "annotation" || !onTogglePointEntry) return;
         e.preventDefault();
         onTogglePointEntry();
         return;
       }
       if (action.type === "move") {
-        if (readOnly || !onBatchMoveMarkers) return;
+        if (annotsetMode !== "annotation" || readOnly || !onBatchMoveMarkers) return;
         e.preventDefault();
         handleToggleBatchMoveTool();
         return;
       }
       if (action.type === "review") {
-        if (readOnly || !onRunReview) return;
+        if (annotsetMode !== "annotation" || readOnly || !onRunReview) return;
         e.preventDefault();
         handleToggleReviewTool();
         return;
       }
       if (action.type === "compare") {
-        if (readOnly || !onStartCompare) return;
+        if (!canUseCompare) return;
         e.preventDefault();
         setCompareMenuPos((prev) => {
           if (prev) return null;
@@ -1460,7 +1812,12 @@ export function PdfViewer({
       }
       if (action.type === "fit") {
         e.preventDefault();
-        onFitToView();
+        handleFitToView();
+        return;
+      }
+      if (action.type === "focus") {
+        e.preventDefault();
+        handleCycleFocus();
         return;
       }
       if (action.type === "pan") {
@@ -1499,8 +1856,10 @@ export function PdfViewer({
       stopKeyPanLoop();
     };
   }, [
-    isActive,
+    keyboardShortcutsEnabled,
     readOnly,
+    annotsetMode,
+    onSetGridAddAxis,
     switchViewerTool,
     onTogglePointEntry,
     onBatchMoveMarkers,
@@ -1510,7 +1869,8 @@ export function PdfViewer({
     onStartCompare,
     captureZoomAnchor,
     startSmoothZoomAnimation,
-    onFitToView,
+    handleFitToView,
+    handleCycleFocus,
   ]);
 
   // Sync external zoom changes (Fit / +/- buttons) smoothly
@@ -1591,6 +1951,10 @@ export function PdfViewer({
         });
         container.scrollLeft = target.left;
         container.scrollTop = target.top;
+        savedScrollRef.current = {
+          left: container.scrollLeft,
+          top: container.scrollTop,
+        };
         return;
       }
     }
@@ -1634,9 +1998,17 @@ export function PdfViewer({
 
   // Debounce crisp HiDPI canvas re-render until smooth zoom settles
   useEffect(() => {
-    const timer = window.setTimeout(() => {
-      setRenderZoom(displayZoom);
-    }, 180);
+    let timer = 0;
+    const schedule = () => {
+      timer = window.setTimeout(() => {
+        if (zoomRafRef.current !== null) {
+          schedule();
+          return;
+        }
+        setRenderZoom(displayZoomRef.current);
+      }, 180);
+    };
+    schedule();
     return () => window.clearTimeout(timer);
   }, [displayZoom]);
 
@@ -1704,7 +2076,9 @@ export function PdfViewer({
       .catch((err: unknown) => {
         if (!cancelled) {
           setRenderError(
-            err instanceof Error ? err.message : "Failed to load PDF document.",
+            err instanceof Error
+              ? err.message
+              : tRef.current("viewer.loadPdfFailed"),
           );
         }
       });
@@ -1936,20 +2310,43 @@ export function PdfViewer({
   }, [fitRequestKey, firstPageSize, pageSizes, onZoomChange]);
 
   const scrollToPage = useCallback((targetPage: number) => {
+    cancelWheelPanAnimation();
     const el = pageElsRef.current.get(targetPage);
     if (el) {
       el.scrollIntoView({ behavior: "smooth", block: "start" });
     }
-  }, []);
+  }, [cancelWheelPanAnimation]);
 
   // Respond to external scroll requests (e.g. clicking a dimension in the sidebar -> auto-zoom if needed & center union region)
   useEffect(() => {
+    const wasActive = prevIsActiveForScrollRef.current;
+    prevIsActiveForScrollRef.current = isActive;
     if (!scrollToPageRequest) return;
+    if (
+      scrollToPageRequest.marker?.drawingId &&
+      scrollToPageRequest.marker.drawingId !== drawingId
+    ) {
+      return;
+    }
     const container = containerRef.current;
     const pageEl = pageElsRef.current.get(scrollToPageRequest.page);
-    if (scrollToPageRequest.marker && container && pageEl) {
+    const containerRect = container?.getBoundingClientRect();
+    if (
+      !shouldApplyScrollToPageRequest(
+        scrollToPageRequest.key,
+        appliedScrollToPageKeyRef.current,
+        isActive,
+        Boolean(pageEl) && pageSizes.length > 0,
+        containerRect?.width ?? 0,
+        containerRect?.height ?? 0,
+      )
+    ) {
+      return;
+    }
+    appliedScrollToPageKeyRef.current = scrollToPageRequest.key;
+
+    if (scrollToPageRequest.marker && container && pageEl && containerRect) {
       const m = scrollToPageRequest.marker;
-      const containerRect = container.getBoundingClientRect();
       const baseSize = pageSizes[scrollToPageRequest.page - 1];
       const markerW = m.width || 0.04;
       const markerH = m.height || 0.025;
@@ -1978,17 +2375,27 @@ export function PdfViewer({
           markerWidth: markerW,
           markerHeight: markerH,
         });
-        curContainer.scrollTo({
-          left: target.left,
-          top: target.top,
-          behavior,
-        });
+        if (behavior === "auto") {
+          curContainer.scrollLeft = target.left;
+          curContainer.scrollTop = target.top;
+          savedScrollRef.current = {
+            left: curContainer.scrollLeft,
+            top: curContainer.scrollTop,
+          };
+        } else {
+          curContainer.scrollTo({
+            left: target.left,
+            top: target.top,
+            behavior,
+          });
+        }
       };
 
       if (baseSize) {
         const currentCommittedZoom = committedDisplayZoomRef.current;
+        const effectiveCurrentZoom = targetZoomRef.current;
         const nextZoom = computeHighlightAutoZoom({
-          currentZoom: currentCommittedZoom,
+          currentZoom: effectiveCurrentZoom,
           viewportWidth: containerRect.width,
           viewportHeight: containerRect.height,
           basePageWidth: baseSize.width,
@@ -1996,7 +2403,7 @@ export function PdfViewer({
           regionWidth: markerW,
           regionHeight: markerH,
         });
-        if (Math.abs(nextZoom - currentCommittedZoom) > 0.01) {
+        if (Math.abs(nextZoom - currentCommittedZoom) > 0.001) {
           if (zoomRafRef.current !== null) {
             window.cancelAnimationFrame(zoomRafRef.current);
             zoomRafRef.current = null;
@@ -2035,22 +2442,31 @@ export function PdfViewer({
         window.cancelAnimationFrame(panRafRef.current);
         panRafRef.current = null;
       }
+      cancelWheelPanAnimation();
       pendingCenterRegionRef.current = null;
-      centerRegionNow("smooth");
+      centerRegionNow(wasActive ? "smooth" : "auto");
       return;
     }
     scrollToPage(scrollToPageRequest.page);
-  }, [scrollToPageRequest, scrollToPage, pageSizes, onZoomChange]);
+  }, [
+    scrollToPageRequest,
+    scrollToPage,
+    pageSizes,
+    onZoomChange,
+    isActive,
+    drawingId,
+  ]);
 
   // Track most visible page while scrolling continuously
   useEffect(() => {
     const container = containerRef.current;
     if (!container || pageSizes.length === 0) return;
 
-    let rafId: number | null = null;
+    let pageTimer: number | null = null;
     let settleTimer: number | null = null;
+    const isMultiPage = pageSizes.length > 1;
     const updateActivePage = () => {
-      rafId = null;
+      pageTimer = null;
       const containerRect = container.getBoundingClientRect();
       const bounds: Array<{ page: number; top: number; height: number }> = [];
       pageElsRef.current.forEach((el, page) => {
@@ -2083,8 +2499,8 @@ export function PdfViewer({
           top: container.scrollTop,
         };
       }
-      if (rafId === null) {
-        rafId = window.requestAnimationFrame(updateActivePage);
+      if (isMultiPage && pageTimer === null) {
+        pageTimer = window.setTimeout(updateActivePage, 100);
       }
       scheduleDetailRefresh();
     };
@@ -2094,7 +2510,7 @@ export function PdfViewer({
     return () => {
       container.removeEventListener("scroll", onScroll);
       window.removeEventListener("resize", scheduleDetailRefresh);
-      if (rafId !== null) window.cancelAnimationFrame(rafId);
+      if (pageTimer !== null) window.clearTimeout(pageTimer);
       if (settleTimer !== null) window.clearTimeout(settleTimer);
     };
   }, [pageSizes.length, onPageChange]);
@@ -2103,12 +2519,36 @@ export function PdfViewer({
   // - Cmd/Ctrl + wheel (or macOS trackpad pinch) zooms smoothly around cursor
   // - Plain 2-finger trackpad / wheel pans freely in 2D (no macOS axis-locking)
   const wheelPanRemainderRef = useRef({ x: 0, y: 0, lastTime: 0 });
+
   useEffect(() => {
     const el = containerRef.current;
     if (!el) return;
     const isMacPlatform =
       typeof navigator !== "undefined" &&
       /mac/i.test(`${navigator.platform ?? ""} ${navigator.userAgent ?? ""}`);
+    const isWinPlatform = isWindowsPlatform();
+    const startWheelPanLoop = () => {
+      if (wheelPanRafRef.current !== null) return;
+      let lastTime = performance.now();
+      const tick = (now: number) => {
+        wheelPanRafRef.current = null;
+        const target = wheelPanTargetRef.current;
+        if (!target) return;
+        const dtMs = Math.min(64, Math.max(0, now - lastTime));
+        lastTime = now;
+        const nextLeft = stepSmoothScroll(el.scrollLeft, target.left, dtMs);
+        const nextTop = stepSmoothScroll(el.scrollTop, target.top, dtMs);
+        el.scrollLeft = nextLeft;
+        el.scrollTop = nextTop;
+        if (nextLeft === target.left && nextTop === target.top) {
+          wheelPanTargetRef.current = null;
+          return;
+        }
+        wheelPanRafRef.current = window.requestAnimationFrame(tick);
+      };
+      wheelPanRafRef.current = window.requestAnimationFrame(tick);
+    };
+
     const handleWheel = (e: WheelEvent) => {
       if ((e.target as HTMLElement | null)?.closest?.("[data-floating-menu='true']")) {
         return;
@@ -2116,6 +2556,7 @@ export function PdfViewer({
       e.preventDefault();
 
       if (e.metaKey || e.ctrlKey) {
+        cancelWheelPanAnimation();
         pendingCenterRegionRef.current = null;
         zoomAnchorRef.current = captureZoomAnchor(e.clientX, e.clientY);
         const inputMode = detectWheelZoomInputMode(e, isMacPlatform);
@@ -2137,6 +2578,25 @@ export function PdfViewer({
       });
       if (dx === 0 && dy === 0) return;
 
+      const maxScrollLeft = Math.max(0, el.scrollWidth - el.clientWidth);
+      const maxScrollTop = Math.max(0, el.scrollHeight - el.clientHeight);
+
+      if (shouldSmoothWindowsWheel(e, isWinPlatform)) {
+        const baseLeft = wheelPanTargetRef.current
+          ? wheelPanTargetRef.current.left
+          : el.scrollLeft;
+        const baseTop = wheelPanTargetRef.current
+          ? wheelPanTargetRef.current.top
+          : el.scrollTop;
+        wheelPanTargetRef.current = {
+          left: Math.max(0, Math.min(maxScrollLeft, baseLeft + dx)),
+          top: Math.max(0, Math.min(maxScrollTop, baseTop + dy)),
+        };
+        startWheelPanLoop();
+        return;
+      }
+
+      cancelWheelPanAnimation();
       const now = performance.now();
       const rem = wheelPanRemainderRef.current;
       if (now - rem.lastTime > 120) {
@@ -2147,8 +2607,6 @@ export function PdfViewer({
 
       const totalDx = dx + rem.x;
       const totalDy = dy + rem.y;
-      const maxScrollLeft = Math.max(0, el.scrollWidth - el.clientWidth);
-      const maxScrollTop = Math.max(0, el.scrollHeight - el.clientHeight);
       const prevLeft = el.scrollLeft;
       const prevTop = el.scrollTop;
       const targetLeft = Math.max(0, Math.min(maxScrollLeft, prevLeft + totalDx));
@@ -2163,8 +2621,11 @@ export function PdfViewer({
       rem.y = targetTop <= 0 || targetTop >= maxScrollTop ? 0 : totalDy - appliedDy;
     };
     el.addEventListener("wheel", handleWheel, { passive: false });
-    return () => el.removeEventListener("wheel", handleWheel);
-  }, [captureZoomAnchor, startSmoothZoomAnimation]);
+    return () => {
+      el.removeEventListener("wheel", handleWheel);
+      cancelWheelPanAnimation();
+    };
+  }, [cancelWheelPanAnimation, captureZoomAnchor, startSmoothZoomAnimation]);
 
   // Smooth click-and-drag panning on the PDF viewport
   const runSmoothPan = useCallback(() => {
@@ -2187,6 +2648,35 @@ export function PdfViewer({
     panRafRef.current = window.requestAnimationFrame(runSmoothPan);
   }, []);
 
+  const startPanning = (
+    el: HTMLDivElement,
+    pointerId: number,
+    clientX: number,
+    clientY: number,
+  ) => {
+    cancelWheelPanAnimation();
+    el.setPointerCapture(pointerId);
+    panRef.current = {
+      pointerId,
+      startClientX: clientX,
+      startClientY: clientY,
+      startScrollLeft: el.scrollLeft,
+      startScrollTop: el.scrollTop,
+      targetScrollLeft: el.scrollLeft,
+      targetScrollTop: el.scrollTop,
+    };
+    setIsPanning(true);
+  };
+
+  const handleViewportPointerDownCapture = (
+    e: React.PointerEvent<HTMLDivElement>,
+  ) => {
+    if (!isMiddleMouseButton(e.button) || !containerRef.current) return;
+    e.preventDefault();
+    e.stopPropagation();
+    startPanning(containerRef.current, e.pointerId, e.clientX, e.clientY);
+  };
+
   const handleViewportPointerDown = (e: React.PointerEvent<HTMLDivElement>) => {
     if (
       e.button !== 0 ||
@@ -2205,18 +2695,7 @@ export function PdfViewer({
     if (viewerTool !== "hand") {
       return;
     }
-    const el = containerRef.current;
-    el.setPointerCapture(e.pointerId);
-    panRef.current = {
-      pointerId: e.pointerId,
-      startClientX: e.clientX,
-      startClientY: e.clientY,
-      startScrollLeft: el.scrollLeft,
-      startScrollTop: el.scrollTop,
-      targetScrollLeft: el.scrollLeft,
-      targetScrollTop: el.scrollTop,
-    };
-    setIsPanning(true);
+    startPanning(containerRef.current, e.pointerId, e.clientX, e.clientY);
   };
 
   const handleViewportPointerMove = (e: React.PointerEvent<HTMLDivElement>) => {
@@ -2286,236 +2765,114 @@ export function PdfViewer({
     scrollToPage(clamped);
   };
 
+  const visibleToolCount =
+    2 +
+    (annotsetMode === "grid" && !readOnly ? 1 : 0) +
+    (annotsetMode === "annotation" && !readOnly && onTogglePointEntry ? 1 : 0) +
+    (annotsetMode === "annotation" && !readOnly && onBatchMoveMarkers ? 1 : 0) +
+    (annotsetMode === "annotation" && !readOnly && onRunReview ? 1 : 0) +
+    (canUseCompare ? 1 : 0);
+  const isToolbarCompact = resolveDrawingToolbarCompact({
+    toolbarWidth,
+    visibleToolCount,
+    hasFocusPill: Boolean(activeFocusTarget),
+  });
+
   return (
     <div className="relative flex flex-1 flex-col overflow-hidden bg-neutral-900">
-      <div className="flex h-10 shrink-0 items-center justify-between gap-2 border-b border-neutral-800 bg-neutral-950/90 px-3 text-xs text-neutral-300">
-        {!readOnly && (
-          <button
-            type="button"
-            onPointerDown={(e) => e.stopPropagation()}
-            onClick={(e) => {
-              if (displayMenuPos) {
-                setDisplayMenuPos(null);
-                return;
-              }
-              const rect = e.currentTarget.getBoundingClientRect();
-              setDisplayMenuPos({ x: rect.left, y: rect.bottom + 6 });
-            }}
-            aria-label="PDF display settings"
-            aria-expanded={Boolean(displayMenuPos)}
-            title="Display Settings — Theme, line weight, high contrast"
-            className={`relative inline-flex items-center gap-1.5 rounded border px-2 py-1 text-[11px] font-medium transition-colors ${
-              displayMenuPos || hasCustomPdfDisplaySettings(displaySettings)
-                ? "border-neutral-600 bg-neutral-800 text-neutral-100"
-                : "border-neutral-800 bg-neutral-900 text-neutral-300 hover:border-neutral-700 hover:bg-neutral-800 hover:text-white"
-            }`}
-          >
-            <SlidersHorizontal className="h-3.5 w-3.5" />
-            <span>Display</span>
-            {hasCustomPdfDisplaySettings(displaySettings) && (
-              <span className="h-1.5 w-1.5 rounded-full bg-blue-400" />
-            )}
-          </button>
-        )}
+      <div
+        ref={toolbarRef}
+        className={`flex h-10 min-w-0 shrink-0 items-center justify-between overflow-hidden border-b border-neutral-800 bg-neutral-950/90 text-xs text-neutral-300 ${
+          isToolbarCompact ? "gap-1 px-2" : "gap-2 px-3"
+        }`}
+      >
+        <button
+          type="button"
+          onPointerDown={(e) => e.stopPropagation()}
+          onClick={(e) => {
+            if (displayMenuPos) {
+              setDisplayMenuPos(null);
+              return;
+            }
+            const rect = e.currentTarget.getBoundingClientRect();
+            setDisplayMenuPos({ x: rect.left, y: rect.bottom + 6 });
+          }}
+          aria-label={t("viewer.displaySettingsAria")}
+          aria-expanded={Boolean(displayMenuPos)}
+          title={t("viewer.displaySettingsTitle")}
+          className={`relative inline-flex shrink-0 items-center gap-1.5 rounded border py-1 text-[11px] font-medium transition-colors ${
+            isToolbarCompact ? "px-1.5" : "px-2"
+          } ${
+            displayMenuPos || hasCustomPdfDisplaySettings(displaySettings)
+              ? "border-neutral-600 bg-neutral-800 text-neutral-100"
+              : "border-neutral-800 bg-neutral-900 text-neutral-300 hover:border-neutral-700 hover:bg-neutral-800 hover:text-white"
+          }`}
+        >
+          <SlidersHorizontal className="h-3.5 w-3.5" />
+          {!isToolbarCompact && <span>{t("viewer.display")}</span>}
+        </button>
 
-        {!readOnly && displayMenuPos && (
+        {displayMenuPos && (
           <FloatingMenu
             x={displayMenuPos.x}
             y={displayMenuPos.y}
             role="dialog"
-            aria-label="PDF Display Settings"
+            aria-label={t("viewer.displaySettingsDialogAria")}
             onPointerDown={(e) => e.stopPropagation()}
             className="w-64 rounded-md border border-neutral-700 bg-neutral-950/95 p-3 text-xs text-neutral-200 shadow-2xl backdrop-blur-md"
           >
             <div className="mb-2.5 flex items-center justify-between border-b border-neutral-800 pb-2">
               <span className="text-[11px] font-semibold uppercase tracking-wider text-neutral-300">
-                Display Settings
+                {t("viewer.displaySettingsHeading")}
               </span>
               {hasCustomPdfDisplaySettings(displaySettings) && (
                 <button
                   type="button"
-                  onClick={() => setDisplaySettings(DEFAULT_PDF_DISPLAY_SETTINGS)}
+                  onClick={resetDisplaySettings}
                   className="inline-flex items-center gap-1 rounded px-1.5 py-0.5 text-[10px] text-neutral-400 hover:bg-neutral-800 hover:text-neutral-100"
                 >
                   <RotateCcw className="h-3 w-3" />
-                  Reset
+                  {t("viewer.reset")}
                 </button>
               )}
             </div>
 
-            <div className="flex flex-col gap-3">
-              {/* 1. Light / Dark Theme */}
-              <div className="flex flex-col gap-1.5">
-                <span className="text-[11px] text-neutral-400">
-                  Background Theme
-                </span>
-                <div className="grid grid-cols-2 gap-1 rounded bg-neutral-900 p-0.5 ring-1 ring-neutral-800">
-                  <button
-                    type="button"
-                    onClick={() =>
-                      setDisplaySettings((prev) => ({
-                        ...prev,
-                        theme: "light",
-                      }))
-                    }
-                    className={`inline-flex items-center justify-center gap-1.5 rounded py-1 text-[11px] font-medium transition-colors ${
-                      displaySettings.theme === "light"
-                        ? "bg-neutral-700 text-white"
-                        : "text-neutral-400 hover:text-neutral-200"
-                    }`}
-                  >
-                    <Sun className="h-3.5 w-3.5" />
-                    Light
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() =>
-                      setDisplaySettings((prev) => ({
-                        ...prev,
-                        theme: "dark",
-                      }))
-                    }
-                    className={`inline-flex items-center justify-center gap-1.5 rounded py-1 text-[11px] font-medium transition-colors ${
-                      displaySettings.theme === "dark"
-                        ? "bg-neutral-700 text-white"
-                        : "text-neutral-400 hover:text-neutral-200"
-                    }`}
-                  >
-                    <Moon className="h-3.5 w-3.5" />
-                    Dark
-                  </button>
-                </div>
-              </div>
-
-              {/* 2. Line Weight */}
-              <div className="flex flex-col gap-1.5">
-                <div className="flex items-center justify-between">
-                  <span className="text-[11px] text-neutral-400">
-                    Line Weight
-                  </span>
-                  {displaySettings.lineWeightMode === "custom" && (
-                    <span className="font-mono text-[10px] text-neutral-300">
-                      {displaySettings.customLineWidth.toFixed(2)}px
-                    </span>
-                  )}
-                </div>
-                <div className="grid grid-cols-3 gap-1 rounded bg-neutral-900 p-0.5 ring-1 ring-neutral-800">
-                  {(
-                    [
-                      { value: "original", label: "Original" },
-                      { value: "thin", label: "Hairline" },
-                      { value: "custom", label: "Custom" },
-                    ] as const
-                  ).map((opt) => (
-                    <button
-                      key={opt.value}
-                      type="button"
-                      onClick={() =>
-                        setDisplaySettings((prev) => ({
-                          ...prev,
-                          lineWeightMode: opt.value,
-                        }))
-                      }
-                      className={`rounded py-1 text-[11px] font-medium transition-colors ${
-                        displaySettings.lineWeightMode === opt.value
-                          ? "bg-neutral-700 text-white"
-                          : "text-neutral-400 hover:text-neutral-200"
-                      }`}
-                    >
-                      {opt.label}
-                    </button>
-                  ))}
-                </div>
-                {displaySettings.lineWeightMode === "custom" && (
-                  <div className="flex items-center gap-2 pt-0.5">
-                    <span className="font-mono text-[10px] text-neutral-500">
-                      {MIN_CUSTOM_LINE_WIDTH}
-                    </span>
-                    <input
-                      type="range"
-                      min={MIN_CUSTOM_LINE_WIDTH}
-                      max={MAX_CUSTOM_LINE_WIDTH}
-                      step={0.25}
-                      value={displaySettings.customLineWidth}
-                      onChange={(e) => {
-                        const val = Number.parseFloat(e.target.value);
-                        if (Number.isFinite(val)) {
-                          setDisplaySettings((prev) => ({
-                            ...prev,
-                            customLineWidth: val,
-                          }));
-                        }
-                      }}
-                      className="h-1.5 flex-1 cursor-pointer accent-neutral-200"
-                    />
-                    <span className="font-mono text-[10px] text-neutral-500">
-                      {MAX_CUSTOM_LINE_WIDTH}
-                    </span>
-                  </div>
-                )}
-              </div>
-
-              {/* 3. High Contrast Monochrome */}
-              <div className="flex items-center justify-between border-t border-neutral-800 pt-2.5">
-                <div className="flex items-center gap-2">
-                  <Contrast className="h-3.5 w-3.5 text-neutral-400" />
-                  <div className="flex flex-col">
-                    <span className="text-[11px] font-medium text-neutral-200">
-                      High Contrast
-                    </span>
-                    <span className="text-[10px] text-neutral-500">
-                      Monochrome lines &amp; images
-                    </span>
-                  </div>
-                </div>
-                <button
-                  type="button"
-                  role="switch"
-                  aria-checked={displaySettings.highContrast}
-                  onClick={() =>
-                    setDisplaySettings((prev) => ({
-                      ...prev,
-                      highContrast: !prev.highContrast,
-                    }))
-                  }
-                  className={`relative h-5 w-9 rounded-full transition-colors ${
-                    displaySettings.highContrast
-                      ? "bg-blue-500"
-                      : "bg-neutral-700"
-                  }`}
-                >
-                  <span
-                    className={`absolute top-0.5 left-0.5 h-4 w-4 rounded-full bg-white transition-transform ${
-                      displaySettings.highContrast
-                        ? "translate-x-4"
-                        : "translate-x-0"
-                    }`}
-                  />
-                </button>
-              </div>
-            </div>
+            <PdfDisplayControls
+              settings={displaySettings}
+              onChange={updateDisplaySettings}
+              layout="popover"
+            />
           </FloatingMenu>
         )}
 
-        {!readOnly && (
         <div
           role="group"
-          aria-label="Viewer tools"
-          className="flex items-center gap-0.5 rounded bg-neutral-900 p-0.5 ring-1 ring-neutral-800"
+          aria-label={t("viewer.toolsGroupAria")}
+          className="flex shrink-0 items-center gap-0.5 rounded bg-neutral-900 p-0.5 ring-1 ring-neutral-800"
         >
           <button
             type="button"
-            onClick={() => switchViewerTool("hand")}
-            aria-label="Pan tool (C)"
+            onClick={() => {
+              setGridToolOpen(false);
+              onSetGridAddAxis?.(null);
+              switchViewerTool("hand");
+            }}
+            aria-label={t("viewer.toolPanAria")}
             aria-pressed={
               viewerTool === "hand" &&
+              !gridToolOpen &&
+              !gridAddAxis &&
               !pointEntrySession &&
               !batchMoveSession &&
               !reviewSession
             }
-            title="Pan — Drag or use WASD to pan, Q/E to zoom (C)"
-            className={`inline-flex items-center gap-1 rounded px-2 py-1 text-[11px] transition-colors ${
+            title={t("viewer.toolPanTitle")}
+            className={`inline-flex items-center gap-1 rounded py-1 text-[11px] transition-colors ${
+              isToolbarCompact ? "px-1.5" : "px-2"
+            } ${
               viewerTool === "hand" &&
+              !gridToolOpen &&
+              !gridAddAxis &&
               !pointEntrySession &&
               !batchMoveSession &&
               !reviewSession
@@ -2524,22 +2881,36 @@ export function PdfViewer({
             }`}
           >
             <Hand className="h-3.5 w-3.5" />
-            <span className="font-medium">Pan</span>
-            <span className="font-mono text-[10px] opacity-65">C</span>
+            {!isToolbarCompact && (
+              <>
+                <span className="font-medium">{t("viewer.toolPan")}</span>
+                <span className="font-mono text-[10px] opacity-65">C</span>
+              </>
+            )}
           </button>
           <button
             type="button"
-            onClick={() => switchViewerTool("text")}
-            aria-label="Text selection tool (V)"
+            onClick={() => {
+              setGridToolOpen(false);
+              onSetGridAddAxis?.(null);
+              switchViewerTool("text");
+            }}
+            aria-label={t("viewer.toolTextAria")}
             aria-pressed={
               viewerTool === "text" &&
+              !gridToolOpen &&
+              !gridAddAxis &&
               !pointEntrySession &&
               !batchMoveSession &&
               !reviewSession
             }
-            title="Text Selection — Select & copy PDF text (V)"
-            className={`inline-flex items-center gap-1 rounded px-2 py-1 text-[11px] transition-colors ${
+            title={t("viewer.toolTextTitle")}
+            className={`inline-flex items-center gap-1 rounded py-1 text-[11px] transition-colors ${
+              isToolbarCompact ? "px-1.5" : "px-2"
+            } ${
               viewerTool === "text" &&
+              !gridToolOpen &&
+              !gridAddAxis &&
               !pointEntrySession &&
               !batchMoveSession &&
               !reviewSession
@@ -2548,69 +2919,121 @@ export function PdfViewer({
             }`}
           >
             <TextCursor className="h-3.5 w-3.5" />
-            <span className="font-medium">Text</span>
-            <span className="font-mono text-[10px] opacity-65">V</span>
+            {!isToolbarCompact && (
+              <>
+                <span className="font-medium">{t("viewer.toolText")}</span>
+                <span className="font-mono text-[10px] opacity-65">V</span>
+              </>
+            )}
           </button>
-          {onTogglePointEntry && (
+
+          {/* Grid Mode Tool (opens floating Grid sub-toolbar like Points tool) */}
+          {annotsetMode === "grid" && !readOnly && (
+            <button
+              type="button"
+              onClick={() => {
+                setGridToolOpen((prev) => {
+                  const next = !prev;
+                  if (!next) onSetGridAddAxis?.(null);
+                  return next;
+                });
+              }}
+              aria-pressed={gridToolOpen}
+              title={t("annotsetModes.grid")}
+              className={`inline-flex items-center gap-1 rounded py-1 text-[11px] transition-colors ${
+                isToolbarCompact ? "px-1.5" : "px-2"
+              } ${
+                gridToolOpen
+                  ? "bg-amber-500/20 text-amber-200 ring-1 ring-amber-400/60"
+                  : "text-neutral-400 hover:bg-neutral-800 hover:text-neutral-200"
+              }`}
+            >
+              <Grid3X3 className="h-3.5 w-3.5" />
+              {!isToolbarCompact && (
+                <span className="font-medium">{t("annotsetModes.grid")}</span>
+              )}
+            </button>
+          )}
+
+          {/* Annotation Mode Tools */}
+          {annotsetMode === "annotation" && !readOnly && onTogglePointEntry && (
             <button
               type="button"
               onClick={onTogglePointEntry}
-              aria-label="Point entry tool (P)"
+              aria-label={t("viewer.toolPointsAria")}
               aria-pressed={Boolean(pointEntrySession)}
-              title="Points — Calibrate X=0 / Y=0 / Anchor and rapid-click Points (P)"
-              className={`inline-flex items-center gap-1 rounded px-2 py-1 text-[11px] transition-colors ${
+              title={t("viewer.toolPointsTitle")}
+              className={`inline-flex items-center gap-1 rounded py-1 text-[11px] transition-colors ${
+                isToolbarCompact ? "px-1.5" : "px-2"
+              } ${
                 pointEntrySession
                   ? "bg-purple-600/30 text-purple-200 ring-1 ring-purple-400/60"
                   : "text-neutral-400 hover:bg-neutral-800 hover:text-neutral-200"
               }`}
             >
               <LocateFixed className="h-3.5 w-3.5" />
-              <span className="font-medium">Points</span>
-              <span className="font-mono text-[10px] opacity-65">P</span>
+              {!isToolbarCompact && (
+                <>
+                  <span className="font-medium">{t("viewer.toolPoints")}</span>
+                  <span className="font-mono text-[10px] opacity-65">P</span>
+                </>
+              )}
             </button>
           )}
-          {onBatchMoveMarkers && (
+          {annotsetMode === "annotation" && !readOnly && onBatchMoveMarkers && (
             <button
               type="button"
               onClick={handleToggleBatchMoveTool}
-              aria-label="Batch move markers tool (M)"
+              aria-label={t("viewer.toolMoveAria")}
               aria-pressed={Boolean(batchMoveSession)}
-              title="Move — Click or drag-select markers, press Space to confirm, then drag to move together (M)"
-              className={`inline-flex items-center gap-1 rounded px-2 py-1 text-[11px] transition-colors ${
+              title={t("viewer.toolMoveTitle")}
+              className={`inline-flex items-center gap-1 rounded py-1 text-[11px] transition-colors ${
+                isToolbarCompact ? "px-1.5" : "px-2"
+              } ${
                 batchMoveSession
                   ? "bg-blue-600/30 text-blue-200 ring-1 ring-blue-400/60"
                   : "text-neutral-400 hover:bg-neutral-800 hover:text-neutral-200"
               }`}
             >
               <Move className="h-3.5 w-3.5" />
-              <span className="font-medium">Move</span>
-              <span className="font-mono text-[10px] opacity-65">M</span>
+              {!isToolbarCompact && (
+                <>
+                  <span className="font-medium">{t("viewer.toolMove")}</span>
+                  <span className="font-mono text-[10px] opacity-65">M</span>
+                </>
+              )}
             </button>
           )}
-          {onRunReview && (
+          {annotsetMode === "annotation" && !readOnly && onRunReview && (
             <button
               type="button"
               onClick={handleToggleReviewTool}
-              aria-label="Review annotations tool (K)"
+              aria-label={t("viewer.toolReviewAria")}
               aria-pressed={Boolean(reviewSession)}
-              title="Review — Compare annotations against current PDF text to spot revision changes (K)"
-              className={`inline-flex items-center gap-1 rounded px-2 py-1 text-[11px] transition-colors ${
+              title={t("viewer.toolReviewTitle")}
+              className={`inline-flex items-center gap-1 rounded py-1 text-[11px] transition-colors ${
+                isToolbarCompact ? "px-1.5" : "px-2"
+              } ${
                 reviewSession
                   ? "bg-amber-500/20 text-amber-200 ring-1 ring-amber-400/60"
                   : "text-neutral-400 hover:bg-neutral-800 hover:text-neutral-200"
               }`}
             >
               <ScanSearch className="h-3.5 w-3.5" />
-              <span className="font-medium">Review</span>
+              {!isToolbarCompact && (
+                <span className="font-medium">{t("viewer.toolReview")}</span>
+              )}
               {reviewCount > 0 && (
                 <span className="rounded-full bg-amber-500/25 px-1 font-mono text-[9px] font-semibold text-amber-300">
                   {reviewCount}
                 </span>
               )}
-              <span className="font-mono text-[10px] opacity-65">K</span>
+              {!isToolbarCompact && (
+                <span className="font-mono text-[10px] opacity-65">K</span>
+              )}
             </button>
           )}
-          {onStartCompare && (
+          {canUseCompare && (
             <button
               ref={compareButtonRef}
               type="button"
@@ -2623,156 +3046,310 @@ export function PdfViewer({
                   setCompareMenuPos({ x: rect.left, y: rect.bottom + 6 });
                 }
               }}
-              aria-label="Compare with another review (L)"
+              aria-label={t("viewer.toolCompareAria")}
               aria-expanded={Boolean(compareMenuPos)}
-              title="Compare — Side-by-side Git-style diff against another Review (L)"
-              className={`inline-flex items-center gap-1 rounded px-2 py-1 text-[11px] transition-colors ${
+              title={t("viewer.toolCompareTitle")}
+              className={`inline-flex items-center gap-1 rounded py-1 text-[11px] transition-colors ${
+                isToolbarCompact ? "px-1.5" : "px-2"
+              } ${
                 compareMenuPos
                   ? "bg-blue-600/25 text-blue-200 ring-1 ring-blue-400/60"
                   : "text-neutral-400 hover:bg-neutral-800 hover:text-neutral-200"
               }`}
             >
               <GitCompareArrows className="h-3.5 w-3.5" />
-              <span className="font-medium">Compare</span>
-              <span className="font-mono text-[10px] opacity-65">L</span>
+              {!isToolbarCompact && (
+                <>
+                  <span className="font-medium">{t("viewer.toolCompare")}</span>
+                  <span className="font-mono text-[10px] opacity-65">L</span>
+                </>
+              )}
             </button>
           )}
         </div>
-        )}
 
-        {!readOnly && compareMenuPos && onStartCompare && (
+        {canUseCompare && compareMenuPos && onStartCompare && (
           <FloatingMenu
             x={compareMenuPos.x}
             y={compareMenuPos.y}
             role="menu"
-            aria-label="Select Review to Compare"
+            aria-label={t("viewer.compareMenuAria")}
             onPointerDown={(e) => e.stopPropagation()}
-            className="w-72 rounded-md border border-neutral-700 bg-neutral-950/95 p-1.5 text-xs text-neutral-200 shadow-2xl backdrop-blur-md"
+            className="w-80 rounded-md border border-neutral-700 bg-neutral-950/95 p-1.5 text-xs text-neutral-200 shadow-2xl backdrop-blur-md"
           >
             <div className="mb-1 flex items-center justify-between border-b border-neutral-800 px-2 py-1.5">
               <span className="text-[10px] font-semibold uppercase tracking-wider text-neutral-400">
-                Compare Against Review
+                {t("viewer.compareMenuHeading")}
               </span>
               <span className="font-mono text-[10px] text-neutral-500">
-                {compareReviewOptions.length}
+                {compareAnnotsetOptions.length}
               </span>
             </div>
-            {compareReviewOptions.length === 0 ? (
+            {compareDrawingGroups.length === 0 ? (
               <div className="px-2.5 py-3 text-[11px] leading-relaxed text-neutral-500">
-                No other reviews available. Create another review or upload a
-                different drawing version to compare.
+                {t("viewer.compareEmpty")}
               </div>
             ) : (
-              <div className="flex max-h-64 flex-col gap-0.5 overflow-y-auto">
-                {compareReviewOptions.map((opt) => (
-                  <button
-                    key={`${opt.drawingId}:${opt.revisionId}`}
-                    type="button"
-                    onClick={() => {
-                      setCompareMenuPos(null);
-                      onStartCompare(opt.drawingId, opt.revisionId);
-                    }}
-                    className="flex w-full items-center justify-between gap-2 rounded px-2 py-1.5 text-left transition-colors hover:bg-neutral-800"
+              <div className="flex max-h-72 flex-col gap-1.5 overflow-y-auto py-0.5">
+                {compareDrawingGroups.map((group) => (
+                  <div
+                    key={group.drawingId}
+                    className="rounded border border-neutral-800/80 bg-neutral-900/40 p-1"
                   >
-                    <div className="min-w-0 flex-1">
-                      <div className="flex items-center gap-1.5">
-                        <span className="truncate font-mono text-[11px] font-medium text-neutral-100">
-                          {opt.drawingLabel}
+                    <div className="px-1.5 py-1">
+                      <div className="flex items-center justify-between gap-1.5">
+                        <span className="min-w-0 truncate font-mono text-[11px] font-semibold text-neutral-100">
+                          {group.versionLabel}
                         </span>
-                        <span className="text-neutral-600">·</span>
-                        <span className="truncate text-[11px] text-neutral-300">
-                          {opt.revisionLabel}
-                        </span>
+                        <div className="flex shrink-0 items-center gap-1">
+                          {group.isLatestDrawing && (
+                            <span className="inline-flex items-center gap-0.5 rounded-full bg-amber-500/15 px-1.5 py-[1px] text-[9px] font-medium text-amber-300 ring-1 ring-amber-500/40">
+                              <Star className="h-2.5 w-2.5 fill-amber-400 text-amber-400" />
+                              {t("drawings.latest")}
+                            </span>
+                          )}
+                          {group.isCurrentDrawing && (
+                            <span className="inline-flex items-center rounded-full bg-neutral-800 px-1.5 py-[1px] text-[9px] font-medium text-neutral-300 ring-1 ring-neutral-700">
+                              {t("compare.currentLabel")}
+                            </span>
+                          )}
+                        </div>
                       </div>
+                      {group.drawingVersion && (
+                        <div
+                          title={group.filename}
+                          className="mt-0.5 truncate font-mono text-[10px] text-neutral-500"
+                        >
+                          {group.filename}
+                        </div>
+                      )}
                     </div>
-                    <span className="shrink-0 rounded bg-neutral-900 px-1.5 py-0.5 font-mono text-[10px] text-neutral-400 ring-1 ring-neutral-800">
-                      {opt.annotationCount}
-                    </span>
-                  </button>
+                    <div className="mt-0.5 flex flex-col gap-0.5 pl-2">
+                      {group.annotsets.map((opt) => (
+                        <button
+                          key={`${opt.drawingId}:${opt.annotsetId}`}
+                          type="button"
+                          role="menuitem"
+                          onClick={() => {
+                            setCompareMenuPos(null);
+                            onStartCompare(opt.drawingId, opt.annotsetId);
+                          }}
+                          className="flex w-full items-center justify-between gap-2 rounded px-2 py-1.5 text-left transition-colors hover:bg-neutral-800"
+                        >
+                          <span className="min-w-0 flex-1 truncate text-[11px] text-neutral-200">
+                            {opt.annotsetLabel}
+                          </span>
+                          <span className="shrink-0 rounded bg-neutral-900 px-1.5 py-0.5 font-mono text-[10px] text-neutral-400 ring-1 ring-neutral-800">
+                            {opt.annotationCount}
+                          </span>
+                        </button>
+                      ))}
+                    </div>
+                  </div>
                 ))}
               </div>
             )}
           </FloatingMenu>
         )}
 
-        <div
-          className={`flex items-center gap-2 ${
-            readOnly ? "w-full justify-between" : ""
-          }`}
-        >
+        <div className="flex shrink-0 items-center gap-1.5">
           <div className="flex shrink-0 items-center gap-1 rounded bg-neutral-900 px-1 py-0.5 ring-1 ring-neutral-800">
             <button
               type="button"
               disabled={currentPage <= 1}
               onClick={() => handleJumpPage(currentPage - 1)}
-              aria-label="Previous page"
+              aria-label={t("viewer.previousPage")}
+              title={t("viewer.previousPage")}
               className="rounded p-1 hover:bg-neutral-800 disabled:cursor-not-allowed disabled:text-neutral-600"
             >
               <ChevronLeft className="h-3.5 w-3.5" />
             </button>
-            <span className="min-w-[68px] whitespace-nowrap text-center font-mono text-[11px] text-neutral-300">
-              Page {currentPage} / {pageCount}
+            <span className="min-w-[52px] whitespace-nowrap text-center font-mono text-[11px] text-neutral-300">
+              {t("viewer.pageCounter", { current: currentPage, total: pageCount })}
             </span>
             <button
               type="button"
               disabled={currentPage >= pageCount}
               onClick={() => handleJumpPage(currentPage + 1)}
-              aria-label="Next page"
+              aria-label={t("viewer.nextPage")}
+              title={t("viewer.nextPage")}
               className="rounded p-1 hover:bg-neutral-800 disabled:cursor-not-allowed disabled:text-neutral-600"
             >
               <ChevronRight className="h-3.5 w-3.5" />
             </button>
           </div>
 
+          {activeFocusTarget && (
+            <span className="max-w-[140px] truncate rounded border border-blue-500/40 bg-blue-500/10 px-1.5 py-0.5 font-mono text-[10px] text-blue-300">
+              {((focusIndex ?? 0) % focusTargets.length) + 1}/{focusTargets.length}
+              {" · "}
+              {activeFocusTarget.label}
+            </span>
+          )}
+
           <div className="flex items-center gap-1 rounded bg-neutral-900 px-1 py-0.5 ring-1 ring-neutral-800">
+            <button
+              type="button"
+              disabled={focusTargets.length === 0}
+              onClick={handleCycleFocus}
+              aria-label={t("measurement.detailSidebar.cycleFocus")}
+              title={t("measurement.detailSidebar.cycleFocus")}
+              className="inline-flex items-center gap-1 rounded px-1.5 py-1 hover:bg-neutral-800 disabled:cursor-not-allowed disabled:text-neutral-600"
+            >
+              <Focus
+                className={`h-3.5 w-3.5 ${
+                  focusIndex !== null && focusTargets.length > 0
+                    ? "text-blue-400"
+                    : ""
+                }`}
+              />
+              {!isToolbarCompact && (
+                <span className="font-mono text-[10px] opacity-65">F</span>
+              )}
+            </button>
             <button
               type="button"
               disabled={displayZoom <= 0.25}
               onClick={() => stepZoom(-0.25)}
-              aria-label="Zoom out (Q)"
-              title="Zoom out (Q)"
+              aria-label={t("viewer.zoomOut")}
+              title={t("viewer.zoomOut")}
               className="inline-flex items-center gap-1 rounded px-1.5 py-1 hover:bg-neutral-800 disabled:cursor-not-allowed disabled:text-neutral-600"
             >
               <ZoomOut className="h-3.5 w-3.5" />
-              <span className="font-mono text-[10px] opacity-65">Q</span>
+              {!isToolbarCompact && (
+                <span className="font-mono text-[10px] opacity-65">Q</span>
+              )}
             </button>
-            <span className="min-w-[44px] text-center font-mono text-[11px] text-neutral-300">
+            <span className="min-w-[40px] text-center font-mono text-[11px] text-neutral-300">
               {Math.round(displayZoom * 100)}%
             </span>
             <button
               type="button"
               disabled={displayZoom >= 5}
               onClick={() => stepZoom(0.25)}
-              aria-label="Zoom in (E)"
-              title="Zoom in (E)"
+              aria-label={t("viewer.zoomIn")}
+              title={t("viewer.zoomIn")}
               className="inline-flex items-center gap-1 rounded px-1.5 py-1 hover:bg-neutral-800 disabled:cursor-not-allowed disabled:text-neutral-600"
             >
               <ZoomIn className="h-3.5 w-3.5" />
-              <span className="font-mono text-[10px] opacity-65">E</span>
+              {!isToolbarCompact && (
+                <span className="font-mono text-[10px] opacity-65">E</span>
+              )}
             </button>
             <button
               type="button"
-              onClick={onFitToView}
-              aria-label="Fit drawing to viewport (R)"
-              title="Fit drawing to viewport (R)"
+              onClick={handleFitToView}
+              aria-label={t("viewer.fitToViewport")}
+              title={t("viewer.fitToViewport")}
               className="inline-flex items-center gap-1 rounded px-1.5 py-1 text-[11px] hover:bg-neutral-800"
             >
               <Maximize2 className="h-3 w-3" />
-              <span>Fit</span>
-              <span className="font-mono text-[10px] opacity-65">R</span>
+              {!isToolbarCompact && (
+                <>
+                  <span>{t("viewer.fit")}</span>
+                  <span className="font-mono text-[10px] opacity-65">R</span>
+                </>
+              )}
             </button>
           </div>
         </div>
       </div>
 
+      {annotsetMode === "grid" && gridToolOpen && !readOnly && (
+        <div className="pointer-events-auto absolute left-1/2 top-12 z-30 w-max max-w-[calc(100%-24px)] -translate-x-1/2 rounded-lg border border-neutral-700/90 bg-neutral-950/95 px-3 py-2 text-xs shadow-2xl backdrop-blur-md">
+          <div className="flex flex-wrap items-center gap-1.5">
+            <span className="rounded bg-amber-500/20 px-1.5 py-0.5 font-mono text-[10px] font-semibold uppercase text-amber-300 ring-1 ring-amber-500/40">
+              {t("annotsetModes.grid")} · P{currentPage}
+            </span>
+
+            <button
+              type="button"
+              onClick={() =>
+                onSetGridAddAxis?.(gridAddAxis === "x" ? null : "x")
+              }
+              aria-pressed={gridAddAxis === "x"}
+              className={`inline-flex items-center gap-1 rounded px-2 py-1 text-[11px] font-medium transition-colors ${
+                gridAddAxis === "x"
+                  ? "bg-blue-600 text-white"
+                  : "bg-neutral-800 text-neutral-300 hover:bg-neutral-700 hover:text-white"
+              }`}
+            >
+              <MoveVertical className="h-3.5 w-3.5" />
+              <span>{t("gridMode.addXLine")}</span>
+            </button>
+
+            <button
+              type="button"
+              onClick={() =>
+                onSetGridAddAxis?.(gridAddAxis === "y" ? null : "y")
+              }
+              aria-pressed={gridAddAxis === "y"}
+              className={`inline-flex items-center gap-1 rounded px-2 py-1 text-[11px] font-medium transition-colors ${
+                gridAddAxis === "y"
+                  ? "bg-blue-600 text-white"
+                  : "bg-neutral-800 text-neutral-300 hover:bg-neutral-700 hover:text-white"
+              }`}
+            >
+              <MoveHorizontal className="h-3.5 w-3.5" />
+              <span>{t("gridMode.addYLine")}</span>
+            </button>
+
+            <span className="mx-0.5 h-4 w-px bg-neutral-800" />
+
+            {onAutoGridCurrentPage && (
+              <button
+                type="button"
+                onClick={() => {
+                  onSetGridAddAxis?.(null);
+                  onAutoGridCurrentPage();
+                }}
+                className="inline-flex items-center gap-1 rounded bg-neutral-800 px-2 py-1 text-[11px] font-medium text-neutral-200 transition-colors hover:bg-neutral-700 hover:text-white"
+              >
+                <Sparkles className="h-3.5 w-3.5 text-amber-400" />
+                <span>{t("gridMode.autoGridCurrent", { page: currentPage })}</span>
+              </button>
+            )}
+
+            {onAutoGridAllPages && pageCount > 1 && (
+              <button
+                type="button"
+                onClick={() => {
+                  onSetGridAddAxis?.(null);
+                  onAutoGridAllPages();
+                }}
+                className="inline-flex items-center gap-1 rounded bg-neutral-800 px-2 py-1 text-[11px] font-medium text-neutral-200 transition-colors hover:bg-neutral-700 hover:text-white"
+              >
+                <Layers className="h-3.5 w-3.5 text-amber-400" />
+                <span>{t("gridMode.autoGridAll")}</span>
+              </button>
+            )}
+
+            <button
+              type="button"
+              aria-label={t("viewer.cancel")}
+              onClick={() => {
+                onCancelGridAddAxis?.();
+                setGridToolOpen(false);
+              }}
+              className="ml-1 inline-flex items-center justify-center rounded p-1 text-neutral-400 hover:bg-neutral-800 hover:text-white"
+            >
+              <X className="h-3.5 w-3.5" />
+            </button>
+          </div>
+          {gridAddAxis && (
+            <div className="mt-1.5 border-t border-neutral-800/80 pt-1 font-mono text-[10px] text-blue-300">
+              {gridAddAxis === "x"
+                ? t("gridMode.placeXBanner")
+                : t("gridMode.placeYBanner")}
+            </div>
+          )}
+        </div>
+      )}
+
       {pointEntrySession && (() => {
         const cal = pointEntrySession.calibration;
         const pagePointNames = dimensions
-          .filter(
-            (d) =>
-              getAnnotationKind(d) === "point" &&
-              getAnnotationPage(d) === pointEntrySession.page,
-          )
+          .filter((d) => getAnnotationKind(d) === "point")
           .map((d) => d.name);
         const isDuplicateNextId = hasPointIdCollisionOnPage(
           pointEntrySession.nextId,
@@ -2792,11 +3369,10 @@ export function PdfViewer({
             )
           : null;
         const pickHint: Record<PointEntryPickMode, string> = {
-          x_zero: "Click on the drawing to mark vertical X = 0 line",
-          y_zero: "Click on the drawing to mark horizontal Y = 0 line",
-          anchor:
-            "Click a reference point (farther from origin = higher accuracy), then enter its X & Y",
-          place: `Click on Page ${pointEntrySession.page} to create points sequentially (auto-increments ID)`,
+          x_zero: t("viewer.pointPickXZeroHint"),
+          y_zero: t("viewer.pointPickYZeroHint"),
+          anchor: t("viewer.pointPickAnchorHint"),
+          place: t("viewer.pointPickPlaceHint", { page: pointEntrySession.page }),
         };
         const handleAnchorFormula = (
           e: React.KeyboardEvent<HTMLInputElement>,
@@ -2822,7 +3398,7 @@ export function PdfViewer({
           <div className="pointer-events-auto absolute left-1/2 top-12 z-30 w-max max-w-[calc(100%-24px)] -translate-x-1/2 rounded-lg border border-neutral-700/90 bg-neutral-950/95 px-3 py-2 text-xs shadow-2xl backdrop-blur-md">
             <div className="flex flex-wrap items-center gap-1.5">
               <span className="rounded bg-purple-500/20 px-1.5 py-0.5 font-mono text-[10px] font-semibold text-purple-300 ring-1 ring-purple-500/40">
-                POINTS · P{pointEntrySession.page}
+                {t("viewer.pointsBadge", { page: pointEntrySession.page })}
               </span>
 
               <button
@@ -2835,8 +3411,8 @@ export function PdfViewer({
                 }}
                 title={
                   cal.xZero !== null
-                    ? "Click to clear X = 0 reference line and re-pick"
-                    : "Mark vertical X = 0 reference line on the drawing"
+                    ? t("viewer.pointXZeroClearTitle")
+                    : t("viewer.pointXZeroMarkTitle")
                 }
                 className={`group inline-flex items-center gap-1 rounded px-2 py-1 font-mono text-[11px] font-medium transition-colors ${
                   pointEntrySession.pickMode === "x_zero"
@@ -2865,8 +3441,8 @@ export function PdfViewer({
                 }}
                 title={
                   cal.yZero !== null
-                    ? "Click to clear Y = 0 reference line and re-pick"
-                    : "Mark horizontal Y = 0 reference line on the drawing"
+                    ? t("viewer.pointYZeroClearTitle")
+                    : t("viewer.pointYZeroMarkTitle")
                 }
                 className={`group inline-flex items-center gap-1 rounded px-2 py-1 font-mono text-[11px] font-medium transition-colors ${
                   pointEntrySession.pickMode === "y_zero"
@@ -2898,8 +3474,8 @@ export function PdfViewer({
                 }}
                 title={
                   cal.anchorX !== null
-                    ? "Click to clear anchor point and re-pick"
-                    : "Mark a reference anchor point (choose a point far from X=0 and Y=0 for higher accuracy)"
+                    ? t("viewer.pointAnchorClearTitle")
+                    : t("viewer.pointAnchorMarkTitle")
                 }
                 className={`group inline-flex items-center gap-1 rounded px-2 py-1 font-mono text-[11px] font-medium transition-colors ${
                   pointEntrySession.pickMode === "anchor"
@@ -2910,7 +3486,7 @@ export function PdfViewer({
                 }`}
               >
                 <Crosshair className="h-3 w-3" />
-                <span>Anchor</span>
+                <span>{t("viewer.pointAnchor")}</span>
                 {cal.anchorX !== null && (
                   <>
                     <Check className="h-3 w-3 group-hover:hidden" />
@@ -2924,8 +3500,8 @@ export function PdfViewer({
                 <input
                   type="text"
                   value={cal.anchorValX}
-                  placeholder="Ref X"
-                  title="Anchor real-world X relative to X=0 (supports =formula + Enter)"
+                  placeholder={t("viewer.pointRefXPlaceholder")}
+                  title={t("viewer.pointRefXTitle")}
                   onKeyDown={(e) =>
                     handleAnchorFormula(e, "anchorValX", cal.anchorValX)
                   }
@@ -2940,8 +3516,8 @@ export function PdfViewer({
                 <input
                   type="text"
                   value={cal.anchorValY}
-                  placeholder="Ref Y"
-                  title="Anchor real-world Y relative to Y=0 (supports =formula + Enter)"
+                  placeholder={t("viewer.pointRefYPlaceholder")}
+                  title={t("viewer.pointRefYTitle")}
                   onKeyDown={(e) =>
                     handleAnchorFormula(e, "anchorValY", cal.anchorValY)
                   }
@@ -2965,8 +3541,8 @@ export function PdfViewer({
                         cal.anchorX === null
                       }
                       onClick={onCopyPointEntryCalibration}
-                      aria-label="Copy coordinate definition"
-                      title="Copy coordinate definition (X=0, Y=0, Anchor)"
+                      aria-label={t("viewer.pointCopyCalibrationAria")}
+                      title={t("viewer.pointCopyCalibrationTitle")}
                       className="inline-flex items-center justify-center rounded border border-neutral-800 bg-neutral-900 p-1 text-neutral-300 transition-colors hover:border-neutral-700 hover:bg-neutral-800 hover:text-white disabled:cursor-not-allowed disabled:opacity-40"
                     >
                       <Copy className="h-3.5 w-3.5" />
@@ -2977,11 +3553,11 @@ export function PdfViewer({
                       type="button"
                       disabled={!hasCopiedPointEntryCalibration}
                       onClick={onPastePointEntryCalibration}
-                      aria-label="Paste coordinate definition"
+                      aria-label={t("viewer.pointPasteCalibrationAria")}
                       title={
                         hasCopiedPointEntryCalibration
-                          ? "Paste copied coordinate definition"
-                          : "Copy a coordinate definition first"
+                          ? t("viewer.pointPasteCalibrationTitle")
+                          : t("viewer.pointPasteCalibrationDisabledTitle")
                       }
                       className="inline-flex items-center justify-center rounded border border-neutral-800 bg-neutral-900 p-1 text-neutral-300 transition-colors hover:border-neutral-700 hover:bg-neutral-800 hover:text-white disabled:cursor-not-allowed disabled:opacity-40"
                     >
@@ -3003,18 +3579,18 @@ export function PdfViewer({
                         type="button"
                         disabled={!canRecalc}
                         onClick={onRecalculatePointGroupCoords}
-                        aria-label="Regenerate group point coordinates"
+                        aria-label={t("viewer.pointRecalcAria")}
                         title={
                           canRecalc
-                            ? "Regenerate X/Y coordinates for all points in this group from current calibration"
+                            ? t("viewer.pointRecalcTitle")
                             : pointEntrySession.groupId === null
-                              ? "Place or resume a point group first"
-                              : "Complete X=0 / Y=0 and Anchor calibration first"
+                              ? t("viewer.pointRecalcNoGroupTitle")
+                              : t("viewer.pointRecalcIncompleteTitle")
                         }
                         className="inline-flex items-center gap-1 rounded border border-neutral-800 bg-neutral-900 px-1.5 py-1 text-[11px] font-medium text-neutral-300 transition-colors hover:border-neutral-700 hover:bg-neutral-800 hover:text-white disabled:cursor-not-allowed disabled:opacity-40"
                       >
                         <RefreshCw className="h-3 w-3" />
-                        <span>Recalc</span>
+                        <span>{t("viewer.pointRecalc")}</span>
                       </button>
                     );
                   })()}
@@ -3026,7 +3602,7 @@ export function PdfViewer({
               <button
                 type="button"
                 onClick={() => onUpdatePointEntry?.({ pickMode: "place" })}
-                title="Click on the drawing to rapidly place points"
+                title={t("viewer.pointPlaceTitle")}
                 className={`inline-flex items-center gap-1 rounded px-2 py-1 text-[11px] font-medium transition-colors ${
                   pointEntrySession.pickMode === "place"
                     ? "bg-purple-600 text-white"
@@ -3034,7 +3610,7 @@ export function PdfViewer({
                 }`}
               >
                 <LocateFixed className="h-3 w-3" />
-                <span>Place</span>
+                <span>{t("viewer.pointPlace")}</span>
               </button>
 
               <div className="flex items-center gap-1">
@@ -3047,8 +3623,11 @@ export function PdfViewer({
                   placeholder="F1"
                   title={
                     isDuplicateNextId
-                      ? `Point ID "${pointEntrySession.nextId.trim()}" already exists on Page ${pointEntrySession.page}`
-                      : "Next Point ID (auto-increments after each click)"
+                      ? t("viewer.pointIdDuplicateTitle", {
+                          id: pointEntrySession.nextId.trim(),
+                          page: pointEntrySession.page,
+                        })
+                      : t("viewer.pointIdTitle")
                   }
                   onChange={(e) =>
                     onUpdatePointEntry?.({ nextId: e.target.value })
@@ -3066,21 +3645,21 @@ export function PdfViewer({
                 <button
                   type="button"
                   onClick={onClosePointEntry}
-                  title="Finish Point Entry tool (Esc)"
+                  title={t("viewer.pointDoneTitle")}
                   className="ml-1 inline-flex items-center gap-1 rounded bg-neutral-100 px-2 py-1 text-[11px] font-medium text-neutral-950 transition-colors hover:bg-white"
                 >
                   <Check className="h-3 w-3" />
-                  <span>Done</span>
+                  <span>{t("viewer.done")}</span>
                 </button>
               ) : (
                 <button
                   type="button"
                   onClick={onClosePointEntry}
-                  title="Cancel and exit Point Entry tool (Esc)"
+                  title={t("viewer.pointCancelTitle")}
                   className="ml-1 inline-flex items-center gap-1 rounded border border-neutral-700 bg-neutral-900 px-2 py-1 text-[11px] font-medium text-neutral-300 transition-colors hover:bg-neutral-800 hover:text-white"
                 >
                   <X className="h-3 w-3" />
-                  <span>Cancel</span>
+                  <span>{t("viewer.cancel")}</span>
                 </button>
               )}
             </div>
@@ -3115,10 +3694,10 @@ export function PdfViewer({
           z: "Z",
         };
         const stepPrompts: Record<PointCaptureField, string> = {
-          id: "Select Point ID",
-          x: "Select X coordinate",
-          y: "Select Y coordinate",
-          z: "Select Z coordinate",
+          id: t("viewer.captureSelectId"),
+          x: t("viewer.captureSelectX"),
+          y: t("viewer.captureSelectY"),
+          z: t("viewer.captureSelectZ"),
         };
         const isLastStep = pointCaptureStep === "z";
         return (
@@ -3151,9 +3730,15 @@ export function PdfViewer({
                 })}
               </div>
               <span className="truncate text-purple-100/90">
-                {stepPrompts[pointCaptureStep]} (P{pointCapturePage}) — Space:{" "}
-                {isLastStep ? "finish" : "next/skip"} · Enter: apply · Esc:
-                cancel
+                {t(
+                  isLastStep
+                    ? "viewer.captureBarLastStep"
+                    : "viewer.captureBarStep",
+                  {
+                    prompt: stepPrompts[pointCaptureStep],
+                    page: pointCapturePage,
+                  },
+                )}
               </span>
             </div>
             <div className="flex shrink-0 items-center gap-1.5">
@@ -3165,7 +3750,7 @@ export function PdfViewer({
                 className="inline-flex items-center gap-1 rounded bg-purple-600 px-2.5 py-0.5 text-white transition-colors hover:bg-purple-500"
               >
                 <Check className="h-3.5 w-3.5" />
-                {isLastStep ? "Apply (Space)" : "Next (Space)"}
+                {isLastStep ? t("viewer.captureApply") : t("viewer.captureNext")}
               </button>
               <button
                 type="button"
@@ -3173,7 +3758,7 @@ export function PdfViewer({
                 className="inline-flex items-center gap-1 rounded px-2 py-0.5 text-purple-200 hover:bg-purple-500/30 hover:text-white"
               >
                 <X className="h-3.5 w-3.5" />
-                Cancel
+                {t("viewer.cancel")}
               </button>
             </div>
           </div>
@@ -3184,10 +3769,12 @@ export function PdfViewer({
         <div className="pointer-events-auto absolute left-1/2 top-12 z-30 flex w-max max-w-[calc(100%-24px)] -translate-x-1/2 flex-col gap-1.5 rounded-lg border border-neutral-700/90 bg-neutral-950/95 px-3 py-1.5 text-xs shadow-2xl backdrop-blur-md">
           <div className="flex items-center gap-2">
             <span className="rounded bg-amber-500/20 px-1.5 py-0.5 font-mono text-[10px] font-semibold text-amber-300 ring-1 ring-amber-500/40">
-              REVIEW
+              {t("viewer.reviewBadge")}
             </span>
             <span className="font-mono text-[11px] text-neutral-200">
-              {reviewSession.selectedIds.length} selected
+              {t("viewer.selectedCount", {
+                count: reviewSession.selectedIds.length,
+              })}
             </span>
             <div className="flex items-center gap-1.5">
               <button
@@ -3202,7 +3789,7 @@ export function PdfViewer({
                 className="inline-flex items-center gap-1 rounded bg-blue-600 px-2 py-0.5 text-[11px] font-medium text-white transition-colors hover:bg-blue-500 disabled:cursor-not-allowed disabled:opacity-40"
               >
                 <ScanSearch className="h-3 w-3" />
-                {reviewRunning ? "Reviewing…" : "Auto Review"}
+                {reviewRunning ? t("viewer.reviewing") : t("viewer.autoReview")}
               </button>
               <button
                 type="button"
@@ -3214,14 +3801,14 @@ export function PdfViewer({
                 }}
                 className="inline-flex items-center gap-1 rounded border border-neutral-700 bg-neutral-900 px-2 py-0.5 text-[11px] font-medium text-neutral-100 transition-colors hover:bg-neutral-800 disabled:cursor-not-allowed disabled:opacity-40"
               >
-                Auto Review All ({eligibleReviewIdsSet.size})
+                {t("viewer.autoReviewAll", { count: eligibleReviewIdsSet.size })}
               </button>
               {onAddManualReview && (
                 <button
                   type="button"
                   disabled={reviewSession.selectedIds.length === 0}
                   onClick={() => setManualReviewOpen((open) => !open)}
-                  title="Add a manual review note banner to the selected annotation(s)"
+                  title={t("viewer.manualReviewTitle")}
                   className={`inline-flex items-center gap-1 rounded border px-2 py-0.5 text-[11px] font-medium transition-colors disabled:cursor-not-allowed disabled:opacity-40 ${
                     manualReviewOpen
                       ? "border-blue-500/70 bg-blue-500/20 text-blue-200"
@@ -3229,7 +3816,7 @@ export function PdfViewer({
                   }`}
                 >
                   <MessageSquarePlus className="h-3 w-3" />
-                  Manual Review
+                  {t("viewer.manualReview")}
                 </button>
               )}
               {autoReviewCount > 0 && onClearAutoReview && (
@@ -3237,11 +3824,11 @@ export function PdfViewer({
                   type="button"
                   disabled={reviewRunning}
                   onClick={() => onClearAutoReview()}
-                  title="Clear auto-review banners only (keeps manual reviews)"
+                  title={t("viewer.clearAutoReviewTitle")}
                   className="inline-flex items-center gap-1 rounded border border-neutral-700 bg-neutral-900 px-2 py-0.5 text-[11px] font-medium text-neutral-300 transition-colors hover:border-rose-500/50 hover:bg-rose-950/60 hover:text-rose-300 disabled:cursor-not-allowed disabled:opacity-40"
                 >
                   <Trash2 className="h-3 w-3" />
-                  Clear Auto ({autoReviewCount})
+                  {t("viewer.clearAutoReview", { count: autoReviewCount })}
                 </button>
               )}
               <button
@@ -3250,7 +3837,7 @@ export function PdfViewer({
                 className="inline-flex items-center gap-1 rounded bg-neutral-100 px-2 py-0.5 text-[11px] font-medium text-neutral-950 transition-colors hover:bg-white"
               >
                 <Check className="h-3 w-3" />
-                Done
+                {t("viewer.done")}
               </button>
             </div>
           </div>
@@ -3281,7 +3868,7 @@ export function PdfViewer({
                     setManualReviewOpen(false);
                   }
                 }}
-                placeholder="Enter manual review note…"
+                placeholder={t("viewer.manualReviewPlaceholder")}
                 className="min-w-[260px] flex-1 rounded border border-neutral-700 bg-neutral-900 px-2 py-1 text-[11px] text-neutral-100 placeholder:text-neutral-500 focus:border-blue-500 focus:outline-none"
               />
               <button
@@ -3292,14 +3879,14 @@ export function PdfViewer({
                 }
                 className="rounded bg-neutral-100 px-2.5 py-1 text-[11px] font-medium text-neutral-950 transition-colors hover:bg-white disabled:cursor-not-allowed disabled:opacity-40"
               >
-                Apply
+                {t("viewer.apply")}
               </button>
               <button
                 type="button"
                 onClick={() => setManualReviewOpen(false)}
                 className="rounded border border-neutral-700 bg-neutral-900 px-2 py-1 text-[11px] text-neutral-300 transition-colors hover:bg-neutral-800"
               >
-                Cancel
+                {t("viewer.cancel")}
               </button>
             </form>
           )}
@@ -3310,16 +3897,18 @@ export function PdfViewer({
         <div className="pointer-events-auto absolute left-1/2 top-12 z-30 flex w-max max-w-[calc(100%-24px)] -translate-x-1/2 items-center gap-2.5 rounded-lg border border-neutral-700/90 bg-neutral-950/95 px-3 py-1.5 text-xs shadow-2xl backdrop-blur-md">
           <span className="rounded bg-blue-500/20 px-1.5 py-0.5 font-mono text-[10px] font-semibold text-blue-300 ring-1 ring-blue-500/40">
             {batchMoveSession.phase === "select"
-              ? "MOVE · SELECT"
-              : "MOVE · DRAG"}
+              ? t("viewer.moveSelectBadge")
+              : t("viewer.moveDragBadge")}
           </span>
           <span className="font-mono text-[11px] text-neutral-200">
-            {batchMoveSession.selectedIds.length} selected
+            {t("viewer.selectedCount", {
+              count: batchMoveSession.selectedIds.length,
+            })}
           </span>
           <span className="text-[11px] text-neutral-400">
             {batchMoveSession.phase === "select"
-              ? "Click or drag box to select · Click again to deselect · Esc clear · Space confirm"
-              : "Drag on page to move group · Esc re-select · Enter done"}
+              ? t("viewer.moveSelectHint")
+              : t("viewer.moveDragHint")}
           </span>
           <div className="flex items-center gap-1.5">
             {batchMoveSession.phase === "select" ? (
@@ -3336,7 +3925,7 @@ export function PdfViewer({
                 className="inline-flex items-center gap-1 rounded bg-blue-600 px-2 py-0.5 text-[11px] font-medium text-white transition-colors hover:bg-blue-500 disabled:cursor-not-allowed disabled:opacity-40"
               >
                 <Check className="h-3 w-3" />
-                Confirm (Space)
+                {t("viewer.confirmSpace")}
               </button>
             ) : (
               <button
@@ -3348,7 +3937,7 @@ export function PdfViewer({
                 }
                 className="rounded border border-neutral-700 bg-neutral-900 px-2 py-0.5 text-[11px] font-medium text-neutral-200 transition-colors hover:bg-neutral-800"
               >
-                Re-select
+                {t("viewer.reselect")}
               </button>
             )}
             <button
@@ -3357,7 +3946,7 @@ export function PdfViewer({
               className="inline-flex items-center gap-1 rounded bg-neutral-100 px-2 py-0.5 text-[11px] font-medium text-neutral-950 transition-colors hover:bg-white"
             >
               <Check className="h-3 w-3" />
-              Done
+              {t("viewer.done")}
             </button>
           </div>
         </div>
@@ -3368,15 +3957,17 @@ export function PdfViewer({
           <div className="flex items-center gap-2">
             <Crosshair className="h-4 w-4 text-blue-400" />
             <span>
-              Drag on{" "}
-              {placingLockedPage !== null
-                ? `Page ${placingLockedPage}`
-                : "the drawing"}{" "}
-              to box{" "}
-              {placingDimension.name.trim()
-                ? `ID "${placingDimension.name.trim()}"`
-                : "new dimension"}{" "}
-              — Press Esc to cancel
+              {t("viewer.placingPrompt", {
+                location:
+                  placingLockedPage !== null
+                    ? t("viewer.placingOnPage", { page: placingLockedPage })
+                    : t("viewer.placingOnDrawing"),
+                target: placingDimension.name.trim()
+                  ? t("viewer.placingTargetId", {
+                      id: placingDimension.name.trim(),
+                    })
+                  : t("viewer.placingTargetNew"),
+              })}
             </span>
           </div>
           <button
@@ -3385,7 +3976,7 @@ export function PdfViewer({
             className="inline-flex items-center gap-1 rounded px-2 py-0.5 text-blue-200 hover:bg-blue-500/30 hover:text-white"
           >
             <X className="h-3.5 w-3.5" />
-            Cancel
+            {t("viewer.cancel")}
           </button>
         </div>
       )}
@@ -3399,11 +3990,22 @@ export function PdfViewer({
       <div
         ref={containerRef}
         style={{ overflowAnchor: "none" }}
+        onMouseDownCapture={(e) => {
+          if (isMiddleMouseButton(e.button)) {
+            e.preventDefault();
+          }
+        }}
+        onAuxClickCapture={(e) => {
+          if (isMiddleMouseButton(e.button)) {
+            e.preventDefault();
+          }
+        }}
         onMouseDown={(e) => {
           if (viewerTool === "hand" || placingDimensionId) {
             e.preventDefault();
           }
         }}
+        onPointerDownCapture={handleViewportPointerDownCapture}
         onPointerDown={handleViewportPointerDown}
         onPointerMove={(e) => {
           lastPointerPosRef.current = {
@@ -3417,17 +4019,17 @@ export function PdfViewer({
         }}
         onPointerUp={stopPanning}
         onPointerCancel={stopPanning}
-        className={`flex-1 overflow-auto overscroll-none p-6 ${
-          placingDimensionId ||
-          pointCapturePage !== null ||
-          pointEntrySession !== null
-            ? "cursor-crosshair select-none"
-            : viewerTool === "hand"
-              ? isPanning
-                ? "cursor-grabbing select-none"
-                : "cursor-grab select-none"
-              : "cursor-default"
-        }`}
+        className={`flex-1 overflow-auto overscroll-none p-6 ${resolvePdfViewportCursorClass(
+          {
+            isPanning,
+            isCrosshairMode: Boolean(
+              placingDimensionId ||
+                pointCapturePage !== null ||
+                pointEntrySession !== null,
+            ),
+            viewerTool,
+          },
+        )}`}
       >
         <div className="mx-auto flex w-fit flex-col items-center gap-6">
           {pdfDoc &&
@@ -3469,11 +4071,13 @@ export function PdfViewer({
                 batchMoveSelectedIds={
                   batchMoveSession?.selectedIds ??
                   reviewSession?.selectedIds ??
-                  []
+                  EMPTY_SELECTED_IDS
                 }
                 displaySettings={displaySettings}
                 onToggleBatchMoveIds={handleToggleBatchMoveIds}
-                onBatchMoveMarkers={onBatchMoveMarkers}
+                onBatchMoveMarkers={
+                  batchMoveSession ? onBatchMoveMarkers : undefined
+                }
                 scrollContainer={containerRef.current}
                 registerPageEl={registerPageEl}
                 onPlaceMarker={onPlaceMarker}
@@ -3482,10 +4086,26 @@ export function PdfViewer({
                 onPointEntryHover={setPointEntryHoverPos}
                 onSelectDimension={onSelectDimension}
                 onMoveMarker={onMoveMarker}
+                annotsetMode={annotsetMode}
+                readOnly={readOnly}
+                pageGrid={
+                  pageGrids.find((g) => g.page === idx + 1) ?? null
+                }
+                gridAddAxis={annotsetMode === "grid" ? gridAddAxis : null}
+                highlightedGridZone={
+                  highlightedGridCell?.page === idx + 1
+                    ? highlightedGridCell.zone
+                    : null
+                }
+                isPageHighlighted={highlightedPage?.page === idx + 1}
+                isPanning={isPanning}
+                onAddGridLine={onAddGridLine}
+                onMoveGridLine={onMoveGridLine}
+                onRemoveGridLine={onRemoveGridLine}
               />
             ))}
         </div>
       </div>
     </div>
   );
-}
+});

@@ -1,11 +1,19 @@
 import { describe, expect, it } from "vitest";
 import {
+  DEFAULT_DIMENSION_FILTER,
   assignPointsToLinkedSet,
+  collectAvailableDimensionTypes,
+  computePointDragGhostPosition,
+  countActiveDimensionFilters,
   countEffectiveLinkedPoints,
   createDimension,
   createProjectFromPdf,
+  deduplicateDrawingNoteIds,
+  deduplicateDrawingPointIds,
   duplicateDimension,
   duplicateDimensionsBatch,
+  filterDimensions,
+  findPointLinkedSet,
   findTypeCompletion,
   formatScopedAnnotationLabel,
   formatTolerance,
@@ -14,12 +22,15 @@ import {
   getLinkedPointCountMismatch,
   insertDimensionAtSlot,
   insertDimensionsAtSlot,
+  isDimensionFilterActive,
+  isPageScopedKind,
   nextBalloonNumber,
   rememberDimensionType,
   reorderDimensionList,
   reorderWithinSection,
   replaceDrawingDimensionsOrder,
   resolveAdjacentDimensionId,
+  searchDimensions,
   sortDrawingAnnotations,
   validateDimensionId,
 } from "../dimensions";
@@ -189,6 +200,7 @@ describe("dimensions", () => {
       "Datum name is required.",
     );
     expect(getGdtSymbolGlyph("position")).toBe("⌖");
+    expect(getGdtSymbolGlyph("parallelism")).toBe("⫽");
     expect(createDefaultGdtSpec().datums).toHaveLength(3);
     expect(createDefaultPointSpec().datums).toHaveLength(3);
   });
@@ -295,7 +307,7 @@ describe("dimensions", () => {
       mk("p1-pt2", "point", "P2", 1),
       mk("unplaced-dim", "linear", "1", null),
       mk("p1-dim1", "linear", "1", 1),
-      mk("p1-nondim2a", "non_dimensional", "2A", 1),
+      mk("p1-nondim2a", "requirement", "2A", 1),
       mk("p1-dim3", "linear", "3", 1),
       mk("p1-note2", "note", "2", 1),
       mk("datum-a", "datum", "A", 1),
@@ -394,15 +406,16 @@ describe("dimensions", () => {
     ).toEqual(["X1", "C", "A", "X2", "B"]);
   });
 
-  it("scopes Point and Note ID uniqueness per page and disambiguates duplicate labels across pages", () => {
+  it("enforces global Point and Note ID uniqueness across pages and auto-renames legacy duplicates", () => {
     const mk = (
       id: string,
       kind: Dimension["kind"],
       name: string,
       page: number | null,
+      drawingId = "d-1",
     ): Dimension => ({
       id,
-      drawingId: "d-1",
+      drawingId,
       kind,
       balloonNumber: 1,
       dimensionType: "",
@@ -416,12 +429,11 @@ describe("dimensions", () => {
       marker:
         page === null
           ? null
-          : { drawingId: "d-1", page, x: 0.1, y: 0.1, width: 0.1, height: 0.1 },
+          : { drawingId, page, x: 0.1, y: 0.1, width: 0.1, height: 0.1 },
     });
 
     const noteP1 = mk("n-p1", "note", "1", 1);
     const noteP2 = mk("n-p2", "note", "1", 2);
-    const noteP2Dup = mk("n-p2-dup", "note", "1", 2);
     const ptP1 = mk("pt-p1", "point", "P1", 1);
     const ptP2 = mk("pt-p2", "point", "P1", 2);
     const ptUnique = mk("pt-unique", "point", "P9", 1);
@@ -430,33 +442,65 @@ describe("dimensions", () => {
 
     const all = [noteP1, noteP2, ptP1, ptP2, ptUnique, dimP1];
 
-    // Same Note # or Point # on DIFFERENT pages is allowed
-    expect(validateDimensionId("1", noteP2.id, [noteP1, noteP2], "note")).toBeNull();
-    expect(validateDimensionId("P1", ptP2.id, [ptP1, ptP2], "point")).toBeNull();
+    expect(isPageScopedKind("note")).toBe(false);
+    expect(isPageScopedKind("point")).toBe(false);
 
-    // Same Note # or Point # on the SAME page is rejected with page info
-    expect(
-      validateDimensionId("1", noteP2Dup.id, [noteP1, noteP2, noteP2Dup], "note"),
-    ).toBe('Note # "1" already exists on P2.');
+    // Same Note # or Point # on DIFFERENT pages is rejected globally
+    expect(validateDimensionId("1", noteP2.id, [noteP1, noteP2], "note")).toBe(
+      'Note # "1" already exists.',
+    );
+    expect(validateDimensionId("P1", ptP2.id, [ptP1, ptP2], "point")).toBe(
+      'Point # "P1" already exists.',
+    );
 
     // Drawing-wide kinds (Linear) still enforce uniqueness across pages
     expect(
       validateDimensionId("100", dimP2.id, [dimP1, dimP2], "linear"),
     ).toBe('Dimension ID "100" already exists.');
 
-    // Canonical scoped keys uniquely identify per-page Notes & Points
-    expect(getAnnotationScopedKey(noteP1)).toBe("note:p1:1");
-    expect(getAnnotationScopedKey(noteP2)).toBe("note:p2:1");
-    expect(getAnnotationScopedKey(noteP1)).not.toBe(
-      getAnnotationScopedKey(noteP2),
-    );
-
-    // Display label adds (P#) only when duplicates exist across pages
-    expect(formatScopedAnnotationLabel(noteP1, all)).toBe("1 (P1)");
-    expect(formatScopedAnnotationLabel(noteP2, all)).toBe("1 (P2)");
-    expect(formatScopedAnnotationLabel(ptP1, all)).toBe("P1 (P1)");
-    expect(formatScopedAnnotationLabel(ptP2, all)).toBe("P1 (P2)");
+    // Canonical scoped keys uniquely identify global Notes & Points
+    expect(getAnnotationScopedKey(noteP1)).toBe("note:1");
+    expect(getAnnotationScopedKey(ptP1)).toBe("point:p1");
     expect(formatScopedAnnotationLabel(ptUnique, all)).toBe("P9");
+
+    // Deduplication renames cross-page duplicate Points and Notes to P<page>-<id>
+    const dupA = mk("pt-a", "point", "1", 1);
+    const dupB = mk("pt-b", "point", "1", 2);
+    const uniqueOtherDrawing = mk("pt-c", "point", "1", 1, "d-2");
+    const dedupedPts = deduplicateDrawingPointIds([
+      dupA,
+      dupB,
+      ptUnique,
+      uniqueOtherDrawing,
+    ]);
+    expect(dedupedPts.renamedCount).toBe(2);
+    expect(dedupedPts.dimensions.map((d) => d.name)).toEqual([
+      "P1-1",
+      "P2-1",
+      "P9",
+      "1",
+    ]);
+
+    const noteOtherDrawing = mk("n-other", "note", "1", 1, "d-2");
+    const noteUnique = mk("n-u", "note", "9", 1);
+    const dedupedNotes = deduplicateDrawingNoteIds([
+      noteP1,
+      noteP2,
+      noteUnique,
+      noteOtherDrawing,
+    ]);
+    expect(dedupedNotes.renamedCount).toBe(2);
+    expect(dedupedNotes.dimensions.map((d) => d.name)).toEqual([
+      "P1-1",
+      "P2-1",
+      "9",
+      "1",
+    ]);
+
+    // Clean list returns original reference without changes
+    const clean = deduplicateDrawingNoteIds(dedupedNotes.dimensions);
+    expect(clean.renamedCount).toBe(0);
+    expect(clean.dimensions).toBe(dedupedNotes.dimensions);
   });
 
   it("batch-duplicates selected annotations sequentially after the highest existing number", () => {
@@ -611,16 +655,16 @@ describe("dimensions", () => {
       ),
     ).toBeNull();
 
-    // Non-dimensional kind also validates Qty against linked point count
+    // Requirement kind also validates Qty against linked point count
     expect(
       getLinkedPointCountMismatch(
-        { kind: "non_dimensional", quantity: 1, linkedPointIds: ["p1", "p2"] },
+        { kind: "requirement", quantity: 1, linkedPointIds: ["p1", "p2"] },
         valid,
       ),
     ).toEqual({ linkedCount: 2, expectedQty: 1, direction: "more" });
     expect(
       getLinkedPointCountMismatch(
-        { kind: "non_dimensional", quantity: 2, linkedPointIds: ["p1", "p2"] },
+        { kind: "requirement", quantity: 2, linkedPointIds: ["p1", "p2"] },
         valid,
       ),
     ).toBeNull();
@@ -665,20 +709,328 @@ describe("dimensions", () => {
       ),
     ).toBeNull();
 
-    // Moving a point from set s1 to set s2 removes it from s1 and ensures linkedPointIds includes it
+    // findPointLinkedSet returns the owning set & 1-based index, or null when unassigned
+    const sets = [
+      { id: "s1", pointIds: ["p1", "p2"] },
+      { id: "s2", pointIds: [] },
+    ];
+    expect(findPointLinkedSet(sets, "p1")).toEqual({ set: sets[0], index: 1 });
+    expect(findPointLinkedSet(sets, "p3")).toBeNull();
+
+    // By default, adding a point already assigned to another set skips it (enforces uniqueness)
+    const guarded = assignPointsToLinkedSet(["p1", "p2"], sets, "s2", ["p2", "p3"]);
+    expect(guarded.linkedPointIds).toEqual(["p1", "p2", "p3"]);
+    expect(guarded.linkedPointSets).toEqual([
+      { id: "s1", pointIds: ["p1", "p2"] },
+      { id: "s2", pointIds: ["p3"] },
+    ]);
+
+    // With allowReassign: true (explicit chip-to-set drag), moving p2 from s1 to s2 removes it from s1
     const moved = assignPointsToLinkedSet(
       ["p1", "p2"],
-      [
-        { id: "s1", pointIds: ["p1", "p2"] },
-        { id: "s2", pointIds: [] },
-      ],
+      sets,
       "s2",
       ["p2", "p3"],
+      { allowReassign: true },
     );
     expect(moved.linkedPointIds).toEqual(["p1", "p2", "p3"]);
     expect(moved.linkedPointSets).toEqual([
       { id: "s1", pointIds: ["p1"] },
       { id: "s2", pointIds: ["p2", "p3"] },
     ]);
+  });
+});
+
+describe("computePointDragGhostPosition", () => {
+  it("offsets the ghost slightly to the top-right of the pointer in normal viewport space", () => {
+    expect(computePointDragGhostPosition(400, 300, 1280, 800)).toEqual({
+      left: 412,
+      top: 288,
+      alignRight: false,
+    });
+  });
+
+  it("flips to the left of the pointer near the right edge of the viewport", () => {
+    expect(computePointDragGhostPosition(1240, 300, 1280, 800)).toEqual({
+      left: 1228,
+      top: 288,
+      alignRight: true,
+    });
+  });
+
+  it("clamps vertical coordinates within the viewport bounds", () => {
+    expect(computePointDragGhostPosition(400, 6, 1280, 800)).toEqual({
+      left: 412,
+      top: 4,
+      alignRight: false,
+    });
+    expect(computePointDragGhostPosition(400, 795, 1280, 800)).toEqual({
+      left: 412,
+      top: 772,
+      alignRight: false,
+    });
+  });
+});
+
+describe("searchDimensions", () => {
+  const makeDim = (overrides: Partial<Dimension>): Dimension => ({
+    ...createDimension([], "drw-1", 1),
+    ...overrides,
+  });
+
+  const linearExact = makeDim({
+    id: "d-1",
+    name: "306",
+    dimensionType: "CTF",
+    nominal: "111.94",
+    upperTol: "0.10",
+    lowerTol: "-0.10",
+    notes: "Trackpad length",
+    marker: { drawingId: "drw-1", page: 3, x: 0.5, y: 0.5, width: 0.05, height: 0.05 },
+  });
+
+  const linearPrefix = makeDim({
+    id: "d-2",
+    name: "3060",
+    dimensionType: "SPC",
+    nominal: "24.5",
+    upperTol: "0.05",
+    lowerTol: "-0.05",
+    notes: "Corner radius",
+    marker: { drawingId: "drw-1", page: 1, x: 0.2, y: 0.2, width: 0.05, height: 0.05 },
+  });
+
+  const linearContains = makeDim({
+    id: "d-3",
+    name: "1306",
+    nominal: "8.00",
+    notes: "Slot width",
+  });
+
+  const gdtDim = makeDim({
+    id: "d-4",
+    kind: "gdt",
+    name: "G1",
+    gdt: {
+      symbol: "position",
+      diameterZone: true,
+      tolerance: "0.05",
+      materialCondition: "MMC",
+      datums: [
+        { datum: "A", materialCondition: "" },
+        { datum: "B", materialCondition: "MMC" },
+        { datum: "", materialCondition: "" },
+      ],
+    },
+  });
+
+  const pointDim = makeDim({
+    id: "d-5",
+    kind: "point",
+    name: "P1",
+    point: {
+      x: "12.34",
+      y: "56.78",
+      z: "0.00",
+      datums: ["A", "B", "C"],
+    },
+  });
+
+  const datumDim = makeDim({
+    id: "d-6",
+    kind: "datum",
+    name: "A",
+    notes: "Primary datum plane",
+  });
+
+  const allDims = [linearContains, linearPrefix, linearExact, gdtDim, pointDim, datumDim];
+
+  it("returns empty results for empty or whitespace-only queries", () => {
+    expect(searchDimensions(allDims, "")).toEqual({
+      dimensions: [],
+      totalCount: 0,
+    });
+    expect(searchDimensions(allDims, "   \t\n ")).toEqual({
+      dimensions: [],
+      totalCount: 0,
+    });
+  });
+
+  it("ranks exact name match > prefix name match > substring name match > other fields", () => {
+    const res = searchDimensions(allDims, "306");
+    expect(res.totalCount).toBe(3);
+    expect(res.dimensions.map((d) => d.id)).toEqual(["d-1", "d-2", "d-3"]);
+  });
+
+  it("matches across dimensionType, nominal, tolerance, notes, GD&T, point coords, and point group names", () => {
+    expect(searchDimensions(allDims, "ctf").dimensions.map((d) => d.id)).toEqual(["d-1"]);
+    expect(searchDimensions(allDims, "111.94").dimensions.map((d) => d.id)).toEqual(["d-1"]);
+    expect(searchDimensions(allDims, "trackpad").dimensions.map((d) => d.id)).toEqual(["d-1"]);
+    expect(searchDimensions(allDims, "position").dimensions.map((d) => d.id)).toEqual(["d-4"]);
+    expect(searchDimensions(allDims, "56.78").dimensions.map((d) => d.id)).toEqual(["d-5"]);
+
+    const grouped = searchDimensions(allDims, "Housing", {
+      pointGroups: [
+        {
+          id: "pg-1",
+          drawingId: "drw-1",
+          page: 1,
+          name: "Housing Boss",
+          pointIds: ["d-5"],
+          collapsed: false,
+        },
+      ],
+    });
+    expect(grouped.dimensions.map((d) => d.id)).toEqual(["d-5"]);
+  });
+
+  it("matches marker location strings including grid zone when pageGrids are provided", () => {
+    const res = searchDimensions(allDims, "P3-B2", {
+      pageGrids: [
+        {
+          page: 3,
+          xLines: [0.5],
+          yLines: [0.5],
+        },
+      ],
+    });
+    expect(res.dimensions.map((d) => d.id)).toEqual(["d-1"]);
+  });
+
+  it("supports case-insensitive multi-token AND matching", () => {
+    const res = searchDimensions(allDims, "linear trackpad 111.94");
+    expect(res.dimensions.map((d) => d.id)).toEqual(["d-1"]);
+
+    const noMatch = searchDimensions(allDims, "linear corner trackpad");
+    expect(noMatch).toEqual({ dimensions: [], totalCount: 0 });
+  });
+
+  it("caps returned dimensions at limit while preserving totalCount", () => {
+    const many = Array.from({ length: 10 }, (_, idx) =>
+      makeDim({ id: `m-${idx}`, name: `DIM-${idx}` }),
+    );
+    const res = searchDimensions(many, "DIM", { limit: 4 });
+    expect(res.totalCount).toBe(10);
+    expect(res.dimensions).toHaveLength(4);
+    expect(res.dimensions.map((d) => d.id)).toEqual(["m-0", "m-1", "m-2", "m-3"]);
+  });
+
+  it("filters dimensions by kind, placement, and review status while preserving alwaysIncludeIds", () => {
+    const dLinearPlaced = makeDim({
+      id: "lin-1",
+      kind: "linear",
+      marker: { drawingId: "drw-1", page: 1, x: 0.2, y: 0.2, width: 0.1, height: 0.05 },
+    });
+    const dGdtUnplaced = makeDim({
+      id: "gdt-1",
+      kind: "gdt",
+      marker: null,
+    });
+    const dNotePlacedFlagged = makeDim({
+      id: "note-1",
+      kind: "note",
+      marker: { drawingId: "drw-1", page: 1, x: 0.5, y: 0.5, width: 0.1, height: 0.05 },
+    });
+    const reviewResults = {
+      "gdt-1": { status: "flagged" },
+      "note-1": { status: "flagged" },
+    };
+    const list = [dLinearPlaced, dGdtUnplaced, dNotePlacedFlagged];
+
+    expect(isDimensionFilterActive(DEFAULT_DIMENSION_FILTER)).toBe(false);
+    expect(countActiveDimensionFilters(DEFAULT_DIMENSION_FILTER)).toBe(0);
+    expect(filterDimensions(list, DEFAULT_DIMENSION_FILTER)).toBe(list);
+
+    const byKind = {
+      ...DEFAULT_DIMENSION_FILTER,
+      kinds: ["linear", "note"] as const,
+    };
+    expect(
+      isDimensionFilterActive({ ...byKind, kinds: [...byKind.kinds] }),
+    ).toBe(true);
+    expect(
+      countActiveDimensionFilters({ ...byKind, kinds: [...byKind.kinds] }),
+    ).toBe(2);
+    expect(
+      filterDimensions(list, { ...byKind, kinds: [...byKind.kinds] }).map(
+        (d) => d.id,
+      ),
+    ).toEqual(["lin-1", "note-1"]);
+
+    expect(
+      filterDimensions(
+        list,
+        {
+          kinds: [],
+          dimensionTypes: [],
+          placement: "placed",
+          review: "flagged",
+        },
+        { reviewResults },
+      ).map((d) => d.id),
+    ).toEqual(["note-1"]);
+
+    expect(
+      filterDimensions(
+        list,
+        {
+          kinds: [],
+          dimensionTypes: [],
+          placement: "unplaced",
+          review: "all",
+        },
+        { reviewResults },
+      ).map((d) => d.id),
+    ).toEqual(["gdt-1"]);
+
+    expect(
+      filterDimensions(
+        list,
+        {
+          kinds: [],
+          dimensionTypes: [],
+          placement: "all",
+          review: "clean",
+        },
+        { reviewResults },
+      ).map((d) => d.id),
+    ).toEqual(["lin-1"]);
+
+    expect(
+      filterDimensions(
+        list,
+        {
+          kinds: ["linear"],
+          dimensionTypes: [],
+          placement: "placed",
+          review: "clean",
+        },
+        { alwaysIncludeIds: new Set(["gdt-1"]), reviewResults },
+      ).map((d) => d.id),
+    ).toEqual(["lin-1", "gdt-1"]);
+  });
+
+  it("collects unique dimensionTypes and filters case-insensitively by dimensionType", () => {
+    const dims = [
+      makeDim({ id: "a", dimensionType: " FAI " }),
+      makeDim({ id: "b", dimensionType: "cpk" }),
+      makeDim({ id: "c", dimensionType: "fai" }),
+      makeDim({ id: "d", dimensionType: "" }),
+    ];
+
+    expect(collectAvailableDimensionTypes(dims)).toEqual(["cpk", "FAI"]);
+
+    const byType = {
+      ...DEFAULT_DIMENSION_FILTER,
+      dimensionTypes: ["fai"],
+    };
+    expect(isDimensionFilterActive(byType)).toBe(true);
+    expect(countActiveDimensionFilters(byType)).toBe(1);
+    expect(filterDimensions(dims, byType).map((d) => d.id)).toEqual(["a", "c"]);
+    expect(
+      filterDimensions(dims, byType, {
+        alwaysIncludeIds: new Set(["d"]),
+      }).map((d) => d.id),
+    ).toEqual(["a", "c", "d"]);
   });
 });
