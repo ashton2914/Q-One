@@ -1464,3 +1464,69 @@ async fn supply_chain_teams_roles_and_part_subtree_isolation_e2e() {
     assert_eq!(admin_parts.len(), 4);
     assert_eq!(admin_parts.iter().find(|p| p["id"] == "sub").unwrap()["parentId"], "sys");
 }
+
+#[tokio::test]
+async fn initial_admin_web_setup_bootstrap_and_lockout() {
+    let dir = tempdir().unwrap();
+    let cfg = load_or_init_config(&dir.path().join("config.json"), dir.path()).unwrap();
+    let (id_key, fp) = load_or_create_identity_key(dir.path()).unwrap();
+    let db = Db::open(dir.path()).unwrap();
+    let state = Arc::new(ServerState::new(cfg, id_key, db));
+    let app = build_router(state);
+
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let addr = listener.local_addr().unwrap();
+    tokio::spawn(async move {
+        axum::serve(listener, app).await.unwrap();
+    });
+    let base_url = format!("http://{addr}");
+
+    let (mut client, _) = E2eeTestClient::connect(&base_url, Some(&fp)).await;
+
+    // Fresh server has no admin and is locked
+    let (st, info) = client.call("server.info", json!({})).await;
+    assert_eq!(st, 200);
+    assert_eq!(info["result"]["hasAdmin"], false);
+    assert_eq!(info["result"]["serverLocked"], true);
+
+    // First-run bootstrap via admin.setup succeeds, unlocks, and logs in
+    let (st, setup_res) = client
+        .call(
+            "admin.setup",
+            json!({
+                "username": "rootadmin",
+                "displayName": "Root Admin",
+                "password": "SetupPassword123!"
+            }),
+        )
+        .await;
+    assert_eq!(st, 200);
+    assert_eq!(setup_res["result"]["user"]["username"], "rootadmin");
+    assert_eq!(setup_res["result"]["user"]["isServerAdmin"], true);
+    let token = setup_res["result"]["token"].as_str().unwrap().to_string();
+    client.auth_token = Some(token);
+
+    // server.info now reports hasAdmin: true and serverLocked: false
+    let (st, info_after) = client.call("server.info", json!({})).await;
+    assert_eq!(st, 200);
+    assert_eq!(info_after["result"]["hasAdmin"], true);
+    assert_eq!(info_after["result"]["serverLocked"], false);
+
+    // Subsequent admin.setup calls are rejected with 403
+    let (st, dup_res) = client
+        .call(
+            "admin.setup",
+            json!({
+                "username": "attacker",
+                "password": "OtherPassword123!"
+            }),
+        )
+        .await;
+    assert_eq!(st, 403);
+    assert!(dup_res["error"].as_str().unwrap().contains("already exists"));
+
+    // Authenticated session works immediately
+    let (st, me_res) = client.call("auth.me", json!({})).await;
+    assert_eq!(st, 200);
+    assert_eq!(me_res["result"]["username"], "rootadmin");
+}
