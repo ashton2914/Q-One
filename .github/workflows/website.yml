@@ -1,16 +1,6 @@
 name: Deploy Website
 
 on:
-  push:
-    branches:
-      - main
-    paths:
-      - "website/**"
-      - "docs/guide/**"
-      - "assets/brand/**"
-      - ".github/workflows/website.yml"
-  release:
-    types: [published]
   workflow_dispatch:
 
 permissions:
