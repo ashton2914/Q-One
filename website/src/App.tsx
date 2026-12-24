@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useState } from "react";
 import { BlueprintBackdrop } from "./components/BlueprintBackdrop";
 import { TopNav } from "./components/TopNav";
+import { AboutStage } from "./components/AboutStage";
 import { ProductStage } from "./components/ProductStage";
 import { DocPage } from "./components/DocPage";
 import { parseGuideSlug, resolveLocalizedSlug } from "./lib/docs";
@@ -64,6 +65,9 @@ export function App() {
       } else {
         setRoute(parseHashRoute(nextHash));
       }
+      if (typeof window !== "undefined") {
+        window.scrollTo(0, 0);
+      }
     },
     [locale],
   );
@@ -115,12 +119,18 @@ export function App() {
             locale={locale}
             onSelectDoc={(slug) => navigate("doc", slug)}
           />
+        ) : route.tab === "about" ? (
+          <AboutStage
+            locale={locale}
+            onNavigate={(tab) => navigate(tab)}
+          />
         ) : (
           <ProductStage
             tab={route.tab}
             locale={locale}
             deploymentDocSlug={deploymentDocSlug}
             onOpenDeploymentDoc={() => navigate("doc", deploymentDocSlug)}
+            onOpenServer={() => navigate("server")}
           />
         )}
       </main>

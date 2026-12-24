@@ -26,6 +26,7 @@ export function TopNav({
   const langContainerRef = useRef<HTMLDivElement>(null);
 
   const navTabs: Array<{ id: TabId; label: string }> = [
+    { id: "about", label: messages.navAbout },
     { id: "desktop", label: messages.navDesktop },
     { id: "server", label: messages.navServer },
     { id: "sfc", label: messages.navSfc },
@@ -66,10 +67,10 @@ export function TopNav({
     <header className="sticky top-0 z-40 border-b border-border-subtle bg-surface-chrome/90 backdrop-blur-sm">
       <div className="mx-auto flex h-14 max-w-6xl items-center justify-between gap-2 px-4 sm:px-6">
         <a
-          href={buildHashRoute("desktop")}
+          href={buildHashRoute("about")}
           onClick={(e) => {
             e.preventDefault();
-            onNavigate("desktop");
+            onNavigate("about");
           }}
           className="flex shrink-0 items-center gap-2.5 text-sm font-semibold tracking-tight text-ink-primary transition-colors hover:text-white"
         >
