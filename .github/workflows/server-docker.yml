@@ -4,7 +4,7 @@ on:
   workflow_dispatch:
     inputs:
       tag:
-        description: "Image tag to publish (defaults to crates/qone-server/Cargo.toml version)"
+        description: "Optional custom image tag (defaults to Cargo.toml version on main, or <version>-dev.<sha> on dev)"
         required: false
         type: string
 
@@ -40,14 +40,28 @@ jobs:
           INPUT_TAG: ${{ inputs.tag }}
         run: |
           IMAGE="ghcr.io/$(echo "${{ github.repository_owner }}" | tr '[:upper:]' '[:lower:]')/q-one-server"
-          TAG="${INPUT_TAG}"
-          if [ -z "$TAG" ]; then
-            TAG="$(grep -m1 '^version = ' crates/qone-server/Cargo.toml | cut -d'"' -f2)"
+          BRANCH="${GITHUB_REF_NAME}"
+          SHORT_SHA="${GITHUB_SHA::7}"
+          BASE_VERSION="$(grep -m1 '^version = ' crates/qone-server/Cargo.toml | cut -d'"' -f2)"
+
+          if [ "$BRANCH" = "main" ]; then
+            TAG="${INPUT_TAG:-$BASE_VERSION}"
+            TAGS="${IMAGE}:${TAG}"
+            if [[ "$TAG" != *-* && "$TAG" != "latest" && "$TAG" != "stable" ]]; then
+              TAGS="${TAGS},${IMAGE}:stable,${IMAGE}:latest"
+            fi
+          elif [ "$BRANCH" = "dev" ]; then
+            TAG="${INPUT_TAG:-${BASE_VERSION}-dev.${SHORT_SHA}}"
+            TAGS="${IMAGE}:${TAG}"
+            if [ "$TAG" != "dev" ]; then
+              TAGS="${TAGS},${IMAGE}:dev"
+            fi
+          else
+            SAFE_BRANCH="$(echo "$BRANCH" | tr '/_' '--' | tr -cd '[:alnum:].-')"
+            TAG="${INPUT_TAG:-${BASE_VERSION}-${SAFE_BRANCH}.${SHORT_SHA}}"
+            TAGS="${IMAGE}:${TAG}"
           fi
-          TAGS="${IMAGE}:${TAG}"
-          if [[ "$TAG" != *-* && "$TAG" != "latest" ]]; then
-            TAGS="${TAGS},${IMAGE}:latest"
-          fi
+
           echo "image=${IMAGE}" >> "$GITHUB_OUTPUT"
           echo "tags=${TAGS}" >> "$GITHUB_OUTPUT"
 
