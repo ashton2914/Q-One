@@ -30,9 +30,11 @@ import type {
 import {
   METROLOGY_CONSTRAINT_STATES,
   addMetrologyStep,
+  insertMetrologyStepsAfter,
   moveMetrologyStep,
   nextMetrologyPlanName,
   removeMetrologyStep,
+  splitPastedMetrologySteps,
   updateMetrologyStep,
 } from "../lib/metrology";
 import { confirmAction } from "../lib/confirm";
@@ -48,7 +50,7 @@ import {
   type MetrologyMentionCandidate,
 } from "../lib/metrologyMentions";
 import { useI18n } from "../contexts/I18nContext";
-import { Button, FloatingMenu, IconButton, Input } from "./ui";
+import { Button, FloatingMenu, IconButton, Input, Modal } from "./ui";
 
 export interface MetrologyProcessQuadrantHandle {
   insertMentionCandidate: (candidate: MetrologyMentionCandidate) => boolean;
@@ -67,6 +69,8 @@ export type MetrologyProcessQuadrantProps = (
     }
 ) & {
   readOnly?: boolean;
+  activePlanId?: string | null;
+  onActivePlanIdChange?: (planId: string | null) => void;
   mentionCandidates?: readonly MetrologyMentionCandidate[];
   onStepEditingChange?: (active: boolean) => void;
   onClickMtdMention?: (
@@ -122,10 +126,19 @@ export const MetrologyProcessQuadrant = forwardRef<
     MetrologyStepMention[]
   >([]);
 
-  const [activePlanId, setActivePlanId] = useState<string | null>(() => {
+  const [internalActivePlanId, setInternalActivePlanId] = useState<string | null>(() => {
     const firstSelected = props.plans.find((p) => p.selected);
     return firstSelected?.id ?? props.plans[0]?.id ?? null;
   });
+  const activePlanId =
+    props.activePlanId !== undefined ? props.activePlanId : internalActivePlanId;
+  const setActivePlanId = (planId: string | null) => {
+    if (props.onActivePlanIdChange) {
+      props.onActivePlanIdChange(planId);
+    } else {
+      setInternalActivePlanId(planId);
+    }
+  };
   const [renamingPlanId, setRenamingPlanId] = useState<string | null>(null);
   const [renamingPlanValue, setRenamingPlanValue] = useState("");
   const renamePlanInputRef = useRef<HTMLInputElement>(null);
@@ -160,6 +173,20 @@ export const MetrologyProcessQuadrant = forwardRef<
     x: number;
     y: number;
     width: number;
+  } | null>(null);
+
+  const [outputTypeMenuPos, setOutputTypeMenuPos] = useState<{
+    x: number;
+    y: number;
+    width: number;
+  } | null>(null);
+
+  const [pendingPaste, setPendingPaste] = useState<{
+    target: MentionTarget;
+    rawText: string;
+    lines: string[];
+    selectionStart: number;
+    selectionEnd: number;
   } | null>(null);
 
   const [mentionPopup, setMentionPopup] = useState<{
@@ -208,6 +235,20 @@ export const MetrologyProcessQuadrant = forwardRef<
       window.removeEventListener("keydown", onKeyDown);
     };
   }, [constraintMenuPos]);
+
+  useEffect(() => {
+    if (!outputTypeMenuPos) return;
+    const onPointerDown = () => setOutputTypeMenuPos(null);
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === "Escape") setOutputTypeMenuPos(null);
+    };
+    window.addEventListener("pointerdown", onPointerDown);
+    window.addEventListener("keydown", onKeyDown);
+    return () => {
+      window.removeEventListener("pointerdown", onPointerDown);
+      window.removeEventListener("keydown", onKeyDown);
+    };
+  }, [outputTypeMenuPos]);
 
   useEffect(() => {
     if (!mentionPopup) return;
@@ -270,6 +311,7 @@ export const MetrologyProcessQuadrant = forwardRef<
         equipmentName: "",
         fixtureName: "",
         steps: [],
+        figures: [],
       };
       props.onChangePlans([...props.plans, nextPlan]);
     } else {
@@ -278,8 +320,10 @@ export const MetrologyProcessQuadrant = forwardRef<
         name,
         selected: false,
         gageName: "",
+        fixtureName: "",
         inspectionFrequency: "",
         steps: [],
+        figures: [],
       };
       props.onChangePlans([...props.plans, nextPlan]);
     }
@@ -342,10 +386,12 @@ export const MetrologyProcessQuadrant = forwardRef<
     if (!target) return;
     const hasContent =
       target.steps.length > 0 ||
+      (target.figures?.length ?? 0) > 0 ||
       (props.mode === "lab"
         ? (target as MetrologyLabPlan).equipmentName.trim().length > 0 ||
           (target as MetrologyLabPlan).fixtureName.trim().length > 0
         : (target as MetrologyGagePlan).gageName.trim().length > 0 ||
+          ((target as MetrologyGagePlan).fixtureName ?? "").trim().length > 0 ||
           ((target as MetrologyGagePlan).inspectionFrequency ?? "").trim().length > 0);
     if (hasContent) {
       const ok = await confirmAction(
@@ -395,9 +441,124 @@ export const MetrologyProcessQuadrant = forwardRef<
   };
 
   const autoResizeTextarea = (el: HTMLTextAreaElement | null) => {
-    if (!el) return;
+    if (!el || el.clientWidth === 0) return;
     el.style.height = "auto";
-    el.style.height = `${el.scrollHeight}px`;
+    if (el.scrollHeight > 0) {
+      el.style.height = `${Math.max(28, el.scrollHeight)}px`;
+    }
+  };
+
+  const handleStepPaste = (
+    e: React.ClipboardEvent<HTMLTextAreaElement>,
+    target: MentionTarget,
+  ) => {
+    if (props.readOnly) return;
+    const rawText = e.clipboardData.getData("text/plain");
+    if (!rawText) return;
+    const lines = splitPastedMetrologySteps(rawText);
+    if (lines.length < 2) return;
+    e.preventDefault();
+    const el = e.currentTarget;
+    setMentionPopup(null);
+    setPendingPaste({
+      target,
+      rawText,
+      lines,
+      selectionStart: el.selectionStart ?? el.value.length,
+      selectionEnd: el.selectionEnd ?? el.value.length,
+    });
+  };
+
+  const handlePasteAsSingleStep = () => {
+    if (!pendingPaste) return;
+    const { target, rawText, selectionStart, selectionEnd } = pendingPaste;
+    const singleLine = rawText.replace(/\r\n?/g, " ").replace(/\n+/g, " ");
+    setPendingPaste(null);
+
+    if (target.kind === "draft") {
+      const nextText =
+        draftStep.slice(0, selectionStart) +
+        singleLine +
+        draftStep.slice(selectionEnd);
+      const nextCursor = selectionStart + singleLine.length;
+      setDraftStep(nextText);
+      requestAnimationFrame(() => {
+        draftInputRef.current?.focus();
+        draftInputRef.current?.setSelectionRange(nextCursor, nextCursor);
+        autoResizeTextarea(draftInputRef.current);
+      });
+      return;
+    }
+
+    const nextText =
+      editingStepValue.slice(0, selectionStart) +
+      singleLine +
+      editingStepValue.slice(selectionEnd);
+    const nextCursor = selectionStart + singleLine.length;
+    setEditingStepValue(nextText);
+    requestAnimationFrame(() => {
+      stepEditInputRef.current?.focus();
+      stepEditInputRef.current?.setSelectionRange(nextCursor, nextCursor);
+      autoResizeTextarea(stepEditInputRef.current);
+    });
+  };
+
+  const handlePasteAsSplitSteps = () => {
+    if (!pendingPaste) return;
+    const { target, lines, selectionStart, selectionEnd } = pendingPaste;
+    setPendingPaste(null);
+
+    const buildSplitTexts = (currentText: string): string[] => {
+      const before = currentText.slice(0, selectionStart);
+      const after = currentText.slice(selectionEnd);
+      const out = [...lines];
+      if (out.length > 0) {
+        out[0] = `${before}${out[0]}`;
+        out[out.length - 1] = `${out[out.length - 1]}${after}`;
+      }
+      return out.map((s) => s.trim()).filter((s) => s.length > 0);
+    };
+
+    if (target.kind === "draft") {
+      const finalLines = buildSplitTexts(draftStep);
+      let nextSteps = [...steps];
+      for (const line of finalLines) {
+        nextSteps = addMetrologyStep(nextSteps, line);
+      }
+      updateSteps(nextSteps);
+      setDraftStep("");
+      setDraftMentions([]);
+      requestAnimationFrame(() => {
+        draftInputRef.current?.focus();
+        autoResizeTextarea(draftInputRef.current);
+      });
+      return;
+    }
+
+    const finalLines = buildSplitTexts(editingStepValue);
+    if (finalLines.length > 0) {
+      const [first, ...rest] = finalLines;
+      const pruned = pruneMetrologyStepMentions(first, editingStepMentions);
+      let nextSteps = updateMetrologyStep(steps, target.stepId, first, pruned);
+      if (rest.length > 0) {
+        nextSteps = insertMetrologyStepsAfter(nextSteps, target.stepId, rest);
+      }
+      updateSteps(nextSteps);
+    }
+    setEditingStepId(null);
+    setEditingStepMentions([]);
+  };
+
+  const handleCancelPendingPaste = () => {
+    const target = pendingPaste?.target ?? null;
+    setPendingPaste(null);
+    requestAnimationFrame(() => {
+      if (target?.kind === "draft") {
+        draftInputRef.current?.focus();
+      } else if (target?.kind === "step") {
+        stepEditInputRef.current?.focus();
+      }
+    });
   };
 
   const syncMentionState = (
@@ -622,12 +783,16 @@ export const MetrologyProcessQuadrant = forwardRef<
     activePlan?.outputType === "attribute" ? "attribute" : "variable";
 
   const handleSetOutputType = (nextType: MetrologyOutputType) => {
-    if (props.readOnly || currentOutputType === nextType) return;
+    if (props.readOnly || currentOutputType === nextType) {
+      setOutputTypeMenuPos(null);
+      return;
+    }
     if (props.mode === "lab") {
       updateActiveLabPlan((p) => ({ ...p, outputType: nextType }));
     } else {
       updateActiveGagePlan((p) => ({ ...p, outputType: nextType }));
     }
+    setOutputTypeMenuPos(null);
   };
 
   const constraintStateLabel = (state: MetrologyConstraintState): string => {
@@ -667,7 +832,7 @@ export const MetrologyProcessQuadrant = forwardRef<
   };
 
   return (
-    <section className="flex min-h-0 flex-col bg-surface-chrome">
+    <section className="flex min-h-0 min-w-0 flex-col bg-surface-chrome">
       {/* Quadrant Header */}
       <div className="flex h-9 shrink-0 items-center justify-between gap-2 border-b border-border-subtle px-3">
         <div className="flex items-center gap-2">
@@ -683,36 +848,6 @@ export const MetrologyProcessQuadrant = forwardRef<
           </span>
         </div>
         <div className="flex items-center gap-2">
-          {/* Output Type Toggle (Variable / Attribute) */}
-          <div
-            role="group"
-            aria-label={t("metrology.outputTypeLabel")}
-            className="flex items-center rounded border border-border-subtle bg-surface-canvas p-0.5"
-          >
-            {(["variable", "attribute"] as const).map((kind) => {
-              const active = currentOutputType === kind;
-              return (
-                <button
-                  key={kind}
-                  type="button"
-                  disabled={props.readOnly}
-                  aria-pressed={active}
-                  onClick={() => handleSetOutputType(kind)}
-                  className={`rounded px-1.5 py-0.5 font-mono text-[10px] transition-colors disabled:cursor-not-allowed disabled:opacity-60 ${
-                    active
-                      ? kind === "variable"
-                        ? "bg-emerald-950/70 text-emerald-300"
-                        : "bg-sky-950/70 text-sky-300"
-                      : "text-ink-subtle hover:text-ink-secondary"
-                  }`}
-                >
-                  {kind === "variable"
-                    ? t("metrology.outputVariable")
-                    : t("metrology.outputAttribute")}
-                </button>
-              );
-            })}
-          </div>
           <span className="rounded bg-surface-raised px-1.5 py-0.5 font-mono text-[10px] text-emerald-300">
             {t("metrology.planSelectedCount", {
               selected: selectedPlanCount,
@@ -837,10 +972,11 @@ export const MetrologyProcessQuadrant = forwardRef<
       </div>
 
       {/* Metadata Fields */}
-      <div className="grid shrink-0 grid-cols-3 gap-2.5 border-b border-border-subtle px-3 py-2.5">
-        {props.mode === "lab" ? (
-          <>
-            <label className="flex flex-col gap-1">
+      <div className="flex shrink-0 flex-col gap-2 border-b border-border-subtle px-3 py-2.5">
+        {/* Row 1: Equipment / Gage Name + Output Type */}
+        <div className="grid grid-cols-2 gap-2.5">
+          {props.mode === "lab" ? (
+            <label className="flex min-w-0 flex-col gap-1">
               <span className="text-[11px] text-ink-muted">
                 {t("metrology.equipmentName")}
               </span>
@@ -857,27 +993,8 @@ export const MetrologyProcessQuadrant = forwardRef<
                 }
               />
             </label>
-            <label className="flex flex-col gap-1">
-              <span className="text-[11px] text-ink-muted">
-                {t("metrology.fixtureName")}
-              </span>
-              <Input
-                surface="on-chrome"
-                disabled={props.readOnly}
-                value={(activePlan as MetrologyLabPlan | undefined)?.fixtureName ?? ""}
-                placeholder={t("metrology.fixturePlaceholder")}
-                onChange={(e) =>
-                  updateActiveLabPlan((p) => ({
-                    ...p,
-                    fixtureName: e.target.value,
-                  }))
-                }
-              />
-            </label>
-          </>
-        ) : (
-          <>
-            <label className="flex flex-col gap-1">
+          ) : (
+            <label className="flex min-w-0 flex-col gap-1">
               <span className="text-[11px] text-ink-muted">
                 {t("metrology.gageName")}
               </span>
@@ -894,100 +1011,214 @@ export const MetrologyProcessQuadrant = forwardRef<
                 }
               />
             </label>
-            <label className="flex flex-col gap-1">
+          )}
+
+          <div className="flex min-w-0 flex-col gap-1">
+            <span className="text-[11px] text-ink-muted">
+              {t("metrology.outputTypeLabel")}
+            </span>
+            <button
+              type="button"
+              disabled={props.readOnly}
+              aria-haspopup="menu"
+              aria-expanded={Boolean(outputTypeMenuPos)}
+              onClick={(e) => {
+                e.stopPropagation();
+                setConstraintMenuPos(null);
+                if (outputTypeMenuPos) {
+                  setOutputTypeMenuPos(null);
+                  return;
+                }
+                const rect = e.currentTarget.getBoundingClientRect();
+                setOutputTypeMenuPos({
+                  x: rect.left,
+                  y: rect.bottom + 4,
+                  width: rect.width,
+                });
+              }}
+              className="flex w-full items-center justify-between gap-1 rounded border border-border-control bg-surface-canvas px-2 py-1 text-left text-xs focus:border-border-focus focus:outline-none disabled:cursor-not-allowed disabled:opacity-60"
+            >
+              <span className="truncate text-ink-primary">
+                {currentOutputType === "variable"
+                  ? t("metrology.outputVariable")
+                  : t("metrology.outputAttribute")}
+              </span>
+              <ChevronDown className="h-3.5 w-3.5 shrink-0 text-ink-muted" />
+            </button>
+            {!props.readOnly && outputTypeMenuPos && (
+              <FloatingMenu
+                x={outputTypeMenuPos.x}
+                y={outputTypeMenuPos.y}
+                onPointerDown={(e) => e.stopPropagation()}
+                className="w-44 rounded-md border border-border-control bg-surface-chrome py-1 shadow-2xl"
+              >
+                {(["variable", "attribute"] as const).map((kind) => {
+                  const active = currentOutputType === kind;
+                  return (
+                    <button
+                      key={kind}
+                      type="button"
+                      onClick={() => handleSetOutputType(kind)}
+                      className={`flex w-full items-center px-2.5 py-1.5 text-left text-xs transition-colors ${
+                        active
+                          ? "bg-blue-950/50 text-blue-300"
+                          : "text-ink-secondary hover:bg-surface-raised hover:text-ink-primary"
+                      }`}
+                    >
+                      {kind === "variable"
+                        ? t("metrology.outputVariable")
+                        : t("metrology.outputAttribute")}
+                    </button>
+                  );
+                })}
+              </FloatingMenu>
+            )}
+          </div>
+        </div>
+
+        {/* Row 2: Fixture Name (+ Inspection Frequency for Gage) + Constraint State */}
+        <div
+          className={`grid gap-2.5 ${
+            props.mode === "lab" ? "grid-cols-2" : "grid-cols-3"
+          }`}
+        >
+          {props.mode === "lab" ? (
+            <label className="flex min-w-0 flex-col gap-1">
               <span className="text-[11px] text-ink-muted">
-                {t("metrology.inspectionFrequency")}
+                {t("metrology.fixtureName")}
               </span>
               <Input
                 surface="on-chrome"
                 disabled={props.readOnly}
-                value={(activePlan as MetrologyGagePlan | undefined)?.inspectionFrequency ?? ""}
-                placeholder={t("metrology.inspectionFrequencyPlaceholder")}
+                value={(activePlan as MetrologyLabPlan | undefined)?.fixtureName ?? ""}
+                placeholder={t("metrology.fixturePlaceholder")}
                 onChange={(e) =>
-                  updateActiveGagePlan((p) => ({
+                  updateActiveLabPlan((p) => ({
                     ...p,
-                    inspectionFrequency: e.target.value,
+                    fixtureName: e.target.value,
                   }))
                 }
               />
             </label>
-          </>
-        )}
-        <div className="flex flex-col gap-1">
-          <span className="text-[11px] text-ink-muted">
-            {t("metrology.constraintState")}
-          </span>
-          <button
-            type="button"
-            disabled={props.readOnly}
-            aria-haspopup="menu"
-            aria-expanded={Boolean(constraintMenuPos)}
-            onClick={(e) => {
-              e.stopPropagation();
-              if (constraintMenuPos) {
-                setConstraintMenuPos(null);
-                return;
-              }
-              const rect = e.currentTarget.getBoundingClientRect();
-              setConstraintMenuPos({
-                x: rect.left,
-                y: rect.bottom + 4,
-                width: rect.width,
-              });
-            }}
-            className="flex w-full items-center justify-between gap-1 rounded border border-border-control bg-surface-canvas px-2 py-1 text-left text-xs focus:border-border-focus focus:outline-none disabled:cursor-not-allowed disabled:opacity-60"
-          >
-            <span
-              className={
-                activePlan?.constraintState
-                  ? "truncate text-ink-primary"
-                  : "truncate text-ink-disabled"
-              }
-            >
-              {activePlan?.constraintState
-                ? constraintStateLabel(activePlan.constraintState)
-                : t("metrology.constraintStatePlaceholder")}
-            </span>
-            <ChevronDown className="h-3.5 w-3.5 shrink-0 text-ink-muted" />
-          </button>
-          {!props.readOnly && constraintMenuPos && (
-            <FloatingMenu
-              x={constraintMenuPos.x}
-              y={constraintMenuPos.y}
-              onPointerDown={(e) => e.stopPropagation()}
-              className="w-40 rounded-md border border-border-control bg-surface-chrome py-1 shadow-2xl"
-            >
-              {METROLOGY_CONSTRAINT_STATES.map((state) => {
-                const active = activePlan?.constraintState === state;
-                return (
-                  <button
-                    key={state}
-                    type="button"
-                    onClick={() => handleSetConstraintState(state)}
-                    className={`flex w-full items-center px-2.5 py-1.5 text-left text-xs transition-colors ${
-                      active
-                        ? "bg-blue-950/50 text-blue-300"
-                        : "text-ink-secondary hover:bg-surface-raised hover:text-ink-primary"
-                    }`}
-                  >
-                    {constraintStateLabel(state)}
-                  </button>
-                );
-              })}
-              {activePlan?.constraintState && (
-                <>
-                  <div className="my-1 border-t border-border-subtle" />
-                  <button
-                    type="button"
-                    onClick={() => handleSetConstraintState(undefined)}
-                    className="flex w-full items-center px-2.5 py-1.5 text-left text-xs text-ink-muted hover:bg-surface-raised hover:text-ink-primary"
-                  >
-                    {t("metrology.constraintStateClear")}
-                  </button>
-                </>
-              )}
-            </FloatingMenu>
+          ) : (
+            <>
+              <label className="flex min-w-0 flex-col gap-1">
+                <span className="text-[11px] text-ink-muted">
+                  {t("metrology.fixtureName")}
+                </span>
+                <Input
+                  surface="on-chrome"
+                  disabled={props.readOnly}
+                  value={(activePlan as MetrologyGagePlan | undefined)?.fixtureName ?? ""}
+                  placeholder={t("metrology.fixturePlaceholder")}
+                  onChange={(e) =>
+                    updateActiveGagePlan((p) => ({
+                      ...p,
+                      fixtureName: e.target.value,
+                    }))
+                  }
+                />
+              </label>
+              <label className="flex min-w-0 flex-col gap-1">
+                <span className="text-[11px] text-ink-muted">
+                  {t("metrology.inspectionFrequency")}
+                </span>
+                <Input
+                  surface="on-chrome"
+                  disabled={props.readOnly}
+                  value={
+                    (activePlan as MetrologyGagePlan | undefined)
+                      ?.inspectionFrequency ?? ""
+                  }
+                  placeholder={t("metrology.inspectionFrequencyPlaceholder")}
+                  onChange={(e) =>
+                    updateActiveGagePlan((p) => ({
+                      ...p,
+                      inspectionFrequency: e.target.value,
+                    }))
+                  }
+                />
+              </label>
+            </>
           )}
+
+          <div className="flex min-w-0 flex-col gap-1">
+            <span className="text-[11px] text-ink-muted">
+              {t("metrology.constraintState")}
+            </span>
+            <button
+              type="button"
+              disabled={props.readOnly}
+              aria-haspopup="menu"
+              aria-expanded={Boolean(constraintMenuPos)}
+              onClick={(e) => {
+                e.stopPropagation();
+                setOutputTypeMenuPos(null);
+                if (constraintMenuPos) {
+                  setConstraintMenuPos(null);
+                  return;
+                }
+                const rect = e.currentTarget.getBoundingClientRect();
+                setConstraintMenuPos({
+                  x: rect.left,
+                  y: rect.bottom + 4,
+                  width: rect.width,
+                });
+              }}
+              className="flex w-full items-center justify-between gap-1 rounded border border-border-control bg-surface-canvas px-2 py-1 text-left text-xs focus:border-border-focus focus:outline-none disabled:cursor-not-allowed disabled:opacity-60"
+            >
+              <span
+                className={
+                  activePlan?.constraintState
+                    ? "truncate text-ink-primary"
+                    : "truncate text-ink-disabled"
+                }
+              >
+                {activePlan?.constraintState
+                  ? constraintStateLabel(activePlan.constraintState)
+                  : t("metrology.constraintStatePlaceholder")}
+              </span>
+              <ChevronDown className="h-3.5 w-3.5 shrink-0 text-ink-muted" />
+            </button>
+            {!props.readOnly && constraintMenuPos && (
+              <FloatingMenu
+                x={constraintMenuPos.x}
+                y={constraintMenuPos.y}
+                onPointerDown={(e) => e.stopPropagation()}
+                className="w-40 rounded-md border border-border-control bg-surface-chrome py-1 shadow-2xl"
+              >
+                {METROLOGY_CONSTRAINT_STATES.map((state) => {
+                  const active = activePlan?.constraintState === state;
+                  return (
+                    <button
+                      key={state}
+                      type="button"
+                      onClick={() => handleSetConstraintState(state)}
+                      className={`flex w-full items-center px-2.5 py-1.5 text-left text-xs transition-colors ${
+                        active
+                          ? "bg-blue-950/50 text-blue-300"
+                          : "text-ink-secondary hover:bg-surface-raised hover:text-ink-primary"
+                      }`}
+                    >
+                      {constraintStateLabel(state)}
+                    </button>
+                  );
+                })}
+                {activePlan?.constraintState && (
+                  <>
+                    <div className="my-1 border-t border-border-subtle" />
+                    <button
+                      type="button"
+                      onClick={() => handleSetConstraintState(undefined)}
+                      className="flex w-full items-center px-2.5 py-1.5 text-left text-xs text-ink-muted hover:bg-surface-raised hover:text-ink-primary"
+                    >
+                      {t("metrology.constraintStateClear")}
+                    </button>
+                  </>
+                )}
+              </FloatingMenu>
+            )}
+          </div>
         </div>
       </div>
 
@@ -1000,7 +1231,7 @@ export const MetrologyProcessQuadrant = forwardRef<
           </span>
         </div>
 
-        <div className="flex flex-col gap-1.5">
+        <div className="flex shrink-0 flex-col gap-1.5">
           {steps.map((step, index) => {
             const isEditing = editingStepId === step.id;
             const segments = parseMetrologyStepSegments(
@@ -1011,7 +1242,7 @@ export const MetrologyProcessQuadrant = forwardRef<
             return (
               <div
                 key={step.id}
-                className="group flex items-center gap-1.5 rounded border border-border-subtle bg-surface-canvas/50 px-2 py-1"
+                className="group flex w-full shrink-0 items-center gap-1.5 rounded border border-border-subtle bg-surface-canvas/50 px-2 py-1"
               >
                 <span className="w-5 shrink-0 font-mono text-[10px] text-ink-subtle">
                   {String(index + 1).padStart(2, "0")}
@@ -1027,6 +1258,9 @@ export const MetrologyProcessQuadrant = forwardRef<
                       focusedTargetRef.current = { kind: "step", stepId: step.id };
                       props.onStepEditingChange?.(true);
                     }}
+                    onPaste={(e) =>
+                      handleStepPaste(e, { kind: "step", stepId: step.id })
+                    }
                     onChange={(e) => {
                       const val = e.target.value;
                       setEditingStepValue(val);
@@ -1041,7 +1275,7 @@ export const MetrologyProcessQuadrant = forwardRef<
                         focusedTargetRef.current = null;
                         props.onStepEditingChange?.(false);
                       }
-                      if (!mentionPopup) {
+                      if (!mentionPopup && !pendingPaste) {
                         commitInlineStepEdit();
                       }
                     }}
@@ -1058,7 +1292,7 @@ export const MetrologyProcessQuadrant = forwardRef<
                         setMentionPopup(null);
                       }
                     }}
-                    className="min-w-0 flex-1 resize-none overflow-hidden rounded border border-border-focus bg-surface-chrome px-1.5 py-0.5 text-xs leading-4 text-ink-primary outline-none"
+                    className="min-h-[28px] w-full min-w-0 flex-1 resize-none overflow-hidden rounded border border-border-focus bg-surface-chrome px-1.5 py-1 text-xs leading-4 text-ink-primary outline-none"
                   />
                 ) : (
                   <div
@@ -1119,7 +1353,7 @@ export const MetrologyProcessQuadrant = forwardRef<
                   </div>
                 )}
 
-                {!props.readOnly && (
+                {!props.readOnly && !isEditing && (
                   <div className="flex shrink-0 items-center gap-0.5 opacity-0 transition-opacity group-hover:opacity-100 focus-within:opacity-100">
                     <IconButton
                       variant="ghost"
@@ -1174,7 +1408,7 @@ export const MetrologyProcessQuadrant = forwardRef<
 
         {/* Add Next Step Input */}
         {!props.readOnly && (
-          <div className="mt-2 flex items-start gap-1.5">
+          <div className="mt-2 flex w-full shrink-0 items-start gap-1.5">
             <textarea
               ref={draftInputRef}
               rows={1}
@@ -1190,6 +1424,7 @@ export const MetrologyProcessQuadrant = forwardRef<
                   props.onStepEditingChange?.(false);
                 }
               }}
+              onPaste={(e) => handleStepPaste(e, { kind: "draft" })}
               onChange={(e) => {
                 const val = e.target.value;
                 setDraftStep(val);
@@ -1204,11 +1439,12 @@ export const MetrologyProcessQuadrant = forwardRef<
                   handleAddStep();
                 }
               }}
-              className="min-w-0 flex-1 resize-none overflow-hidden rounded border border-border-control bg-surface-canvas px-2 py-1 text-xs leading-4 text-ink-primary placeholder:text-ink-disabled focus:border-border-focus focus:outline-none"
+              className="min-h-[28px] w-full min-w-0 flex-1 resize-none overflow-hidden rounded border border-border-control bg-surface-canvas px-2 py-1 text-xs leading-4 text-ink-primary placeholder:text-ink-disabled focus:border-border-focus focus:outline-none"
             />
             <Button
               variant="secondary"
               size="xs"
+              className="shrink-0"
               disabled={!draftStep.trim()}
               onClick={handleAddStep}
             >
@@ -1310,6 +1546,65 @@ export const MetrologyProcessQuadrant = forwardRef<
           )}
         </FloatingMenu>
       )}
+      {/* Multi-line Paste Confirmation Modal */}
+      <Modal
+        open={Boolean(pendingPaste)}
+        onClose={handleCancelPendingPaste}
+        title={t("metrology.multiLinePasteTitle")}
+        size="sm"
+      >
+        {pendingPaste && (
+          <div className="flex flex-col gap-3 p-4">
+            <p className="text-xs leading-relaxed text-ink-secondary">
+              {t("metrology.multiLinePasteDesc", {
+                count: pendingPaste.lines.length,
+              })}
+            </p>
+            <div className="flex max-h-36 flex-col gap-1 overflow-y-auto rounded border border-border-subtle bg-surface-canvas p-2 font-mono text-[11px] text-ink-secondary">
+              {pendingPaste.lines.slice(0, 5).map((line, idx) => (
+                <div key={idx} className="flex items-baseline gap-2 truncate">
+                  <span className="shrink-0 text-ink-subtle">
+                    {String(idx + 1).padStart(2, "0")}
+                  </span>
+                  <span className="truncate">{line}</span>
+                </div>
+              ))}
+              {pendingPaste.lines.length > 5 && (
+                <div className="text-[10px] text-ink-subtle">
+                  {t("metrology.multiLinePasteMore", {
+                    count: pendingPaste.lines.length - 5,
+                  })}
+                </div>
+              )}
+            </div>
+            <div className="flex items-center justify-end gap-2 pt-1">
+              <Button
+                variant="ghost"
+                size="sm"
+                onClick={handleCancelPendingPaste}
+              >
+                {t("common.cancel")}
+              </Button>
+              <Button
+                variant="secondary"
+                size="sm"
+                onClick={handlePasteAsSingleStep}
+              >
+                {t("metrology.multiLinePasteSingle")}
+              </Button>
+              <Button
+                variant="primary"
+                size="sm"
+                onClick={handlePasteAsSplitSteps}
+              >
+                {t("metrology.multiLinePasteSplit", {
+                  count: pendingPaste.lines.length,
+                })}
+              </Button>
+            </div>
+          </div>
+        )}
+      </Modal>
     </section>
   );
 });

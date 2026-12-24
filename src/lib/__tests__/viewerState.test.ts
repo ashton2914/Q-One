@@ -16,6 +16,7 @@ import {
   detectWheelZoomInputMode,
   findMostVisiblePage,
   isMiddleMouseButton,
+  resolveDrawingToolbarCompact,
   resolvePdfViewportCursorClass,
   resolvePreviewKeyAction,
   resolveViewerKeyAction,
@@ -864,5 +865,49 @@ describe("viewerState review fixes", () => {
         viewerTool: "text",
       }),
     ).toBe("cursor-default");
+  });
+
+  it("collapses Drawing top toolbar labels deterministically when space is tight", () => {
+    expect(
+      resolveDrawingToolbarCompact({
+        toolbarWidth: 0,
+        visibleToolCount: 6,
+        hasFocusPill: false,
+      }),
+    ).toBe(false);
+
+    // 6 tools => 420 + 6*82 = 912
+    expect(
+      resolveDrawingToolbarCompact({
+        toolbarWidth: 960,
+        visibleToolCount: 6,
+        hasFocusPill: false,
+      }),
+    ).toBe(false);
+    expect(
+      resolveDrawingToolbarCompact({
+        toolbarWidth: 880,
+        visibleToolCount: 6,
+        hasFocusPill: false,
+      }),
+    ).toBe(true);
+
+    // Focus pill adds 150px => 1062
+    expect(
+      resolveDrawingToolbarCompact({
+        toolbarWidth: 1000,
+        visibleToolCount: 6,
+        hasFocusPill: true,
+      }),
+    ).toBe(true);
+
+    // Fewer visible tools require less width (2 tools => 584)
+    expect(
+      resolveDrawingToolbarCompact({
+        toolbarWidth: 620,
+        visibleToolCount: 2,
+        hasFocusPill: false,
+      }),
+    ).toBe(false);
   });
 });

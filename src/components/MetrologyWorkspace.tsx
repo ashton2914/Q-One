@@ -35,7 +35,9 @@ import {
 } from "../lib/measurements";
 import {
   addDimensionsToMetrologyDesign,
+  applyGagePlanFigures,
   applyGagePlans,
+  applyLabPlanFigures,
   applyLabPlans,
   buildMetrologyDimensionHeaderInfo,
   collectEntryCircles,
@@ -52,7 +54,9 @@ import {
   nextMetrologyDesignName,
   previewMetrologyDesignRebind,
   removeDimensionsFromMetrologyDesign,
+  resolveGagePlanFigures,
   resolveGagePlans,
+  resolveLabPlanFigures,
   resolveLabPlans,
   updateMetrologyDimensionEntry,
   type MetrologyFilterStatus,
@@ -692,6 +696,50 @@ export const MetrologyWorkspace = memo(function MetrologyWorkspace({
     return getOrCreateMetrologyDimensionEntry(activeDesign, activeDimension.id);
   }, [activeDesign, activeDimension]);
 
+  const [activeLabPlanId, setActiveLabPlanId] = useState<string | null>(null);
+  const [activeGagePlanId, setActiveGagePlanId] = useState<string | null>(null);
+
+  useEffect(() => {
+    setActiveLabPlanId(null);
+    setActiveGagePlanId(null);
+  }, [activeDesign?.id, activeDimension?.id]);
+
+  const labPlans = useMemo(
+    () => (currentEntry ? resolveLabPlans(currentEntry) : []),
+    [currentEntry],
+  );
+  const gagePlans = useMemo(
+    () => (currentEntry ? resolveGagePlans(currentEntry) : []),
+    [currentEntry],
+  );
+
+  const activeLabPlan = useMemo(
+    () =>
+      labPlans.find((p) => p.id === activeLabPlanId) ??
+      labPlans.find((p) => p.selected) ??
+      labPlans[0] ??
+      null,
+    [activeLabPlanId, labPlans],
+  );
+  const activeGagePlan = useMemo(
+    () =>
+      gagePlans.find((p) => p.id === activeGagePlanId) ??
+      gagePlans.find((p) => p.selected) ??
+      gagePlans[0] ??
+      null,
+    [activeGagePlanId, gagePlans],
+  );
+
+  const activeLabPlanFigures = useMemo(() => {
+    if (!currentEntry || !activeLabPlan) return [];
+    return resolveLabPlanFigures(currentEntry, activeLabPlan.id);
+  }, [activeLabPlan, currentEntry]);
+
+  const activeGagePlanFigures = useMemo(() => {
+    if (!currentEntry || !activeGagePlan) return [];
+    return resolveGagePlanFigures(currentEntry, activeGagePlan.id);
+  }, [activeGagePlan, currentEntry]);
+
   const allDimensionPoints = useMemo(
     () => (currentEntry ? collectEntryPoints(currentEntry) : []),
     [currentEntry],
@@ -759,12 +807,18 @@ export const MetrologyWorkspace = memo(function MetrologyWorkspace({
   const allEntryFigures = useMemo(() => {
     if (!currentEntry || !activeDesign) return [];
     const labFigs = ensureDefaultLabDrawingFigures({
-      figures: currentEntry.labFigures,
+      figures: activeLabPlanFigures,
       dimension: activeDimension,
       boundDrawingId: activeDesign.drawingId,
     });
-    return [...labFigs, ...currentEntry.gageFigures];
-  }, [activeDesign, activeDimension, currentEntry]);
+    return [...labFigs, ...activeGagePlanFigures];
+  }, [
+    activeDesign,
+    activeDimension,
+    activeGagePlanFigures,
+    activeLabPlanFigures,
+    currentEntry,
+  ]);
 
   const mentionCandidates = useMemo(
     () =>
@@ -774,11 +828,15 @@ export const MetrologyWorkspace = memo(function MetrologyWorkspace({
         drawingPoints: activeDrawingPoints,
         drawingNotes: activeDrawingNotes,
         pointGroups: activeDrawingPointGroups,
+        labFigures: activeLabPlanFigures,
+        gageFigures: activeGagePlanFigures,
       }),
     [
       activeDrawingNotes,
       activeDrawingPointGroups,
       activeDrawingPoints,
+      activeGagePlanFigures,
+      activeLabPlanFigures,
       allScopedDimensions,
       currentEntry,
     ],
@@ -855,12 +913,12 @@ export const MetrologyWorkspace = memo(function MetrologyWorkspace({
     const labFigs =
       currentEntry && activeDesign
         ? ensureDefaultLabDrawingFigures({
-            figures: currentEntry.labFigures,
+            figures: activeLabPlanFigures,
             dimension: activeDimension,
             boundDrawingId: activeDesign.drawingId,
           })
         : [];
-    const gageFigs = currentEntry?.gageFigures ?? [];
+    const gageFigs = activeGagePlanFigures;
     const ordered =
       clickedMode === "lab"
         ? [
@@ -953,12 +1011,12 @@ export const MetrologyWorkspace = memo(function MetrologyWorkspace({
 
       const labFigs = currentEntry
         ? ensureDefaultLabDrawingFigures({
-            figures: currentEntry.labFigures,
+            figures: activeLabPlanFigures,
             dimension: activeDimension,
             boundDrawingId: activeDesign.drawingId,
           })
         : [];
-      const gageFigs = currentEntry?.gageFigures ?? [];
+      const gageFigs = activeGagePlanFigures;
       const ordered =
         clickedMode === "lab"
           ? [
@@ -1859,7 +1917,9 @@ export const MetrologyWorkspace = memo(function MetrologyWorkspace({
                   key={`${activeDesign.id}:${activeDimension.id}:lab`}
                   mode="lab"
                   readOnly={readOnly || Boolean(activeDesign.locked)}
-                  plans={resolveLabPlans(currentEntry)}
+                  plans={labPlans}
+                  activePlanId={activeLabPlan?.id ?? null}
+                  onActivePlanIdChange={setActiveLabPlanId}
                   mentionCandidates={mentionCandidates}
                   onStepEditingChange={handleLabStepEditingChange}
                   onClickMtdMention={(c) => handleClickMtdMention(c, "lab")}
@@ -1875,7 +1935,9 @@ export const MetrologyWorkspace = memo(function MetrologyWorkspace({
                   key={`${activeDesign.id}:${activeDimension.id}:gage`}
                   mode="gage"
                   readOnly={readOnly || Boolean(activeDesign.locked)}
-                  plans={resolveGagePlans(currentEntry)}
+                  plans={gagePlans}
+                  activePlanId={activeGagePlan?.id ?? null}
+                  onActivePlanIdChange={setActiveGagePlanId}
                   mentionCandidates={mentionCandidates}
                   onStepEditingChange={handleGageStepEditingChange}
                   onClickMtdMention={(c) => handleClickMtdMention(c, "gage")}
@@ -1887,10 +1949,10 @@ export const MetrologyWorkspace = memo(function MetrologyWorkspace({
 
                 {/* Bottom-Left: Lab Drawings / Figures */}
                 <MetrologyFigureQuadrant
-                  key={`${activeDesign.id}:lab-fig`}
+                  key={`${activeDesign.id}:${activeDimension.id}:lab-fig:${activeLabPlan?.id ?? ""}`}
                   mode="lab"
                   readOnly={readOnly || Boolean(activeDesign.locked)}
-                  figures={currentEntry.labFigures}
+                  figures={activeLabPlanFigures}
                   allEntryFigures={allEntryFigures}
                   dimension={activeDimension}
                   boundDrawingId={activeDesign.drawingId}
@@ -1910,22 +1972,23 @@ export const MetrologyWorkspace = memo(function MetrologyWorkspace({
                     activeStepEditorMode !== null && !readOnly && !activeDesign.locked
                   }
                   onPickPoint={handlePickPointForStep}
-                  onChangeFigures={(nextFigs) =>
-                    handleUpdateCurrentEntry((e) => ({
-                      ...e,
-                      labFigures: nextFigs,
-                    }))
-                  }
+                  onChangeFigures={(nextFigs) => {
+                    const targetPlanId = activeLabPlan?.id;
+                    if (!targetPlanId) return;
+                    handleUpdateCurrentEntry((e) =>
+                      applyLabPlanFigures(e, targetPlanId, nextFigs),
+                    );
+                  }}
                   onImportImageFile={onImportImageFile}
                   onNotify={onNotify}
                 />
 
                 {/* Bottom-Right: Gage Schematic / Figures */}
                 <MetrologyFigureQuadrant
-                  key={`${activeDesign.id}:gage-fig`}
+                  key={`${activeDesign.id}:${activeDimension.id}:gage-fig:${activeGagePlan?.id ?? ""}`}
                   mode="gage"
                   readOnly={readOnly || Boolean(activeDesign.locked)}
-                  figures={currentEntry.gageFigures}
+                  figures={activeGagePlanFigures}
                   allEntryFigures={allEntryFigures}
                   dimension={activeDimension}
                   boundDrawingId={activeDesign.drawingId}
@@ -1945,12 +2008,13 @@ export const MetrologyWorkspace = memo(function MetrologyWorkspace({
                     activeStepEditorMode !== null && !readOnly && !activeDesign.locked
                   }
                   onPickPoint={handlePickPointForStep}
-                  onChangeFigures={(nextFigs) =>
-                    handleUpdateCurrentEntry((e) => ({
-                      ...e,
-                      gageFigures: nextFigs,
-                    }))
-                  }
+                  onChangeFigures={(nextFigs) => {
+                    const targetPlanId = activeGagePlan?.id;
+                    if (!targetPlanId) return;
+                    handleUpdateCurrentEntry((e) =>
+                      applyGagePlanFigures(e, targetPlanId, nextFigs),
+                    );
+                  }}
                   onImportImageFile={onImportImageFile}
                   onNotify={onNotify}
                 />

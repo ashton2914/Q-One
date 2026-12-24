@@ -156,6 +156,7 @@ export interface MetrologyLabSpec {
 
 export interface MetrologyGageSpec {
   gageName: string;
+  fixtureName?: string;
   gageType?: string;
   inspectionFrequency?: string;
   outputType?: MetrologyOutputType;
@@ -167,12 +168,14 @@ export interface MetrologyLabPlan extends MetrologyLabSpec {
   id: string;
   name: string;
   selected: boolean;
+  figures?: MetrologyFigure[];
 }
 
 export interface MetrologyGagePlan extends MetrologyGageSpec {
   id: string;
   name: string;
   selected: boolean;
+  figures?: MetrologyFigure[];
 }
 
 export type MetrologyMeasurementPlan = MetrologyLabPlan | MetrologyGagePlan;
