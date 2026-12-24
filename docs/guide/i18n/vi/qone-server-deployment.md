@@ -4,7 +4,7 @@
 
 Lưu trữ **Q-One Server** trên mạng nội bộ hoặc máy ảo đám mây với truyền tải RPC/WebSocket mã hóa đầu cuối (`E2EE`), mã hóa `.qone` phía máy chủ tùy chọn với Server Keychain, nhóm lồng nhau và phân quyền theo chi tiết.
 
-> **Tương thích phiên bản**: Để bảo vệ tối đa tính toàn vẹn dữ liệu dự án, **Q-One Desktop** yêu cầu phiên bản **Q-One Server** phải **khớp chính xác tuyệt đối** khi bắt tay kết nối.
+> **Tương thích phiên bản**: Để bảo vệ tối đa tính toàn vẹn dữ liệu dự án, **Q-One Desktop** yêu cầu phiên bản **`major.minor`** của **Q-One Server** phải khớp khi bắt tay kết nối (ví dụ: `0.1.x`; số bản vá có thể khác nhau).
 
 ---
 

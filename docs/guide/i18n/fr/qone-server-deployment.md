@@ -4,7 +4,7 @@
 
 Hébergez **Q-One Server** sur votre réseau interne ou VM cloud avec transport RPC/WebSocket chiffré de bout en bout (`E2EE`), chiffrement `.qone` côté serveur optionnel via Server Keychain, équipes imbriquées et contrôle d'accès par pièce.
 
-> **Compatibilité de version** : Pour protéger au maximum l'intégrité des données, **Q-One Desktop** exige une correspondance **strictement exacte** de version avec **Q-One Server** lors du handshake.
+> **Compatibilité de version** : Pour protéger au maximum l'intégrité des données, **Q-One Desktop** exige une correspondance sur **`major.minor`** avec **Q-One Server** lors du handshake (par ex. `0.1.x` ; les versions de correctif peuvent différer).
 
 ---
 

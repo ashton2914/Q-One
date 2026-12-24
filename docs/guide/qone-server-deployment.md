@@ -4,7 +4,7 @@
 
 Host **Q-One Server** on your internal network or cloud VM with end-to-end encrypted RPC/WebSocket transport (`E2EE`), optional server-side `.qone` encryption with a Server Keychain, nested Teams, and part-level access control.
 
-> **Version Compatibility**: To maximize project data integrity, **Q-One Desktop** requires an **exact matching** **Q-One Server** version during handshake.
+> **Version Compatibility**: To maximize project data integrity, **Q-One Desktop** requires a matching **`major.minor`** **Q-One Server** version during handshake (e.g., `0.1.x`; patch versions may differ).
 
 ---
 

@@ -4,7 +4,7 @@
 
 Aloja **Q-One Server** en tu red interna o VM en la nube con transporte RPC/WebSocket cifrado de extremo a extremo (`E2EE`), cifrado `.qone` opcional en el servidor con Server Keychain, equipos anidados y control de acceso por pieza.
 
-> **Compatibilidad de versiones**: Para proteger al máximo la integridad de los datos del proyecto, **Q-One Desktop** requiere una coincidencia **estrictamente exacta** de versión con **Q-One Server** durante el handshake.
+> **Compatibilidad de versiones**: Para proteger al máximo la integridad de los datos del proyecto, **Q-One Desktop** requiere que coincida la versión **`major.minor`** de **Q-One Server** durante el handshake (p. ej., `0.1.x`; las versiones de parche pueden diferir).
 
 ---
 
