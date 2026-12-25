@@ -3082,7 +3082,8 @@ export default function App() {
         resolveDrawingPath: (drawingId: string) =>
           remoteProjectRef.current?.drawings.find((d) => d.id === drawingId)?.archivePath ?? null,
         resolveAssetPath: (assetId: string) =>
-          remoteProjectRef.current?.assets?.find((a) => a.id === assetId)?.archivePath ?? null,
+          remoteProjectRef.current?.assets?.find((a) => a.id === assetId)?.archivePath ??
+          `assets/${assetId}.png`,
       });
 
       const remoteWs = await loadLocalWorkspaceState(

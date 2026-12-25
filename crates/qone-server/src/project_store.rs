@@ -3111,7 +3111,22 @@ pub async fn get_blob(
         }
     }
 
-    let path = project_blobs_dir(data_dir, project_id).join(blob_file_name(archive_path));
+    let blobs_dir = project_blobs_dir(data_dir, project_id);
+    let mut path = blobs_dir.join(blob_file_name(archive_path));
+    if !path.exists() && archive_path.starts_with("assets/") {
+        if let Some(stem) = Path::new(archive_path).file_stem().and_then(|s| s.to_str()) {
+            let prefix = format!("assets_{stem}.");
+            if let Ok(entries) = fs::read_dir(&blobs_dir) {
+                for entry in entries.flatten() {
+                    let fname = entry.file_name();
+                    if fname.to_string_lossy().starts_with(&prefix) && entry.path().is_file() {
+                        path = entry.path();
+                        break;
+                    }
+                }
+            }
+        }
+    }
     if !path.exists() {
         return Err(CommitError::Other("Blob not found.".to_string()));
     }
