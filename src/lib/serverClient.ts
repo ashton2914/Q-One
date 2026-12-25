@@ -173,6 +173,20 @@ export function deriveSessionKeys(
   };
 }
 
+export class ServerFingerprintMismatchError extends Error {
+  readonly expectedFingerprint: string;
+  readonly actualFingerprint: string;
+
+  constructor(expectedFingerprint: string, actualFingerprint: string) {
+    super(
+      `Server identity fingerprint mismatch: expected ${expectedFingerprint}, got ${actualFingerprint}`,
+    );
+    this.name = "ServerFingerprintMismatchError";
+    this.expectedFingerprint = expectedFingerprint;
+    this.actualFingerprint = actualFingerprint;
+  }
+}
+
 export function verifyHandshake(
   clientEphSk: Uint8Array,
   clientEphPub: Uint8Array,
@@ -208,9 +222,7 @@ export function verifyHandshake(
 
   const fingerprint = serverIdentityFingerprint(serverIdPub);
   if (expectedFingerprint && fingerprint !== expectedFingerprint) {
-    throw new Error(
-      `Server identity fingerprint mismatch: expected ${expectedFingerprint}, got ${fingerprint}`,
-    );
+    throw new ServerFingerprintMismatchError(expectedFingerprint, fingerprint);
   }
 
   const transcript = handshakeTranscriptHash(

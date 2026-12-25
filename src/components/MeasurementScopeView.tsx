@@ -22,6 +22,7 @@ import { Badge, Button, EmptyState, Input } from "./ui";
 
 export interface MeasurementScopeViewProps {
   datasetId: string;
+  readOnly?: boolean;
   items: readonly MeasurementScopeItem[];
   excludedIds: ReadonlySet<string>;
   scopedDimensionColCount: number;
@@ -41,6 +42,7 @@ function toggleSetValue<T>(prev: Set<T>, value: T): Set<T> {
 
 export const MeasurementScopeView = memo(function MeasurementScopeView({
   datasetId,
+  readOnly = false,
   items,
   excludedIds,
   scopedDimensionColCount,
@@ -193,6 +195,7 @@ export const MeasurementScopeView = memo(function MeasurementScopeView({
   };
 
   const handleToggleItem = (columnKey: string) => {
+    if (readOnly) return;
     setDraftExcludedIds((prev) => {
       const next = new Set(prev);
       if (next.has(columnKey)) {
@@ -205,7 +208,7 @@ export const MeasurementScopeView = memo(function MeasurementScopeView({
   };
 
   const handleToggleAllFiltered = () => {
-    if (filteredIds.length === 0) return;
+    if (readOnly || filteredIds.length === 0) return;
     setDraftExcludedIds((prev) => {
       const current = allColumnKeys.filter((key) => prev.has(key));
       const nextList = applyScopeMutation(
@@ -451,7 +454,7 @@ export const MeasurementScopeView = memo(function MeasurementScopeView({
                 count: filteredItems.length,
               })}
             </span>
-            {hasUnsavedScopeChanges && (
+            {hasUnsavedScopeChanges && !readOnly && (
               <Button
                 variant="ghost"
                 size="xs"
@@ -464,7 +467,7 @@ export const MeasurementScopeView = memo(function MeasurementScopeView({
             <Button
               variant="primary"
               size="xs"
-              disabled={!hasUnsavedScopeChanges}
+              disabled={readOnly || !hasUnsavedScopeChanges}
               onClick={() => onChangeExcludedIds(draftExcludedList)}
             >
               <Check className="h-3.5 w-3.5" />
@@ -503,6 +506,7 @@ export const MeasurementScopeView = memo(function MeasurementScopeView({
                 <th className="sticky top-0 z-10 w-10 border-b border-border-subtle bg-surface-chrome px-3 py-2">
                   <button
                     type="button"
+                    disabled={readOnly}
                     role="checkbox"
                     aria-checked={
                       allFilteredIncluded
@@ -513,7 +517,7 @@ export const MeasurementScopeView = memo(function MeasurementScopeView({
                     }
                     aria-label={t("measurement.scopeToggleMatchingAria")}
                     onClick={handleToggleAllFiltered}
-                    className={`flex h-4 w-4 items-center justify-center rounded border transition-colors ${
+                    className={`flex h-4 w-4 items-center justify-center rounded border transition-colors disabled:cursor-not-allowed disabled:opacity-45 ${
                       allFilteredIncluded || someFilteredIncluded
                         ? "border-blue-500 bg-blue-500 text-white"
                         : "border-border-control bg-surface-canvas text-transparent hover:border-ink-muted"
@@ -545,8 +549,12 @@ export const MeasurementScopeView = memo(function MeasurementScopeView({
                 return (
                   <tr
                     key={item.key}
-                    onClick={() => handleToggleItem(item.key)}
-                    className={`cursor-pointer transition-colors hover:bg-surface-raised/50 ${
+                    onClick={readOnly ? undefined : () => handleToggleItem(item.key)}
+                    className={`transition-colors ${
+                      readOnly
+                        ? "cursor-default opacity-60"
+                        : "cursor-pointer hover:bg-surface-raised/50"
+                    } ${
                       included ? "text-ink-primary" : "opacity-55 text-ink-muted"
                     }`}
                   >
@@ -554,6 +562,8 @@ export const MeasurementScopeView = memo(function MeasurementScopeView({
                       <span
                         aria-hidden="true"
                         className={`inline-flex h-4 w-4 items-center justify-center rounded border transition-colors ${
+                          readOnly ? "opacity-55" : ""
+                        } ${
                           included
                             ? "border-blue-500 bg-blue-500 text-white"
                             : "border-border-control bg-surface-canvas text-transparent"

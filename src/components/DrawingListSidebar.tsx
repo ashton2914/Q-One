@@ -18,6 +18,7 @@ import {
   Plus,
   Star,
   Trash2,
+  Users,
 } from "lucide-react";
 import type { DrawingEntry, Part } from "../types/project";
 import {
@@ -79,6 +80,14 @@ export interface DrawingListSidebarProps {
   isVisible?: boolean;
   autoEditVersionRequest?: AutoEditDrawingVersionRequest | null;
   onGoToProject: () => void;
+  onCollaborateAnnotset?: (
+    drawingId: string,
+    revisionId: string,
+    name: string,
+  ) => void;
+  canCollaborateAnnotset?: (revisionId: string) => boolean;
+  canManageAnnotsetLifecycle?: (revisionId: string) => boolean;
+  canManageDrawingLifecycle?: (drawingId: string) => boolean;
 }
 
 export const DrawingListSidebar = memo(function DrawingListSidebar({
@@ -112,6 +121,10 @@ export const DrawingListSidebar = memo(function DrawingListSidebar({
   isVisible = true,
   autoEditVersionRequest = null,
   onGoToProject,
+  onCollaborateAnnotset,
+  canCollaborateAnnotset,
+  canManageAnnotsetLifecycle,
+  canManageDrawingLifecycle,
 }: DrawingListSidebarProps) {
   const { t } = useI18n();
   const lastAutoEditTokenRef = useRef<number | null>(null);
@@ -1057,6 +1070,12 @@ export const DrawingListSidebar = memo(function DrawingListSidebar({
             if (!rev) return null;
             const latestRevId = resolveLatestAnnotsetId(target);
             const isRevLatest = rev.id === latestRevId;
+            const canLifecycle =
+              canManageAnnotsets &&
+              (canManageAnnotsetLifecycle ? canManageAnnotsetLifecycle(rev.id) : true);
+            const canCollab = Boolean(
+              !rev.locked && onCollaborateAnnotset && canCollaborateAnnotset?.(rev.id),
+            );
             return (
               <FloatingMenu
                 x={contextMenu.x}
@@ -1066,6 +1085,23 @@ export const DrawingListSidebar = memo(function DrawingListSidebar({
                 onPointerDown={(e) => e.stopPropagation()}
                 className="w-48 rounded-md border border-neutral-700 bg-neutral-900 py-1 text-xs shadow-2xl"
               >
+                {canCollab && (
+                  <>
+                    <button
+                      type="button"
+                      role="menuitem"
+                      onClick={() => {
+                        setContextMenu(null);
+                        onCollaborateAnnotset?.(target.id, rev.id, rev.name);
+                      }}
+                      className="flex w-full items-center gap-2 px-3 py-1.5 text-left text-neutral-200 hover:bg-neutral-800 hover:text-white"
+                    >
+                      <Users className="h-3.5 w-3.5 text-neutral-400" />
+                      {t("collab.menuAction")}
+                    </button>
+                    <div className="my-1 border-t border-neutral-800" />
+                  </>
+                )}
                 <button
                   type="button"
                   role="menuitem"
@@ -1094,7 +1130,7 @@ export const DrawingListSidebar = memo(function DrawingListSidebar({
                 <button
                   type="button"
                   role="menuitem"
-                  disabled={!canManageAnnotsets}
+                  disabled={!canLifecycle}
                   onClick={() =>
                     startEditingRevision(target.id, rev.id, rev.name)
                   }
@@ -1107,7 +1143,7 @@ export const DrawingListSidebar = memo(function DrawingListSidebar({
                   <button
                     type="button"
                     role="menuitem"
-                    disabled={!canManageAnnotsets}
+                    disabled={!canLifecycle}
                     onClick={() => {
                       setContextMenu(null);
                       onLockAnnotationRevision(target.id, rev.id);
@@ -1122,7 +1158,7 @@ export const DrawingListSidebar = memo(function DrawingListSidebar({
                   <button
                     type="button"
                     role="menuitem"
-                    disabled={!canManageAnnotsets}
+                    disabled={!canLifecycle}
                     onClick={() => {
                       setContextMenu(null);
                       onMarkLatestAnnotationRevision(target.id, rev.id);
@@ -1139,7 +1175,7 @@ export const DrawingListSidebar = memo(function DrawingListSidebar({
                     <button
                       type="button"
                       role="menuitem"
-                      disabled={!canManageAnnotsets}
+                      disabled={!canLifecycle}
                       onClick={() => {
                         setContextMenu(null);
                         onDeleteAnnotationRevision(target.id, rev.id);
@@ -1156,6 +1192,9 @@ export const DrawingListSidebar = memo(function DrawingListSidebar({
           }
 
           const isTargetLatest = target.id === latestDrawingId;
+          const canDrwLifecycle =
+            canManageDrawings &&
+            (canManageDrawingLifecycle ? canManageDrawingLifecycle(target.id) : true);
           return (
               <FloatingMenu
               x={contextMenu.x}
@@ -1191,7 +1230,7 @@ export const DrawingListSidebar = memo(function DrawingListSidebar({
               <button
                 type="button"
                 role="menuitem"
-                disabled={!canManageDrawings}
+                disabled={!canDrwLifecycle}
                 onClick={() => startEditingVersion(target)}
                 className="flex w-full items-center gap-2 px-3 py-1.5 text-left text-neutral-200 hover:bg-neutral-800 hover:text-white disabled:cursor-not-allowed disabled:opacity-40"
               >
@@ -1202,7 +1241,7 @@ export const DrawingListSidebar = memo(function DrawingListSidebar({
                 <button
                   type="button"
                   role="menuitem"
-                  disabled={!canManageDrawings}
+                  disabled={!canDrwLifecycle}
                   onClick={() => {
                     setContextMenu(null);
                     onMarkLatest(target.id);
@@ -1231,7 +1270,7 @@ export const DrawingListSidebar = memo(function DrawingListSidebar({
               <button
                 type="button"
                 role="menuitem"
-                disabled={!canManageDrawings}
+                disabled={!canDrwLifecycle}
                 onClick={() => {
                   setContextMenu(null);
                   onRemoveDrawing(target.id);

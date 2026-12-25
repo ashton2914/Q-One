@@ -63,11 +63,46 @@ export interface ServerPartCapabilities {
   measurementRole?: ServerModuleAccessLevel;
 }
 
+export type ServerResourceRole = "owner" | "contributor" | "other_owner";
+
+export interface ServerCollabCandidate {
+  userId: string;
+  username: string;
+  displayName: string;
+  moduleRole: "maintainer" | "admin";
+}
+
+export interface ServerCollabMember {
+  userId: string;
+  username: string;
+  displayName: string;
+  role: ServerResourceRole;
+}
+
+export interface ServerResourceCollabState {
+  projectId: string;
+  resourceKind: "annotset" | "mtd" | "measurement";
+  resourceId: string;
+  resourceName: string;
+  partId?: string | null;
+  partName?: string | null;
+  canManage: boolean;
+  owners: ServerCollabMember[];
+  collaborators: ServerCollabMember[];
+  candidates: ServerCollabCandidate[];
+}
+
+export interface ServerCollabCandidateSearchResult {
+  candidates: ServerCollabCandidate[];
+  totalMatched: number;
+}
+
 export interface ServerProjectOutline {
   id: string;
   name: string;
   units: ServerUnitSummary[];
   partCapabilities?: Record<string, ServerPartCapabilities>;
+  resourceRoles?: Record<string, ServerResourceRole>;
 }
 
 export interface ServerUnitEnvelope {

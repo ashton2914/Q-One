@@ -24,9 +24,11 @@ use crate::part_rbac::{
 use crate::project_store::{
     commit_unit, create_empty_project, delete_project, delete_unit, disable_encrypted_mode,
     enable_encrypted_mode, export_qone_project, get_audit_logs, get_blob, get_project_outline,
-    get_unit, get_units_batch, import_qone_project, list_project_members, list_projects,
-    load_all_parts, put_blob, remove_project_member, rename_project, set_part_drawing_admin,
-    set_project_member, set_resource_acl, update_part_tree_for_user, CommitError, ProjectLocks,
+    get_resource_collaboration, get_unit, get_units_batch, import_qone_project,
+    list_my_collaborations, list_project_members, list_projects, load_all_parts, put_blob,
+    remove_project_member, rename_project, search_resource_collab_candidates,
+    set_part_drawing_admin, set_project_member, set_resource_acl, set_resource_collaborator,
+    update_part_tree_for_user, CommitError, ProjectLocks,
 };
 use crate::ws::WsHub;
 use crate::SERVER_VERSION;
@@ -1530,6 +1532,74 @@ async fn dispatch_authed_rpc(
                     RpcInnerResponse::ok(serde_json::json!({ "ok": true }))
                 }
                 Err(e) => RpcInnerResponse::err(403, e),
+            }
+        }
+        "project.collab.get" => {
+            let project_id = params["projectId"].as_str().unwrap_or("");
+            let kind = params["resourceKind"].as_str().unwrap_or("");
+            let rid = params["resourceId"].as_str().unwrap_or("");
+            match get_resource_collaboration(&state.db, &state.keychain, project_id, kind, rid, user) {
+                Ok(res) => RpcInnerResponse::ok(serde_json::to_value(res).unwrap()),
+                Err(e) => RpcInnerResponse::err(403, e),
+            }
+        }
+        "project.collab.searchCandidates" => {
+            let project_id = params["projectId"].as_str().unwrap_or("");
+            let kind = params["resourceKind"].as_str().unwrap_or("");
+            let rid = params["resourceId"].as_str().unwrap_or("");
+            let query = params["query"].as_str().unwrap_or("");
+            let limit = params["limit"].as_u64().unwrap_or(8) as usize;
+            match search_resource_collab_candidates(
+                &state.db,
+                &state.keychain,
+                project_id,
+                kind,
+                rid,
+                query,
+                limit,
+                user,
+            ) {
+                Ok(res) => RpcInnerResponse::ok(serde_json::to_value(res).unwrap()),
+                Err(e) => RpcInnerResponse::err(403, e),
+            }
+        }
+        "project.collab.set" => {
+            let project_id = params["projectId"].as_str().unwrap_or("");
+            let kind = params["resourceKind"].as_str().unwrap_or("");
+            let rid = params["resourceId"].as_str().unwrap_or("");
+            let target_user_id = params["userId"].as_str().unwrap_or("");
+            let add = params["add"].as_bool().unwrap_or(true);
+            match set_resource_collaborator(
+                &state.db,
+                &state.keychain,
+                project_id,
+                kind,
+                rid,
+                target_user_id,
+                add,
+                user,
+            ) {
+                Ok(res) => {
+                    state
+                        .ws_hub
+                        .broadcast(
+                            project_id,
+                            &WsServerEvent::AclUpdated {
+                                project_id: project_id.to_string(),
+                                resource_kind: kind.to_string(),
+                                resource_id: rid.to_string(),
+                            },
+                        )
+                        .await;
+                    RpcInnerResponse::ok(serde_json::to_value(res).unwrap())
+                }
+                Err(e) => RpcInnerResponse::err(403, e),
+            }
+        }
+        "collab.listMine" => {
+            match list_my_collaborations(&state.db, &state.keychain, user) {
+                Ok(res) => RpcInnerResponse::ok(serde_json::to_value(res).unwrap()),
+                Err(e) => RpcInnerResponse::err(500, e),
             }
         }
         "project.auditLogs" => {

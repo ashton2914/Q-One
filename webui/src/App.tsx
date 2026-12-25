@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState, type FormEvent } from "react";
-import { Activity, FolderKanban, KeyRound, LogOut, MonitorSmartphone, Settings, ShieldCheck, Users, UsersRound } from "lucide-react";
+import { Activity, FolderKanban, KeyRound, LogOut, MonitorSmartphone, Settings, Share2, ShieldCheck, Users, UsersRound } from "lucide-react";
 import { E2eeRpcClient } from "./lib/e2eeClient";
 import type { AuthenticatedUser, ServerInfo } from "./lib/types";
 import {
@@ -8,6 +8,7 @@ import {
   InitialAdminSetupView,
   UnlockServerView,
 } from "./components/AuthViews";
+import { CollaborationsView } from "./components/CollaborationsView";
 import { ProjectsView } from "./components/ProjectsView";
 import { QOneLogo } from "./components/QOneLogo";
 import { SessionsView } from "./components/SessionsView";
@@ -56,9 +57,9 @@ function clearAuthToken() {
   localStorage.removeItem(LOCAL_SESSION_KEY);
 }
 
-type NavTab = "status" | "sessions" | "projects" | "users" | "teams" | "settings";
+type NavTab = "status" | "sessions" | "projects" | "collaborations" | "users" | "teams" | "settings";
 
-const VALID_TABS: NavTab[] = ["status", "sessions", "projects", "users", "teams", "settings"];
+const VALID_TABS: NavTab[] = ["status", "sessions", "projects", "collaborations", "users", "teams", "settings"];
 
 function parseHashTab(): NavTab {
   const raw = window.location.hash.replace(/^#\/?/, "").split("?")[0] as NavTab;
@@ -337,6 +338,17 @@ export function App() {
           >
             <FolderKanban className="h-4 w-4" /> Projects
           </button>
+          <button
+            type="button"
+            onClick={() => navigateTab("collaborations")}
+            className={`flex w-full items-center gap-2 rounded-md px-3 py-2 text-xs font-medium cursor-pointer ${
+              activeTab === "collaborations"
+                ? "bg-surface-raised text-ink-primary"
+                : "text-ink-muted hover:bg-surface-canvas hover:text-ink-primary"
+            }`}
+          >
+            <Share2 className="h-4 w-4" /> Collaboration
+          </button>
           {user.isServerAdmin && (
             <>
               <button
@@ -397,6 +409,7 @@ export function App() {
               encryptedMode={serverInfo.encryptedMode}
             />
           )}
+          {activeTab === "collaborations" && <CollaborationsView client={client} />}
           {activeTab === "users" && user.isServerAdmin && (
             <UsersView client={client} currentUser={user} />
           )}
