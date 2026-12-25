@@ -23,7 +23,7 @@ export interface SelectedDownload {
 
 export interface ReleaseChannels {
   stable: SelectedDownload;
-  prerelease: SelectedDownload;
+  prerelease: SelectedDownload | null;
 }
 
 export const RELEASES_PAGE_URL = "https://github.com/ashton2914/Q-One/releases";
@@ -33,6 +33,8 @@ export const LATEST_RELEASE_API_URL =
   "https://api.github.com/repos/ashton2914/Q-One/releases/latest";
 export const RELEASES_LIST_API_URL =
   "https://api.github.com/repos/ashton2914/Q-One/releases?per_page=20";
+export const JSDELIVR_TAGS_API_URL =
+  "https://data.jsdelivr.com/v1/packages/gh/ashton2914/Q-One";
 
 const SEMVER_TAG_RE =
   /^v?(\d+)\.(\d+)\.(\d+)(?:-([0-9A-Za-z.-]+))?(?:\+.*)?$/;
@@ -180,8 +182,50 @@ export function selectReleaseChannels(
     (r) => !r.draft && Boolean(r.prerelease),
   );
 
+  const showPrerelease =
+    prereleaseRelease !== null &&
+    (!stableRelease ||
+      compareReleaseTags(prereleaseRelease.tag_name, stableRelease.tag_name) > 0);
+
   return {
     stable: selectReleaseDownload(stableRelease, platform, LATEST_RELEASE_PAGE_URL),
-    prerelease: selectReleaseDownload(prereleaseRelease, platform, RELEASES_PAGE_URL),
+    prerelease: showPrerelease
+      ? selectReleaseDownload(prereleaseRelease, platform, RELEASES_PAGE_URL)
+      : null,
   };
+}
+
+export function parseJsDelivrReleases(payload: unknown): {
+  stable: GitHubRelease | null;
+  recent: GitHubRelease[];
+} {
+  if (!payload || typeof payload !== "object") {
+    return { stable: null, recent: [] };
+  }
+  const versions = (payload as { versions?: unknown }).versions;
+  if (!Array.isArray(versions)) {
+    return { stable: null, recent: [] };
+  }
+
+  const recent: GitHubRelease[] = [];
+  for (const item of versions) {
+    const raw =
+      item && typeof item === "object"
+        ? (item as { version?: unknown }).version
+        : null;
+    if (typeof raw !== "string") continue;
+    const trimmed = raw.trim();
+    if (!parseSemverTag(trimmed)) continue;
+    const tag = trimmed.startsWith("v") ? trimmed : `v${trimmed}`;
+    recent.push({
+      tag_name: tag,
+      html_url: `https://github.com/ashton2914/Q-One/releases/tag/${tag}`,
+      prerelease: tag.includes("-"),
+      draft: false,
+      assets: [],
+    });
+  }
+
+  const stable = pickLatestRelease(recent, (r) => !r.prerelease);
+  return { stable, recent };
 }
