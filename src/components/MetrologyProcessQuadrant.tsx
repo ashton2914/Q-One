@@ -97,6 +97,10 @@ function mtdChipStyle(
       return "border-emerald-500/50 bg-emerald-950/60 text-emerald-200 hover:border-emerald-400";
     case "ellipse":
       return "border-amber-500/50 bg-amber-950/60 text-amber-200 hover:border-amber-400";
+    case "plane":
+      return "border-teal-500/50 bg-teal-950/60 text-teal-200 hover:border-teal-400";
+    case "figure":
+      return "border-blue-500/50 bg-blue-950/60 text-blue-200 hover:border-blue-400";
   }
 }
 

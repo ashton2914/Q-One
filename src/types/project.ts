@@ -24,7 +24,7 @@ export interface ProjectAssetEntry {
 export interface MetrologyStepMention {
   group: "mtd" | "annot";
   token: string;
-  elementKind?: "point" | "line" | "circle" | "ellipse";
+  elementKind?: "point" | "line" | "circle" | "ellipse" | "plane" | "figure";
   elementId?: string;
   figureId?: string;
   dimensionId?: string;
@@ -74,6 +74,14 @@ export interface MetrologyPoint {
   refPointId?: string;
   /** Optional ID of a drawing POINT annotation (Dimension.id) */
   refDrawingPointId?: string;
+  /** Optional physical X coordinate */
+  coordX?: string;
+  /** Optional physical Y coordinate */
+  coordY?: string;
+  /** Optional physical Z coordinate */
+  coordZ?: string;
+  /** Optional point notes */
+  notes?: string;
 }
 
 export type MetrologyLineConstructionKind =
@@ -130,6 +138,18 @@ export interface MetrologyEllipse {
   sourcePointIds?: string[];
 }
 
+export interface MetrologyPlaneVertex {
+  x: number;
+  y: number;
+}
+
+export interface MetrologyPlane {
+  id: string;
+  name: string;
+  vertices: MetrologyPlaneVertex[];
+  sourcePointIds?: string[];
+}
+
 export interface MetrologyFigure {
   id: string;
   title: string;
@@ -142,6 +162,7 @@ export interface MetrologyFigure {
   lines: MetrologyAuxLine[];
   circles?: MetrologyCircle[];
   ellipses?: MetrologyEllipse[];
+  planes?: MetrologyPlane[];
   locked: boolean;
   needsReview?: boolean;
 }

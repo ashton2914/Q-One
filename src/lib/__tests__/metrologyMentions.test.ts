@@ -537,4 +537,69 @@ describe("metrologyMentions", () => {
       )?.token,
     ).toBe("@N4");
   });
+
+  it("emits @figure and @plane mention candidates and resolves plane clicks (#321, #322)", () => {
+    const entry = makeEntry();
+    entry.labFigures[0] = {
+      ...entry.labFigures[0],
+      title: "Top View",
+      planes: [
+        {
+          id: "pln-1",
+          name: "PL1",
+          vertices: [
+            { x: 0.1, y: 0.1 },
+            { x: 0.4, y: 0.1 },
+            { x: 0.4, y: 0.4 },
+          ],
+        },
+      ],
+    };
+    const candidates = buildMetrologyMentionCandidates({
+      entry,
+      scopedDimensions: [],
+    });
+
+    const figCandidate = candidates.find(
+      (c) => c.group === "mtd" && c.elementKind === "figure",
+    );
+    expect(figCandidate?.token).toBe("@Top View");
+
+    const planeCandidate = candidates.find(
+      (c) => c.group === "mtd" && c.elementKind === "plane",
+    );
+    expect(planeCandidate?.token).toBe("@PL1");
+
+    expect(
+      resolveFigureElementClickMentionCandidate(
+        {
+          kind: "mtdElement",
+          elementKind: "plane",
+          elementId: "pln-1",
+          figureId: "fig-lab-1",
+        },
+        candidates,
+      )?.token,
+    ).toBe("@PL1");
+
+    const segments = parseMetrologyStepSegments(
+      "Refer to @Top View and @PL1",
+      candidates,
+      [
+        candidateToStepMention(figCandidate!),
+        candidateToStepMention(planeCandidate!),
+      ],
+    );
+    expect(segments).toHaveLength(4);
+    expect(segments[1]).toMatchObject({
+      type: "mention",
+      text: "@Top View",
+      candidate: { elementKind: "figure", figureId: "fig-lab-1" },
+    });
+    expect(segments[3]).toMatchObject({
+      type: "mention",
+      text: "@PL1",
+      candidate: { elementKind: "plane", elementId: "pln-1" },
+    });
+  });
 });

@@ -40,10 +40,11 @@ import {
   applyLabPlanFigures,
   applyLabPlans,
   buildMetrologyDimensionHeaderInfo,
-  collectEntryCircles,
-  collectEntryEllipses,
-  collectEntryLines,
-  collectEntryPoints,
+  collectPlanCircles,
+  collectPlanEllipses,
+  collectPlanLines,
+  collectPlanPlanes,
+  collectPlanPoints,
   ensureDefaultLabDrawingFigures,
   filterDimensionsByMetrologyRule,
   getIncludedDimensionsForMetrologyDesign,
@@ -735,26 +736,60 @@ export const MetrologyWorkspace = memo(function MetrologyWorkspace({
     return resolveLabPlanFigures(currentEntry, activeLabPlan.id);
   }, [activeLabPlan, currentEntry]);
 
+  const effectiveLabPlanFigures = useMemo(() => {
+    if (!activeDesign) return activeLabPlanFigures;
+    return ensureDefaultLabDrawingFigures({
+      figures: activeLabPlanFigures,
+      dimension: activeDimension,
+      boundDrawingId: activeDesign.drawingId,
+    });
+  }, [activeDesign, activeDimension, activeLabPlanFigures]);
+
   const activeGagePlanFigures = useMemo(() => {
     if (!currentEntry || !activeGagePlan) return [];
     return resolveGagePlanFigures(currentEntry, activeGagePlan.id);
   }, [activeGagePlan, currentEntry]);
 
-  const allDimensionPoints = useMemo(
-    () => (currentEntry ? collectEntryPoints(currentEntry) : []),
-    [currentEntry],
+  const labPlanPoints = useMemo(
+    () => collectPlanPoints(effectiveLabPlanFigures),
+    [effectiveLabPlanFigures],
   );
-  const allDimensionLines = useMemo(
-    () => (currentEntry ? collectEntryLines(currentEntry) : []),
-    [currentEntry],
+  const labPlanLines = useMemo(
+    () => collectPlanLines(effectiveLabPlanFigures),
+    [effectiveLabPlanFigures],
   );
-  const allDimensionCircles = useMemo(
-    () => (currentEntry ? collectEntryCircles(currentEntry) : []),
-    [currentEntry],
+  const labPlanCircles = useMemo(
+    () => collectPlanCircles(effectiveLabPlanFigures),
+    [effectiveLabPlanFigures],
   );
-  const allDimensionEllipses = useMemo(
-    () => (currentEntry ? collectEntryEllipses(currentEntry) : []),
-    [currentEntry],
+  const labPlanEllipses = useMemo(
+    () => collectPlanEllipses(effectiveLabPlanFigures),
+    [effectiveLabPlanFigures],
+  );
+  const labPlanPlanes = useMemo(
+    () => collectPlanPlanes(effectiveLabPlanFigures),
+    [effectiveLabPlanFigures],
+  );
+
+  const gagePlanPoints = useMemo(
+    () => collectPlanPoints(activeGagePlanFigures),
+    [activeGagePlanFigures],
+  );
+  const gagePlanLines = useMemo(
+    () => collectPlanLines(activeGagePlanFigures),
+    [activeGagePlanFigures],
+  );
+  const gagePlanCircles = useMemo(
+    () => collectPlanCircles(activeGagePlanFigures),
+    [activeGagePlanFigures],
+  );
+  const gagePlanEllipses = useMemo(
+    () => collectPlanEllipses(activeGagePlanFigures),
+    [activeGagePlanFigures],
+  );
+  const gagePlanPlanes = useMemo(
+    () => collectPlanPlanes(activeGagePlanFigures),
+    [activeGagePlanFigures],
   );
 
   const activeDrawingPoints = useMemo(() => {
@@ -804,23 +839,7 @@ export const MetrologyWorkspace = memo(function MetrologyWorkspace({
       .filter((n): n is Dimension => Boolean(n));
   }, [activeDimension?.linkedNoteIds, activeDrawingNotes]);
 
-  const allEntryFigures = useMemo(() => {
-    if (!currentEntry || !activeDesign) return [];
-    const labFigs = ensureDefaultLabDrawingFigures({
-      figures: activeLabPlanFigures,
-      dimension: activeDimension,
-      boundDrawingId: activeDesign.drawingId,
-    });
-    return [...labFigs, ...activeGagePlanFigures];
-  }, [
-    activeDesign,
-    activeDimension,
-    activeGagePlanFigures,
-    activeLabPlanFigures,
-    currentEntry,
-  ]);
-
-  const mentionCandidates = useMemo(
+  const labMentionCandidates = useMemo(
     () =>
       buildMetrologyMentionCandidates({
         entry: currentEntry,
@@ -828,7 +847,28 @@ export const MetrologyWorkspace = memo(function MetrologyWorkspace({
         drawingPoints: activeDrawingPoints,
         drawingNotes: activeDrawingNotes,
         pointGroups: activeDrawingPointGroups,
-        labFigures: activeLabPlanFigures,
+        labFigures: effectiveLabPlanFigures,
+        gageFigures: [],
+      }),
+    [
+      activeDrawingNotes,
+      activeDrawingPointGroups,
+      activeDrawingPoints,
+      allScopedDimensions,
+      currentEntry,
+      effectiveLabPlanFigures,
+    ],
+  );
+
+  const gageMentionCandidates = useMemo(
+    () =>
+      buildMetrologyMentionCandidates({
+        entry: currentEntry,
+        scopedDimensions: allScopedDimensions,
+        drawingPoints: activeDrawingPoints,
+        drawingNotes: activeDrawingNotes,
+        pointGroups: activeDrawingPointGroups,
+        labFigures: [],
         gageFigures: activeGagePlanFigures,
       }),
     [
@@ -836,7 +876,6 @@ export const MetrologyWorkspace = memo(function MetrologyWorkspace({
       activeDrawingPointGroups,
       activeDrawingPoints,
       activeGagePlanFigures,
-      activeLabPlanFigures,
       allScopedDimensions,
       currentEntry,
     ],
@@ -894,9 +933,13 @@ export const MetrologyWorkspace = memo(function MetrologyWorkspace({
 
   const handlePickPointForStep = (clicked: MetrologyClickedFigureElement) => {
     if (!activeStepEditorMode) return;
+    const candidates =
+      activeStepEditorMode === "lab"
+        ? labMentionCandidates
+        : gageMentionCandidates;
     const candidate = resolveFigureElementClickMentionCandidate(
       clicked,
-      mentionCandidates,
+      candidates,
     );
     if (!candidate) return;
     const handle =
@@ -910,27 +953,27 @@ export const MetrologyWorkspace = memo(function MetrologyWorkspace({
     candidate: Extract<MetrologyMentionCandidate, { group: "mtd" }>,
     clickedMode: "lab" | "gage",
   ) => {
-    const labFigs =
-      currentEntry && activeDesign
-        ? ensureDefaultLabDrawingFigures({
-            figures: activeLabPlanFigures,
-            dimension: activeDimension,
-            boundDrawingId: activeDesign.drawingId,
-          })
-        : [];
-    const gageFigs = activeGagePlanFigures;
-    const ordered =
-      clickedMode === "lab"
-        ? [
-            ...labFigs.map((fig) => ({ mode: "lab" as const, fig })),
-            ...gageFigs.map((fig) => ({ mode: "gage" as const, fig })),
-          ]
-        : [
-            ...gageFigs.map((fig) => ({ mode: "gage" as const, fig })),
-            ...labFigs.map((fig) => ({ mode: "lab" as const, fig })),
-          ];
+    const modeFigs =
+      clickedMode === "lab" ? effectiveLabPlanFigures : activeGagePlanFigures;
 
-    const getCoordsForFigure = (fig: (typeof ordered)[number]["fig"]) => {
+    if (candidate.elementKind === "figure") {
+      const targetFig =
+        modeFigs.find((f) => f.id === candidate.figureId) ??
+        modeFigs.find(
+          (f) => f.title.trim().toLowerCase() === candidate.label.trim().toLowerCase(),
+        );
+      setHighlightState((prev) => ({
+        figureMode: clickedMode,
+        request: {
+          figureId: targetFig ? targetFig.id : candidate.figureId,
+          key: (prev?.request.key ?? 0) + 1,
+        },
+      }));
+      scheduleHighlightClear();
+      return;
+    }
+
+    const getCoordsForFigure = (fig: (typeof modeFigs)[number]) => {
       const coords: Array<{ x: number; y: number }> = [];
       if (candidate.elementKind === "point") {
         for (const p of fig.points) {
@@ -956,23 +999,28 @@ export const MetrologyWorkspace = memo(function MetrologyWorkspace({
           (e) => e.id === candidate.elementId,
         );
         if (el) coords.push({ x: el.cx, y: el.cy });
+      } else if (candidate.elementKind === "plane") {
+        const pl = (fig.planes ?? []).find(
+          (p) => p.id === candidate.elementId,
+        );
+        if (pl) {
+          for (const v of pl.vertices) coords.push({ x: v.x, y: v.y });
+        }
       }
       return coords;
     };
 
     const visibleFig = findFirstVisibleFigureForCoords(
-      ordered.map((o) => o.fig),
+      modeFigs,
       getCoordsForFigure,
     );
-    const matched = visibleFig
-      ? ordered.find((o) => o.fig.id === visibleFig.id)
-      : undefined;
+    const narrowedKind = candidate.elementKind;
 
     setHighlightState((prev) => ({
-      figureMode: matched ? matched.mode : candidate.figureMode,
+      figureMode: clickedMode,
       request: {
-        figureId: matched ? matched.fig.id : candidate.figureId,
-        elementKind: candidate.elementKind,
+        figureId: visibleFig ? visibleFig.id : candidate.figureId,
+        elementKind: narrowedKind,
         elementId: candidate.elementId,
         key: (prev?.request.key ?? 0) + 1,
       },
@@ -1920,7 +1968,7 @@ export const MetrologyWorkspace = memo(function MetrologyWorkspace({
                   plans={labPlans}
                   activePlanId={activeLabPlan?.id ?? null}
                   onActivePlanIdChange={setActiveLabPlanId}
-                  mentionCandidates={mentionCandidates}
+                  mentionCandidates={labMentionCandidates}
                   onStepEditingChange={handleLabStepEditingChange}
                   onClickMtdMention={(c) => handleClickMtdMention(c, "lab")}
                   onClickAnnotMention={(c) => handleClickAnnotMention(c, "lab")}
@@ -1938,7 +1986,7 @@ export const MetrologyWorkspace = memo(function MetrologyWorkspace({
                   plans={gagePlans}
                   activePlanId={activeGagePlan?.id ?? null}
                   onActivePlanIdChange={setActiveGagePlanId}
-                  mentionCandidates={mentionCandidates}
+                  mentionCandidates={gageMentionCandidates}
                   onStepEditingChange={handleGageStepEditingChange}
                   onClickMtdMention={(c) => handleClickMtdMention(c, "gage")}
                   onClickAnnotMention={(c) => handleClickAnnotMention(c, "gage")}
@@ -1953,23 +2001,24 @@ export const MetrologyWorkspace = memo(function MetrologyWorkspace({
                   mode="lab"
                   readOnly={readOnly || Boolean(activeDesign.locked)}
                   figures={activeLabPlanFigures}
-                  allEntryFigures={allEntryFigures}
+                  allEntryFigures={effectiveLabPlanFigures}
                   dimension={activeDimension}
                   boundDrawingId={activeDesign.drawingId}
                   linkedPoints={linkedDrawingPoints}
                   linkedNotes={linkedDrawingNotes}
                   allDrawingPoints={activeDrawingPoints}
-                  allDimensionPoints={allDimensionPoints}
-                  allDimensionLines={allDimensionLines}
-                  allDimensionCircles={allDimensionCircles}
-                  allDimensionEllipses={allDimensionEllipses}
+                  allDimensionPoints={labPlanPoints}
+                  allDimensionLines={labPlanLines}
+                  allDimensionCircles={labPlanCircles}
+                  allDimensionEllipses={labPlanEllipses}
+                  allDimensionPlanes={labPlanPlanes}
                   highlightRequest={
                     highlightState?.figureMode === "lab"
                       ? highlightState.request
                       : null
                   }
                   pickPointActive={
-                    activeStepEditorMode !== null && !readOnly && !activeDesign.locked
+                    activeStepEditorMode === "lab" && !readOnly && !activeDesign.locked
                   }
                   onPickPoint={handlePickPointForStep}
                   onChangeFigures={(nextFigs) => {
@@ -1989,23 +2038,24 @@ export const MetrologyWorkspace = memo(function MetrologyWorkspace({
                   mode="gage"
                   readOnly={readOnly || Boolean(activeDesign.locked)}
                   figures={activeGagePlanFigures}
-                  allEntryFigures={allEntryFigures}
+                  allEntryFigures={activeGagePlanFigures}
                   dimension={activeDimension}
                   boundDrawingId={activeDesign.drawingId}
                   linkedPoints={linkedDrawingPoints}
                   linkedNotes={linkedDrawingNotes}
                   allDrawingPoints={activeDrawingPoints}
-                  allDimensionPoints={allDimensionPoints}
-                  allDimensionLines={allDimensionLines}
-                  allDimensionCircles={allDimensionCircles}
-                  allDimensionEllipses={allDimensionEllipses}
+                  allDimensionPoints={gagePlanPoints}
+                  allDimensionLines={gagePlanLines}
+                  allDimensionCircles={gagePlanCircles}
+                  allDimensionEllipses={gagePlanEllipses}
+                  allDimensionPlanes={gagePlanPlanes}
                   highlightRequest={
                     highlightState?.figureMode === "gage"
                       ? highlightState.request
                       : null
                   }
                   pickPointActive={
-                    activeStepEditorMode !== null && !readOnly && !activeDesign.locked
+                    activeStepEditorMode === "gage" && !readOnly && !activeDesign.locked
                   }
                   onPickPoint={handlePickPointForStep}
                   onChangeFigures={(nextFigs) => {
