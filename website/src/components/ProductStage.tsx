@@ -12,10 +12,12 @@ import {
 import { BrandIcon, type BrandVariant } from "./BrandIcon";
 import { buildHashRoute } from "../lib/router";
 import {
+  JSDELIVR_TAGS_API_URL,
   LATEST_RELEASE_API_URL,
   RELEASES_LIST_API_URL,
   RELEASES_PAGE_URL,
   detectPlatform,
+  parseJsDelivrReleases,
   selectReleaseChannels,
   type GitHubRelease,
 } from "../lib/releases";
@@ -147,17 +149,29 @@ function DesktopAction({ messages }: { messages: SiteMessages }) {
         (res) => (res.ok ? (res.json() as Promise<GitHubRelease[]>) : []),
       ),
     ])
-      .then(([stableRes, listRes]) => {
-        const nextStable =
+      .then(async ([stableRes, listRes]) => {
+        let nextStable =
           stableRes.status === "fulfilled" && stableRes.value
             ? stableRes.value
             : null;
-        const nextRecent =
+        let nextRecent =
           listRes.status === "fulfilled" &&
           Array.isArray(listRes.value) &&
           listRes.value.length > 0
             ? listRes.value
             : null;
+
+        if (!nextStable && !nextRecent) {
+          const cdnRes = await fetch(JSDELIVR_TAGS_API_URL, {
+            signal: controller.signal,
+            headers: { Accept: "application/json" },
+          });
+          if (cdnRes.ok) {
+            const parsed = parseJsDelivrReleases(await cdnRes.json());
+            nextStable = parsed.stable;
+            nextRecent = parsed.recent.length > 0 ? parsed.recent : null;
+          }
+        }
 
         if (nextStable) setLatestStable(nextStable);
         if (nextRecent) setRecentReleases(nextRecent);
@@ -260,27 +274,29 @@ function DesktopAction({ messages }: { messages: SiteMessages }) {
             </span>
           </a>
 
-          <a
-            role="menuitem"
-            href={channels.prerelease.url}
-            target="_blank"
-            rel="noopener noreferrer"
-            onClick={() => setMenuOpen(false)}
-            className="mt-0.5 flex items-center justify-between gap-3 rounded-lg px-3 py-2 transition-colors hover:bg-surface-raised"
-          >
-            <span className="flex items-center gap-2.5">
-              <span
-                aria-hidden="true"
-                className="h-2 w-2 shrink-0 rounded-full bg-accent-warning"
-              />
-              <span className="text-xs font-semibold text-ink-primary">
-                {messages.channelPrerelease}
+          {channels.prerelease && (
+            <a
+              role="menuitem"
+              href={channels.prerelease.url}
+              target="_blank"
+              rel="noopener noreferrer"
+              onClick={() => setMenuOpen(false)}
+              className="mt-0.5 flex items-center justify-between gap-3 rounded-lg px-3 py-2 transition-colors hover:bg-surface-raised"
+            >
+              <span className="flex items-center gap-2.5">
+                <span
+                  aria-hidden="true"
+                  className="h-2 w-2 shrink-0 rounded-full bg-accent-warning"
+                />
+                <span className="text-xs font-semibold text-ink-primary">
+                  {messages.channelPrerelease}
+                </span>
               </span>
-            </span>
-            <span className="rounded bg-surface-canvas px-1.5 py-0.5 font-mono text-[10px] text-amber-400">
-              {channels.prerelease.versionLabel ?? messages.channelLatest}
-            </span>
-          </a>
+              <span className="rounded bg-surface-canvas px-1.5 py-0.5 font-mono text-[10px] text-amber-400">
+                {channels.prerelease.versionLabel ?? messages.channelLatest}
+              </span>
+            </a>
+          )}
 
           <div
             role="separator"
