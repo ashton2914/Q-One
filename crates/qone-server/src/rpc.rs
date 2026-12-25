@@ -923,6 +923,7 @@ async fn dispatch_authed_rpc(
             let project_id = params["projectId"].as_str().unwrap_or("");
             let archive_path = params["archivePath"].as_str().unwrap_or("");
             let b64 = params["bytesBase64"].as_str().unwrap_or("");
+            let requested_part_id = params["partId"].as_str().filter(|s| !s.is_empty());
             let Ok(bytes) = B64.decode(b64) else {
                 return RpcInnerResponse::err(400, "Invalid base64 blob payload.");
             };
@@ -934,6 +935,7 @@ async fn dispatch_authed_rpc(
                 project_id,
                 archive_path,
                 &bytes,
+                requested_part_id,
                 user,
             )
             .await

@@ -101,6 +101,59 @@ fn find_part_id_for_drawing(
     Ok(None)
 }
 
+#[allow(clippy::too_many_arguments)]
+fn register_drawing_in_part_tree(
+    tx: &rusqlite::Transaction<'_>,
+    keychain: &KeychainState,
+    enc_mode: bool,
+    project_id: &str,
+    target_part_id: &str,
+    drw_id: &str,
+    now: &str,
+    actor_username: &str,
+) -> Result<bool, CommitError> {
+    let pt_row: Option<(Vec<u8>, bool)> = tx
+        .query_row(
+            "SELECT payload_json, is_smk_encrypted FROM project_units WHERE project_id = ?1 AND unit_key = 'part_tree'",
+            params![project_id],
+            |r| Ok((r.get(0)?, r.get::<_, i64>(1)? != 0)),
+        )
+        .optional()
+        .map_err(|e| CommitError::Other(e.to_string()))?;
+    let Some((pt_blob, pt_enc)) = pt_row else {
+        return Ok(false);
+    };
+    let Ok(pt_val) = decode_unit_payload(keychain, &pt_blob, pt_enc) else {
+        return Ok(false);
+    };
+    let Ok(mut parts) = serde_json::from_value::<Vec<qone_core::model::Part>>(pt_val) else {
+        return Ok(false);
+    };
+    if parts.iter().any(|p| p.drawing_ids.iter().any(|id| id == drw_id)) {
+        return Ok(false);
+    }
+    let mut changed = false;
+    for part in &mut parts {
+        if part.id == target_part_id {
+            part.drawing_ids.push(drw_id.to_string());
+            changed = true;
+            break;
+        }
+    }
+    if !changed {
+        return Ok(false);
+    }
+    let next_val = serde_json::to_value(&parts).map_err(|e| CommitError::Other(e.to_string()))?;
+    let (next_bytes, next_enc) =
+        encode_unit_payload(keychain, enc_mode, &next_val).map_err(CommitError::Other)?;
+    tx.execute(
+        "UPDATE project_units SET version = version + 1, updated_at = ?1, updated_by = ?2, payload_json = ?3, is_smk_encrypted = ?4 WHERE project_id = ?5 AND unit_key = 'part_tree'",
+        params![now, actor_username, next_bytes, next_enc as i64, project_id],
+    )
+    .map_err(|e| CommitError::Other(e.to_string()))?;
+    Ok(true)
+}
+
 fn validate_locked_lifecycle_mutation(
     kind: &SyncUnitKind,
     old_snap: &serde_json::Value,
@@ -1611,46 +1664,16 @@ pub async fn commit_unit(
                 .filter(|s| !s.is_empty())
                 .map(str::to_string)
         }) {
-            let pt_row: Option<(Vec<u8>, bool)> = tx
-                .query_row(
-                    "SELECT payload_json, is_smk_encrypted FROM project_units WHERE project_id = ?1 AND unit_key = 'part_tree'",
-                    params![project_id],
-                    |r| Ok((r.get(0)?, r.get::<_, i64>(1)? != 0)),
-                )
-                .optional()
-                .map_err(|e| CommitError::Other(e.to_string()))?;
-            if let Some((pt_blob, pt_enc)) = pt_row {
-                if let Ok(pt_val) = decode_unit_payload(keychain, &pt_blob, pt_enc) {
-                    if let Ok(mut parts) =
-                        serde_json::from_value::<Vec<qone_core::model::Part>>(pt_val)
-                    {
-                        let already_registered =
-                            parts.iter().any(|p| p.drawing_ids.iter().any(|id| id == drw_id));
-                        if !already_registered {
-                            let mut changed = false;
-                            for part in &mut parts {
-                                if part.id == *target_part_id {
-                                    part.drawing_ids.push(drw_id.clone());
-                                    changed = true;
-                                    break;
-                                }
-                            }
-                            if changed {
-                                let next_val = serde_json::to_value(&parts)
-                                    .map_err(|e| CommitError::Other(e.to_string()))?;
-                                let (next_bytes, next_enc) =
-                                    encode_unit_payload(keychain, enc_mode, &next_val)
-                                        .map_err(CommitError::Other)?;
-                                tx.execute(
-                                    "UPDATE project_units SET version = version + 1, updated_at = ?1, updated_by = ?2, payload_json = ?3, is_smk_encrypted = ?4 WHERE project_id = ?5 AND unit_key = 'part_tree'",
-                                    params![now, actor.username, next_bytes, next_enc as i64, project_id],
-                                )
-                                .map_err(|e| CommitError::Other(e.to_string()))?;
-                            }
-                        }
-                    }
-                }
-            }
+            register_drawing_in_part_tree(
+                &tx,
+                keychain,
+                enc_mode,
+                project_id,
+                target_part_id,
+                drw_id,
+                &now,
+                &actor.username,
+            )?;
         }
     }
 
@@ -3079,6 +3102,7 @@ pub async fn delete_project(
     Ok(())
 }
 
+#[allow(clippy::too_many_arguments)]
 pub async fn put_blob(
     db: &Db,
     keychain: &KeychainState,
@@ -3087,6 +3111,7 @@ pub async fn put_blob(
     project_id: &str,
     archive_path: &str,
     bytes: &[u8],
+    requested_part_id: Option<&str>,
     actor: &AuthenticatedUser,
 ) -> Result<(), CommitError> {
     if archive_path.is_empty()
@@ -3099,13 +3124,19 @@ pub async fn put_blob(
     let project_mutex = locks.get(project_id);
     let _guard = project_mutex.lock().await;
 
-    let (part_id, action) = if let Some(rest) = archive_path.strip_prefix("drawings/") {
-        let drw_id = rest.strip_suffix(".pdf").unwrap_or(rest);
-        let pid = find_part_id_for_drawing(db, keychain, project_id, drw_id)
-            .map_err(CommitError::Other)?;
-        (pid, ProjectAction::EditDrawingFiles)
+    let (drawing_id, part_id, action) = if let Some(rest) = archive_path.strip_prefix("drawings/") {
+        let drw_id = rest.strip_suffix(".pdf").unwrap_or(rest).to_string();
+        let pid = find_part_id_for_drawing(db, keychain, project_id, &drw_id)
+            .map_err(CommitError::Other)?
+            .or_else(|| {
+                requested_part_id
+                    .map(str::trim)
+                    .filter(|s| !s.is_empty())
+                    .map(str::to_string)
+            });
+        (Some(drw_id), pid, ProjectAction::EditDrawingFiles)
     } else {
-        (None, ProjectAction::CreateChildUnit)
+        (None, None, ProjectAction::CreateChildUnit)
     };
 
     let ctx = load_permission_context(
@@ -3147,6 +3178,34 @@ pub async fn put_blob(
     let pw = read_project_password(db, keychain, project_id).map_err(CommitError::Other)?;
     write_blob_to_disk(&dest, &mut Cursor::new(bytes), pw.as_deref())
         .map_err(CommitError::Other)?;
+
+    if let (Some(drw_id), Some(pid)) = (drawing_id.as_deref(), part_id.as_deref()) {
+        let enc_mode = is_encrypted_mode(db).map_err(CommitError::Other)?;
+        let now = Utc::now().to_rfc3339();
+        let mut conn = db
+            .conn
+            .lock()
+            .map_err(|_| CommitError::Other("DB lock poisoned".into()))?;
+        let tx = conn.transaction().map_err(|e| CommitError::Other(e.to_string()))?;
+        let changed = register_drawing_in_part_tree(
+            &tx,
+            keychain,
+            enc_mode,
+            project_id,
+            pid,
+            drw_id,
+            &now,
+            &actor.username,
+        )?;
+        if changed {
+            tx.execute(
+                "UPDATE projects SET updated_at = ?1 WHERE id = ?2",
+                params![now, project_id],
+            )
+            .map_err(|e| CommitError::Other(e.to_string()))?;
+        }
+        tx.commit().map_err(|e| CommitError::Other(e.to_string()))?;
+    }
     Ok(())
 }
 
@@ -3731,6 +3790,147 @@ mod tests {
             &locks,
             &project_id,
             "annotset:ann-q1",
+            0,
+            None,
+            ProjectAction::CreateChildUnit,
+            ann_payload,
+            "Created annotset 1",
+            &ashton,
+        )
+        .await
+        .unwrap();
+        assert_eq!(ann_env.version, 1);
+    }
+
+    #[tokio::test]
+    async fn legacy_v022_client_put_blob_with_part_id_enables_drawing_and_annotset_commit() {
+        let dir = tempdir().unwrap();
+        let db = Db::open(dir.path()).unwrap();
+        let kc = KeychainState::default();
+        let locks = ProjectLocks::default();
+
+        let root_id = create_admin(&db, &kc, "root", "Root", "pw").unwrap();
+        let part_admin_id = create_user(&db, &kc, "ashton", "Ashton", None, "pw", false).unwrap();
+        let root = AuthenticatedUser {
+            user_id: root_id,
+            username: "root".to_string(),
+            display_name: "Root".to_string(),
+            is_server_admin: true,
+            must_change_password: false,
+        };
+        let ashton = AuthenticatedUser {
+            user_id: part_admin_id.clone(),
+            username: "ashton".to_string(),
+            display_name: "Ashton".to_string(),
+            is_server_admin: false,
+            must_change_password: false,
+        };
+
+        let project_id = create_empty_project(&db, &kc, dir.path(), "Legacy v022", &root).unwrap();
+        let parts = vec![serde_json::json!({
+            "id": "part-hands-on",
+            "parentId": null,
+            "name": "Hands-On",
+            "partNumber": "",
+            "revision": "A",
+            "notes": "",
+            "drawingIds": []
+        })];
+        commit_unit(
+            &db,
+            &kc,
+            &locks,
+            &project_id,
+            "part_tree",
+            1,
+            None,
+            ProjectAction::EditPartTree,
+            serde_json::Value::Array(parts),
+            "Add Hands-On part",
+            &root,
+        )
+        .await
+        .unwrap();
+
+        let parents = HashMap::from([("part-hands-on".to_string(), None)]);
+        crate::part_rbac::add_part_group_member(
+            &db,
+            &kc,
+            &project_id,
+            "part-hands-on",
+            "part",
+            "admin",
+            "user",
+            &part_admin_id,
+            false,
+            &parents,
+        )
+        .unwrap();
+
+        put_blob(
+            &db,
+            &kc,
+            &locks,
+            dir.path(),
+            &project_id,
+            "drawings/drw-legacy.pdf",
+            b"%PDF-1.4",
+            Some("part-hands-on"),
+            &ashton,
+        )
+        .await
+        .unwrap();
+
+        let (_, parts_after) = load_all_parts(&db, &kc, &project_id).unwrap();
+        assert_eq!(parts_after[0].drawing_ids, vec!["drw-legacy".to_string()]);
+
+        // Legacy v0.2.2 client omits partId in drawing:<id> payload
+        let drw_payload = serde_json::json!({
+            "id": "drw-legacy",
+            "version": "A",
+            "filename": "legacy.pdf",
+            "archivePath": "drawings/drw-legacy.pdf",
+            "pageCount": 1,
+            "annotsets": [],
+            "latestAnnotsetId": "ann-legacy"
+        });
+        let drw_env = commit_unit(
+            &db,
+            &kc,
+            &locks,
+            &project_id,
+            "drawing:drw-legacy",
+            0,
+            None,
+            ProjectAction::EditDrawingFiles,
+            drw_payload,
+            "Updated drawing A",
+            &ashton,
+        )
+        .await
+        .unwrap();
+        assert_eq!(drw_env.version, 1);
+
+        let ann_payload = serde_json::json!({
+            "drawingId": "drw-legacy",
+            "annotset": {
+                "id": "ann-legacy",
+                "name": "Annotset 1",
+                "createdAt": "2026-12-25T00:00:00Z",
+                "locked": false,
+                "reviewResults": {},
+                "pageGrids": [],
+                "discussions": []
+            },
+            "dimensions": [],
+            "pointGroups": []
+        });
+        let ann_env = commit_unit(
+            &db,
+            &kc,
+            &locks,
+            &project_id,
+            "annotset:ann-legacy",
             0,
             None,
             ProjectAction::CreateChildUnit,
