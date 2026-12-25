@@ -158,6 +158,9 @@ export interface PartGroupMemberEntry {
   roleLevel: RoleLevel;
   includeDownstream: boolean;
   inherited: boolean;
+  isDirectOverride?: boolean;
+  inheritedRoleLevel?: RoleLevel | null;
+  inheritedDownstream?: boolean;
   inheritedFromPartId?: string | null;
   inheritedFromPartName?: string | null;
   inheritedFromGroup?: PartGroupKey | null;

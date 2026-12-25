@@ -130,6 +130,9 @@ pub struct PartGroupMemberEntry {
     pub role_level: String,
     pub include_downstream: bool,
     pub inherited: bool,
+    pub is_direct_override: bool,
+    pub inherited_role_level: Option<String>,
+    pub inherited_downstream: bool,
     pub inherited_from_part_id: Option<String>,
     pub inherited_from_part_name: Option<String>,
     pub inherited_from_group: Option<String>,
@@ -759,6 +762,9 @@ pub fn list_project_groups(
                 },
                 include_downstream: false,
                 inherited: false,
+                is_direct_override: false,
+                inherited_role_level: None,
+                inherited_downstream: false,
                 inherited_from_part_id: None,
                 inherited_from_part_name: None,
                 inherited_from_group: None,
@@ -853,6 +859,9 @@ pub fn add_project_group_member(
         },
         include_downstream: false,
         inherited: false,
+        is_direct_override: false,
+        inherited_role_level: None,
+        inherited_downstream: false,
         inherited_from_part_id: None,
         inherited_from_part_name: None,
         inherited_from_group: None,
@@ -913,68 +922,14 @@ pub fn list_part_groups(
     let user_map = load_user_display_map(db, keychain);
     let conn = db.conn.lock().map_err(|_| "DB lock poisoned".to_string())?;
     let team_paths = load_team_full_paths(&conn)?;
-
-    let mut stmt = conn
-        .prepare(
-            r#"
-            SELECT id, part_id, group_key, role_level, principal_type, principal_id, include_downstream
-            FROM part_group_members
-            WHERE project_id = ?1
-            ORDER BY CASE principal_type WHEN 'team' THEN 0 ELSE 1 END, id ASC
-            "#,
-        )
-        .map_err(|e| format!("Failed to query part group members: {e}"))?;
-    let rows = stmt
-        .query_map(params![project_id], |r| {
-            Ok((
-                r.get::<_, String>(0)?,
-                r.get::<_, String>(1)?,
-                r.get::<_, String>(2)?,
-                r.get::<_, String>(3)?,
-                r.get::<_, String>(4)?,
-                r.get::<_, String>(5)?,
-                r.get::<_, i64>(6)? != 0,
-            ))
-        })
-        .map_err(|e| format!("Failed to read part group members: {e}"))?;
-
-    #[derive(Clone)]
-    struct RawMember {
-        id: String,
-        role_level: String,
-        principal_type: String,
-        principal_id: String,
-        include_downstream: bool,
-    }
-
-    let mut by_part_group: HashMap<(String, String), Vec<RawMember>> = HashMap::new();
-    for row in rows {
-        let (id, pid, gkey, role_level, ptype, prid, inc) =
-            row.map_err(|e| format!("Failed to decode part group member: {e}"))?;
-        by_part_group
-            .entry((pid, gkey))
-            .or_default()
-            .push(RawMember {
-                id,
-                role_level,
-                principal_type: ptype,
-                principal_id: prid,
-                include_downstream: inc,
-            });
-    }
+    let all_rows = load_project_part_group_rows(&conn, project_id)?;
 
     let part_by_id: HashMap<&str, &Part> = parts.iter().map(|p| (p.id.as_str(), p)).collect();
-    let mut ancestors = Vec::new();
-    let mut cursor = part_by_id.get(part_id).and_then(|p| p.parent_id.as_deref());
-    let mut visited = HashSet::new();
-    visited.insert(part_id);
-    while let Some(anc_id) = cursor {
-        if !visited.insert(anc_id) {
-            break;
-        }
-        ancestors.push(anc_id.to_string());
-        cursor = part_by_id.get(anc_id).and_then(|p| p.parent_id.as_deref());
-    }
+    let part_parents: HashMap<String, Option<String>> = parts
+        .iter()
+        .map(|p| (p.id.clone(), p.parent_id.clone()))
+        .collect();
+    let mut user_teams_cache: HashMap<String, HashSet<String>> = HashMap::new();
 
     let sort_members = |list: &mut Vec<PartGroupMemberEntry>| {
         list.sort_by(|a, b| {
@@ -989,177 +944,101 @@ pub fn list_part_groups(
         });
     };
 
+    let ancestors = ancestors_of_part(part_id, &part_parents);
     let mut out = Vec::with_capacity(PART_GROUP_KEYS.len());
+
     for key in PART_GROUP_KEYS {
+        let outer = outer_scopes_for(key);
+        let mut candidate_principals: HashSet<(String, String)> = HashSet::new();
+        let mut direct_by_principal: HashMap<(String, String), &RawPartGroupRow> = HashMap::new();
+
+        for row in &all_rows {
+            let k = (row.principal_type.clone(), row.principal_id.clone());
+            if row.part_id == part_id && row.group_key == key {
+                candidate_principals.insert(k.clone());
+                direct_by_principal.insert(k, row);
+            } else if (row.part_id == part_id && outer.contains(&row.group_key.as_str()))
+                || (ancestors.contains(&row.part_id)
+                    && (row.group_key == key || outer.contains(&row.group_key.as_str())))
+            {
+                candidate_principals.insert(k);
+            }
+        }
+
         let mut members = Vec::new();
-
-        if let Some(direct) = by_part_group.get(&(part_id.to_string(), key.to_string())) {
-            for m in direct {
-                let (principal_name, principal_subtitle) = resolve_principal_label(
-                    &conn,
-                    &user_map,
-                    &team_paths,
-                    &m.principal_type,
-                    &m.principal_id,
-                )?;
-                members.push(PartGroupMemberEntry {
-                    id: m.id.clone(),
-                    principal_type: m.principal_type.clone(),
-                    principal_id: m.principal_id.clone(),
-                    principal_name,
-                    principal_subtitle,
-                    role_level: m.role_level.clone(),
-                    include_downstream: m.include_downstream,
-                    inherited: false,
-                    inherited_from_part_id: None,
-                    inherited_from_part_name: None,
-                    inherited_from_group: None,
-                });
-            }
-        }
-
-        let mut seen_inherited: HashSet<(String, String)> = HashSet::new();
-        for anc_id in &ancestors {
-            if let Some(anc_members) = by_part_group.get(&(anc_id.clone(), key.to_string())) {
-                let anc_name = part_by_id
-                    .get(anc_id.as_str())
-                    .map(|p| p.name.clone())
-                    .unwrap_or_else(|| anc_id.clone());
-                for m in anc_members {
-                    if !m.include_downstream {
-                        continue;
-                    }
-                    if !seen_inherited.insert((m.principal_type.clone(), m.principal_id.clone())) {
-                        continue;
-                    }
-                    let (principal_name, principal_subtitle) = resolve_principal_label(
-                        &conn,
-                        &user_map,
-                        &team_paths,
-                        &m.principal_type,
-                        &m.principal_id,
-                    )?;
-                    members.push(PartGroupMemberEntry {
-                        id: format!("inherited:{}:{}", anc_id, m.id),
-                        principal_type: m.principal_type.clone(),
-                        principal_id: m.principal_id.clone(),
-                        principal_name,
-                        principal_subtitle,
-                        role_level: m.role_level.clone(),
-                        include_downstream: true,
-                        inherited: true,
-                        inherited_from_part_id: Some(anc_id.clone()),
-                        inherited_from_part_name: Some(anc_name.clone()),
-                        inherited_from_group: None,
-                    });
+        for (ptype, pid) in candidate_principals {
+            let direct = direct_by_principal.get(&(ptype.clone(), pid.clone())).copied();
+            let user_teams = if ptype == "user" {
+                if !user_teams_cache.contains_key(&pid) {
+                    user_teams_cache.insert(pid.clone(), collect_user_team_ancestors(&conn, &pid)?);
                 }
-            }
-        }
-
-        // Inward inheritance:
-        // - Drawing, Metrology, Measurement inherit from Part
-        // - Annotset inherits from Drawing (and Part)
-        let source_groups: &[&str] = match key {
-            "drawing" | "metrology" | "measurement" => &["part"],
-            "annotset" => &["drawing", "part"],
-            _ => &[],
-        };
-        if !source_groups.is_empty() {
-            let mut group_inherited: HashMap<(String, String), PartGroupMemberEntry> =
-                HashMap::new();
-            let role_rank = |rl: &str| -> u8 {
-                match rl {
-                    "admin" => 3,
-                    "maintainer" => 2,
-                    "access" => 1,
-                    _ => 0,
-                }
+                user_teams_cache.get(&pid).unwrap().clone()
+            } else {
+                HashSet::new()
             };
 
-            for &src_group in source_groups {
-                if let Some(direct_src) =
-                    by_part_group.get(&(part_id.to_string(), src_group.to_string()))
-                {
-                    for m in direct_src {
-                        let k = (m.principal_type.clone(), m.principal_id.clone());
-                        if let Some(existing) = group_inherited.get(&k) {
-                            if role_rank(&existing.role_level) >= role_rank(&m.role_level) {
-                                continue;
-                            }
-                        }
-                        let (principal_name, principal_subtitle) = resolve_principal_label(
-                            &conn,
-                            &user_map,
-                            &team_paths,
-                            &m.principal_type,
-                            &m.principal_id,
-                        )?;
-                        group_inherited.insert(
-                            k,
-                            PartGroupMemberEntry {
-                                id: format!("inherited-group:{src_group}:{}", m.id),
-                                principal_type: m.principal_type.clone(),
-                                principal_id: m.principal_id.clone(),
-                                principal_name,
-                                principal_subtitle,
-                                role_level: m.role_level.clone(),
-                                include_downstream: m.include_downstream,
-                                inherited: true,
-                                inherited_from_part_id: None,
-                                inherited_from_part_name: None,
-                                inherited_from_group: Some(src_group.to_string()),
-                            },
-                        );
-                    }
-                }
+            let floor = compute_inherited_floor_from_rows(
+                &all_rows,
+                part_id,
+                key,
+                &ptype,
+                &pid,
+                &user_teams,
+                &part_parents,
+            );
 
-                for anc_id in &ancestors {
-                    if let Some(anc_src) =
-                        by_part_group.get(&(anc_id.clone(), src_group.to_string()))
-                    {
-                        let anc_name = part_by_id
-                            .get(anc_id.as_str())
-                            .map(|p| p.name.clone())
-                            .unwrap_or_else(|| anc_id.clone());
-                        for m in anc_src {
-                            if !m.include_downstream {
-                                continue;
-                            }
-                            let k = (m.principal_type.clone(), m.principal_id.clone());
-                            if let Some(existing) = group_inherited.get(&k) {
-                                if role_rank(&existing.role_level) >= role_rank(&m.role_level) {
-                                    continue;
-                                }
-                            }
-                            let (principal_name, principal_subtitle) = resolve_principal_label(
-                                &conn,
-                                &user_map,
-                                &team_paths,
-                                &m.principal_type,
-                                &m.principal_id,
-                            )?;
-                            group_inherited.insert(
-                                k,
-                                PartGroupMemberEntry {
-                                    id: format!("inherited-group:{src_group}:{anc_id}:{}", m.id),
-                                    principal_type: m.principal_type.clone(),
-                                    principal_id: m.principal_id.clone(),
-                                    principal_name,
-                                    principal_subtitle,
-                                    role_level: m.role_level.clone(),
-                                    include_downstream: true,
-                                    inherited: true,
-                                    inherited_from_part_id: Some(anc_id.clone()),
-                                    inherited_from_part_name: Some(anc_name.clone()),
-                                    inherited_from_group: Some(src_group.to_string()),
-                                },
-                            );
-                        }
-                    }
-                }
+            if direct.is_none() && floor.rank == 0 {
+                continue;
             }
 
-            members.extend(group_inherited.into_values());
+            let direct_rank = direct.map(|d| role_rank_str(&d.role_level)).unwrap_or(0);
+            let direct_ds = direct.map(|d| d.include_downstream).unwrap_or(false);
+            let eff_rank = direct_rank.max(floor.rank);
+            let eff_role = rank_to_role_str(eff_rank).to_string();
+            let eff_ds = direct_ds || floor.downstream;
+
+            let (principal_name, principal_subtitle) =
+                resolve_principal_label(&conn, &user_map, &team_paths, &ptype, &pid)?;
+
+            let from_part_name = floor.from_part_id.as_ref().map(|fid| {
+                part_by_id
+                    .get(fid.as_str())
+                    .map(|p| p.name.clone())
+                    .unwrap_or_else(|| fid.clone())
+            });
+
+            let entry_id = if let Some(d) = direct {
+                d.id.clone()
+            } else if let (Some(fg), Some(fp)) = (&floor.from_group, &floor.from_part_id) {
+                format!("inherited-group:{fg}:{fp}:{ptype}:{pid}")
+            } else if let Some(fg) = &floor.from_group {
+                format!("inherited-group:{fg}:{ptype}:{pid}")
+            } else if let Some(fp) = &floor.from_part_id {
+                format!("inherited:{fp}:{ptype}:{pid}")
+            } else {
+                format!("inherited:{ptype}:{pid}")
+            };
+
+            members.push(PartGroupMemberEntry {
+                id: entry_id,
+                principal_type: ptype,
+                principal_id: pid,
+                principal_name,
+                principal_subtitle,
+                role_level: eff_role,
+                include_downstream: eff_ds,
+                inherited: floor.rank > 0,
+                is_direct_override: direct.is_some(),
+                inherited_role_level: if floor.rank > 0 {
+                    Some(rank_to_role_str(floor.rank).to_string())
+                } else {
+                    None
+                },
+                inherited_downstream: floor.downstream,
+                inherited_from_part_id: floor.from_part_id,
+                inherited_from_part_name: from_part_name,
+                inherited_from_group: floor.from_group,
+            });
         }
 
         sort_members(&mut members);
@@ -1171,25 +1050,49 @@ pub fn list_part_groups(
     Ok(out)
 }
 
-pub fn get_part_group_member_role(
+pub fn get_part_group_member_effective_role(
     db: &Db,
     project_id: &str,
     part_id: &str,
     group_key: &str,
     principal_type: &str,
     principal_id: &str,
+    part_parents: &HashMap<String, Option<String>>,
 ) -> Result<Option<String>, String> {
     let conn = db.conn.lock().map_err(|_| "DB lock poisoned".to_string())?;
-    conn.query_row(
-        r#"
-        SELECT role_level FROM part_group_members
-        WHERE project_id = ?1 AND part_id = ?2 AND group_key = ?3 AND principal_type = ?4 AND principal_id = ?5
-        "#,
-        params![project_id, part_id, group_key, principal_type, principal_id],
-        |r| r.get(0),
-    )
-    .optional()
-    .map_err(|e| format!("Failed to lookup member role: {e}"))
+    let direct: Option<String> = conn
+        .query_row(
+            r#"
+            SELECT role_level FROM part_group_members
+            WHERE project_id = ?1 AND part_id = ?2 AND group_key = ?3 AND principal_type = ?4 AND principal_id = ?5
+            "#,
+            params![project_id, part_id, group_key, principal_type, principal_id],
+            |r| r.get(0),
+        )
+        .optional()
+        .map_err(|e| format!("Failed to lookup member role: {e}"))?;
+    let direct_rank = direct.as_deref().map(role_rank_str).unwrap_or(0);
+    let rows = load_project_part_group_rows(&conn, project_id)?;
+    let user_teams = if principal_type == "user" {
+        collect_user_team_ancestors(&conn, principal_id)?
+    } else {
+        HashSet::new()
+    };
+    let floor = compute_inherited_floor_from_rows(
+        &rows,
+        part_id,
+        group_key,
+        principal_type,
+        principal_id,
+        &user_teams,
+        part_parents,
+    );
+    let eff = direct_rank.max(floor.rank);
+    if eff == 0 {
+        Ok(None)
+    } else {
+        Ok(Some(rank_to_role_str(eff).to_string()))
+    }
 }
 
 fn role_rank_str(role: &str) -> u8 {
@@ -1198,6 +1101,218 @@ fn role_rank_str(role: &str) -> u8 {
         "maintainer" => 2,
         "admin" => 3,
         _ => 0,
+    }
+}
+
+fn rank_to_role_str(rank: u8) -> &'static str {
+    match rank {
+        3 => "admin",
+        2 => "maintainer",
+        1 => "access",
+        _ => "access",
+    }
+}
+
+#[derive(Clone)]
+struct RawPartGroupRow {
+    id: String,
+    part_id: String,
+    group_key: String,
+    role_level: String,
+    principal_type: String,
+    principal_id: String,
+    include_downstream: bool,
+}
+
+fn load_project_part_group_rows(
+    conn: &Connection,
+    project_id: &str,
+) -> Result<Vec<RawPartGroupRow>, String> {
+    let mut stmt = conn
+        .prepare(
+            "SELECT id, part_id, group_key, role_level, principal_type, principal_id, include_downstream
+             FROM part_group_members WHERE project_id = ?1
+             ORDER BY CASE principal_type WHEN 'team' THEN 0 ELSE 1 END, id ASC",
+        )
+        .map_err(|e| format!("Failed to query part group members: {e}"))?;
+    let rows = stmt
+        .query_map(params![project_id], |r| {
+            Ok(RawPartGroupRow {
+                id: r.get(0)?,
+                part_id: r.get(1)?,
+                group_key: r.get(2)?,
+                role_level: r.get(3)?,
+                principal_type: r.get(4)?,
+                principal_id: r.get(5)?,
+                include_downstream: r.get::<_, i64>(6)? != 0,
+            })
+        })
+        .map_err(|e| format!("Failed to read part group members: {e}"))?;
+    let mut out = Vec::new();
+    for row in rows {
+        out.push(row.map_err(|e| format!("Failed to decode part group member: {e}"))?);
+    }
+    Ok(out)
+}
+
+fn ancestors_of_part(
+    part_id: &str,
+    part_parents: &HashMap<String, Option<String>>,
+) -> Vec<String> {
+    let mut ancestors = Vec::new();
+    let mut cur = part_parents.get(part_id).and_then(|p| p.clone());
+    let mut seen = HashSet::new();
+    seen.insert(part_id.to_string());
+    let mut steps = 0;
+    while let Some(pid) = cur {
+        if steps > 64 || !seen.insert(pid.clone()) {
+            break;
+        }
+        ancestors.push(pid.clone());
+        cur = part_parents.get(&pid).and_then(|p| p.clone());
+        steps += 1;
+    }
+    ancestors
+}
+
+fn descendants_of_part(
+    part_id: &str,
+    part_parents: &HashMap<String, Option<String>>,
+) -> Vec<String> {
+    let mut children_by_parent: HashMap<&str, Vec<&str>> = HashMap::new();
+    for (pid, parent) in part_parents {
+        if let Some(p) = parent {
+            children_by_parent
+                .entry(p.as_str())
+                .or_default()
+                .push(pid.as_str());
+        }
+    }
+    let mut out = Vec::new();
+    let mut queue = std::collections::VecDeque::new();
+    let mut seen = HashSet::new();
+    seen.insert(part_id.to_string());
+    queue.push_back(part_id);
+    while let Some(cur) = queue.pop_front() {
+        if let Some(children) = children_by_parent.get(cur) {
+            for &ch in children {
+                if seen.insert(ch.to_string()) {
+                    out.push(ch.to_string());
+                    queue.push_back(ch);
+                }
+            }
+        }
+    }
+    out
+}
+
+fn row_matches_principal(
+    row: &RawPartGroupRow,
+    principal_type: &str,
+    principal_id: &str,
+    user_teams: &HashSet<String>,
+) -> bool {
+    (row.principal_type == principal_type && row.principal_id == principal_id)
+        || (principal_type == "user"
+            && row.principal_type == "team"
+            && user_teams.contains(&row.principal_id))
+}
+
+fn has_effective_downstream(
+    rows: &[RawPartGroupRow],
+    part_id: &str,
+    group_key: &str,
+    principal_type: &str,
+    principal_id: &str,
+    user_teams: &HashSet<String>,
+    part_parents: &HashMap<String, Option<String>>,
+) -> bool {
+    let outer = outer_scopes_for(group_key);
+    let ancestors = ancestors_of_part(part_id, part_parents);
+    rows.iter().any(|row| {
+        row.include_downstream
+            && row_matches_principal(row, principal_type, principal_id, user_teams)
+            && ((row.part_id == part_id
+                && (row.group_key == group_key || outer.contains(&row.group_key.as_str())))
+                || (ancestors.contains(&row.part_id)
+                    && (row.group_key == group_key || outer.contains(&row.group_key.as_str()))))
+    })
+}
+
+struct InheritedFloor {
+    rank: u8,
+    downstream: bool,
+    from_part_id: Option<String>,
+    from_group: Option<String>,
+}
+
+fn compute_inherited_floor_from_rows(
+    rows: &[RawPartGroupRow],
+    part_id: &str,
+    group_key: &str,
+    principal_type: &str,
+    principal_id: &str,
+    user_teams: &HashSet<String>,
+    part_parents: &HashMap<String, Option<String>>,
+) -> InheritedFloor {
+    let ancestors = ancestors_of_part(part_id, part_parents);
+    let outer = outer_scopes_for(group_key);
+
+    let mut max_rank = 0u8;
+    let mut any_downstream = false;
+    let mut from_part_id: Option<String> = None;
+    let mut from_group: Option<String> = None;
+
+    for row in rows {
+        if !row_matches_principal(row, principal_type, principal_id, user_teams) {
+            continue;
+        }
+        let same_part_outer = row.part_id == part_id && outer.contains(&row.group_key.as_str());
+        let upstream_candidate = ancestors.contains(&row.part_id)
+            && (row.group_key == group_key || outer.contains(&row.group_key.as_str()));
+
+        if same_part_outer {
+            let r = role_rank_str(&row.role_level);
+            if r > max_rank {
+                max_rank = r;
+                from_part_id = None;
+                from_group = Some(row.group_key.clone());
+            }
+            if row.include_downstream {
+                any_downstream = true;
+            }
+        } else if upstream_candidate {
+            let eff_ds = row.include_downstream
+                || has_effective_downstream(
+                    rows,
+                    &row.part_id,
+                    &row.group_key,
+                    principal_type,
+                    principal_id,
+                    user_teams,
+                    part_parents,
+                );
+            if eff_ds {
+                let r = role_rank_str(&row.role_level);
+                if r > max_rank {
+                    max_rank = r;
+                    from_part_id = Some(row.part_id.clone());
+                    from_group = if row.group_key != group_key {
+                        Some(row.group_key.clone())
+                    } else {
+                        None
+                    };
+                }
+                any_downstream = true;
+            }
+        }
+    }
+
+    InheritedFloor {
+        rank: max_rank,
+        downstream: any_downstream,
+        from_part_id,
+        from_group,
     }
 }
 
@@ -1270,72 +1385,22 @@ fn compute_inherited_rank_for_principal(
     principal_id: &str,
     part_parents: &HashMap<String, Option<String>>,
 ) -> Result<(u8, bool), String> {
-    let mut team_ids = std::collections::HashSet::new();
-    if principal_type == "user" {
-        team_ids = collect_user_team_ancestors(conn, principal_id)?;
-    }
-    let matches_principal = |pt: &str, pid: &str| -> bool {
-        (pt == principal_type && pid == principal_id)
-            || (principal_type == "user" && pt == "team" && team_ids.contains(pid))
+    let rows = load_project_part_group_rows(conn, project_id)?;
+    let user_teams = if principal_type == "user" {
+        collect_user_team_ancestors(conn, principal_id)?
+    } else {
+        HashSet::new()
     };
-
-    let mut ancestor_parts = Vec::new();
-    let mut cur = part_parents.get(part_id).and_then(|p| p.clone());
-    let mut steps = 0;
-    while let Some(pid) = cur {
-        if steps > 64 || ancestor_parts.contains(&pid) {
-            break;
-        }
-        ancestor_parts.push(pid.clone());
-        cur = part_parents.get(&pid).and_then(|p| p.clone());
-        steps += 1;
-    }
-
-    let mut stmt = conn
-        .prepare(
-            "SELECT part_id, group_key, role_level, principal_type, principal_id, include_downstream
-             FROM part_group_members WHERE project_id = ?1",
-        )
-        .map_err(|e| e.to_string())?;
-    let rows = stmt
-        .query_map(params![project_id], |r| {
-            Ok((
-                r.get::<_, String>(0)?,
-                r.get::<_, String>(1)?,
-                r.get::<_, String>(2)?,
-                r.get::<_, String>(3)?,
-                r.get::<_, String>(4)?,
-                r.get::<_, i64>(5)? != 0,
-            ))
-        })
-        .map_err(|e| e.to_string())?;
-
-    let outer = outer_scopes_for(group_key);
-    let mut max_rank = 0u8;
-    let mut max_downstream = false;
-
-    for row in rows {
-        let (row_pid, row_gk, row_role, row_pt, row_prid, row_ds) =
-            row.map_err(|e| e.to_string())?;
-        if !matches_principal(&row_pt, &row_prid) {
-            continue;
-        }
-        let same_part_outer = row_pid == part_id && outer.contains(&row_gk.as_str());
-        let upstream_match = row_ds
-            && ancestor_parts.contains(&row_pid)
-            && (row_gk == group_key || outer.contains(&row_gk.as_str()));
-        if same_part_outer || upstream_match {
-            let r = role_rank_str(&row_role);
-            if r > max_rank {
-                max_rank = r;
-                max_downstream = row_ds;
-            } else if r == max_rank && row_ds {
-                max_downstream = true;
-            }
-        }
-    }
-
-    Ok((max_rank, max_downstream))
+    let floor = compute_inherited_floor_from_rows(
+        &rows,
+        part_id,
+        group_key,
+        principal_type,
+        principal_id,
+        &user_teams,
+        part_parents,
+    );
+    Ok((floor.rank, floor.downstream))
 }
 
 fn prune_redundant_inner_rows(
@@ -1344,43 +1409,50 @@ fn prune_redundant_inner_rows(
     part_id: &str,
     group_key: &str,
     new_role: &str,
-    new_downstream: bool,
+    eff_downstream: bool,
     principal_type: &str,
     principal_id: &str,
+    part_parents: &HashMap<String, Option<String>>,
 ) -> Result<(), String> {
     let inner = inner_scopes_for(group_key);
-    if inner.is_empty() {
-        return Ok(());
-    }
     let new_rank = role_rank_str(new_role);
+    let descendants = if eff_downstream {
+        descendants_of_part(part_id, part_parents)
+    } else {
+        Vec::new()
+    };
+
     let mut to_delete: Vec<String> = Vec::new();
     {
         let mut stmt = conn
             .prepare(
-                "SELECT id, group_key, role_level, include_downstream
+                "SELECT id, part_id, group_key, role_level, include_downstream
                  FROM part_group_members
-                 WHERE project_id = ?1 AND part_id = ?2 AND principal_type = ?3 AND principal_id = ?4",
+                 WHERE project_id = ?1 AND principal_type = ?2 AND principal_id = ?3",
             )
             .map_err(|e| e.to_string())?;
         let rows = stmt
-            .query_map(
-                params![project_id, part_id, principal_type, principal_id],
-                |r| {
-                    Ok((
-                        r.get::<_, String>(0)?,
-                        r.get::<_, String>(1)?,
-                        r.get::<_, String>(2)?,
-                        r.get::<_, i64>(3)? != 0,
-                    ))
-                },
-            )
+            .query_map(params![project_id, principal_type, principal_id], |r| {
+                Ok((
+                    r.get::<_, String>(0)?,
+                    r.get::<_, String>(1)?,
+                    r.get::<_, String>(2)?,
+                    r.get::<_, String>(3)?,
+                    r.get::<_, i64>(4)? != 0,
+                ))
+            })
             .map_err(|e| e.to_string())?;
         for row in rows {
-            let (id, gk, rl, ds) = row.map_err(|e| e.to_string())?;
-            if inner.contains(&gk.as_str())
+            let (id, row_pid, gk, rl, ds) = row.map_err(|e| e.to_string())?;
+            let same_part_inner = row_pid == part_id
+                && inner.contains(&gk.as_str())
                 && role_rank_str(&rl) <= new_rank
-                && (!ds || new_downstream)
-            {
+                && (!ds || eff_downstream);
+            let desc_redundant = eff_downstream
+                && descendants.contains(&row_pid)
+                && (gk == group_key || inner.contains(&gk.as_str()))
+                && role_rank_str(&rl) <= new_rank;
+            if same_part_inner || desc_redundant {
                 to_delete.push(id);
             }
         }
@@ -1400,6 +1472,7 @@ pub fn set_part_group_member_role(
     principal_type: &str,
     principal_id: &str,
     role_level: &str,
+    part_parents: &HashMap<String, Option<String>>,
 ) -> Result<(), String> {
     if !is_valid_group_key(group_key) {
         return Err(format!("Invalid part group key '{group_key}'"));
@@ -1410,42 +1483,78 @@ pub fn set_part_group_member_role(
         ));
     }
     let conn = db.conn.lock().map_err(|_| "DB lock poisoned".to_string())?;
-    let affected = conn
-        .execute(
+    let (inherited_rank, inherited_ds) = compute_inherited_rank_for_principal(
+        &conn,
+        project_id,
+        part_id,
+        group_key,
+        principal_type,
+        principal_id,
+        part_parents,
+    )?;
+    let target_rank = role_rank_str(role_level);
+    if target_rank < inherited_rank {
+        return Err(
+            "Cannot set a role lower than the inherited permission floor.".to_string(),
+        );
+    }
+
+    let existing: Option<(String, bool)> = conn
+        .query_row(
+            "SELECT role_level, include_downstream FROM part_group_members
+             WHERE project_id = ?1 AND part_id = ?2 AND group_key = ?3 AND principal_type = ?4 AND principal_id = ?5",
+            params![project_id, part_id, group_key, principal_type, principal_id],
+            |r| Ok((r.get(0)?, r.get::<_, i64>(1)? != 0)),
+        )
+        .optional()
+        .map_err(|e| format!("Failed to lookup direct part group member: {e}"))?;
+
+    if existing.is_none() && inherited_rank == 0 {
+        return Err("Part group member not found".to_string());
+    }
+
+    let direct_ds = existing.as_ref().map(|(_, ds)| *ds).unwrap_or(false);
+    if target_rank == inherited_rank && (!direct_ds || inherited_ds) {
+        conn.execute(
+            "DELETE FROM part_group_members
+             WHERE project_id = ?1 AND part_id = ?2 AND group_key = ?3 AND principal_type = ?4 AND principal_id = ?5",
+            params![project_id, part_id, group_key, principal_type, principal_id],
+        )
+        .map_err(|e| format!("Failed to revert member override: {e}"))?;
+    } else {
+        let id = format!("pgm_{}", Uuid::new_v4().simple());
+        conn.execute(
             r#"
-            UPDATE part_group_members
-            SET role_level = ?1
-            WHERE project_id = ?2 AND part_id = ?3 AND group_key = ?4 AND principal_type = ?5 AND principal_id = ?6
+            INSERT INTO part_group_members (id, project_id, part_id, group_key, role_level, principal_type, principal_id, include_downstream)
+            VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)
+            ON CONFLICT(project_id, part_id, group_key, principal_type, principal_id)
+            DO UPDATE SET role_level = excluded.role_level
             "#,
             params![
-                role_level,
+                id,
                 project_id,
                 part_id,
                 group_key,
+                role_level,
                 principal_type,
-                principal_id
+                principal_id,
+                if direct_ds { 1 } else { 0 }
             ],
         )
         .map_err(|e| format!("Failed to update member role: {e}"))?;
-    if affected == 0 {
-        return Err("Direct part group member not found".to_string());
     }
-    let cur_ds: bool = conn
-        .query_row(
-            "SELECT include_downstream FROM part_group_members WHERE project_id = ?1 AND part_id = ?2 AND group_key = ?3 AND principal_type = ?4 AND principal_id = ?5",
-            params![project_id, part_id, group_key, principal_type, principal_id],
-            |r| Ok(r.get::<_, i64>(0)? != 0),
-        )
-        .unwrap_or(false);
+
+    let eff_ds = direct_ds || inherited_ds;
     prune_redundant_inner_rows(
         &conn,
         project_id,
         part_id,
         group_key,
         role_level,
-        cur_ds,
+        eff_ds,
         principal_type,
         principal_id,
+        part_parents,
     )?;
     Ok(())
 }
@@ -1458,30 +1567,89 @@ pub fn set_part_group_member_downstream(
     principal_type: &str,
     principal_id: &str,
     include_downstream: bool,
+    part_parents: &HashMap<String, Option<String>>,
 ) -> Result<(), String> {
     if !is_valid_group_key(group_key) {
         return Err(format!("Invalid part group key '{group_key}'"));
     }
     let conn = db.conn.lock().map_err(|_| "DB lock poisoned".to_string())?;
-    let affected = conn
-        .execute(
+    let (inherited_rank, inherited_ds) = compute_inherited_rank_for_principal(
+        &conn,
+        project_id,
+        part_id,
+        group_key,
+        principal_type,
+        principal_id,
+        part_parents,
+    )?;
+    if !include_downstream && inherited_ds {
+        return Err(
+            "Cannot disable Downstream while it is inherited from an outer or upstream scope."
+                .to_string(),
+        );
+    }
+
+    let existing: Option<(String, bool)> = conn
+        .query_row(
+            "SELECT role_level, include_downstream FROM part_group_members
+             WHERE project_id = ?1 AND part_id = ?2 AND group_key = ?3 AND principal_type = ?4 AND principal_id = ?5",
+            params![project_id, part_id, group_key, principal_type, principal_id],
+            |r| Ok((r.get(0)?, r.get::<_, i64>(1)? != 0)),
+        )
+        .optional()
+        .map_err(|e| format!("Failed to lookup direct part group member: {e}"))?;
+
+    if existing.is_none() && inherited_rank == 0 {
+        return Err("Part group member not found".to_string());
+    }
+
+    let target_role = existing
+        .as_ref()
+        .map(|(r, _)| r.clone())
+        .unwrap_or_else(|| rank_to_role_str(inherited_rank).to_string());
+
+    if role_rank_str(&target_role) == inherited_rank && (!include_downstream || inherited_ds) {
+        conn.execute(
+            "DELETE FROM part_group_members
+             WHERE project_id = ?1 AND part_id = ?2 AND group_key = ?3 AND principal_type = ?4 AND principal_id = ?5",
+            params![project_id, part_id, group_key, principal_type, principal_id],
+        )
+        .map_err(|e| format!("Failed to revert member override: {e}"))?;
+    } else {
+        let id = format!("pgm_{}", Uuid::new_v4().simple());
+        conn.execute(
             r#"
-            UPDATE part_group_members
-            SET include_downstream = ?1
-            WHERE project_id = ?2 AND part_id = ?3 AND group_key = ?4 AND principal_type = ?5 AND principal_id = ?6
+            INSERT INTO part_group_members (id, project_id, part_id, group_key, role_level, principal_type, principal_id, include_downstream)
+            VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)
+            ON CONFLICT(project_id, part_id, group_key, principal_type, principal_id)
+            DO UPDATE SET include_downstream = excluded.include_downstream
             "#,
             params![
-                if include_downstream { 1 } else { 0 },
+                id,
                 project_id,
                 part_id,
                 group_key,
+                target_role,
                 principal_type,
-                principal_id
+                principal_id,
+                if include_downstream { 1 } else { 0 }
             ],
         )
         .map_err(|e| format!("Failed to update member downstream flag: {e}"))?;
-    if affected == 0 {
-        return Err("Direct part group member not found".to_string());
+    }
+
+    if include_downstream {
+        prune_redundant_inner_rows(
+            &conn,
+            project_id,
+            part_id,
+            group_key,
+            &target_role,
+            true,
+            principal_type,
+            principal_id,
+            part_parents,
+        )?;
     }
     Ok(())
 }
@@ -1644,9 +1812,10 @@ pub fn add_part_group_member(
         part_id,
         group_key,
         &stored_role,
-        stored_inc,
+        stored_inc || inherited_ds,
         principal_type,
         principal_id,
+        _part_parents,
     )?;
 
     Ok(PartGroupMemberEntry {
@@ -1655,9 +1824,16 @@ pub fn add_part_group_member(
         principal_id: principal_id.to_string(),
         principal_name,
         principal_subtitle,
-        role_level: stored_role,
-        include_downstream: stored_inc,
-        inherited: false,
+        role_level: rank_to_role_str(role_rank_str(&stored_role).max(inherited_rank)).to_string(),
+        include_downstream: stored_inc || inherited_ds,
+        inherited: inherited_rank > 0,
+        is_direct_override: true,
+        inherited_role_level: if inherited_rank > 0 {
+            Some(rank_to_role_str(inherited_rank).to_string())
+        } else {
+            None
+        },
+        inherited_downstream: inherited_ds,
         inherited_from_part_id: None,
         inherited_from_part_name: None,
         inherited_from_group: None,
@@ -1806,32 +1982,14 @@ pub fn resolve_part_caps_by_parents(
         || has_project_group_match(&conn, project_id, &["project_admin"], "user", user_id)?;
     let effective_teams = user_effective_team_ids(&conn, user_id)?;
 
-    let mut members_by_part_group: HashMap<(String, String), Vec<(String, String, String, bool)>> =
+    let all_rows = load_project_part_group_rows(&conn, project_id)?;
+    let mut members_by_part_group: HashMap<(String, String), Vec<&RawPartGroupRow>> =
         HashMap::new();
-    let mut stmt = conn
-        .prepare(
-            "SELECT part_id, group_key, role_level, principal_type, principal_id, include_downstream FROM part_group_members WHERE project_id = ?1",
-        )
-        .map_err(|e| format!("Failed to query part group members: {e}"))?;
-    for row in stmt
-        .query_map(params![project_id], |r| {
-            Ok((
-                r.get::<_, String>(0)?,
-                r.get::<_, String>(1)?,
-                r.get::<_, String>(2)?,
-                r.get::<_, String>(3)?,
-                r.get::<_, String>(4)?,
-                r.get::<_, i64>(5)? != 0,
-            ))
-        })
-        .map_err(|e| format!("Failed to read part group members: {e}"))?
-    {
-        let (pid, gkey, role_level, pt, prid, inc) =
-            row.map_err(|e| format!("Failed to decode part group member: {e}"))?;
+    for row in &all_rows {
         members_by_part_group
-            .entry((pid, gkey))
+            .entry((row.part_id.clone(), row.group_key.clone()))
             .or_default()
-            .push((role_level, pt, prid, inc));
+            .push(row);
     }
 
     let mut out = HashMap::with_capacity(part_parents.len());
@@ -1853,14 +2011,26 @@ pub fn resolve_part_caps_by_parents(
                 if let Some(members) =
                     members_by_part_group.get(&(anc_id.clone(), group_key.to_string()))
                 {
-                    for (role_level, pt, prid, inc_downstream) in members {
-                        if depth > 0 && !*inc_downstream {
-                            continue;
-                        }
-                        if (pt == "user" && prid == user_id)
-                            || (pt == "team" && effective_teams.contains(prid))
+                    for row in members {
+                        if (row.principal_type == "user" && row.principal_id == user_id)
+                            || (row.principal_type == "team"
+                                && effective_teams.contains(&row.principal_id))
                         {
-                            let lvl = ModuleAccessLevel::parse(role_level);
+                            if depth > 0
+                                && !row.include_downstream
+                                && !has_effective_downstream(
+                                    &all_rows,
+                                    anc_id,
+                                    group_key,
+                                    "user",
+                                    user_id,
+                                    &effective_teams,
+                                    part_parents,
+                                )
+                            {
+                                continue;
+                            }
+                            let lvl = ModuleAccessLevel::parse(&row.role_level);
                             if lvl > best {
                                 best = lvl;
                             }
@@ -2069,6 +2239,7 @@ mod tests {
             "team",
             &jdm1.id,
             true,
+            &parents,
         )
         .unwrap();
 
@@ -2110,7 +2281,11 @@ mod tests {
         assert_eq!(alice_caps["sub"].metrology_role, ModuleAccessLevel::Access);
         assert_eq!(alice_caps["sub"].measurement_role, ModuleAccessLevel::Access);
         assert!(alice_caps["leaf"].can_view);
-        assert_eq!(alice_caps["leaf"].drawing_role, ModuleAccessLevel::Access);
+        assert_eq!(
+            alice_caps["leaf"].drawing_role,
+            ModuleAccessLevel::Maintainer,
+            "Scheme A: Part Downstream=ON propagates inward Drawing Maintainer to child part"
+        );
 
         let sub_groups = list_part_groups(&db, &kc, "proj1", "sub", &parts).unwrap();
         // Drawing inherits JDM1 Team (Access) from Part
@@ -2135,8 +2310,17 @@ mod tests {
         assert_eq!(pm_annot.role_level, "maintainer");
 
         // Promote JDM1 Team on Part to Maintainer -> inherits Maintainer into Metrology & Measurement
-        set_part_group_member_role(&db, "proj1", "sub", "part", "team", &jdm1.id, "maintainer")
-            .unwrap();
+        set_part_group_member_role(
+            &db,
+            "proj1",
+            "sub",
+            "part",
+            "team",
+            &jdm1.id,
+            "maintainer",
+            &parents,
+        )
+        .unwrap();
         let alice_part_maint =
             resolve_part_caps_by_parents(&db, "proj1", &alice_id, &parents).unwrap();
         assert_eq!(
@@ -2157,6 +2341,7 @@ mod tests {
             "team",
             &pm_team.id,
             "admin",
+            &parents,
         )
         .unwrap();
         let alice_caps_promoted =
@@ -2218,11 +2403,13 @@ mod tests {
         assert!(part_g.members[0].include_downstream, "merged include_downstream should be preserved");
 
         let drw_g = groups.iter().find(|g| g.group_key == "drawing").unwrap();
-        assert_eq!(drw_g.members.iter().filter(|m| !m.inherited).count(), 1);
+        assert_eq!(drw_g.members.len(), 1);
+        assert!(drw_g.members[0].is_direct_override);
         assert_eq!(drw_g.members[0].role_level, "admin");
 
         let met_g = groups.iter().find(|g| g.group_key == "metrology").unwrap();
-        assert_eq!(met_g.members.iter().filter(|m| !m.inherited).count(), 1);
+        assert_eq!(met_g.members.len(), 1);
+        assert!(met_g.members[0].is_direct_override);
         assert_eq!(met_g.members[0].role_level, "admin");
 
         let _ = std::fs::remove_dir_all(&dir);
@@ -2312,6 +2499,96 @@ mod tests {
 
         // Upgrading Drawing to Maintainer (strictly higher than Part Access) is allowed
         add_part_group_member(&db, &kc, "proj1", "p1", "drawing", "maintainer", "user", "u1", false, &parents).unwrap();
+
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn scheme_a_in_place_override_revert_and_downstream_propagation() {
+        let dir = std::env::temp_dir().join(format!("qone_rbac_scheme_a_{}", Uuid::new_v4()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let db = Db::open(&dir).unwrap();
+        let kc = KeychainState::default();
+        {
+            let conn = db.conn.lock().unwrap();
+            conn.execute(
+                "INSERT INTO users (id, username, password_hash, created_at) VALUES ('u1', 'alice', 'h', 't')",
+                [],
+            )
+            .unwrap();
+            conn.execute(
+                "INSERT INTO projects (id, name, created_at, updated_at, created_by) VALUES ('proj1', 'P', 't', 't', 'root')",
+                [],
+            )
+            .unwrap();
+        }
+        let t_low = create_team(&db, "LowTeam", "", None).unwrap();
+        let t_high = create_team(&db, "HighTeam", "", None).unwrap();
+        add_team_member(&db, &t_low.id, "u1").unwrap();
+        add_team_member(&db, &t_high.id, "u1").unwrap();
+
+        let parts = vec![
+            mk_part("assy", None, "Assembly"),
+            mk_part("child", Some("assy"), "End_Flange_Cover"),
+        ];
+        let parents = HashMap::from([
+            ("assy".to_string(), None),
+            ("child".to_string(), Some("assy".to_string())),
+        ]);
+
+        // 1. Grant u1 Part: Access + Downstream=ON on assy
+        add_part_group_member(&db, &kc, "proj1", "assy", "part", "access", "user", "u1", true, &parents).unwrap();
+
+        // 2. In-place upgrade on assy > drawing to Maintainer (without explicit downstream)
+        set_part_group_member_role(&db, "proj1", "assy", "drawing", "user", "u1", "maintainer", &parents).unwrap();
+
+        // Unified row in assy > drawing: 1 entry, inherited=true, is_direct_override=true, role=maintainer, inherited_role=access, downstream=true, inherited_downstream=true
+        let assy_groups = list_part_groups(&db, &kc, "proj1", "assy", &parts).unwrap();
+        let assy_drw = assy_groups.iter().find(|g| g.group_key == "drawing").unwrap();
+        assert_eq!(assy_drw.members.len(), 1);
+        let m = &assy_drw.members[0];
+        assert_eq!(m.role_level, "maintainer");
+        assert_eq!(m.inherited_role_level.as_deref(), Some("access"));
+        assert!(m.inherited);
+        assert!(m.is_direct_override);
+        assert!(m.include_downstream);
+        assert!(m.inherited_downstream);
+
+        // Scheme A: child inherits Drawing: Maintainer & Annotset: Maintainer because assy > part has Downstream=ON
+        let caps_on = resolve_part_caps_by_parents(&db, "proj1", "u1", &parents).unwrap();
+        assert_eq!(caps_on["child"].drawing_role, ModuleAccessLevel::Maintainer);
+        assert_eq!(caps_on["child"].annotset_role, ModuleAccessLevel::Maintainer);
+        assert_eq!(caps_on["child"].metrology_role, ModuleAccessLevel::Access);
+
+        // Turning assy > part Downstream=OFF stops child inheritance immediately
+        set_part_group_member_downstream(&db, "proj1", "assy", "part", "user", "u1", false, &parents).unwrap();
+        let caps_off = resolve_part_caps_by_parents(&db, "proj1", "u1", &parents).unwrap();
+        assert_eq!(caps_off["child"].drawing_role, ModuleAccessLevel::None);
+        assert_eq!(caps_off["assy"].drawing_role, ModuleAccessLevel::Maintainer);
+
+        // Turning Downstream=ON on assy > drawing propagates only Drawing & Annotset to child
+        set_part_group_member_downstream(&db, "proj1", "assy", "drawing", "user", "u1", true, &parents).unwrap();
+        let caps_drw_ds = resolve_part_caps_by_parents(&db, "proj1", "u1", &parents).unwrap();
+        assert_eq!(caps_drw_ds["child"].drawing_role, ModuleAccessLevel::Maintainer);
+        assert_eq!(caps_drw_ds["child"].annotset_role, ModuleAccessLevel::Maintainer);
+        assert_eq!(caps_drw_ds["child"].metrology_role, ModuleAccessLevel::None);
+
+        // Turn Downstream=OFF on assy > drawing, then revert role back to Access -> direct override row is deleted
+        set_part_group_member_downstream(&db, "proj1", "assy", "drawing", "user", "u1", false, &parents).unwrap();
+        set_part_group_member_role(&db, "proj1", "assy", "drawing", "user", "u1", "access", &parents).unwrap();
+        let assy_groups_reverted = list_part_groups(&db, &kc, "proj1", "assy", &parts).unwrap();
+        let assy_drw_reverted = assy_groups_reverted.iter().find(|g| g.group_key == "drawing").unwrap();
+        assert_eq!(assy_drw_reverted.members.len(), 1);
+        assert!(!assy_drw_reverted.members[0].is_direct_override);
+        assert_eq!(assy_drw_reverted.members[0].role_level, "access");
+
+        // Multi-team independent max_rank & any_downstream aggregation
+        add_part_group_member(&db, &kc, "proj1", "assy", "metrology", "access", "team", &t_low.id, true, &parents).unwrap();
+        add_part_group_member(&db, &kc, "proj1", "assy", "metrology", "maintainer", "team", &t_high.id, false, &parents).unwrap();
+        let conn = db.conn.lock().unwrap();
+        let (rank, ds) = compute_inherited_rank_for_principal(&conn, "proj1", "child", "metrology", "user", "u1", &parents).unwrap();
+        assert_eq!(rank, 2);
+        assert!(ds, "t_low's downstream=true must not be clobbered by t_high's downstream=false");
 
         let _ = std::fs::remove_dir_all(&dir);
     }

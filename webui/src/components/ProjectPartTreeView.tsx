@@ -1075,16 +1075,14 @@ export function ProjectPartTreeView({
                       groupKey,
                       members: [],
                     };
-                    const directMembers = groupState.members.filter((m) => !m.inherited);
-                    const inheritedMembers = groupState.members.filter((m) => m.inherited);
 
                     const existingTeamIds = new Set(
-                      directMembers
+                      groupState.members
                         .filter((m) => m.principalType === "team")
                         .map((m) => m.principalId),
                     );
                     const existingUserIds = new Set(
-                      directMembers
+                      groupState.members
                         .filter((m) => m.principalType === "user")
                         .map((m) => m.principalId),
                     );
@@ -1094,32 +1092,27 @@ export function ProjectPartTreeView({
                     const isCollapsed = collapsedScopes[groupKey];
                     const roleRank = (rl: RoleLevel) =>
                       rl === "admin" ? 3 : rl === "maintainer" ? 2 : 1;
-                    const inheritedRankMap = new Map<string, number>();
-                    for (const m of inheritedMembers) {
-                      const k = `${m.principalType}:${m.principalId}`;
-                      const r = roleRank(m.roleLevel);
-                      if (r > (inheritedRankMap.get(k) ?? 0)) {
-                        inheritedRankMap.set(k, r);
-                      }
-                      if (m.principalType === "team") {
-                        const tUsers = teamUserIdsMap.get(m.principalId);
+                    const blockedTeamIds = new Set(existingTeamIds);
+                    const blockedUserIds = new Set(existingUserIds);
+                    for (const t of teams) {
+                      if (existingTeamIds.has(t.id)) {
+                        const tUsers = teamUserIdsMap.get(t.id);
                         if (tUsers) {
                           for (const uid of tUsers) {
-                            const uk = `user:${uid}`;
-                            if (r > (inheritedRankMap.get(uk) ?? 0)) {
-                              inheritedRankMap.set(uk, r);
+                            const existingUser = groupState.members.find(
+                              (m) => m.principalType === "user" && m.principalId === uid,
+                            );
+                            if (!existingUser) {
+                              const teamMember = groupState.members.find(
+                                (m) => m.principalType === "team" && m.principalId === t.id,
+                              );
+                              const r = teamMember ? roleRank(teamMember.roleLevel) : 0;
+                              if (r >= 3 || (r === 2 && !canManageScopeRole(groupKey, "admin"))) {
+                                blockedUserIds.add(uid);
+                              }
                             }
                           }
                         }
-                      }
-                    }
-                    const blockedTeamIds = new Set(existingTeamIds);
-                    const blockedUserIds = new Set(existingUserIds);
-                    for (const [k, r] of inheritedRankMap.entries()) {
-                      if (r >= 3 || (r === 2 && !canManageScopeRole(groupKey, "admin"))) {
-                        const [pt, pid] = k.split(":");
-                        if (pt === "team") blockedTeamIds.add(pid);
-                        else blockedUserIds.add(pid);
                       }
                     }
                     const canAddInScope = canManageScopeRole(groupKey, "access");
@@ -1169,9 +1162,9 @@ export function ProjectPartTreeView({
 
                         {!isCollapsed && (
                           <>
-                            {(directMembers.length > 0 || inheritedMembers.length > 0) && (
+                            {groupState.members.length > 0 && (
                               <div className="space-y-1.5">
-                                {inheritedMembers.map((m) => {
+                                {groupState.members.map((m) => {
                                   const srcGroupLabel =
                                     m.inheritedFromGroup === "part" ? "Part" : "Drawing";
                                   const sourceLabel = m.inheritedFromGroup
@@ -1179,87 +1172,45 @@ export function ProjectPartTreeView({
                                       ? `${m.inheritedFromPartName} · ${srcGroupLabel}`
                                       : srcGroupLabel
                                     : m.inheritedFromPartName ?? "upstream";
+                                  const inheritedRank = m.inheritedRoleLevel
+                                    ? roleRank(m.inheritedRoleLevel)
+                                    : 0;
+                                  const inheritedDs = Boolean(m.inheritedDownstream);
+                                  const canEditRow = canManageScopeRole(groupKey, m.roleLevel);
                                   const displayName =
                                     m.principalType === "team"
                                       ? teamPathMap.get(m.principalId) ?? m.principalName
                                       : m.principalName;
-                                  return (
-                                    <div
-                                      key={m.id}
-                                      className={`flex items-center justify-between gap-2 rounded border py-1.5 pl-2.5 text-[11px] opacity-85 ${getRoleCardClasses(m.roleLevel, true)} ${rowRightPad}`}
-                                      title={`Inherited from ${sourceLabel} (read-only)`}
-                                    >
-                                      <div className="flex min-w-0 flex-1 items-center gap-1.5 overflow-hidden">
-                                        {m.principalType === "team" ? (
-                                          <UsersRound className="h-3 w-3 shrink-0 text-accent-blue" />
-                                        ) : (
-                                          <User className="h-3 w-3 shrink-0 text-ink-muted" />
-                                        )}
-                                        <span className="truncate font-medium text-ink-primary">
-                                          {displayName}
-                                        </span>
-                                        {m.principalSubtitle && (
-                                          <span className="truncate font-mono text-[10px] text-ink-muted">
-                                            {m.principalSubtitle}
-                                          </span>
-                                        )}
-                                      </div>
-                                      <div className="flex shrink-0 items-center gap-2 whitespace-nowrap">
-                                        <select
-                                          value={m.roleLevel}
-                                          disabled
-                                          className="w-[92px] cursor-not-allowed rounded border border-border-subtle bg-surface-panel px-1.5 py-0.5 text-[11px] text-ink-primary opacity-60"
-                                        >
-                                          <option value="access">Access</option>
-                                          <option value="maintainer">Maintainer</option>
-                                          <option value="admin">Admin</option>
-                                        </select>
-                                        <label className="flex w-[98px] items-center justify-end gap-1.5 text-[10px] text-ink-muted opacity-60">
-                                          <span>Downstream</span>
-                                          <Switch
-                                            checked={m.includeDownstream}
-                                            disabled
-                                            onChange={() => {}}
-                                          />
-                                        </label>
-                                        <div
-                                          className="flex w-4 items-center justify-center text-ink-muted"
-                                          title={`Inherited from ${sourceLabel}`}
-                                        >
-                                          <Lock className="h-3.5 w-3.5" />
-                                        </div>
-                                      </div>
-                                    </div>
-                                  );
-                                })}
-
-                                {directMembers.map((m) => {
-                                  const canEditThisRow = canManageScopeRole(groupKey, m.roleLevel);
-                                  const inheritedRank =
-                                    inheritedRankMap.get(`${m.principalType}:${m.principalId}`) ?? 0;
-                                  const displayName =
-                                    m.principalType === "team"
-                                      ? teamPathMap.get(m.principalId) ?? m.principalName
-                                      : m.principalName;
-                                  const showAccess =
-                                    m.roleLevel === "access" || inheritedRank < 1;
+                                  const showAccess = m.roleLevel === "access" || inheritedRank <= 1;
                                   const showMaintainer =
-                                    m.roleLevel === "maintainer" || inheritedRank < 2;
+                                    m.roleLevel === "maintainer" || inheritedRank <= 2;
                                   const showAdmin =
                                     m.roleLevel === "admin" ||
-                                    (inheritedRank < 3 && canManageScopeRole(groupKey, "admin"));
-                                  const missingPrereqs = selectedPart
-                                    ? getMissingPrerequisites(
-                                        selectedPart.id,
-                                        groupKey,
-                                        m.principalType,
-                                        m.principalId,
-                                      )
-                                    : [];
+                                    (inheritedRank <= 3 && canManageScopeRole(groupKey, "admin"));
+                                  const selectableCount =
+                                    (showAccess ? 1 : 0) +
+                                    (showMaintainer ? 1 : 0) +
+                                    (showAdmin ? 1 : 0);
+                                  const canChangeRole = canEditRow && !saving && selectableCount > 1;
+                                  const canToggleDownstream = canEditRow && !inheritedDs && !saving;
+                                  const missingPrereqs =
+                                    !m.inherited && selectedPart
+                                      ? getMissingPrerequisites(
+                                          selectedPart.id,
+                                          groupKey,
+                                          m.principalType,
+                                          m.principalId,
+                                        )
+                                      : [];
                                   return (
                                     <div
                                       key={m.id}
-                                      className={`flex items-center justify-between gap-2 rounded border py-1.5 pl-2.5 text-[11px] ${getRoleCardClasses(m.roleLevel, false)} ${rowRightPad}`}
+                                      className={`flex items-center justify-between gap-2 rounded border py-1.5 pl-2.5 text-[11px] ${getRoleCardClasses(m.roleLevel, m.inherited && !m.isDirectOverride)} ${rowRightPad}`}
+                                      title={
+                                        m.inherited
+                                          ? `Inherited from ${sourceLabel} (cannot remove)`
+                                          : undefined
+                                      }
                                     >
                                       <div
                                         className="flex min-w-0 flex-1 items-center gap-1.5 overflow-hidden"
@@ -1308,7 +1259,7 @@ export function ProjectPartTreeView({
                                       <div className="flex shrink-0 items-center gap-2 whitespace-nowrap">
                                         <select
                                           value={m.roleLevel}
-                                          disabled={!canEditThisRow || saving}
+                                          disabled={!canChangeRole}
                                           onChange={(e) =>
                                             void handleChangePartMemberRole(
                                               groupKey,
@@ -1318,7 +1269,7 @@ export function ProjectPartTreeView({
                                             )
                                           }
                                           className={`w-[92px] rounded border border-border-subtle bg-surface-panel px-1.5 py-0.5 text-[11px] text-ink-primary focus:outline-none focus:ring-1 focus:ring-accent-blue ${
-                                            canEditThisRow
+                                            canChangeRole
                                               ? "cursor-pointer"
                                               : "cursor-not-allowed opacity-60"
                                           }`}
@@ -1331,13 +1282,18 @@ export function ProjectPartTreeView({
                                         </select>
                                         <label
                                           className={`flex w-[98px] items-center justify-end gap-1.5 text-[10px] text-ink-muted ${
-                                            canEditThisRow ? "" : "opacity-60"
+                                            canToggleDownstream ? "" : "opacity-60"
                                           }`}
+                                          title={
+                                            inheritedDs
+                                              ? `Downstream inherited from ${sourceLabel}`
+                                              : undefined
+                                          }
                                         >
                                           <span>Downstream</span>
                                           <Switch
                                             checked={m.includeDownstream}
-                                            disabled={!canEditThisRow || saving}
+                                            disabled={!canToggleDownstream}
                                             onChange={(checked) =>
                                               void handleToggleMemberDownstream(
                                                 groupKey,
@@ -1349,7 +1305,14 @@ export function ProjectPartTreeView({
                                           />
                                         </label>
                                         <div className="flex w-4 items-center justify-center">
-                                          {canEditThisRow ? (
+                                          {m.inherited ? (
+                                            <div
+                                              className="flex items-center justify-center text-ink-muted"
+                                              title={`Inherited from ${sourceLabel} (cannot remove)`}
+                                            >
+                                              <Lock className="h-3.5 w-3.5" />
+                                            </div>
+                                          ) : canEditRow ? (
                                             <button
                                               type="button"
                                               disabled={saving}
@@ -1388,10 +1351,7 @@ export function ProjectPartTreeView({
                                 blockedUserIds,
                                 false,
                                 (pt, pid) => {
-                                  const inh = inheritedRankMap.get(`${pt}:${pid}`) ?? 0;
-                                  const nextRole: RoleLevel =
-                                    inh >= 2 ? "admin" : inh === 1 ? "maintainer" : "access";
-                                  void handleAddPartGroupMember(groupKey, nextRole, pt, pid);
+                                  void handleAddPartGroupMember(groupKey, "access", pt, pid);
                                 },
                               )}
 
