@@ -1192,6 +1192,206 @@ pub fn get_part_group_member_role(
     .map_err(|e| format!("Failed to lookup member role: {e}"))
 }
 
+fn role_rank_str(role: &str) -> u8 {
+    match role {
+        "access" => 1,
+        "maintainer" => 2,
+        "admin" => 3,
+        _ => 0,
+    }
+}
+
+fn outer_scopes_for(group_key: &str) -> &'static [&'static str] {
+    match group_key {
+        "drawing" | "metrology" | "measurement" => &["part"],
+        "annotset" => &["part", "drawing"],
+        _ => &[],
+    }
+}
+
+fn inner_scopes_for(group_key: &str) -> &'static [&'static str] {
+    match group_key {
+        "part" => &["drawing", "annotset", "metrology", "measurement"],
+        "drawing" => &["annotset"],
+        _ => &[],
+    }
+}
+
+fn collect_user_team_ancestors(
+    conn: &rusqlite::Connection,
+    user_id: &str,
+) -> Result<std::collections::HashSet<String>, String> {
+    let mut team_parents: HashMap<String, Option<String>> = HashMap::new();
+    {
+        let mut stmt = conn
+            .prepare("SELECT id, parent_id FROM teams")
+            .map_err(|e| e.to_string())?;
+        let rows = stmt
+            .query_map([], |r| Ok((r.get::<_, String>(0)?, r.get::<_, Option<String>>(1)?)))
+            .map_err(|e| e.to_string())?;
+        for row in rows {
+            let (id, pid) = row.map_err(|e| e.to_string())?;
+            team_parents.insert(id, pid);
+        }
+    }
+    let mut direct_teams = Vec::new();
+    {
+        let mut stmt = conn
+            .prepare("SELECT team_id FROM team_members WHERE user_id = ?1")
+            .map_err(|e| e.to_string())?;
+        let rows = stmt
+            .query_map(params![user_id], |r| r.get::<_, String>(0))
+            .map_err(|e| e.to_string())?;
+        for row in rows {
+            direct_teams.push(row.map_err(|e| e.to_string())?);
+        }
+    }
+    let mut out = std::collections::HashSet::new();
+    for tid in direct_teams {
+        let mut cur = Some(tid);
+        let mut steps = 0;
+        while let Some(id) = cur {
+            if steps > 64 || !out.insert(id.clone()) {
+                break;
+            }
+            cur = team_parents.get(&id).and_then(|p| p.clone());
+            steps += 1;
+        }
+    }
+    Ok(out)
+}
+
+fn compute_inherited_rank_for_principal(
+    conn: &rusqlite::Connection,
+    project_id: &str,
+    part_id: &str,
+    group_key: &str,
+    principal_type: &str,
+    principal_id: &str,
+    part_parents: &HashMap<String, Option<String>>,
+) -> Result<(u8, bool), String> {
+    let mut team_ids = std::collections::HashSet::new();
+    if principal_type == "user" {
+        team_ids = collect_user_team_ancestors(conn, principal_id)?;
+    }
+    let matches_principal = |pt: &str, pid: &str| -> bool {
+        (pt == principal_type && pid == principal_id)
+            || (principal_type == "user" && pt == "team" && team_ids.contains(pid))
+    };
+
+    let mut ancestor_parts = Vec::new();
+    let mut cur = part_parents.get(part_id).and_then(|p| p.clone());
+    let mut steps = 0;
+    while let Some(pid) = cur {
+        if steps > 64 || ancestor_parts.contains(&pid) {
+            break;
+        }
+        ancestor_parts.push(pid.clone());
+        cur = part_parents.get(&pid).and_then(|p| p.clone());
+        steps += 1;
+    }
+
+    let mut stmt = conn
+        .prepare(
+            "SELECT part_id, group_key, role_level, principal_type, principal_id, include_downstream
+             FROM part_group_members WHERE project_id = ?1",
+        )
+        .map_err(|e| e.to_string())?;
+    let rows = stmt
+        .query_map(params![project_id], |r| {
+            Ok((
+                r.get::<_, String>(0)?,
+                r.get::<_, String>(1)?,
+                r.get::<_, String>(2)?,
+                r.get::<_, String>(3)?,
+                r.get::<_, String>(4)?,
+                r.get::<_, i64>(5)? != 0,
+            ))
+        })
+        .map_err(|e| e.to_string())?;
+
+    let outer = outer_scopes_for(group_key);
+    let mut max_rank = 0u8;
+    let mut max_downstream = false;
+
+    for row in rows {
+        let (row_pid, row_gk, row_role, row_pt, row_prid, row_ds) =
+            row.map_err(|e| e.to_string())?;
+        if !matches_principal(&row_pt, &row_prid) {
+            continue;
+        }
+        let same_part_outer = row_pid == part_id && outer.contains(&row_gk.as_str());
+        let upstream_match = row_ds
+            && ancestor_parts.contains(&row_pid)
+            && (row_gk == group_key || outer.contains(&row_gk.as_str()));
+        if same_part_outer || upstream_match {
+            let r = role_rank_str(&row_role);
+            if r > max_rank {
+                max_rank = r;
+                max_downstream = row_ds;
+            } else if r == max_rank && row_ds {
+                max_downstream = true;
+            }
+        }
+    }
+
+    Ok((max_rank, max_downstream))
+}
+
+fn prune_redundant_inner_rows(
+    conn: &rusqlite::Connection,
+    project_id: &str,
+    part_id: &str,
+    group_key: &str,
+    new_role: &str,
+    new_downstream: bool,
+    principal_type: &str,
+    principal_id: &str,
+) -> Result<(), String> {
+    let inner = inner_scopes_for(group_key);
+    if inner.is_empty() {
+        return Ok(());
+    }
+    let new_rank = role_rank_str(new_role);
+    let mut to_delete: Vec<String> = Vec::new();
+    {
+        let mut stmt = conn
+            .prepare(
+                "SELECT id, group_key, role_level, include_downstream
+                 FROM part_group_members
+                 WHERE project_id = ?1 AND part_id = ?2 AND principal_type = ?3 AND principal_id = ?4",
+            )
+            .map_err(|e| e.to_string())?;
+        let rows = stmt
+            .query_map(
+                params![project_id, part_id, principal_type, principal_id],
+                |r| {
+                    Ok((
+                        r.get::<_, String>(0)?,
+                        r.get::<_, String>(1)?,
+                        r.get::<_, String>(2)?,
+                        r.get::<_, i64>(3)? != 0,
+                    ))
+                },
+            )
+            .map_err(|e| e.to_string())?;
+        for row in rows {
+            let (id, gk, rl, ds) = row.map_err(|e| e.to_string())?;
+            if inner.contains(&gk.as_str())
+                && role_rank_str(&rl) <= new_rank
+                && (!ds || new_downstream)
+            {
+                to_delete.push(id);
+            }
+        }
+    }
+    for id in to_delete {
+        conn.execute("DELETE FROM part_group_members WHERE id = ?1", params![id])
+            .map_err(|e| e.to_string())?;
+    }
+    Ok(())
+}
+
 pub fn set_part_group_member_role(
     db: &Db,
     project_id: &str,
@@ -1230,6 +1430,23 @@ pub fn set_part_group_member_role(
     if affected == 0 {
         return Err("Direct part group member not found".to_string());
     }
+    let cur_ds: bool = conn
+        .query_row(
+            "SELECT include_downstream FROM part_group_members WHERE project_id = ?1 AND part_id = ?2 AND group_key = ?3 AND principal_type = ?4 AND principal_id = ?5",
+            params![project_id, part_id, group_key, principal_type, principal_id],
+            |r| Ok(r.get::<_, i64>(0)? != 0),
+        )
+        .unwrap_or(false);
+    prune_redundant_inner_rows(
+        &conn,
+        project_id,
+        part_id,
+        group_key,
+        role_level,
+        cur_ds,
+        principal_type,
+        principal_id,
+    )?;
     Ok(())
 }
 
@@ -1373,6 +1590,22 @@ pub fn add_part_group_member(
         principal_id,
     )?;
 
+    let (inherited_rank, inherited_ds) = compute_inherited_rank_for_principal(
+        &conn,
+        project_id,
+        part_id,
+        group_key,
+        principal_type,
+        principal_id,
+        _part_parents,
+    )?;
+    if role_rank_str(role_level) <= inherited_rank && (!include_downstream || inherited_ds) {
+        return Err(
+            "Duplicate permission: principal already inherits an equal or higher role on this scope."
+                .to_string(),
+        );
+    }
+
     let id = format!("pgm_{}", Uuid::new_v4().simple());
     conn.execute(
         r#"
@@ -1404,6 +1637,17 @@ pub fn add_part_group_member(
             |r| Ok((r.get(0)?, r.get(1)?, r.get::<_, i64>(2)? != 0)),
         )
         .map_err(|e| format!("Failed to reload part group member: {e}"))?;
+
+    prune_redundant_inner_rows(
+        &conn,
+        project_id,
+        part_id,
+        group_key,
+        &stored_role,
+        stored_inc,
+        principal_type,
+        principal_id,
+    )?;
 
     Ok(PartGroupMemberEntry {
         id: stored_id,
@@ -2022,6 +2266,52 @@ mod tests {
         let jdm1 = teams.iter().find(|t| t.id == "t_root1").unwrap();
         assert_eq!(jdm1.members.len(), 1);
         assert_eq!(jdm1.members[0].user_id, "u1");
+
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn rejects_duplicate_inherited_permission_and_prunes_redundant_inner_rows() {
+        let dir = std::env::temp_dir().join(format!("qone_rbac_dedup_{}", Uuid::new_v4()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let db = Db::open(&dir).unwrap();
+        let kc = KeychainState::default();
+        {
+            let conn = db.conn.lock().unwrap();
+            conn.execute(
+                "INSERT INTO users (id, username, password_hash, created_at) VALUES ('u1', 'alice', 'h', 't')",
+                [],
+            )
+            .unwrap();
+            conn.execute(
+                "INSERT INTO projects (id, name, created_at, updated_at, created_by) VALUES ('proj1', 'P', 't', 't', 'root')",
+                [],
+            )
+            .unwrap();
+        }
+        let parents = HashMap::from([("p1".to_string(), None)]);
+
+        // Adding Drawing Access first, then adding Part Access prunes redundant Drawing Access
+        add_part_group_member(&db, &kc, "proj1", "p1", "drawing", "access", "user", "u1", false, &parents).unwrap();
+        add_part_group_member(&db, &kc, "proj1", "p1", "part", "access", "user", "u1", false, &parents).unwrap();
+
+        let parts: Vec<Part> = vec![serde_json::from_value(serde_json::json!({
+            "id": "p1",
+            "name": "Part 1"
+        }))
+        .unwrap()];
+        let groups = list_part_groups(&db, &kc, "proj1", "p1", &parts).unwrap();
+        let drw_grp = groups.iter().find(|g| g.group_key == "drawing").unwrap();
+        assert_eq!(drw_grp.members.len(), 1);
+        assert!(drw_grp.members[0].inherited);
+
+        // Trying to add Drawing Access again when already inherited from Part Access is rejected
+        let dup_err = add_part_group_member(&db, &kc, "proj1", "p1", "drawing", "access", "user", "u1", false, &parents)
+            .unwrap_err();
+        assert!(dup_err.contains("Duplicate permission"));
+
+        // Upgrading Drawing to Maintainer (strictly higher than Part Access) is allowed
+        add_part_group_member(&db, &kc, "proj1", "p1", "drawing", "maintainer", "user", "u1", false, &parents).unwrap();
 
         let _ = std::fs::remove_dir_all(&dir);
     }

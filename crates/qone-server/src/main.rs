@@ -189,6 +189,7 @@ fn main() {
         } => {
             let cfg_path = config.unwrap_or_else(|| default_config_path(&data_dir));
             let mut cfg = load_or_init_config(&cfg_path, &data_dir).expect("load config failed");
+            cfg.data_dir = data_dir.clone();
             apply_network_overrides(&mut cfg, host, port);
             let (identity_key, fp) =
                 load_or_create_identity_key(&data_dir).expect("identity key failed");
@@ -230,12 +231,13 @@ fn main() {
                     interval.tick().await;
                     loop {
                         interval.tick().await;
-                        let (enabled, interval_hours, retain_count, data_dir) = {
+                        let (enabled, interval_hours, retain_count, include_projects, data_dir) = {
                             let cfg = scheduler_state.config.read().await;
                             (
                                 cfg.auto_backup_enabled,
                                 cfg.auto_backup_interval_hours,
                                 cfg.auto_backup_retain_count,
+                                cfg.auto_backup_include_projects,
                                 cfg.data_dir.clone(),
                             )
                         };
@@ -264,6 +266,7 @@ fn main() {
                                 &data_dir,
                                 "auto",
                                 Some(retain_count),
+                                include_projects,
                             )
                             .await
                             {

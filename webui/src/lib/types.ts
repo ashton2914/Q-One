@@ -92,12 +92,14 @@ export interface BackupEntry {
   sizeBytes: number;
   createdAt: string;
   trigger: string;
+  includeProjects?: boolean;
 }
 
 export interface BackupConfig {
   enabled: boolean;
   intervalHours: number;
   retainCount: number;
+  includeProjects?: boolean;
 }
 
 export type ModuleAccessLevel = "none" | "access" | "maintainer" | "admin";
@@ -180,6 +182,45 @@ export interface PartTreePart {
   notes: string;
   drawingIds: string[];
   latestDrawingId?: string | null;
+}
+
+export interface CollabCandidateEntry {
+  userId: string;
+  username: string;
+  displayName: string;
+  moduleRole: string;
+}
+
+export interface CollabCandidateSearchResult {
+  candidates: CollabCandidateEntry[];
+  totalMatched: number;
+}
+
+export interface CollabMemberEntry {
+  userId: string;
+  username: string;
+  displayName: string;
+  role: string;
+}
+
+export interface MyCollabItem {
+  projectId: string;
+  projectName: string;
+  resourceKind: "annotset" | "mtd" | "measurement";
+  resourceId: string;
+  resourceName: string;
+  partId: string | null;
+  partName: string | null;
+  myRole: "owner" | "contributor";
+  canManage: boolean;
+  owners: CollabMemberEntry[];
+  collaborators: CollabMemberEntry[];
+  candidates: CollabCandidateEntry[];
+}
+
+export interface MyCollaborationsResponse {
+  sharedByMe: MyCollabItem[];
+  sharedWithMe: MyCollabItem[];
 }
 
 export function formatBytes(bytes: number): string {

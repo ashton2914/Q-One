@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
-import { ArrowLeft, ChevronDown, ChevronRight, FolderKanban, Lock, Plus, Save, Search, Shield, User, UsersRound, X } from "lucide-react";
+import { AlertTriangle, ArrowLeft, ChevronDown, ChevronRight, FolderKanban, Lock, Plus, Save, Search, Shield, User, UsersRound, X } from "lucide-react";
 import { PartTreeCanvas } from "@shared/components/shared/PartTreeCanvas";
 import { E2eeRpcClient } from "../lib/e2eeClient";
 import type {
@@ -17,6 +17,51 @@ import type {
   TeamSummary,
 } from "../lib/types";
 import { Badge, Button, Input, Modal, Switch } from "./ui";
+
+interface PendingPrereqFix {
+  partId: string;
+  partName: string;
+  scopeKey: PartGroupKey;
+  scopeLabel: string;
+  principalType: "team" | "user";
+  principalId: string;
+  displayName: string;
+  missingScopes: PartGroupKey[];
+}
+
+const SCOPE_LABELS: Record<PartGroupKey, string> = {
+  part: "Part",
+  drawing: "Drawing",
+  annotset: "Annotset",
+  metrology: "Metrology",
+  measurement: "Measurement",
+};
+
+const PREREQ_SCOPES: Record<PartGroupKey, PartGroupKey[]> = {
+  part: [],
+  drawing: ["part"],
+  annotset: ["part", "drawing"],
+  metrology: ["part", "drawing"],
+  measurement: ["part", "drawing"],
+};
+
+function getRoleCardClasses(roleLevel: RoleLevel, inherited: boolean): string {
+  switch (roleLevel) {
+    case "admin":
+      return inherited
+        ? "border-amber-500/15 bg-amber-500/5"
+        : "border-amber-500/25 bg-amber-500/10";
+    case "maintainer":
+      return inherited
+        ? "border-blue-500/15 bg-blue-500/5"
+        : "border-blue-500/25 bg-blue-500/10";
+    case "access":
+    default:
+      return inherited
+        ? "border-accent-point/10 bg-accent-point/5"
+        : "border-accent-point/20 bg-accent-point/10";
+  }
+}
 
 type PendingRemoval =
   | {
@@ -75,6 +120,7 @@ export function ProjectPartTreeView({
   const [dirty, setDirty] = useState(false);
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
+  const [pendingPrereqFix, setPendingPrereqFix] = useState<PendingPrereqFix | null>(null);
   const [error, setError] = useState<string | null>(null);
 
   const [openPickerKey, setOpenPickerKey] = useState<string | null>(null);
@@ -174,24 +220,139 @@ export function ProjectPartTreeView({
     setPickerQuery("");
   }, [selectedPartId]);
 
+  const teamUserIdsMap = useMemo(() => {
+    const childrenByParent = new Map<string, TeamSummary[]>();
+    const teamById = new Map<string, TeamSummary>();
+    for (const t of teams) {
+      teamById.set(t.id, t);
+      if (t.parentId) {
+        const list = childrenByParent.get(t.parentId) ?? [];
+        list.push(t);
+        childrenByParent.set(t.parentId, list);
+      }
+    }
+    const collect = (teamId: string, visited = new Set<string>()): Set<string> => {
+      const out = new Set<string>();
+      if (visited.has(teamId)) return out;
+      visited.add(teamId);
+      const t = teamById.get(teamId);
+      if (!t) return out;
+      for (const m of t.members ?? []) {
+        out.add(m.userId);
+      }
+      for (const child of childrenByParent.get(teamId) ?? []) {
+        for (const uid of collect(child.id, visited)) {
+          out.add(uid);
+        }
+      }
+      return out;
+    };
+    const result = new Map<string, Set<string>>();
+    for (const t of teams) {
+      result.set(t.id, collect(t.id));
+    }
+    return result;
+  }, [teams]);
+
   const partBadges = useMemo(() => {
     const map: Record<string, ReactNode> = {};
     for (const p of parts) {
       const groups = partGroups[p.id] ?? [];
-      const count = groups.reduce(
-        (acc, g) => acc + g.members.filter((m) => !m.inherited).length,
-        0,
-      );
-      if (count > 0) {
+      const teamIds = new Set<string>();
+      const userIds = new Set<string>();
+      for (const g of groups) {
+        for (const m of g.members) {
+          if (m.principalType === "team") {
+            teamIds.add(m.principalId);
+            const tUsers = teamUserIdsMap.get(m.principalId);
+            if (tUsers) {
+              for (const uid of tUsers) userIds.add(uid);
+            }
+          } else {
+            userIds.add(m.principalId);
+          }
+        }
+      }
+      if (teamIds.size > 0 || userIds.size > 0) {
         map[p.id] = (
           <Badge tone="blue">
-            <Shield className="h-2.5 w-2.5" /> {count}
+            <span
+              className="inline-flex items-center gap-1.5 font-mono"
+              title={`${teamIds.size} team(s), ${userIds.size} user(s) including team members`}
+            >
+              {teamIds.size > 0 && (
+                <span className="inline-flex items-center gap-0.5">
+                  <UsersRound className="h-2.5 w-2.5" />
+                  {teamIds.size}
+                </span>
+              )}
+              <span className="inline-flex items-center gap-0.5">
+                <User className="h-2.5 w-2.5" />
+                {userIds.size}
+              </span>
+            </span>
           </Badge>
         );
       }
     }
     return map;
-  }, [parts, partGroups]);
+  }, [parts, partGroups, teamUserIdsMap]);
+
+  const getMissingPrerequisites = (
+    partId: string,
+    scopeKey: PartGroupKey,
+    principalType: "team" | "user",
+    principalId: string,
+  ): PartGroupKey[] => {
+    const reqs = PREREQ_SCOPES[scopeKey] ?? [];
+    if (reqs.length === 0) return [];
+    const groups = partGroups[partId] ?? [];
+    const hasScopeAccess = (reqKey: PartGroupKey): boolean => {
+      const grp = groups.find((g) => g.groupKey === reqKey);
+      if (!grp) return false;
+      return grp.members.some((gm) => {
+        if (gm.principalType === principalType && gm.principalId === principalId) {
+          return true;
+        }
+        if (principalType === "user" && gm.principalType === "team") {
+          return Boolean(teamUserIdsMap.get(gm.principalId)?.has(principalId));
+        }
+        return false;
+      });
+    };
+    const missing = reqs.filter((r) => !hasScopeAccess(r));
+    if (missing.includes("part")) {
+      return ["part"];
+    }
+    return missing;
+  };
+
+  const handleConfirmPrereqFix = async () => {
+    if (!pendingPrereqFix) return;
+    setSaving(true);
+    setError(null);
+    try {
+      for (const reqScope of pendingPrereqFix.missingScopes) {
+        const res = await client.call("project.partGroups.addMember", {
+          projectId: project.id,
+          partId: pendingPrereqFix.partId,
+          groupKey: reqScope,
+          roleLevel: "access",
+          principalType: pendingPrereqFix.principalType,
+          principalId: pendingPrereqFix.principalId,
+          includeDownstream: false,
+        });
+        if (res.status !== 200) {
+          setError(res.error ?? `Failed to add Access to ${SCOPE_LABELS[reqScope]}.`);
+          return;
+        }
+      }
+      setPendingPrereqFix(null);
+      await loadTree();
+    } finally {
+      setSaving(false);
+    }
+  };
 
   const teamPathMap = useMemo(() => {
     const map = new Map<string, string>();
@@ -818,7 +979,7 @@ export function ProjectPartTreeView({
                           return (
                             <div
                               key={`${m.groupKey}:${m.id}`}
-                              className="flex items-center justify-between gap-2 rounded border border-accent-point/20 bg-accent-point/10 px-2.5 py-1.5 text-[11px]"
+                              className={`flex items-center justify-between gap-2 rounded border px-2.5 py-1.5 text-[11px] ${getRoleCardClasses("admin", false)}`}
                             >
                               <div
                                 className="flex min-w-0 flex-1 items-center gap-1.5 overflow-hidden"
@@ -940,6 +1101,17 @@ export function ProjectPartTreeView({
                       if (r > (inheritedRankMap.get(k) ?? 0)) {
                         inheritedRankMap.set(k, r);
                       }
+                      if (m.principalType === "team") {
+                        const tUsers = teamUserIdsMap.get(m.principalId);
+                        if (tUsers) {
+                          for (const uid of tUsers) {
+                            const uk = `user:${uid}`;
+                            if (r > (inheritedRankMap.get(uk) ?? 0)) {
+                              inheritedRankMap.set(uk, r);
+                            }
+                          }
+                        }
+                      }
                     }
                     const blockedTeamIds = new Set(existingTeamIds);
                     const blockedUserIds = new Set(existingUserIds);
@@ -1014,7 +1186,7 @@ export function ProjectPartTreeView({
                                   return (
                                     <div
                                       key={m.id}
-                                      className={`flex items-center justify-between gap-2 rounded border border-accent-point/10 bg-accent-point/5 py-1.5 pl-2.5 text-[11px] opacity-85 ${rowRightPad}`}
+                                      className={`flex items-center justify-between gap-2 rounded border py-1.5 pl-2.5 text-[11px] opacity-85 ${getRoleCardClasses(m.roleLevel, true)} ${rowRightPad}`}
                                       title={`Inherited from ${sourceLabel} (read-only)`}
                                     >
                                       <div className="flex min-w-0 flex-1 items-center gap-1.5 overflow-hidden">
@@ -1076,10 +1248,18 @@ export function ProjectPartTreeView({
                                   const showAdmin =
                                     m.roleLevel === "admin" ||
                                     (inheritedRank < 3 && canManageScopeRole(groupKey, "admin"));
+                                  const missingPrereqs = selectedPart
+                                    ? getMissingPrerequisites(
+                                        selectedPart.id,
+                                        groupKey,
+                                        m.principalType,
+                                        m.principalId,
+                                      )
+                                    : [];
                                   return (
                                     <div
                                       key={m.id}
-                                      className={`flex items-center justify-between gap-2 rounded border border-accent-point/20 bg-accent-point/10 py-1.5 pl-2.5 text-[11px] ${rowRightPad}`}
+                                      className={`flex items-center justify-between gap-2 rounded border py-1.5 pl-2.5 text-[11px] ${getRoleCardClasses(m.roleLevel, false)} ${rowRightPad}`}
                                     >
                                       <div
                                         className="flex min-w-0 flex-1 items-center gap-1.5 overflow-hidden"
@@ -1089,6 +1269,28 @@ export function ProjectPartTreeView({
                                             : displayName
                                         }
                                       >
+                                        {missingPrereqs.length > 0 && (
+                                          <button
+                                            type="button"
+                                            onClick={() =>
+                                              selectedPart &&
+                                              setPendingPrereqFix({
+                                                partId: selectedPart.id,
+                                                partName: selectedPart.name,
+                                                scopeKey: groupKey,
+                                                scopeLabel: label,
+                                                principalType: m.principalType,
+                                                principalId: m.principalId,
+                                                displayName,
+                                                missingScopes: missingPrereqs,
+                                              })
+                                            }
+                                            title={`Missing prerequisite Access (${missingPrereqs.map((s) => SCOPE_LABELS[s]).join(", ")}) — click for details & auto-fix`}
+                                            className="shrink-0 rounded p-0.5 text-amber-400 hover:bg-amber-500/20 cursor-pointer"
+                                          >
+                                            <AlertTriangle className="h-3.5 w-3.5" />
+                                          </button>
+                                        )}
                                         {m.principalType === "team" ? (
                                           <UsersRound className="h-3 w-3 shrink-0 text-accent-blue" />
                                         ) : (
@@ -1290,6 +1492,93 @@ export function ProjectPartTreeView({
                   : pendingRemoval.kind === "part"
                     ? "Delete"
                     : "Remove"}
+              </Button>
+            </div>
+          </div>
+        )}
+      </Modal>
+
+      <Modal
+        open={Boolean(pendingPrereqFix)}
+        title="Missing Prerequisite Access"
+        onClose={() => {
+          if (!saving) setPendingPrereqFix(null);
+        }}
+      >
+        {pendingPrereqFix && (
+          <div className="space-y-4 p-4">
+            <div className="space-y-2 text-xs text-ink-secondary">
+              <p>
+                <span className="font-semibold text-ink-primary">
+                  {pendingPrereqFix.displayName}
+                </span>{" "}
+                has{" "}
+                <span className="font-semibold text-ink-primary">
+                  {pendingPrereqFix.scopeLabel}
+                </span>{" "}
+                permission on{" "}
+                <span className="font-mono font-semibold text-ink-primary">
+                  {pendingPrereqFix.partName}
+                </span>
+                , but is missing prerequisite{" "}
+                <span className="font-semibold text-ink-primary">Access</span> on{" "}
+                <span className="font-semibold text-amber-300">
+                  {pendingPrereqFix.missingScopes
+                    .map((s) => SCOPE_LABELS[s])
+                    .join(" & ")}
+                </span>
+                .
+              </p>
+              <p className="text-ink-muted">
+                {pendingPrereqFix.scopeKey === "metrology" ||
+                pendingPrereqFix.scopeKey === "measurement"
+                  ? "Metrology and Measurement rely on Drawing & Annotset references. Without at least Part & Drawing Access (which includes Annotset Access), this member cannot open or view the referenced content."
+                  : "Inner scopes require at least Access on outer parent scopes so this member can navigate to the Part and view the content."}
+              </p>
+            </div>
+
+            <div className="rounded-md border border-border-subtle bg-surface-chrome p-3 space-y-1.5">
+              <div className="text-[10px] font-semibold uppercase tracking-wider text-ink-muted">
+                Auto-Fix Will Apply
+              </div>
+              <ul className="space-y-1 text-xs text-ink-primary">
+                {pendingPrereqFix.missingScopes.map((s) => (
+                  <li key={s} className="flex items-center gap-2">
+                    <span className="h-1.5 w-1.5 rounded-full bg-amber-400" />
+                    <span>
+                      Grant <span className="font-semibold">{SCOPE_LABELS[s]} Access</span>{" "}
+                      to <span className="font-semibold">{pendingPrereqFix.displayName}</span>
+                      {s === "part" && (
+                        <span className="text-ink-muted">
+                          {" "}
+                          (includes Drawing, Annotset, Metrology &amp; Measurement Access)
+                        </span>
+                      )}
+                      {s === "drawing" && (
+                        <span className="text-ink-muted"> (includes Annotset Access)</span>
+                      )}
+                    </span>
+                  </li>
+                ))}
+              </ul>
+            </div>
+
+            <div className="flex justify-end gap-2">
+              <Button
+                type="button"
+                variant="secondary"
+                disabled={saving}
+                onClick={() => setPendingPrereqFix(null)}
+              >
+                Cancel
+              </Button>
+              <Button
+                type="button"
+                variant="primary"
+                disabled={saving}
+                onClick={() => void handleConfirmPrereqFix()}
+              >
+                {saving ? "Fixing..." : "Auto-Fix Permissions"}
               </Button>
             </div>
           </div>

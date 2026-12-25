@@ -1,9 +1,11 @@
 import { useEffect, useRef, useState } from "react";
 import {
   AppWindow,
+  ChevronRight,
   Download,
   FolderOpen,
   FolderPlus,
+  History,
   Info,
   KeyRound,
   Lock,
@@ -11,15 +13,31 @@ import {
   SaveAll,
   Server,
   Settings,
+  ShieldCheck,
+  User,
   XCircle,
 } from "lucide-react";
 import { QOneLogo } from "./QOneLogo";
+import { Badge, FloatingMenu } from "./ui";
 import { useI18n } from "../contexts/I18nContext";
 import {
   getUpdateBadgeTone,
   hasUpdateBadge,
   type UpdateStateSnapshot,
 } from "../lib/updateState";
+
+export interface MenuBarRemoteServerInfo {
+  serverLabel: string;
+  serverUrl: string;
+  fingerprint: string;
+  displayName: string;
+  username: string;
+  isServerAdmin: boolean;
+  isProjectAdmin: boolean;
+  presenceUsers: { userId: string; username: string }[];
+  onOpenHistory: () => void;
+  onDisconnect: () => void;
+}
 
 export interface MenuBarProps {
   projectName: string | null;
@@ -41,6 +59,7 @@ export interface MenuBarProps {
   onOpenAbout: () => void;
   onCheckUpdates: () => void;
   updateState?: UpdateStateSnapshot;
+  remoteServer?: MenuBarRemoteServerInfo | null;
 }
 
 function truncateMiddle(text: string, maxLength = 22): string {
@@ -72,23 +91,34 @@ export function MenuBar({
   onOpenAbout,
   onCheckUpdates,
   updateState,
+  remoteServer = null,
 }: MenuBarProps) {
   const { t } = useI18n();
   const badgeTone = getUpdateBadgeTone(updateState);
   const showUpdateBadge = hasUpdateBadge(updateState);
   const [openMenu, setOpenMenu] = useState<"file" | "about" | null>(null);
+  const [accountPopover, setAccountPopover] = useState<{ x: number; y: number } | null>(null);
   const menuRef = useRef<HTMLDivElement | null>(null);
+  const accountBtnRef = useRef<HTMLButtonElement | null>(null);
 
   useEffect(() => {
-    if (!openMenu) return;
+    if (!openMenu && !accountPopover) return;
     const handlePointerDown = (e: MouseEvent) => {
       if (menuRef.current && !menuRef.current.contains(e.target as Node)) {
         setOpenMenu(null);
+      }
+      if (
+        accountPopover &&
+        accountBtnRef.current &&
+        !accountBtnRef.current.contains(e.target as Node)
+      ) {
+        setAccountPopover(null);
       }
     };
     const handleKeyDown = (e: KeyboardEvent) => {
       if (e.key === "Escape") {
         setOpenMenu(null);
+        setAccountPopover(null);
       }
     };
     window.addEventListener("mousedown", handlePointerDown);
@@ -97,7 +127,7 @@ export function MenuBar({
       window.removeEventListener("mousedown", handlePointerDown);
       window.removeEventListener("keydown", handleKeyDown);
     };
-  }, [openMenu]);
+  }, [openMenu, accountPopover]);
 
   const runAction = (action: () => void) => {
     setOpenMenu(null);
@@ -346,7 +376,45 @@ export function MenuBar({
         </div>
       </div>
 
-      <div className="flex min-w-0 max-w-[65vw] items-center justify-end text-xs text-neutral-400">
+      <div className="flex min-w-0 max-w-[75vw] items-center justify-end gap-2 text-xs text-neutral-400">
+        {remoteServer && (
+          <div className="inline-flex shrink-0 items-center gap-1.5 rounded-md border border-border-subtle bg-surface-chrome px-2 py-0.5 text-[11px]">
+            <Server className="h-3 w-3 shrink-0 text-ink-muted" />
+            <span className="max-w-[140px] truncate font-medium text-ink-secondary">
+              {remoteServer.serverLabel}
+            </span>
+            <span
+              title="End-to-End Encrypted (E2EE)"
+              aria-label="E2EE"
+              className="inline-flex items-center text-emerald-400"
+            >
+              <ShieldCheck className="h-3.5 w-3.5" />
+            </span>
+            <span className="h-3 w-px bg-border-subtle" />
+            <button
+              ref={accountBtnRef}
+              type="button"
+              onClick={() => {
+                if (accountPopover) {
+                  setAccountPopover(null);
+                  return;
+                }
+                const rect = accountBtnRef.current?.getBoundingClientRect();
+                if (rect) {
+                  setAccountPopover({ x: rect.left, y: rect.bottom + 4 });
+                }
+              }}
+              className="inline-flex max-w-[140px] items-center gap-1 rounded px-1 py-0.5 text-ink-primary hover:bg-surface-raised cursor-pointer"
+              title="Click for full account & server details"
+            >
+              <User className="h-3 w-3 shrink-0 text-ink-muted" />
+              <span className="truncate font-medium">
+                {remoteServer.displayName || remoteServer.username}
+              </span>
+            </button>
+          </div>
+        )}
+
         {projectName ? (
           (() => {
             const rawSegments = [
@@ -358,34 +426,34 @@ export function MenuBar({
             const fullPathTitle = rawSegments.join(" / ");
             const perSegMax =
               rawSegments.length >= 4
-                ? 18
+                ? 16
                 : rawSegments.length === 3
-                  ? 22
-                  : 28;
+                  ? 20
+                  : 26;
             return (
               <span
                 title={fullPathTitle}
-                className="inline-flex min-w-0 items-center gap-1.5"
+                className="inline-flex min-w-0 items-center gap-1 rounded-md border border-border-control bg-surface-raised/70 px-2.5 py-0.5 text-[11px]"
               >
-                <span className="inline-flex min-w-0 items-center gap-1.5 whitespace-nowrap">
+                <span className="inline-flex min-w-0 items-center gap-1 whitespace-nowrap">
                   {rawSegments.map((seg, idx) => {
                     const isLast = idx === rawSegments.length - 1;
                     const isTechnical = idx >= 2;
                     return (
                       <span
                         key={`${idx}-${seg}`}
-                        className="inline-flex items-center gap-1.5"
+                        className="inline-flex items-center gap-1"
                       >
                         {idx > 0 && (
-                          <span className="text-neutral-600">/</span>
+                          <ChevronRight className="h-3 w-3 shrink-0 text-ink-subtle" />
                         )}
                         <span
                           className={`${
-                            isTechnical ? "font-mono text-[11px]" : ""
+                            isTechnical ? "font-mono text-[10.5px]" : ""
                           } ${
                             isLast
-                              ? "font-medium text-neutral-200"
-                              : "text-neutral-400"
+                              ? "font-medium text-ink-primary"
+                              : "text-ink-muted"
                           }`}
                         >
                           {truncateMiddle(seg, perSegMax)}
@@ -397,16 +465,105 @@ export function MenuBar({
                 {isDirty && (
                   <span
                     title={t("menu.unsavedChanges")}
-                    className="h-2 w-2 shrink-0 rounded-full bg-amber-400"
+                    className="ml-0.5 h-1.5 w-1.5 shrink-0 rounded-full bg-amber-400"
                   />
                 )}
               </span>
             );
           })()
         ) : (
-          <span>{t("menu.noProjectOpen")}</span>
+          <span className="rounded-md border border-border-subtle bg-surface-chrome/60 px-2.5 py-0.5 text-[11px] text-ink-muted">
+            {t("menu.noProjectOpen")}
+          </span>
+        )}
+
+        {remoteServer && (
+          <div className="inline-flex shrink-0 items-center gap-0.5 rounded-md border border-border-subtle bg-surface-chrome p-0.5 text-[11px]">
+            <button
+              type="button"
+              onClick={remoteServer.onOpenHistory}
+              className="inline-flex items-center gap-1 rounded px-2 py-0.5 text-ink-secondary hover:bg-surface-raised hover:text-ink-primary cursor-pointer"
+            >
+              <History className="h-3 w-3" />
+              <span>History</span>
+            </button>
+            <span className="h-3 w-px bg-border-subtle" />
+            <button
+              type="button"
+              onClick={remoteServer.onDisconnect}
+              className="inline-flex items-center rounded px-2 py-0.5 text-ink-secondary hover:bg-rose-500/15 hover:text-rose-300 cursor-pointer"
+            >
+              {t("server.disconnect")}
+            </button>
+          </div>
         )}
       </div>
+
+      {accountPopover && remoteServer && (
+        <FloatingMenu
+          x={accountPopover.x}
+          y={accountPopover.y}
+          onMouseDown={(e) => e.stopPropagation()}
+          className="w-72 rounded-lg border border-border-control bg-surface-chrome p-3 text-xs shadow-2xl space-y-2.5"
+        >
+          <div className="flex items-start justify-between gap-2">
+            <div className="min-w-0">
+              <div className="truncate font-semibold text-ink-primary">
+                {remoteServer.displayName || remoteServer.username}
+              </div>
+              <div className="font-mono text-[11px] text-ink-muted">
+                @{remoteServer.username}
+              </div>
+            </div>
+            <Badge
+              tone={
+                remoteServer.isServerAdmin
+                  ? "accent"
+                  : remoteServer.isProjectAdmin
+                    ? "warning"
+                    : "neutral"
+              }
+            >
+              {remoteServer.isServerAdmin
+                ? "Server Admin"
+                : remoteServer.isProjectAdmin
+                  ? "Project Admin"
+                  : "Member"}
+            </Badge>
+          </div>
+
+          <div className="space-y-1 border-t border-border-subtle pt-2 text-[11px]">
+            <div className="flex items-center justify-between gap-2">
+              <span className="text-ink-muted">Server</span>
+              <span className="truncate font-medium text-ink-primary">
+                {remoteServer.serverLabel}
+              </span>
+            </div>
+            <div className="truncate font-mono text-[10px] text-ink-subtle">
+              {remoteServer.serverUrl}
+            </div>
+            <div className="pt-1">
+              <div className="text-[10px] text-ink-muted">Fingerprint (E2EE)</div>
+              <div className="mt-0.5 rounded border border-border-subtle bg-surface-canvas px-2 py-1 font-mono text-[10px] text-ink-secondary break-all">
+                {remoteServer.fingerprint}
+              </div>
+            </div>
+          </div>
+
+          {remoteServer.presenceUsers.length > 0 && (
+            <div className="border-t border-border-subtle pt-2">
+              <div className="mb-1 text-[10px] text-ink-muted">Online</div>
+              <div className="flex flex-wrap gap-1">
+                {remoteServer.presenceUsers.map((p) => (
+                  <Badge key={p.userId} tone="accent">
+                    {p.username}
+                  </Badge>
+                ))}
+              </div>
+            </div>
+          )}
+        </FloatingMenu>
+      )}
     </header>
   );
 }

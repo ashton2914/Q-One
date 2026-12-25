@@ -17,7 +17,10 @@ import {
 } from "lucide-react";
 import { useI18n } from "../contexts/I18nContext";
 import { confirmAction } from "../lib/confirm";
-import { QOneServerClient } from "../lib/serverClient";
+import {
+  QOneServerClient,
+  ServerFingerprintMismatchError,
+} from "../lib/serverClient";
 import type { ServerInfo, ServerProjectSummary, ServerUser } from "../lib/serverSync";
 import {
   deleteServerSessionToken,
@@ -202,6 +205,12 @@ export function ServerConnectModal({
   const [probing, setProbing] = useState(false);
   const [notice, setNotice] = useState<string | null>(null);
   const [savedTokenServerIds, setSavedTokenServerIds] = useState<Set<string>>(new Set());
+  const [pendingFingerprintMismatch, setPendingFingerprintMismatch] = useState<{
+    conn: SavedServerConnection;
+    expectedFingerprint: string;
+    actualFingerprint: string;
+    fromCard: boolean;
+  } | null>(null);
 
   async function probeServers(servers: SavedServerConnection[]) {
     if (servers.length === 0) return;
@@ -346,6 +355,15 @@ export function ServerConnectModal({
       }
       setStep("auth");
     } catch (err) {
+      if (err instanceof ServerFingerprintMismatchError) {
+        setPendingFingerprintMismatch({
+          conn,
+          expectedFingerprint: err.expectedFingerprint,
+          actualFingerprint: err.actualFingerprint,
+          fromCard,
+        });
+        return;
+      }
       const msg = err instanceof Error ? err.message : String(err);
       if (fromCard) {
         setCardErrors((prev) => ({ ...prev, [conn.id]: msg }));
@@ -390,6 +408,23 @@ export function ServerConnectModal({
     await onSaveServers(nextList);
     setActiveConn(pinned);
     setStep(serverInfo.serverLocked ? "unlock" : "auth");
+  }
+
+  async function handleTrustNewFingerprint() {
+    if (!pendingFingerprintMismatch) return;
+    const { conn, actualFingerprint, fromCard } = pendingFingerprintMismatch;
+    const updatedConn: SavedServerConnection = {
+      ...conn,
+      pinnedFingerprint: actualFingerprint,
+    };
+    const nextList = savedServers.some((s) => s.id === updatedConn.id)
+      ? savedServers.map((s) => (s.id === updatedConn.id ? updatedConn : s))
+      : [updatedConn, ...savedServers];
+    await onSaveServers(nextList);
+    clientPool.delete(conn.id);
+    sessionCache.delete(conn.id);
+    setPendingFingerprintMismatch(null);
+    await enterServer(updatedConn, fromCard);
   }
 
   async function finishLogin(
@@ -1019,6 +1054,56 @@ export function ServerConnectModal({
           </div>
         )}
       </div>
+
+      <Modal
+        open={Boolean(pendingFingerprintMismatch)}
+        onClose={() => setPendingFingerprintMismatch(null)}
+        title={t("server.fingerprintChangedTitle")}
+        icon={<ShieldAlert className="h-4 w-4 text-accent-warning" />}
+        size="md"
+      >
+        {pendingFingerprintMismatch && (
+          <div className="space-y-3 p-4">
+            <p className="text-xs text-ink-secondary">
+              {t("server.fingerprintChangedPrompt")}
+            </p>
+            <div className="space-y-1">
+              <div className="text-[11px] font-medium text-ink-muted">
+                {t("server.previousFingerprint")}
+              </div>
+              <div className="rounded-md border border-border-subtle bg-surface-chrome p-2.5 font-mono text-[11px] text-ink-muted break-all">
+                {pendingFingerprintMismatch.expectedFingerprint}
+              </div>
+            </div>
+            <div className="space-y-1">
+              <div className="text-[11px] font-medium text-accent-warning">
+                {t("server.newFingerprint")}
+              </div>
+              <div className="rounded-md border border-accent-warning/30 bg-accent-warning/10 p-2.5 font-mono text-[11px] text-ink-primary break-all">
+                {pendingFingerprintMismatch.actualFingerprint}
+              </div>
+            </div>
+            <div className="flex justify-end gap-2 pt-1">
+              <Button
+                type="button"
+                variant="secondary"
+                onClick={() => setPendingFingerprintMismatch(null)}
+              >
+                {t("common.cancel")}
+              </Button>
+              <Button
+                type="button"
+                variant="primary"
+                disabled={busy}
+                onClick={() => void handleTrustNewFingerprint()}
+              >
+                <Check className="h-3.5 w-3.5" />
+                {t("server.trustNewFingerprint")}
+              </Button>
+            </div>
+          </div>
+        )}
+      </Modal>
     </Modal>
   );
 }

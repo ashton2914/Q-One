@@ -18,6 +18,8 @@ pub struct ServerConfig {
     pub auto_backup_interval_hours: u32,
     #[serde(default = "default_auto_backup_retain_count")]
     pub auto_backup_retain_count: u32,
+    #[serde(default = "default_auto_backup_include_projects")]
+    pub auto_backup_include_projects: bool,
 }
 
 fn default_registration_policy() -> String {
@@ -32,6 +34,10 @@ fn default_auto_backup_retain_count() -> u32 {
     7
 }
 
+fn default_auto_backup_include_projects() -> bool {
+    true
+}
+
 impl ServerConfig {
     pub fn default_for_dir(data_dir: &Path) -> Self {
         Self {
@@ -42,6 +48,7 @@ impl ServerConfig {
             auto_backup_enabled: false,
             auto_backup_interval_hours: default_auto_backup_interval_hours(),
             auto_backup_retain_count: default_auto_backup_retain_count(),
+            auto_backup_include_projects: default_auto_backup_include_projects(),
         }
     }
 }

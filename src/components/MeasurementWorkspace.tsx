@@ -17,6 +17,7 @@ import {
   Ruler,
   Trash2,
   Undo2,
+  Users,
 } from "lucide-react";
 import type {
   Annotset,
@@ -79,6 +80,7 @@ import {
 export interface MeasurementWorkspaceProps {
   isActive?: boolean;
   readOnly?: boolean;
+  canCreateDataset?: boolean;
   activePart: Part | null;
   drawings: DrawingEntry[];
   dimensions: Dimension[];
@@ -124,6 +126,9 @@ export interface MeasurementWorkspaceProps {
   } | null;
   onScrollStateChange?: (scrollLeft: number, scrollTop: number) => void;
   onNotify: (kind: "info" | "error", text: string) => void;
+  onCollaborateDataset?: (datasetId: string, name: string) => void;
+  canCollaborateDataset?: (datasetId: string) => boolean;
+  canManageDatasetLifecycle?: (datasetId: string) => boolean;
 }
 
 const MAX_UNDO_STACK = 40;
@@ -158,6 +163,7 @@ type TypeFilter = "all" | MeasurementType;
 export const MeasurementWorkspace = memo(function MeasurementWorkspace({
   isActive = true,
   readOnly = false,
+  canCreateDataset,
   activePart,
   drawings,
   dimensions,
@@ -181,8 +187,12 @@ export const MeasurementWorkspace = memo(function MeasurementWorkspace({
   restoreScrollState,
   onScrollStateChange,
   onNotify,
+  onCollaborateDataset,
+  canCollaborateDataset,
+  canManageDatasetLifecycle,
 }: MeasurementWorkspaceProps) {
   const { t } = useI18n();
+  const effectiveCanCreateDataset = canCreateDataset ?? !readOnly;
   const [typeFilter, setTypeFilter] = useState<TypeFilter>("all");
   const [createModalOpen, setCreateModalOpen] = useState(false);
   const [newType, setNewType] = useState<MeasurementType>("fai");
@@ -317,6 +327,13 @@ export const MeasurementWorkspace = memo(function MeasurementWorkspace({
     () => partDatasets.find((d) => d.id === activeDatasetId) ?? null,
     [partDatasets, activeDatasetId],
   );
+
+  const canEditActiveDatasetScope = useMemo(() => {
+    if (readOnly || !activeDataset) return false;
+    return canManageDatasetLifecycle
+      ? canManageDatasetLifecycle(activeDataset.id)
+      : true;
+  }, [readOnly, activeDataset, canManageDatasetLifecycle]);
 
   // Dimensions & point groups belonging to the active dataset's anchored review
   const anchoredDimensions = useMemo(() => {
@@ -865,6 +882,7 @@ export const MeasurementWorkspace = memo(function MeasurementWorkspace({
 
   const handleChangeExcludedDimensionIds = useCallback(
     (nextExcludedKeys: string[]) => {
+      if (!canEditActiveDatasetScope) return;
       const current = activeDatasetRef.current;
       if (!current) return;
       const next = setMeasurementDatasetExcludedIds(
@@ -876,7 +894,7 @@ export const MeasurementWorkspace = memo(function MeasurementWorkspace({
         commitDatasetChange(next);
       }
     },
-    [fullColumnsByTab.dimensions, commitDatasetChange],
+    [fullColumnsByTab.dimensions, commitDatasetChange, canEditActiveDatasetScope],
   );
 
   const commitDatasetRename = () => {
@@ -960,7 +978,7 @@ export const MeasurementWorkspace = memo(function MeasurementWorkspace({
             <Button
               variant="secondary"
               size="xs"
-              disabled={readOnly || lockedAnnotsetOptions.length === 0}
+              disabled={!effectiveCanCreateDataset || lockedAnnotsetOptions.length === 0}
               title={
                 lockedAnnotsetOptions.length === 0
                   ? t("measurement.needLockedAnnotsetTooltip")
@@ -1170,7 +1188,7 @@ export const MeasurementWorkspace = memo(function MeasurementWorkspace({
                   <Button
                     variant="primary"
                     size="sm"
-                    disabled={readOnly}
+                    disabled={!effectiveCanCreateDataset}
                     onClick={openCreateModal}
                   >
                     <Plus className="h-3.5 w-3.5" />
@@ -1365,6 +1383,7 @@ export const MeasurementWorkspace = memo(function MeasurementWorkspace({
                 {activeKindTab === "scope" ? (
                   <MeasurementScopeView
                     datasetId={activeDataset.id}
+                    readOnly={!canEditActiveDatasetScope}
                     items={scopeItems}
                     excludedIds={excludedColumnKeySet}
                     scopedDimensionColCount={columnCounts.dimensions}
@@ -1379,7 +1398,7 @@ export const MeasurementWorkspace = memo(function MeasurementWorkspace({
                     onSelectColumns={handleSelectedColumnsChange}
                     onJumpToColumn={handleJumpToDimensionColumn}
                     onConfigureScope={
-                      totalPrimaryCount > 0
+                      totalPrimaryCount > 0 && canEditActiveDatasetScope
                         ? () => onSelectKindTab("scope")
                         : undefined
                     }
@@ -1394,7 +1413,7 @@ export const MeasurementWorkspace = memo(function MeasurementWorkspace({
                       })}
                       description={t("measurement.noColumnsInKindDesc")}
                       actions={
-                        totalPrimaryCount > 0 ? (
+                        totalPrimaryCount > 0 && canEditActiveDatasetScope ? (
                           <Button
                             variant="secondary"
                             size="xs"
@@ -1412,6 +1431,7 @@ export const MeasurementWorkspace = memo(function MeasurementWorkspace({
                     datasetType={activeDataset.type}
                     tabKey={activeKindTab}
                     isActive={isActive}
+                    readOnly={readOnly}
                     restoreScrollState={restoreScrollState}
                     onScrollStateChange={onScrollStateChange}
                     attributeColumns={activeDataset.attributeColumns}
@@ -1927,6 +1947,14 @@ export const MeasurementWorkspace = memo(function MeasurementWorkspace({
             (d) => d.id === datasetMenu.datasetId,
           );
           if (!target) return null;
+          const canLifecycle =
+            !readOnly &&
+            (canManageDatasetLifecycle
+              ? canManageDatasetLifecycle(target.id)
+              : true);
+          const canCollab = Boolean(
+            onCollaborateDataset && canCollaborateDataset?.(target.id),
+          );
           return (
             <FloatingMenu
               x={datasetMenu.x}
@@ -1935,15 +1963,33 @@ export const MeasurementWorkspace = memo(function MeasurementWorkspace({
               onPointerDown={(e) => e.stopPropagation()}
               className="w-48 rounded-md border border-border-control bg-surface-chrome py-1 text-xs shadow-2xl"
             >
+              {canCollab && (
+                <>
+                  <button
+                    type="button"
+                    role="menuitem"
+                    onClick={() => {
+                      setDatasetMenu(null);
+                      onCollaborateDataset?.(target.id, target.name);
+                    }}
+                    className="flex w-full items-center gap-2 px-3 py-1.5 text-left text-ink-secondary hover:bg-surface-raised hover:text-ink-primary"
+                  >
+                    <Users className="h-3.5 w-3.5 text-ink-muted" />
+                    {t("collab.menuAction")}
+                  </button>
+                  <div className="my-1 border-t border-border-subtle" />
+                </>
+              )}
               <button
                 type="button"
                 role="menuitem"
+                disabled={!canLifecycle}
                 onClick={() => {
                   setDatasetMenu(null);
                   setEditingDatasetId(target.id);
                   setDraftDatasetName(target.name);
                 }}
-                className="flex w-full items-center gap-2 px-3 py-1.5 text-left text-ink-secondary hover:bg-surface-raised hover:text-ink-primary"
+                className="flex w-full items-center gap-2 px-3 py-1.5 text-left text-ink-secondary hover:bg-surface-raised hover:text-ink-primary disabled:cursor-not-allowed disabled:opacity-40"
               >
                 <Pencil className="h-3.5 w-3.5 text-ink-muted" />
                 {t("drawings.rename")}
@@ -1951,11 +1997,12 @@ export const MeasurementWorkspace = memo(function MeasurementWorkspace({
               <button
                 type="button"
                 role="menuitem"
+                disabled={!effectiveCanCreateDataset}
                 onClick={() => {
                   setDatasetMenu(null);
                   onDuplicateDataset(target.id);
                 }}
-                className="flex w-full items-center gap-2 px-3 py-1.5 text-left text-ink-secondary hover:bg-surface-raised hover:text-ink-primary"
+                className="flex w-full items-center gap-2 px-3 py-1.5 text-left text-ink-secondary hover:bg-surface-raised hover:text-ink-primary disabled:cursor-not-allowed disabled:opacity-40"
               >
                 <CopyPlus className="h-3.5 w-3.5 text-ink-muted" />
                 {t("measurement.duplicateDataset")}
@@ -1963,28 +2010,34 @@ export const MeasurementWorkspace = memo(function MeasurementWorkspace({
               <button
                 type="button"
                 role="menuitem"
+                disabled={!canLifecycle}
                 onClick={() => {
                   setDatasetMenu(null);
                   openRebindModal(target);
                 }}
-                className="flex w-full items-center gap-2 px-3 py-1.5 text-left text-ink-secondary hover:bg-surface-raised hover:text-ink-primary"
+                className="flex w-full items-center gap-2 px-3 py-1.5 text-left text-ink-secondary hover:bg-surface-raised hover:text-ink-primary disabled:cursor-not-allowed disabled:opacity-40"
               >
                 <RefreshCw className="h-3.5 w-3.5 text-ink-muted" />
                 {t("measurement.rebindAnnotsetEllipsis")}
               </button>
-              <div className="my-1 border-t border-border-subtle" />
-              {renderTypeMenuSection(target.id, target.type, () =>
-                setDatasetMenu(null),
+              {canLifecycle && (
+                <>
+                  <div className="my-1 border-t border-border-subtle" />
+                  {renderTypeMenuSection(target.id, target.type, () =>
+                    setDatasetMenu(null),
+                  )}
+                </>
               )}
               <div className="my-1 border-t border-border-subtle" />
               <button
                 type="button"
                 role="menuitem"
+                disabled={!canLifecycle}
                 onClick={() => {
                   setDatasetMenu(null);
                   onDeleteDataset(target.id);
                 }}
-                className="flex w-full items-center gap-2 px-3 py-1.5 text-left text-rose-400 hover:bg-rose-950/60 hover:text-rose-300"
+                className="flex w-full items-center gap-2 px-3 py-1.5 text-left text-rose-400 hover:bg-rose-950/60 hover:text-rose-300 disabled:cursor-not-allowed disabled:opacity-40"
               >
                 <Trash2 className="h-3.5 w-3.5" />
                 {t("measurement.deleteDataset")}
