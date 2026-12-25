@@ -149,6 +149,14 @@ async function resolveBuildTimeReleases(): Promise<{
     prerelease = prerelease ?? fallback.prerelease;
   }
 
+  if (
+    stable &&
+    prerelease &&
+    compareReleaseTags(prerelease.tag_name, stable.tag_name) <= 0
+  ) {
+    prerelease = null;
+  }
+
   return { stable, prerelease };
 }
 
