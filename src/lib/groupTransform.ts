@@ -225,6 +225,7 @@ export function computeMetrologyGroupBounds(
   const linesById = new Map(figure.lines.map((l) => [l.id, l]));
   const circlesById = new Map((figure.circles ?? []).map((c) => [c.id, c]));
   const ellipsesById = new Map((figure.ellipses ?? []).map((e) => [e.id, e]));
+  const planesById = new Map((figure.planes ?? []).map((p) => [p.id, p]));
 
   let minX = Infinity;
   let minY = Infinity;
@@ -268,6 +269,13 @@ export function computeMetrologyGroupBounds(
         const halfH = Math.hypot(el.rx * sin, el.ry * cos);
         expand(el.cx - halfW, el.cy - halfH);
         expand(el.cx + halfW, el.cy + halfH);
+      }
+    } else if (key.startsWith("plane:")) {
+      const pl = planesById.get(key.slice("plane:".length));
+      if (pl) {
+        for (const v of pl.vertices) {
+          expand(v.x, v.y);
+        }
       }
     }
   }
@@ -326,11 +334,13 @@ export function scaleMetrologyGroup(
   const linesById = new Map(figure.lines.map((l) => [l.id, l]));
   const circlesById = new Map((figure.circles ?? []).map((c) => [c.id, c]));
   const ellipsesById = new Map((figure.ellipses ?? []).map((e) => [e.id, e]));
+  const planesById = new Map((figure.planes ?? []).map((p) => [p.id, p]));
 
   const scalePointIds = new Set<string>();
   const scaleStandaloneLineIds = new Set<string>();
   const scaleStandaloneCircleIds = new Set<string>();
   const scaleStandaloneEllipseIds = new Set<string>();
+  const scaleStandalonePlaneIds = new Set<string>();
   const visitedLineIds = new Set<string>();
 
   const collectFromLine = (lineId: string) => {
@@ -369,6 +379,14 @@ export function scaleMetrologyGroup(
         for (const pid of el.sourcePointIds) scalePointIds.add(pid);
       } else if (el) {
         scaleStandaloneEllipseIds.add(id);
+      }
+    } else if (key.startsWith("plane:")) {
+      const id = key.slice("plane:".length);
+      const pl = planesById.get(id);
+      if (pl?.sourcePointIds?.length) {
+        for (const pid of pl.sourcePointIds) scalePointIds.add(pid);
+      } else if (pl) {
+        scaleStandalonePlaneIds.add(id);
       }
     }
   }
@@ -421,6 +439,21 @@ export function scaleMetrologyGroup(
                   ry: Math.min(0.5, Math.max(minRadius, el.ry * scaleY)),
                 }
               : el,
+          ),
+        }
+      : {}),
+    ...(figure.planes
+      ? {
+          planes: figure.planes.map((pl) =>
+            scaleStandalonePlaneIds.has(pl.id)
+              ? {
+                  ...pl,
+                  vertices: pl.vertices.map((v) => ({
+                    x: scaleCoordX(v.x),
+                    y: scaleCoordY(v.y),
+                  })),
+                }
+              : pl,
           ),
         }
       : {}),

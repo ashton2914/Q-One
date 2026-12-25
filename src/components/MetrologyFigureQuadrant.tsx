@@ -1,6 +1,9 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import {
+  ClipboardCopy,
   ClipboardPaste,
+  Copy,
+  Download,
   FileText,
   ImagePlus,
   ImageUp,
@@ -15,28 +18,43 @@ import type {
   MetrologyCircle,
   MetrologyEllipse,
   MetrologyFigure,
+  MetrologyPlane,
   MetrologyPoint,
 } from "../types/project";
 import {
   canRemoveMetrologyFigure,
   createImageMetrologyFigure,
   createPdfMetrologyFigure,
+  detectFigurePasteConflicts,
   ensureDefaultLabDrawingFigures,
   isMetrologyFigureTitleTaken,
   nextMetrologyFigureTitle,
+  prepareFigureForPaste,
   reorderMetrologyFigures,
   replaceMetrologyFigureImage,
+  type MetrologyFigurePasteConflict,
 } from "../lib/metrology";
+import {
+  getCopiedMetrologyFigure,
+  setCopiedMetrologyFigure,
+  subscribeMetrologyFigureClipboard,
+  type CopiedMetrologyFigureEntry,
+} from "../lib/metrologyFigureClipboard";
+import {
+  copyBlobToClipboard,
+  renderMetrologyFigureToPngBlob,
+  savePngBlobToDisk,
+} from "../lib/metrologyFigureExport";
 import { confirmAction } from "../lib/confirm";
 import { readImageFileFromClipboard } from "../lib/clipboardImage";
 import type { MetrologyClickedFigureElement } from "../lib/metrologyMentions";
 import { useI18n } from "../contexts/I18nContext";
 import { MetrologyFigureCanvas } from "./MetrologyFigureCanvas";
-import { Button, EmptyState, FloatingMenu, IconButton } from "./ui";
+import { Button, EmptyState, FloatingMenu, IconButton, Modal } from "./ui";
 
 export interface MetrologyFigureHighlightRequest {
   figureId: string;
-  elementKind?: "point" | "line" | "circle" | "ellipse";
+  elementKind?: "point" | "line" | "circle" | "ellipse" | "plane";
   elementId?: string;
   drawingPointIds?: readonly string[];
   key: number;
@@ -56,6 +74,7 @@ export interface MetrologyFigureQuadrantProps {
   allDimensionLines: readonly MetrologyAuxLine[];
   allDimensionCircles: readonly MetrologyCircle[];
   allDimensionEllipses: readonly MetrologyEllipse[];
+  allDimensionPlanes: readonly MetrologyPlane[];
   highlightRequest?: MetrologyFigureHighlightRequest | null;
   onChangeFigures: (next: MetrologyFigure[]) => void;
   onImportImageFile: (file: File) => Promise<string | null>;
@@ -78,6 +97,7 @@ export function MetrologyFigureQuadrant({
   allDimensionLines,
   allDimensionCircles,
   allDimensionEllipses,
+  allDimensionPlanes,
   highlightRequest,
   onChangeFigures,
   onImportImageFile,
@@ -112,6 +132,19 @@ export function MetrologyFigureQuadrant({
     y: number;
     mode: "add" | "replace";
     targetFigureId?: string;
+  } | null>(null);
+  const [figureContextMenu, setFigureContextMenu] = useState<{
+    x: number;
+    y: number;
+    figure: MetrologyFigure | null;
+  } | null>(null);
+  const [copiedFigureEntry, setCopiedFigureEntry] =
+    useState<CopiedMetrologyFigureEntry | null>(() =>
+      getCopiedMetrologyFigure(),
+    );
+  const [pendingPasteConflicts, setPendingPasteConflicts] = useState<{
+    copied: CopiedMetrologyFigureEntry;
+    conflicts: MetrologyFigurePasteConflict[];
   } | null>(null);
   const dragOriginRef = useRef<{
     figureId: string;
@@ -153,6 +186,38 @@ export function MetrologyFigureQuadrant({
       window.removeEventListener("resize", handleWindowClose);
     };
   }, [imageMenu]);
+
+  useEffect(() => {
+    return subscribeMetrologyFigureClipboard(() => {
+      setCopiedFigureEntry(getCopiedMetrologyFigure());
+    });
+  }, []);
+
+  useEffect(() => {
+    if (!figureContextMenu) return;
+    const handlePointerDown = (e: PointerEvent) => {
+      const target = e.target as HTMLElement | null;
+      if (target?.closest("[data-floating-menu='true']")) return;
+      setFigureContextMenu(null);
+    };
+    const handleKeyDown = (e: KeyboardEvent) => {
+      if (e.isComposing) return;
+      if (e.key === "Escape") {
+        setFigureContextMenu(null);
+      }
+    };
+    const handleWindowClose = () => setFigureContextMenu(null);
+    window.addEventListener("pointerdown", handlePointerDown);
+    window.addEventListener("keydown", handleKeyDown);
+    window.addEventListener("blur", handleWindowClose);
+    window.addEventListener("resize", handleWindowClose);
+    return () => {
+      window.removeEventListener("pointerdown", handlePointerDown);
+      window.removeEventListener("keydown", handleKeyDown);
+      window.removeEventListener("blur", handleWindowClose);
+      window.removeEventListener("resize", handleWindowClose);
+    };
+  }, [figureContextMenu]);
 
   useEffect(() => {
     const handlePointerMove = (e: PointerEvent) => {
@@ -388,6 +453,115 @@ export function MetrologyFigureQuadrant({
     }
   };
 
+  const handleCopyFigure = (fig: MetrologyFigure, includeAnnotations: boolean) => {
+    setFigureContextMenu(null);
+    setCopiedMetrologyFigure({
+      figure: fig,
+      includeAnnotations,
+      sourceMode: mode,
+    });
+    onNotify?.(
+      "info",
+      includeAnnotations
+        ? t("metrology.figureCopiedWithAnnotations", { title: fig.title })
+        : t("metrology.figureCopiedImageOnly", { title: fig.title }),
+    );
+  };
+
+  const commitPasteFigure = (
+    copied: CopiedMetrologyFigureEntry,
+    conflictStrategy: "auto-rename" | "preserve",
+  ) => {
+    const result = prepareFigureForPaste({
+      copiedFigure: copied.figure,
+      includeAnnotations: copied.includeAnnotations,
+      targetPlanFigures: effectiveFigures,
+      conflictStrategy,
+    });
+    onChangeFigures([...effectiveFigures, result.figure]);
+    setActiveFigureId(result.figure.id);
+    if (result.renamed.length > 0) {
+      const summary = result.renamed
+        .map((r) => `${r.from} → ${r.to}`)
+        .join(", ");
+      onNotify?.(
+        "info",
+        t("metrology.figurePastedAutoRenamed", {
+          title: result.figure.title,
+          renamed: summary,
+        }),
+      );
+    } else {
+      onNotify?.(
+        "info",
+        t("metrology.figurePasted", { title: result.figure.title }),
+      );
+    }
+  };
+
+  const handlePasteCopiedFigure = () => {
+    setFigureContextMenu(null);
+    if (readOnly || !copiedFigureEntry) return;
+    if (copiedFigureEntry.includeAnnotations) {
+      const conflicts = detectFigurePasteConflicts(
+        copiedFigureEntry.figure,
+        effectiveFigures,
+      );
+      if (conflicts.length > 0) {
+        setPendingPasteConflicts({
+          copied: copiedFigureEntry,
+          conflicts,
+        });
+        return;
+      }
+    }
+    commitPasteFigure(copiedFigureEntry, "preserve");
+  };
+
+  const handleCopyFigureImageToClipboard = async (fig: MetrologyFigure) => {
+    setFigureContextMenu(null);
+    try {
+      const blob = await renderMetrologyFigureToPngBlob(fig);
+      await copyBlobToClipboard(blob);
+      onNotify?.(
+        "info",
+        t("metrology.figureImageCopied", { title: fig.title }),
+      );
+    } catch (err) {
+      onNotify?.(
+        "error",
+        err instanceof Error
+          ? err.message
+          : t("metrology.figureExportFailed"),
+      );
+    }
+  };
+
+  const handleExportFigureImage = async (fig: MetrologyFigure) => {
+    setFigureContextMenu(null);
+    try {
+      const blob = await renderMetrologyFigureToPngBlob(fig);
+      const saved = await savePngBlobToDisk(
+        blob,
+        fig.title || "figure",
+        t("metrology.exportFigureImageTitle"),
+      );
+      if (saved) {
+        onNotify?.(
+          "info",
+          t("metrology.figureImageExported", { title: fig.title }),
+        );
+      }
+    } catch (err) {
+      onNotify?.(
+        "error",
+        err instanceof Error
+          ? err.message
+          : t("metrology.figureExportFailed"),
+      );
+    }
+  };
+
   return (
     <section
       onPaste={handlePaste}
@@ -423,7 +597,20 @@ export function MetrologyFigureQuadrant({
       />
 
       {/* Quadrant Header + Figure Tabs */}
-      <div className="flex h-9 shrink-0 items-center justify-between gap-2 border-b border-border-subtle px-2.5">
+      <div
+        onContextMenu={(e) => {
+          const target = e.target as HTMLElement | null;
+          if (target?.closest("[data-metrology-figure-id]")) return;
+          if (readOnly || !copiedFigureEntry) return;
+          e.preventDefault();
+          setFigureContextMenu({
+            x: e.clientX,
+            y: e.clientY,
+            figure: null,
+          });
+        }}
+        className="flex h-9 shrink-0 items-center justify-between gap-2 border-b border-border-subtle px-2.5"
+      >
         <div className="flex min-w-0 flex-1 items-center gap-1 overflow-x-auto">
           <span className="mr-1 shrink-0 text-[11px] font-semibold tracking-wider text-ink-secondary uppercase">
             {mode === "lab"
@@ -444,6 +631,16 @@ export function MetrologyFigureQuadrant({
                 key={fig.id}
                 data-metrology-figure-id={fig.id}
                 data-metrology-figure-mode={mode}
+                onContextMenu={(e) => {
+                  e.preventDefault();
+                  e.stopPropagation();
+                  setActiveFigureId(fig.id);
+                  setFigureContextMenu({
+                    x: e.clientX,
+                    y: e.clientY,
+                    figure: fig,
+                  });
+                }}
                 onPointerDown={(e) => {
                   if (!canReorder || e.button !== 0) return;
                   const target = e.target as HTMLElement | null;
@@ -592,6 +789,7 @@ export function MetrologyFigureQuadrant({
             allDimensionLines={allDimensionLines}
             allDimensionCircles={allDimensionCircles}
             allDimensionEllipses={allDimensionEllipses}
+            allDimensionPlanes={allDimensionPlanes}
             pointFigureTitleById={pointFigureTitleById}
             highlightRequest={highlightRequest}
             onChangeFigure={(nextFig) => {
@@ -609,7 +807,18 @@ export function MetrologyFigureQuadrant({
             onPickPoint={onPickPoint}
           />
         ) : (
-          <div className="flex h-full items-center justify-center p-4">
+          <div
+            onContextMenu={(e) => {
+              if (readOnly || !copiedFigureEntry) return;
+              e.preventDefault();
+              setFigureContextMenu({
+                x: e.clientX,
+                y: e.clientY,
+                figure: null,
+              });
+            }}
+            className="flex h-full items-center justify-center p-4"
+          >
             <EmptyState
               size="sm"
               icon={
@@ -715,6 +924,130 @@ export function MetrologyFigureQuadrant({
             <span>{t("metrology.uploadImageFile")}</span>
           </button>
         </FloatingMenu>
+      )}
+
+      {figureContextMenu && (
+        <FloatingMenu
+          x={figureContextMenu.x}
+          y={figureContextMenu.y}
+          role="menu"
+          onPointerDown={(e) => e.stopPropagation()}
+          className="w-56 rounded-md border border-border-control bg-surface-chrome py-1 shadow-2xl"
+        >
+          {figureContextMenu.figure && (
+            <>
+              <button
+                type="button"
+                role="menuitem"
+                onClick={() =>
+                  handleCopyFigure(figureContextMenu.figure!, true)
+                }
+                className="flex w-full items-center gap-2 px-3 py-1.5 text-left text-xs text-ink-primary hover:bg-surface-hover"
+              >
+                <Copy className="h-3.5 w-3.5 shrink-0 text-ink-muted" />
+                <span>{t("metrology.copyFigureWithAnnotations")}</span>
+              </button>
+              <button
+                type="button"
+                role="menuitem"
+                onClick={() =>
+                  handleCopyFigure(figureContextMenu.figure!, false)
+                }
+                className="flex w-full items-center gap-2 px-3 py-1.5 text-left text-xs text-ink-primary hover:bg-surface-hover"
+              >
+                <ClipboardCopy className="h-3.5 w-3.5 shrink-0 text-ink-muted" />
+                <span>{t("metrology.copyFigureImageOnly")}</span>
+              </button>
+            </>
+          )}
+          {!readOnly && copiedFigureEntry && (
+            <button
+              type="button"
+              role="menuitem"
+              onClick={handlePasteCopiedFigure}
+              className="flex w-full items-center gap-2 px-3 py-1.5 text-left text-xs text-ink-primary hover:bg-surface-hover"
+            >
+              <ClipboardPaste className="h-3.5 w-3.5 shrink-0 text-ink-muted" />
+              <span className="truncate">
+                {t("metrology.pasteFigure", {
+                  title: copiedFigureEntry.figure.title,
+                })}
+              </span>
+            </button>
+          )}
+          {figureContextMenu.figure && (
+            <>
+              <div className="my-1 border-t border-border-subtle" />
+              <button
+                type="button"
+                role="menuitem"
+                onClick={() =>
+                  void handleCopyFigureImageToClipboard(
+                    figureContextMenu.figure!,
+                  )
+                }
+                className="flex w-full items-center gap-2 px-3 py-1.5 text-left text-xs text-ink-primary hover:bg-surface-hover"
+              >
+                <ClipboardCopy className="h-3.5 w-3.5 shrink-0 text-ink-muted" />
+                <span>{t("metrology.copyFigureImageToClipboard")}</span>
+              </button>
+              <button
+                type="button"
+                role="menuitem"
+                onClick={() =>
+                  void handleExportFigureImage(figureContextMenu.figure!)
+                }
+                className="flex w-full items-center gap-2 px-3 py-1.5 text-left text-xs text-ink-primary hover:bg-surface-hover"
+              >
+                <Download className="h-3.5 w-3.5 shrink-0 text-ink-muted" />
+                <span>{t("metrology.exportFigureImage")}</span>
+              </button>
+            </>
+          )}
+        </FloatingMenu>
+      )}
+
+      {pendingPasteConflicts && (
+        <Modal
+          open
+          onClose={() => setPendingPasteConflicts(null)}
+          title={t("metrology.pasteConflictTitle")}
+          size="sm"
+        >
+          <div className="space-y-3 text-xs text-ink-secondary">
+            <p>{t("metrology.pasteConflictDescription")}</p>
+            <div className="flex flex-wrap gap-1.5 rounded border border-border-subtle bg-surface-canvas p-2">
+              {pendingPasteConflicts.conflicts.map((c, idx) => (
+                <span
+                  key={`${c.kind}:${c.name}:${idx}`}
+                  className="rounded border border-amber-500/40 bg-amber-500/10 px-1.5 py-0.5 font-mono text-[11px] text-amber-300"
+                >
+                  {c.name}
+                </span>
+              ))}
+            </div>
+            <div className="flex items-center justify-end gap-2 pt-1">
+              <Button
+                variant="secondary"
+                size="sm"
+                onClick={() => setPendingPasteConflicts(null)}
+              >
+                {t("metrology.pasteConflictCancel")}
+              </Button>
+              <Button
+                variant="primary"
+                size="sm"
+                onClick={() => {
+                  const pending = pendingPasteConflicts;
+                  setPendingPasteConflicts(null);
+                  commitPasteFigure(pending.copied, "auto-rename");
+                }}
+              >
+                {t("metrology.pasteConflictAutoRename")}
+              </Button>
+            </div>
+          </div>
+        </Modal>
       )}
     </section>
   );

@@ -10,6 +10,7 @@ import {
   MousePointer2,
   Orbit,
   Pencil,
+  Pentagon,
   Plus,
   RotateCcw,
   Scaling,
@@ -28,6 +29,7 @@ import type {
   MetrologyEllipse,
   MetrologyFigure,
   MetrologyFigureView,
+  MetrologyPlane,
   MetrologyPoint,
 } from "../types/project";
 import {
@@ -39,10 +41,12 @@ import {
   isMetrologyCircleNameTaken,
   isMetrologyEllipseNameTaken,
   isMetrologyLineNameTaken,
+  isMetrologyPlaneNameTaken,
   isMetrologyPointReference,
   nextMetrologyCircleName,
   nextMetrologyEllipseName,
   nextMetrologyLineName,
+  nextMetrologyPlaneName,
   nextMetrologyPointName,
   resolveMetrologyPointDisplayName,
   resolvePointRenameInput,
@@ -56,6 +60,7 @@ import {
 import {
   METROLOGY_FIGURE_ASPECT_RATIO,
   adjustMidlineEndpointOffset,
+  buildPlanePolygonFromPoints,
   computeContentFrameFromView,
   computeFixedAspectStageSize,
   computeFocusViewForNormalizedRegion,
@@ -65,6 +70,7 @@ import {
   fitCircleFromPoints,
   fitEllipseFromPoints,
   fitLineFromPoints,
+  getPlaneCentroid,
   isValidMetrologyFigureFrame,
   recomputeAssociatedGeometry,
   resolveNormalizedFigurePan,
@@ -105,7 +111,7 @@ import {
 } from "../lib/tauriApi";
 import { useI18n } from "../contexts/I18nContext";
 import { usePdfDisplay } from "../contexts/PdfDisplayContext";
-import { Badge, Button, FloatingMenu, IconButton } from "./ui";
+import { Badge, Button, FloatingMenu, IconButton, Input, Modal } from "./ui";
 
 if (!GlobalWorkerOptions.workerSrc) {
   GlobalWorkerOptions.workerSrc = pdfWorkerUrl;
@@ -124,9 +130,10 @@ type CanvasTool =
   | "line"
   | "circle"
   | "ellipse"
+  | "plane"
   | "midline";
 
-type OverlayKind = "point" | "line" | "circle" | "ellipse";
+type OverlayKind = "point" | "line" | "circle" | "ellipse" | "plane";
 
 function makeOverlayKey(kind: OverlayKind, id: string): string {
   return `${kind}:${id}`;
@@ -143,7 +150,8 @@ function parseOverlayKey(
     kind !== "point" &&
     kind !== "line" &&
     kind !== "circle" &&
-    kind !== "ellipse"
+    kind !== "ellipse" &&
+    kind !== "plane"
   ) {
     return null;
   }
@@ -167,10 +175,11 @@ export interface MetrologyFigureCanvasProps {
   allDimensionLines: readonly MetrologyAuxLine[];
   allDimensionCircles: readonly MetrologyCircle[];
   allDimensionEllipses: readonly MetrologyEllipse[];
+  allDimensionPlanes: readonly MetrologyPlane[];
   pointFigureTitleById?: ReadonlyMap<string, string>;
   highlightRequest?: {
     figureId: string;
-    elementKind?: "point" | "line" | "circle" | "ellipse";
+    elementKind?: "point" | "line" | "circle" | "ellipse" | "plane";
     elementId?: string;
     drawingPointIds?: readonly string[];
     key: number;
@@ -199,6 +208,7 @@ export function MetrologyFigureCanvas({
   allDimensionLines,
   allDimensionCircles,
   allDimensionEllipses,
+  allDimensionPlanes,
   pointFigureTitleById,
   highlightRequest,
   onChangeFigure,
@@ -299,6 +309,14 @@ export function MetrologyFigureCanvas({
     kind: OverlayKind;
     id: string;
     value: string;
+  } | null>(null);
+  const [editingPointModal, setEditingPointModal] = useState<{
+    pointId: string;
+    name: string;
+    coordX: string;
+    coordY: string;
+    coordZ: string;
+    notes: string;
   } | null>(null);
   const editingInputRef = useRef<HTMLInputElement>(null);
   const [refMenuIndex, setRefMenuIndex] = useState(0);
@@ -1511,7 +1529,7 @@ export function MetrologyFigureCanvas({
   // Materialize DraftPicks into existing/new points and construct CAD geometry
   const commitDraftGeometry = useCallback(
     (
-      kind: "line" | "circle" | "ellipse" | "midline_points",
+      kind: "line" | "circle" | "ellipse" | "plane" | "midline_points",
       picks: DraftPick[],
     ) => {
       const minCount =
@@ -1624,6 +1642,29 @@ export function MetrologyFigureCanvas({
           ellipses: [...(figureRef.current.ellipses ?? []), nextEllipse],
         });
         setSelectedKeys(new Set([makeOverlayKey("ellipse", nextEllipse.id)]));
+      } else if (kind === "plane") {
+        const vertices = buildPlanePolygonFromPoints(
+          srcCoords,
+          contentAspect,
+          true,
+        );
+        if (!vertices) {
+          onNotify?.("error", t("metrology.cadDegenerate"));
+          clearDrafts();
+          return;
+        }
+        const nextPlane: MetrologyPlane = {
+          id: makeLocalId("mpln"),
+          name: nextMetrologyPlaneName(allDimensionPlanes),
+          vertices,
+          sourcePointIds,
+        };
+        onChangeFigure({
+          ...figureRef.current,
+          points: workingPoints,
+          planes: [...(figureRef.current.planes ?? []), nextPlane],
+        });
+        setSelectedKeys(new Set([makeOverlayKey("plane", nextPlane.id)]));
       }
       clearDrafts();
     },
@@ -1631,6 +1672,7 @@ export function MetrologyFigureCanvas({
       allDimensionCircles,
       allDimensionEllipses,
       allDimensionLines,
+      allDimensionPlanes,
       allDimensionPoints,
       clearDrafts,
       contentAspect,
@@ -1642,7 +1684,7 @@ export function MetrologyFigureCanvas({
 
   // Construct associative geometry directly from current selection
   const constructFromSelectedPoints = useCallback(
-    (kind: "fit_line" | "midline_points" | "circle" | "ellipse") => {
+    (kind: "fit_line" | "midline_points" | "circle" | "ellipse" | "plane") => {
       const selectedPts = Array.from(selectedKeys)
         .map(parseOverlayKey)
         .filter((p): p is { kind: "point"; id: string } => p?.kind === "point")
@@ -1724,6 +1766,27 @@ export function MetrologyFigureCanvas({
           ellipses: [...(figureRef.current.ellipses ?? []), nextEllipse],
         });
         setSelectedKeys(new Set([makeOverlayKey("ellipse", nextEllipse.id)]));
+      } else if (kind === "plane" && selectedPts.length >= 3) {
+        const vertices = buildPlanePolygonFromPoints(
+          selectedPts,
+          contentAspect,
+          true,
+        );
+        if (!vertices) {
+          onNotify?.("error", t("metrology.cadDegenerate"));
+          return;
+        }
+        const nextPlane: MetrologyPlane = {
+          id: makeLocalId("mpln"),
+          name: nextMetrologyPlaneName(allDimensionPlanes),
+          vertices,
+          sourcePointIds,
+        };
+        onChangeFigure({
+          ...figureRef.current,
+          planes: [...(figureRef.current.planes ?? []), nextPlane],
+        });
+        setSelectedKeys(new Set([makeOverlayKey("plane", nextPlane.id)]));
       }
       setContextMenu(null);
     },
@@ -1731,6 +1794,7 @@ export function MetrologyFigureCanvas({
       allDimensionCircles,
       allDimensionEllipses,
       allDimensionLines,
+      allDimensionPlanes,
       contentAspect,
       onChangeFigure,
       onNotify,
@@ -1923,6 +1987,7 @@ export function MetrologyFigureCanvas({
       tool === "line" ||
       tool === "circle" ||
       tool === "ellipse" ||
+      tool === "plane" ||
       tool === "midline"
     ) {
       const norm = clientToNormalized(e.clientX, e.clientY);
@@ -1984,6 +2049,7 @@ export function MetrologyFigureCanvas({
       (tool === "line" ||
         tool === "circle" ||
         tool === "ellipse" ||
+        tool === "plane" ||
         tool === "midline") &&
       draftPicks.length > 0
     ) {
@@ -2101,6 +2167,7 @@ export function MetrologyFigureCanvas({
             lines: figureRef.current.lines,
             circles: figureRef.current.circles ?? [],
             ellipses: figureRef.current.ellipses ?? [],
+            planes: figureRef.current.planes ?? [],
             minX: Math.min(startNorm.x, endNorm.x),
             maxX: Math.max(startNorm.x, endNorm.x),
             minY: Math.min(startNorm.y, endNorm.y),
@@ -2112,6 +2179,7 @@ export function MetrologyFigureCanvas({
             for (const lid of hit.lineIds) next.add(makeOverlayKey("line", lid));
             for (const cid of hit.circleIds) next.add(makeOverlayKey("circle", cid));
             for (const eid of hit.ellipseIds) next.add(makeOverlayKey("ellipse", eid));
+            for (const plid of hit.planeIds) next.add(makeOverlayKey("plane", plid));
             return next;
           });
         }
@@ -2152,13 +2220,15 @@ export function MetrologyFigureCanvas({
     const removeLineIds = new Set<string>();
     const removeCircleIds = new Set<string>();
     const removeEllipseIds = new Set<string>();
+    const removePlaneIds = new Set<string>();
     for (const key of selectedKeys) {
       const parsed = parseOverlayKey(key);
       if (!parsed) continue;
       if (parsed.kind === "point") removePointIds.add(parsed.id);
       else if (parsed.kind === "line") removeLineIds.add(parsed.id);
       else if (parsed.kind === "circle") removeCircleIds.add(parsed.id);
-      else removeEllipseIds.add(parsed.id);
+      else if (parsed.kind === "ellipse") removeEllipseIds.add(parsed.id);
+      else removePlaneIds.add(parsed.id);
     }
     const nextFig: MetrologyFigure = {
       ...figureRef.current,
@@ -2169,6 +2239,9 @@ export function MetrologyFigureCanvas({
       ),
       ellipses: (figureRef.current.ellipses ?? []).filter(
         (el) => !removeEllipseIds.has(el.id),
+      ),
+      planes: (figureRef.current.planes ?? []).filter(
+        (pl) => !removePlaneIds.has(pl.id),
       ),
     };
     onChangeFigure(recomputeAssociatedGeometry(nextFig, contentAspect));
@@ -2343,15 +2416,134 @@ export function MetrologyFigureCanvas({
             el.id === editingLabel.id ? { ...el, name: trimmed } : el,
           ),
         });
+      } else if (editingLabel.kind === "plane") {
+        if (isMetrologyPlaneNameTaken(allDimensionPlanes, trimmed, editingLabel.id)) {
+          onNotify?.("error", t("metrology.duplicatePlaneName", { name: trimmed }));
+          setEditingLabel(null);
+          return;
+        }
+        onChangeFigure({
+          ...figure,
+          planes: (figure.planes ?? []).map((pl) =>
+            pl.id === editingLabel.id ? { ...pl, name: trimmed } : pl,
+          ),
+        });
       }
     }
     setEditingLabel(null);
   };
 
+  const openPointEditModal = useCallback(
+    (pt: MetrologyPoint) => {
+      if (figureRef.current.locked) return;
+      const displayName = resolveMetrologyPointDisplayName(
+        pt,
+        allDimensionPoints,
+        allDrawingPoints,
+      );
+      setEditingPointModal({
+        pointId: pt.id,
+        name: displayName,
+        coordX: pt.coordX ?? "",
+        coordY: pt.coordY ?? "",
+        coordZ: pt.coordZ ?? "",
+        notes: pt.notes ?? "",
+      });
+    },
+    [allDimensionPoints, allDrawingPoints],
+  );
+
+  const handleSavePointModal = useCallback(() => {
+    if (!editingPointModal) return;
+    const res = resolvePointRenameInput({
+      rawValue: editingPointModal.name,
+      editingPointId: editingPointModal.pointId,
+      allDimensionPoints,
+      currentFigurePointIds,
+      allDrawingPoints,
+    });
+    if (!res.ok) {
+      if (res.reason === "duplicate") {
+        onNotify?.(
+          "error",
+          t("metrology.duplicatePointName", { name: res.name }),
+        );
+      } else if (res.reason === "ref_same_figure") {
+        onNotify?.(
+          "error",
+          t("metrology.refPointSameFigure", { name: res.targetName }),
+        );
+      } else if (res.reason === "ref_not_found") {
+        onNotify?.(
+          "error",
+          t("metrology.refPointNotFound", { name: res.targetName }),
+        );
+      }
+      return;
+    }
+    const trimOpt = (v: string) => {
+      const tr = v.trim();
+      return tr ? tr : undefined;
+    };
+    const coordX = trimOpt(editingPointModal.coordX);
+    const coordY = trimOpt(editingPointModal.coordY);
+    const coordZ = trimOpt(editingPointModal.coordZ);
+    const notes = trimOpt(editingPointModal.notes);
+
+    onChangeFigure({
+      ...figureRef.current,
+      points: figureRef.current.points.map((p) => {
+        if (p.id !== editingPointModal.pointId) return p;
+        const {
+          refPointId: _oldRefPt,
+          refDrawingPointId: _oldRefDrw,
+          coordX: _oldX,
+          coordY: _oldY,
+          coordZ: _oldZ,
+          notes: _oldNotes,
+          ...base
+        } = p;
+        const extra = {
+          ...(coordX !== undefined ? { coordX } : {}),
+          ...(coordY !== undefined ? { coordY } : {}),
+          ...(coordZ !== undefined ? { coordZ } : {}),
+          ...(notes !== undefined ? { notes } : {}),
+        };
+        if (res.mode === "ref_mtd") {
+          return {
+            ...base,
+            name: res.name,
+            refPointId: res.refPointId,
+            ...extra,
+          };
+        }
+        if (res.mode === "ref_drawing") {
+          return {
+            ...base,
+            name: res.name,
+            refDrawingPointId: res.refDrawingPointId,
+            ...extra,
+          };
+        }
+        return { ...base, name: res.name, ...extra };
+      }),
+    });
+    setEditingPointModal(null);
+  }, [
+    allDimensionPoints,
+    allDrawingPoints,
+    currentFigurePointIds,
+    editingPointModal,
+    onChangeFigure,
+    onNotify,
+    t,
+  ]);
+
   const canFinishDraft =
     (tool === "line" && draftPicks.length >= 2) ||
     (tool === "circle" && draftPicks.length >= 3) ||
-    (tool === "ellipse" && draftPicks.length >= 4);
+    (tool === "ellipse" && draftPicks.length >= 4) ||
+    (tool === "plane" && draftPicks.length >= 3);
 
   const finishCurrentDraft = useCallback(() => {
     if (tool === "line" && draftPicks.length >= 2) {
@@ -2360,6 +2552,8 @@ export function MetrologyFigureCanvas({
       commitDraftGeometry("circle", draftPicks);
     } else if (tool === "ellipse" && draftPicks.length >= 4) {
       commitDraftGeometry("ellipse", draftPicks);
+    } else if (tool === "plane" && draftPicks.length >= 3) {
+      commitDraftGeometry("plane", draftPicks);
     }
   }, [commitDraftGeometry, draftPicks, tool]);
 
@@ -2443,6 +2637,10 @@ export function MetrologyFigureCanvas({
       } else if (lower === "g") {
         e.preventDefault();
         setTool("ellipse");
+        clearDrafts();
+      } else if (lower === "a") {
+        e.preventDefault();
+        setTool("plane");
         clearDrafts();
       } else if (lower === "m") {
         e.preventDefault();
@@ -2707,8 +2905,15 @@ export function MetrologyFigureCanvas({
     return fitLineFromPoints(pts, contentAspect);
   }, [contentAspect, draftCursor, draftPicks, tool]);
 
+  const previewPlane = useMemo(() => {
+    if (tool !== "plane") return null;
+    const pts = draftCursor ? [...draftPicks, draftCursor] : draftPicks;
+    return buildPlanePolygonFromPoints(pts, contentAspect, true);
+  }, [contentAspect, draftCursor, draftPicks, tool]);
+
   const circles = figure.circles ?? [];
   const ellipses = figure.ellipses ?? [];
+  const planes = figure.planes ?? [];
   const hasAnyHighlight =
     highlightedOverlay !== null || highlightedDrawingPointIds.length > 0;
   const highlightedDrawingPointSet = useMemo(
@@ -3052,6 +3257,90 @@ export function MetrologyFigureCanvas({
       {/* SVG Lines, Circles, Ellipses & Points Overlay */}
       {contentSize && (
         <svg className="pointer-events-none absolute inset-0 h-full w-full overflow-visible">
+          {/* Planes (translucent polygons rendered underneath lines and points) */}
+          {planes.map((plane) => {
+            if (plane.vertices.length < 3) return null;
+            const ptsStr = plane.vertices
+              .map((v) => {
+                const p = normalizedToViewport(v.x, v.y);
+                return `${p.x},${p.y}`;
+              })
+              .join(" ");
+            const isSel = selectedKeys.has(makeOverlayKey("plane", plane.id));
+            const isHi =
+              highlightedOverlay?.kind === "plane" &&
+              highlightedOverlay.id === plane.id;
+            const isDimmed = hasAnyHighlight && !isHi;
+            return (
+              <g
+                key={plane.id}
+                className={`transition-opacity duration-200 ${
+                  isDimmed ? "opacity-35" : ""
+                }`}
+              >
+                {isHi && (
+                  <polygon
+                    points={ptsStr}
+                    fill="rgba(45, 212, 191, 0.34)"
+                    stroke="#2dd4bf"
+                    strokeWidth={3.5}
+                    strokeOpacity={0.5}
+                  />
+                )}
+                <polygon
+                  points={ptsStr}
+                  fill={
+                    isSel
+                      ? "rgba(59, 130, 246, 0.25)"
+                      : "rgba(45, 212, 191, 0.22)"
+                  }
+                  stroke={isSel ? "#3b82f6" : "#2dd4bf"}
+                  strokeWidth={isSel || isHi ? 2 : 1.4}
+                  className={
+                    pickPointActive
+                      ? "pointer-events-auto cursor-pointer"
+                      : figure.locked
+                        ? "pointer-events-none"
+                        : "pointer-events-auto cursor-move"
+                  }
+                  data-canvas-ui="true"
+                  onMouseDown={(ev) => {
+                    if (pickPointActive && ev.button === 0) {
+                      ev.preventDefault();
+                    }
+                  }}
+                  onPointerDown={(ev) => {
+                    if (pickPointActive && ev.button === 0) {
+                      ev.preventDefault();
+                      ev.stopPropagation();
+                      onPickPoint?.({
+                        kind: "mtdElement",
+                        elementKind: "plane",
+                        elementId: plane.id,
+                        figureId: figure.id,
+                      });
+                      return;
+                    }
+                    if (figure.locked || ev.button !== 0) return;
+                    ev.stopPropagation();
+                    viewportRef.current?.focus();
+                    const additive = ev.shiftKey || ev.metaKey || ev.ctrlKey;
+                    const key = makeOverlayKey("plane", plane.id);
+                    if (additive || !selectedKeys.has(key)) {
+                      selectOverlay("plane", plane.id, additive);
+                    }
+                    if (!additive) {
+                      startGroupMoveDrag(ev, "plane", plane.id);
+                    }
+                  }}
+                  onContextMenu={(ev) =>
+                    openOverlayContextMenu(ev, { kind: "plane", id: plane.id })
+                  }
+                />
+              </g>
+            );
+          })}
+
           {/* Circles */}
           {circles.map((circle) => {
             const c = normalizedToViewport(circle.cx, circle.cy);
@@ -3471,6 +3760,20 @@ export function MetrologyFigureCanvas({
               strokeDasharray="4 4"
             />
           )}
+          {previewPlane && previewPlane.length >= 3 && (
+            <polygon
+              points={previewPlane
+                .map((v) => {
+                  const p = normalizedToViewport(v.x, v.y);
+                  return `${p.x},${p.y}`;
+                })
+                .join(" ")}
+              fill="rgba(45, 212, 191, 0.18)"
+              stroke="#2dd4bf"
+              strokeWidth={1.5}
+              strokeDasharray="4 4"
+            />
+          )}
           {draftPicks.map((pk, idx) => {
             const p = normalizedToViewport(pk.x, pk.y);
             return (
@@ -3566,6 +3869,7 @@ export function MetrologyFigureCanvas({
                       tool === "line" ||
                       tool === "circle" ||
                       tool === "ellipse" ||
+                      tool === "plane" ||
                       tool === "midline"
                     ) {
                       return; // Let viewport handle snapping to this point
@@ -3592,6 +3896,16 @@ export function MetrologyFigureCanvas({
                       startClientY: ev.clientY,
                       moved: false,
                     };
+                  }}
+                  onDoubleClick={(ev) => {
+                    ev.stopPropagation();
+                    if (pickPointActive) {
+                      ev.preventDefault();
+                      return;
+                    }
+                    if (!figure.locked) {
+                      openPointEditModal(pt);
+                    }
                   }}
                   onContextMenu={(ev) =>
                     openOverlayContextMenu(ev, { kind: "point", id: pt.id })
@@ -3705,7 +4019,7 @@ export function MetrologyFigureCanvas({
               key={`lbl-${circle.id}`}
               data-canvas-ui="true"
               style={{ left: pos.x + 6, top: pos.y + 6 }}
-              className={`absolute transition-opacity duration-200 ${
+              className={`pointer-events-auto absolute transition-opacity duration-200 ${
                 isHi ? "z-30" : "z-20"
               } ${isDimmed ? "opacity-35" : ""}`}
             >
@@ -3713,6 +4027,7 @@ export function MetrologyFigureCanvas({
                 <input
                   autoFocus
                   value={editingLabel.value}
+                  onPointerDown={(e) => e.stopPropagation()}
                   onChange={(e) =>
                     setEditingLabel({ ...editingLabel, value: e.target.value })
                   }
@@ -3738,6 +4053,9 @@ export function MetrologyFigureCanvas({
                     if (pickPointActive && ev.button === 0) {
                       ev.preventDefault();
                     }
+                  }}
+                  onPointerDown={(e) => {
+                    if (e.button === 0) e.stopPropagation();
                   }}
                   onClick={(e) => {
                     e.stopPropagation();
@@ -3810,7 +4128,7 @@ export function MetrologyFigureCanvas({
               key={`lbl-${el.id}`}
               data-canvas-ui="true"
               style={{ left: pos.x + 6, top: pos.y + 6 }}
-              className={`absolute transition-opacity duration-200 ${
+              className={`pointer-events-auto absolute transition-opacity duration-200 ${
                 isHi ? "z-30" : "z-20"
               } ${isDimmed ? "opacity-35" : ""}`}
             >
@@ -3818,6 +4136,7 @@ export function MetrologyFigureCanvas({
                 <input
                   autoFocus
                   value={editingLabel.value}
+                  onPointerDown={(e) => e.stopPropagation()}
                   onChange={(e) =>
                     setEditingLabel({ ...editingLabel, value: e.target.value })
                   }
@@ -3843,6 +4162,9 @@ export function MetrologyFigureCanvas({
                     if (pickPointActive && ev.button === 0) {
                       ev.preventDefault();
                     }
+                  }}
+                  onPointerDown={(e) => {
+                    if (e.button === 0) e.stopPropagation();
                   }}
                   onClick={(e) => {
                     e.stopPropagation();
@@ -3919,7 +4241,7 @@ export function MetrologyFigureCanvas({
               key={`lbl-${line.id}`}
               data-canvas-ui="true"
               style={{ left: mx, top: my - 12, transform: "translate(-50%, -50%)" }}
-              className={`absolute transition-opacity duration-200 ${
+              className={`pointer-events-auto absolute transition-opacity duration-200 ${
                 isHi ? "z-30" : "z-20"
               } ${isDimmed ? "opacity-35" : ""}`}
             >
@@ -3927,6 +4249,7 @@ export function MetrologyFigureCanvas({
                 <input
                   autoFocus
                   value={editingLabel.value}
+                  onPointerDown={(e) => e.stopPropagation()}
                   onChange={(e) =>
                     setEditingLabel({ ...editingLabel, value: e.target.value })
                   }
@@ -3952,6 +4275,9 @@ export function MetrologyFigureCanvas({
                     if (pickPointActive && ev.button === 0) {
                       ev.preventDefault();
                     }
+                  }}
+                  onPointerDown={(e) => {
+                    if (e.button === 0) e.stopPropagation();
                   }}
                   onClick={(e) => {
                     e.stopPropagation();
@@ -4008,6 +4334,117 @@ export function MetrologyFigureCanvas({
           );
         })}
 
+      {/* Pill Labels: Planes */}
+      {contentSize &&
+        planes.map((plane) => {
+          const centroid = getPlaneCentroid(plane.vertices);
+          const pos = normalizedToViewport(centroid.x, centroid.y);
+          const isSel = selectedKeys.has(makeOverlayKey("plane", plane.id));
+          const isHi =
+            highlightedOverlay?.kind === "plane" &&
+            highlightedOverlay.id === plane.id;
+          const isDimmed = hasAnyHighlight && !isHi;
+          const isEditing =
+            editingLabel?.kind === "plane" && editingLabel.id === plane.id;
+
+          return (
+            <div
+              key={`lbl-${plane.id}`}
+              data-canvas-ui="true"
+              style={{ left: pos.x, top: pos.y, transform: "translate(-50%, -50%)" }}
+              className={`pointer-events-auto absolute transition-opacity duration-200 ${
+                isHi ? "z-30" : "z-20"
+              } ${isDimmed ? "opacity-35" : ""}`}
+            >
+              {isEditing ? (
+                <input
+                  autoFocus
+                  value={editingLabel.value}
+                  onPointerDown={(e) => e.stopPropagation()}
+                  onChange={(e) =>
+                    setEditingLabel({ ...editingLabel, value: e.target.value })
+                  }
+                  onBlur={handleCommitLabelEdit}
+                  onKeyDown={(e) => {
+                    if (e.nativeEvent.isComposing) return;
+                    if (e.key === "Enter") handleCommitLabelEdit();
+                    if (e.key === "Escape") setEditingLabel(null);
+                  }}
+                  className="w-16 rounded border border-teal-400 bg-surface-chrome px-1 py-0.5 font-mono text-[10px] text-ink-primary outline-none"
+                />
+              ) : (
+                <button
+                  type="button"
+                  title={
+                    pickPointActive
+                      ? t("metrology.clickPointToInsert", {
+                          token: `@${plane.name}`,
+                        })
+                      : undefined
+                  }
+                  onMouseDown={(ev) => {
+                    if (pickPointActive && ev.button === 0) {
+                      ev.preventDefault();
+                    }
+                  }}
+                  onPointerDown={(e) => {
+                    if (e.button === 0) e.stopPropagation();
+                  }}
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    if (pickPointActive) {
+                      e.preventDefault();
+                      onPickPoint?.({
+                        kind: "mtdElement",
+                        elementKind: "plane",
+                        elementId: plane.id,
+                        figureId: figure.id,
+                      });
+                      return;
+                    }
+                    if (!figure.locked) {
+                      viewportRef.current?.focus();
+                      selectOverlay(
+                        "plane",
+                        plane.id,
+                        e.shiftKey || e.metaKey || e.ctrlKey,
+                      );
+                    }
+                  }}
+                  onDoubleClick={(e) => {
+                    e.stopPropagation();
+                    if (pickPointActive) {
+                      e.preventDefault();
+                      return;
+                    }
+                    if (!figure.locked) {
+                      setEditingLabel({
+                        kind: "plane",
+                        id: plane.id,
+                        value: plane.name,
+                      });
+                    }
+                  }}
+                  onContextMenu={(e) =>
+                    openOverlayContextMenu(e, { kind: "plane", id: plane.id })
+                  }
+                  className={`rounded border px-1 py-0.2 font-mono text-[10px] leading-tight shadow-sm transition-colors ${
+                    pickPointActive ? "cursor-pointer" : ""
+                  } ${
+                    isHi
+                      ? "border-teal-400 bg-teal-600 text-white"
+                      : isSel
+                        ? "border-blue-400 bg-blue-950/90 text-blue-200"
+                        : "border-teal-500/50 bg-surface-chrome/90 text-teal-300"
+                  }`}
+                >
+                  {plane.name}
+                </button>
+              )}
+            </div>
+          );
+        })}
+
       {/* Pill Labels: Points */}
       {contentSize &&
         figure.points.map((pt) => {
@@ -4019,6 +4456,17 @@ export function MetrologyFigureCanvas({
             allDimensionPoints,
             allDrawingPoints,
           );
+          const hasExtraMeta = Boolean(
+            pt.coordX || pt.coordY || pt.coordZ || pt.notes,
+          );
+          const metaParts: string[] = [];
+          if (pt.coordX || pt.coordY || pt.coordZ) {
+            metaParts.push(
+              `(${pt.coordX || "-"}, ${pt.coordY || "-"}, ${pt.coordZ || "-"})`,
+            );
+          }
+          if (pt.notes) metaParts.push(pt.notes);
+          const metaTooltip = metaParts.join(" · ");
           const isHi =
             (highlightedOverlay?.kind === "point" &&
               (highlightedOverlay.id === pt.id ||
@@ -4035,7 +4483,7 @@ export function MetrologyFigureCanvas({
               key={`lbl-${pt.id}`}
               data-canvas-ui="true"
               style={{ left: pos.x + 8, top: pos.y - 8 }}
-              className={`absolute transition-opacity duration-200 ${
+              className={`pointer-events-auto absolute transition-opacity duration-200 ${
                 isHi ? "z-30" : "z-20"
               } ${isDimmed ? "opacity-35" : ""}`}
             >
@@ -4044,6 +4492,7 @@ export function MetrologyFigureCanvas({
                   ref={editingInputRef}
                   autoFocus
                   value={editingLabel.value}
+                  onPointerDown={(e) => e.stopPropagation()}
                   onChange={(e) =>
                     setEditingLabel({ ...editingLabel, value: e.target.value })
                   }
@@ -4094,12 +4543,15 @@ export function MetrologyFigureCanvas({
                       ? t("metrology.clickPointToInsert", {
                           token: `@${displayName}`,
                         })
-                      : undefined
+                      : metaTooltip || undefined
                   }
                   onMouseDown={(ev) => {
                     if (pickPointActive && ev.button === 0) {
                       ev.preventDefault();
                     }
+                  }}
+                  onPointerDown={(e) => {
+                    if (e.button === 0) e.stopPropagation();
                   }}
                   onClick={(e) => {
                     e.stopPropagation();
@@ -4130,17 +4582,13 @@ export function MetrologyFigureCanvas({
                       return;
                     }
                     if (!figure.locked) {
-                      setEditingLabel({
-                        kind: "point",
-                        id: pt.id,
-                        value: displayName,
-                      });
+                      openPointEditModal(pt);
                     }
                   }}
                   onContextMenu={(e) =>
                     openOverlayContextMenu(e, { kind: "point", id: pt.id })
                   }
-                  className={`rounded border px-1 py-0.2 font-mono text-[10px] leading-tight shadow-sm transition-colors ${
+                  className={`inline-flex items-center gap-1 rounded border px-1 py-0.2 font-mono text-[10px] leading-tight shadow-sm transition-colors ${
                     pickPointActive ? "cursor-pointer" : ""
                   } ${
                     isRef ? "border-dashed" : ""
@@ -4152,7 +4600,10 @@ export function MetrologyFigureCanvas({
                         : "border-purple-500/50 bg-surface-chrome/90 text-purple-300"
                   }`}
                 >
-                  {displayName}
+                  <span>{displayName}</span>
+                  {hasExtraMeta && (
+                    <span className="h-1 w-1 rounded-full bg-amber-400" />
+                  )}
                 </button>
               )}
             </div>
@@ -4252,6 +4703,16 @@ export function MetrologyFigureCanvas({
                 {t("metrology.cadFitCircle")}
               </Button>
             )}
+            {selectedPointIds.length >= 3 && (
+              <Button
+                variant="secondary"
+                size="xs"
+                onClick={() => constructFromSelectedPoints("plane")}
+              >
+                <Pentagon className="h-3 w-3 text-teal-300" />
+                {t("metrology.cadCreatePlane")}
+              </Button>
+            )}
             {selectedPointIds.length >= 4 && (
               <Button
                 variant="secondary"
@@ -4332,6 +4793,13 @@ export function MetrologyFigureCanvas({
                   label: t("metrology.toolEllipse"),
                   key: "G",
                   activeClass: "bg-amber-950/70 text-amber-300",
+                },
+                {
+                  id: "plane" as CanvasTool,
+                  icon: Pentagon,
+                  label: t("metrology.toolPlane"),
+                  key: "A",
+                  activeClass: "bg-teal-950/70 text-teal-300",
                 },
                 {
                   id: "midline" as CanvasTool,
@@ -4534,6 +5002,16 @@ export function MetrologyFigureCanvas({
               {t("metrology.cadFitCircle")}
             </button>
           )}
+          {selectedPointIds.length >= 3 && (
+            <button
+              type="button"
+              onClick={() => constructFromSelectedPoints("plane")}
+              className="flex w-full items-center gap-2 px-3 py-1.5 text-left text-xs text-ink-secondary hover:bg-surface-raised hover:text-ink-primary"
+            >
+              <Pentagon className="h-3.5 w-3.5 text-teal-300" />
+              {t("metrology.cadCreatePlane")}
+            </button>
+          )}
           {selectedPointIds.length >= 4 && (
             <button
               type="button"
@@ -4578,23 +5056,32 @@ export function MetrologyFigureCanvas({
                     ? figure.lines.find((l) => l.id === parsed.id)?.name
                     : parsed.kind === "circle"
                       ? circles.find((c) => c.id === parsed.id)?.name
-                      : ellipses.find((el) => el.id === parsed.id)?.name;
+                      : parsed.kind === "ellipse"
+                        ? ellipses.find((el) => el.id === parsed.id)?.name
+                        : planes.find((pl) => pl.id === parsed.id)?.name;
               if (!currentName) return null;
               return (
                 <button
                   type="button"
                   onClick={() => {
-                    setEditingLabel({
-                      kind: parsed.kind,
-                      id: parsed.id,
-                      value: currentName,
-                    });
+                    if (parsed.kind === "point") {
+                      const pt = figure.points.find((p) => p.id === parsed.id);
+                      if (pt) openPointEditModal(pt);
+                    } else {
+                      setEditingLabel({
+                        kind: parsed.kind,
+                        id: parsed.id,
+                        value: currentName,
+                      });
+                    }
                     setContextMenu(null);
                   }}
                   className="flex w-full items-center gap-2 px-3 py-1.5 text-left text-xs text-ink-secondary hover:bg-surface-raised hover:text-ink-primary"
                 >
                   <Pencil className="h-3.5 w-3.5" />
-                  {t("metrology.rename")}
+                  {parsed.kind === "point"
+                    ? t("metrology.editPoint")
+                    : t("metrology.rename")}
                 </button>
               );
             })()}
@@ -4668,6 +5155,193 @@ export function MetrologyFigureCanvas({
         <div className="absolute inset-0 z-10 flex items-center justify-center bg-surface-canvas/80 p-4 text-center text-xs text-rose-400">
           {error}
         </div>
+      )}
+
+      {/* Point Properties Modal (Name + X/Y/Z + Notes) */}
+      {editingPointModal && (
+        <Modal
+          open
+          onClose={() => setEditingPointModal(null)}
+          title={t("metrology.editPointModalTitle")}
+          size="sm"
+        >
+          <div
+            className="space-y-3"
+            onKeyDown={(e) => {
+              if (e.nativeEvent.isComposing) return;
+              if ((e.metaKey || e.ctrlKey) && e.key === "Enter") {
+                e.preventDefault();
+                handleSavePointModal();
+              }
+            }}
+          >
+            <div>
+              <label className="mb-1 block text-[11px] font-medium text-ink-secondary">
+                {t("metrology.pointNameLabel")}
+              </label>
+              <Input
+                autoFocus
+                value={editingPointModal.name}
+                onChange={(e) =>
+                  setEditingPointModal((prev) =>
+                    prev ? { ...prev, name: e.target.value } : null,
+                  )
+                }
+                onKeyDown={(e) => {
+                  if (e.nativeEvent.isComposing) return;
+                  if (e.key === "Enter" && !e.metaKey && !e.ctrlKey) {
+                    e.preventDefault();
+                    handleSavePointModal();
+                  }
+                }}
+                placeholder={t("metrology.pointNamePlaceholder")}
+                className="font-mono text-xs"
+              />
+              {editingPointModal.name.trimStart().startsWith("@") && (
+                <div className="mt-1 max-h-32 overflow-y-auto rounded border border-border-subtle bg-surface-canvas py-1">
+                  {(() => {
+                    const q = editingPointModal.name.trimStart().slice(1);
+                    const matches = filterPointReferenceCandidates(
+                      pointRefCandidates,
+                      q,
+                    ).slice(0, 8);
+                    if (matches.length === 0) {
+                      return (
+                        <div className="px-2 py-1 text-[11px] text-ink-muted">
+                          {t("metrology.refPointNoMatch")}
+                        </div>
+                      );
+                    }
+                    return matches.map((cand) => (
+                      <button
+                        key={`${cand.kind}:${cand.id}`}
+                        type="button"
+                        onClick={() =>
+                          setEditingPointModal((prev) =>
+                            prev ? { ...prev, name: cand.token } : null,
+                          )
+                        }
+                        className="flex w-full items-center justify-between gap-2 px-2 py-1 text-left text-xs hover:bg-surface-hover"
+                      >
+                        <span className="truncate font-mono text-[11px] text-purple-300">
+                          {cand.token}
+                        </span>
+                        {cand.subtitle && (
+                          <span className="truncate font-mono text-[10px] text-ink-muted">
+                            {cand.subtitle}
+                          </span>
+                        )}
+                      </button>
+                    ));
+                  })()}
+                </div>
+              )}
+            </div>
+
+            <div className="grid grid-cols-3 gap-2">
+              <div>
+                <label className="mb-1 block font-mono text-[11px] font-medium text-ink-secondary">
+                  X
+                </label>
+                <Input
+                  value={editingPointModal.coordX}
+                  onChange={(e) =>
+                    setEditingPointModal((prev) =>
+                      prev ? { ...prev, coordX: e.target.value } : null,
+                    )
+                  }
+                  onKeyDown={(e) => {
+                    if (e.nativeEvent.isComposing) return;
+                    if (e.key === "Enter" && !e.metaKey && !e.ctrlKey) {
+                      e.preventDefault();
+                      handleSavePointModal();
+                    }
+                  }}
+                  placeholder="0.000"
+                  className="font-mono text-xs"
+                />
+              </div>
+              <div>
+                <label className="mb-1 block font-mono text-[11px] font-medium text-ink-secondary">
+                  Y
+                </label>
+                <Input
+                  value={editingPointModal.coordY}
+                  onChange={(e) =>
+                    setEditingPointModal((prev) =>
+                      prev ? { ...prev, coordY: e.target.value } : null,
+                    )
+                  }
+                  onKeyDown={(e) => {
+                    if (e.nativeEvent.isComposing) return;
+                    if (e.key === "Enter" && !e.metaKey && !e.ctrlKey) {
+                      e.preventDefault();
+                      handleSavePointModal();
+                    }
+                  }}
+                  placeholder="0.000"
+                  className="font-mono text-xs"
+                />
+              </div>
+              <div>
+                <label className="mb-1 block font-mono text-[11px] font-medium text-ink-secondary">
+                  Z
+                </label>
+                <Input
+                  value={editingPointModal.coordZ}
+                  onChange={(e) =>
+                    setEditingPointModal((prev) =>
+                      prev ? { ...prev, coordZ: e.target.value } : null,
+                    )
+                  }
+                  onKeyDown={(e) => {
+                    if (e.nativeEvent.isComposing) return;
+                    if (e.key === "Enter" && !e.metaKey && !e.ctrlKey) {
+                      e.preventDefault();
+                      handleSavePointModal();
+                    }
+                  }}
+                  placeholder="0.000"
+                  className="font-mono text-xs"
+                />
+              </div>
+            </div>
+
+            <div>
+              <label className="mb-1 block text-[11px] font-medium text-ink-secondary">
+                {t("metrology.pointNotesLabel")}
+              </label>
+              <textarea
+                rows={3}
+                value={editingPointModal.notes}
+                onChange={(e) =>
+                  setEditingPointModal((prev) =>
+                    prev ? { ...prev, notes: e.target.value } : null,
+                  )
+                }
+                placeholder={t("metrology.pointNotesPlaceholder")}
+                className="w-full resize-y rounded border border-border-control bg-surface-canvas px-2.5 py-1.5 text-xs text-ink-primary placeholder:text-ink-subtle focus:border-border-focus focus:outline-none"
+              />
+            </div>
+
+            <div className="flex items-center justify-end gap-2 pt-1">
+              <Button
+                variant="secondary"
+                size="sm"
+                onClick={() => setEditingPointModal(null)}
+              >
+                {t("common.cancel")}
+              </Button>
+              <Button
+                variant="primary"
+                size="sm"
+                onClick={handleSavePointModal}
+              >
+                {t("common.save")}
+              </Button>
+            </div>
+          </div>
+        </Modal>
       )}
       </div>
     </div>

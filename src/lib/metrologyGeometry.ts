@@ -5,6 +5,8 @@ import type {
   MetrologyFigure,
   MetrologyFigureFrame,
   MetrologyFigureView,
+  MetrologyPlane,
+  MetrologyPlaneVertex,
   MetrologyPoint,
 } from "../types/project";
 
@@ -394,6 +396,94 @@ export function constructMidlineFromPoints(
   return { x1: p1.x, y1: p1.y, x2: p2.x, y2: p2.y };
 }
 
+function segmentsIntersectProperly(
+  a: Point2D,
+  b: Point2D,
+  c: Point2D,
+  d: Point2D,
+): boolean {
+  const cross = (p: Point2D, q: Point2D, r: Point2D) =>
+    (q.x - p.x) * (r.y - p.y) - (q.y - p.y) * (r.x - p.x);
+  const d1 = cross(c, d, a);
+  const d2 = cross(c, d, b);
+  const d3 = cross(a, b, c);
+  const d4 = cross(a, b, d);
+  return (
+    ((d1 > 1e-9 && d2 < -1e-9) || (d1 < -1e-9 && d2 > 1e-9)) &&
+    ((d3 > 1e-9 && d4 < -1e-9) || (d3 < -1e-9 && d4 > 1e-9))
+  );
+}
+
+function isSimplePolygon(pts: readonly Point2D[]): boolean {
+  const n = pts.length;
+  if (n < 3) return false;
+  for (let i = 0; i < n; i += 1) {
+    const a = pts[i];
+    const b = pts[(i + 1) % n];
+    for (let j = i + 2; j < n; j += 1) {
+      if (i === 0 && j === n - 1) continue;
+      const c = pts[j];
+      const d = pts[(j + 1) % n];
+      if (segmentsIntersectProperly(a, b, c, d)) return false;
+    }
+  }
+  return true;
+}
+
+function polygonArea(pts: readonly Point2D[]): number {
+  let sum = 0;
+  for (let i = 0; i < pts.length; i += 1) {
+    const a = pts[i];
+    const b = pts[(i + 1) % pts.length];
+    sum += a.x * b.y - b.x * a.y;
+  }
+  return Math.abs(sum) / 2;
+}
+
+export function buildPlanePolygonFromPoints(
+  points: readonly Point2D[],
+  aspect = 1,
+  preserveOrderIfSimple = false,
+): MetrologyPlaneVertex[] | null {
+  if (points.length < 3) return null;
+  const a = safeAspect(aspect);
+  const aspPts = points.map((p, idx) => ({ ...toAspectSpace(p, a), orig: points[idx] }));
+
+  let ordered = aspPts;
+  if (!preserveOrderIfSimple || !isSimplePolygon(aspPts)) {
+    let cx = 0;
+    let cy = 0;
+    for (const p of aspPts) {
+      cx += p.x;
+      cy += p.y;
+    }
+    cx /= aspPts.length;
+    cy /= aspPts.length;
+    ordered = [...aspPts].sort(
+      (p1, p2) =>
+        Math.atan2(p1.y - cy, p1.x - cx) - Math.atan2(p2.y - cy, p2.x - cx),
+    );
+  }
+
+  if (polygonArea(ordered) < 1e-6) {
+    return null;
+  }
+  return ordered.map((p) => ({ x: p.orig.x, y: p.orig.y }));
+}
+
+export function getPlaneCentroid(
+  vertices: readonly MetrologyPlaneVertex[],
+): Point2D {
+  if (vertices.length === 0) return { x: 0.5, y: 0.5 };
+  let sx = 0;
+  let sy = 0;
+  for (const v of vertices) {
+    sx += v.x;
+    sy += v.y;
+  }
+  return { x: sx / vertices.length, y: sy / vertices.length };
+}
+
 export function recomputeAssociatedGeometry(
   figure: MetrologyFigure,
   aspect = 1,
@@ -505,11 +595,27 @@ export function recomputeAssociatedGeometry(
     },
   );
 
+  // Recompute planes
+  const nextPlanes: MetrologyPlane[] = (figure.planes ?? []).map((plane) => {
+    if (!plane.sourcePointIds || plane.sourcePointIds.length < 3) {
+      return plane;
+    }
+    const srcPts = plane.sourcePointIds
+      .map((id) => pointsById.get(id))
+      .filter((p): p is MetrologyPoint => Boolean(p));
+    if (srcPts.length < 3) {
+      return { ...plane, sourcePointIds: undefined };
+    }
+    const vertices = buildPlanePolygonFromPoints(srcPts, a, true);
+    return vertices ? { ...plane, vertices } : plane;
+  });
+
   return {
     ...figure,
     lines: nextLines,
     ...(figure.circles ? { circles: nextCircles } : {}),
     ...(figure.ellipses ? { ellipses: nextEllipses } : {}),
+    ...(figure.planes ? { planes: nextPlanes } : {}),
   };
 }
 
@@ -527,11 +633,13 @@ export function translateFigureSelection(
   const linesById = new Map(figure.lines.map((l) => [l.id, l]));
   const circlesById = new Map((figure.circles ?? []).map((c) => [c.id, c]));
   const ellipsesById = new Map((figure.ellipses ?? []).map((e) => [e.id, e]));
+  const planesById = new Map((figure.planes ?? []).map((p) => [p.id, p]));
 
   const movePointIds = new Set<string>();
   const moveStandaloneLineIds = new Set<string>();
   const moveStandaloneCircleIds = new Set<string>();
   const moveStandaloneEllipseIds = new Set<string>();
+  const moveStandalonePlaneIds = new Set<string>();
   const visitedLineIds = new Set<string>();
 
   const collectFromLine = (lineId: string) => {
@@ -571,6 +679,14 @@ export function translateFigureSelection(
       } else if (el) {
         moveStandaloneEllipseIds.add(id);
       }
+    } else if (key.startsWith("plane:")) {
+      const id = key.slice("plane:".length);
+      const pl = planesById.get(id);
+      if (pl?.sourcePointIds?.length) {
+        for (const pid of pl.sourcePointIds) movePointIds.add(pid);
+      } else if (pl) {
+        moveStandalonePlaneIds.add(id);
+      }
     }
   }
 
@@ -601,6 +717,11 @@ export function translateFigureSelection(
   }
   for (const el of figure.ellipses ?? []) {
     if (moveStandaloneEllipseIds.has(el.id)) constrainCoord(el.cx, el.cy);
+  }
+  for (const pl of figure.planes ?? []) {
+    if (moveStandalonePlaneIds.has(pl.id)) {
+      for (const v of pl.vertices) constrainCoord(v.x, v.y);
+    }
   }
 
   const clampedDx =
@@ -645,6 +766,21 @@ export function translateFigureSelection(
             moveStandaloneEllipseIds.has(el.id)
               ? { ...el, cx: el.cx + clampedDx, cy: el.cy + clampedDy }
               : el,
+          ),
+        }
+      : {}),
+    ...(figure.planes
+      ? {
+          planes: figure.planes.map((pl) =>
+            moveStandalonePlaneIds.has(pl.id)
+              ? {
+                  ...pl,
+                  vertices: pl.vertices.map((v) => ({
+                    x: v.x + clampedDx,
+                    y: v.y + clampedDy,
+                  })),
+                }
+              : pl,
           ),
         }
       : {}),

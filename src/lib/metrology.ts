@@ -14,6 +14,7 @@ import type {
   MetrologyGageSpec,
   MetrologyLabPlan,
   MetrologyLabSpec,
+  MetrologyPlane,
   MetrologyPoint,
   MetrologyStep,
   MetrologyStepMention,
@@ -166,6 +167,13 @@ function cloneFigureWithFreshIds(
     ...(e.sourcePointIds ? { sourcePointIds: remapPointIds(e.sourcePointIds) } : {}),
   }));
 
+  const planes = fig.planes?.map((pl) => ({
+    ...pl,
+    id: idFactory("mpln"),
+    vertices: pl.vertices.map((v) => ({ ...v })),
+    ...(pl.sourcePointIds ? { sourcePointIds: remapPointIds(pl.sourcePointIds) } : {}),
+  }));
+
   return {
     ...fig,
     id: idFactory("fig"),
@@ -174,6 +182,7 @@ function cloneFigureWithFreshIds(
     lines,
     ...(circles ? { circles } : {}),
     ...(ellipses ? { ellipses } : {}),
+    ...(planes ? { planes } : {}),
   };
 }
 
@@ -1312,6 +1321,65 @@ export function nextMetrologyEllipseName(
   );
 }
 
+export function nextMetrologyPlaneName(
+  planes: readonly MetrologyPlane[],
+): string {
+  return nextSequentialLabel(
+    planes.map((p) => p.name),
+    "PL",
+  );
+}
+
+export function collectPlanPoints(
+  figures: readonly MetrologyFigure[],
+): MetrologyPoint[] {
+  const points: MetrologyPoint[] = [];
+  for (const fig of figures) {
+    points.push(...fig.points);
+  }
+  return points;
+}
+
+export function collectPlanLines(
+  figures: readonly MetrologyFigure[],
+): MetrologyAuxLine[] {
+  const lines: MetrologyAuxLine[] = [];
+  for (const fig of figures) {
+    lines.push(...fig.lines);
+  }
+  return lines;
+}
+
+export function collectPlanCircles(
+  figures: readonly MetrologyFigure[],
+): MetrologyCircle[] {
+  const circles: MetrologyCircle[] = [];
+  for (const fig of figures) {
+    if (fig.circles) circles.push(...fig.circles);
+  }
+  return circles;
+}
+
+export function collectPlanEllipses(
+  figures: readonly MetrologyFigure[],
+): MetrologyEllipse[] {
+  const ellipses: MetrologyEllipse[] = [];
+  for (const fig of figures) {
+    if (fig.ellipses) ellipses.push(...fig.ellipses);
+  }
+  return ellipses;
+}
+
+export function collectPlanPlanes(
+  figures: readonly MetrologyFigure[],
+): MetrologyPlane[] {
+  const planes: MetrologyPlane[] = [];
+  for (const fig of figures) {
+    if (fig.planes) planes.push(...fig.planes);
+  }
+  return planes;
+}
+
 export function collectEntryCircles(
   entry: MetrologyDimensionEntry,
 ): MetrologyCircle[] {
@@ -1332,6 +1400,17 @@ export function collectEntryEllipses(
     if (fig.ellipses) ellipses.push(...fig.ellipses);
   }
   return ellipses;
+}
+
+export function collectEntryPlanes(
+  entry: MetrologyDimensionEntry,
+): MetrologyPlane[] {
+  const planes: MetrologyPlane[] = [];
+  const all = collectAllEntryFigures(entry);
+  for (const fig of [...all.lab, ...all.gage]) {
+    if (fig.planes) planes.push(...fig.planes);
+  }
+  return planes;
 }
 
 export function isMetrologyCircleNameTaken(
@@ -1358,11 +1437,24 @@ export function isMetrologyEllipseNameTaken(
   );
 }
 
+export function isMetrologyPlaneNameTaken(
+  planes: readonly MetrologyPlane[],
+  candidateName: string,
+  excludePlaneId?: string,
+): boolean {
+  const normalized = candidateName.trim().toLowerCase();
+  if (!normalized) return false;
+  return planes.some(
+    (p) => p.id !== excludePlaneId && p.name.trim().toLowerCase() === normalized,
+  );
+}
+
 export function findOverlaysInNormalizedRect(params: {
   points: readonly MetrologyPoint[];
   lines: readonly MetrologyAuxLine[];
   circles?: readonly MetrologyCircle[];
   ellipses?: readonly MetrologyEllipse[];
+  planes?: readonly MetrologyPlane[];
   minX: number;
   maxX: number;
   minY: number;
@@ -1372,8 +1464,19 @@ export function findOverlaysInNormalizedRect(params: {
   lineIds: string[];
   circleIds: string[];
   ellipseIds: string[];
+  planeIds: string[];
 } {
-  const { points, lines, circles = [], ellipses = [], minX, maxX, minY, maxY } = params;
+  const {
+    points,
+    lines,
+    circles = [],
+    ellipses = [],
+    planes = [],
+    minX,
+    maxX,
+    minY,
+    maxY,
+  } = params;
   const inRect = (x: number, y: number) =>
     x >= minX && x <= maxX && y >= minY && y <= maxY;
 
@@ -1387,8 +1490,18 @@ export function findOverlaysInNormalizedRect(params: {
     .map((l) => l.id);
   const circleIds = circles.filter((c) => inRect(c.cx, c.cy)).map((c) => c.id);
   const ellipseIds = ellipses.filter((e) => inRect(e.cx, e.cy)).map((e) => e.id);
+  const planeIds = planes
+    .filter((pl) => {
+      if (pl.vertices.length === 0) return false;
+      const cx =
+        pl.vertices.reduce((s, v) => s + v.x, 0) / pl.vertices.length;
+      const cy =
+        pl.vertices.reduce((s, v) => s + v.y, 0) / pl.vertices.length;
+      return inRect(cx, cy) || pl.vertices.some((v) => inRect(v.x, v.y));
+    })
+    .map((pl) => pl.id);
 
-  return { pointIds, lineIds, circleIds, ellipseIds };
+  return { pointIds, lineIds, circleIds, ellipseIds, planeIds };
 }
 
 export function isMetrologyFigureTitleTaken(
@@ -1414,6 +1527,261 @@ export function nextMetrologyFigureTitle(
     idx += 1;
   }
   return `${prefix}${idx}`;
+}
+
+export function resolveUniqueMetrologyFigureTitle(
+  existingFigures: readonly MetrologyFigure[],
+  preferredTitle: string,
+): string {
+  const base = preferredTitle.trim() || nextMetrologyFigureTitle(existingFigures);
+  if (!isMetrologyFigureTitleTaken(base, existingFigures)) {
+    return base;
+  }
+  for (let i = 2; i < 1000; i += 1) {
+    const candidate = `${base} (${i})`;
+    if (!isMetrologyFigureTitleTaken(candidate, existingFigures)) {
+      return candidate;
+    }
+  }
+  return `${base} (${Date.now().toString().slice(-4)})`;
+}
+
+export interface MetrologyFigurePasteConflict {
+  kind: "point" | "line" | "circle" | "ellipse" | "plane";
+  name: string;
+}
+
+export function detectFigurePasteConflicts(
+  copiedFigure: MetrologyFigure,
+  targetPlanFigures: readonly MetrologyFigure[],
+): MetrologyFigurePasteConflict[] {
+  const conflicts: MetrologyFigurePasteConflict[] = [];
+  const existingPointNames = new Set(
+    collectPlanPoints(targetPlanFigures)
+      .filter((p) => !isMetrologyPointReference(p))
+      .map((p) => p.name.trim().toLowerCase())
+      .filter(Boolean),
+  );
+  const existingLineNames = new Set(
+    collectPlanLines(targetPlanFigures)
+      .map((l) => l.name.trim().toLowerCase())
+      .filter(Boolean),
+  );
+  const existingCircleNames = new Set(
+    collectPlanCircles(targetPlanFigures)
+      .map((c) => c.name.trim().toLowerCase())
+      .filter(Boolean),
+  );
+  const existingEllipseNames = new Set(
+    collectPlanEllipses(targetPlanFigures)
+      .map((e) => e.name.trim().toLowerCase())
+      .filter(Boolean),
+  );
+  const existingPlaneNames = new Set(
+    collectPlanPlanes(targetPlanFigures)
+      .map((p) => p.name.trim().toLowerCase())
+      .filter(Boolean),
+  );
+
+  for (const pt of copiedFigure.points) {
+    if (isMetrologyPointReference(pt)) continue;
+    const n = pt.name.trim();
+    if (n && existingPointNames.has(n.toLowerCase())) {
+      conflicts.push({ kind: "point", name: n });
+    }
+  }
+  for (const ln of copiedFigure.lines) {
+    const n = ln.name.trim();
+    if (n && existingLineNames.has(n.toLowerCase())) {
+      conflicts.push({ kind: "line", name: n });
+    }
+  }
+  for (const c of copiedFigure.circles ?? []) {
+    const n = c.name.trim();
+    if (n && existingCircleNames.has(n.toLowerCase())) {
+      conflicts.push({ kind: "circle", name: n });
+    }
+  }
+  for (const el of copiedFigure.ellipses ?? []) {
+    const n = el.name.trim();
+    if (n && existingEllipseNames.has(n.toLowerCase())) {
+      conflicts.push({ kind: "ellipse", name: n });
+    }
+  }
+  for (const pl of copiedFigure.planes ?? []) {
+    const n = pl.name.trim();
+    if (n && existingPlaneNames.has(n.toLowerCase())) {
+      conflicts.push({ kind: "plane", name: n });
+    }
+  }
+  return conflicts;
+}
+
+export function prepareFigureForPaste(params: {
+  copiedFigure: MetrologyFigure;
+  includeAnnotations: boolean;
+  targetPlanFigures: readonly MetrologyFigure[];
+  conflictStrategy?: "auto-rename" | "preserve";
+  idFactory?: (prefix: string) => string;
+}): {
+  figure: MetrologyFigure;
+  renamed: Array<{ kind: MetrologyFigurePasteConflict["kind"]; from: string; to: string }>;
+} {
+  const idFactory = params.idFactory ?? makeFreshId;
+  const uniqueTitle = resolveUniqueMetrologyFigureTitle(
+    params.targetPlanFigures,
+    params.copiedFigure.title,
+  );
+
+  if (!params.includeAnnotations) {
+    return {
+      figure: {
+        ...params.copiedFigure,
+        id: idFactory("fig"),
+        title: uniqueTitle,
+        view: { ...params.copiedFigure.view },
+        points: [],
+        lines: [],
+        circles: undefined,
+        ellipses: undefined,
+        planes: undefined,
+        locked: false,
+        needsReview: false,
+      },
+      renamed: [],
+    };
+  }
+
+  const figurePointIdMap = new Map<string, string>();
+  for (const pt of params.copiedFigure.points) {
+    figurePointIdMap.set(pt.id, idFactory("mpt"));
+  }
+  const cloned = cloneFigureWithFreshIds(
+    params.copiedFigure,
+    idFactory,
+    figurePointIdMap,
+  );
+
+  const validTargetPlanPointIds = new Set(
+    collectPlanPoints(params.targetPlanFigures).map((p) => p.id),
+  );
+  const validClonedPointIds = new Set(cloned.points.map((p) => p.id));
+
+  const cleanedPoints = cloned.points.map((pt) => {
+    if (
+      pt.refPointId &&
+      !validClonedPointIds.has(pt.refPointId) &&
+      !validTargetPlanPointIds.has(pt.refPointId)
+    ) {
+      const { refPointId: _dropped, ...rest } = pt;
+      return rest;
+    }
+    return pt;
+  });
+
+  const renamed: Array<{
+    kind: MetrologyFigurePasteConflict["kind"];
+    from: string;
+    to: string;
+  }> = [];
+
+  if (params.conflictStrategy !== "auto-rename") {
+    return {
+      figure: {
+        ...cloned,
+        title: uniqueTitle,
+        points: cleanedPoints,
+        locked: false,
+      },
+      renamed,
+    };
+  }
+
+  const poolPoints: MetrologyPoint[] = [...collectPlanPoints(params.targetPlanFigures)];
+  const poolLines: MetrologyAuxLine[] = [...collectPlanLines(params.targetPlanFigures)];
+  const poolCircles: MetrologyCircle[] = [...collectPlanCircles(params.targetPlanFigures)];
+  const poolEllipses: MetrologyEllipse[] = [...collectPlanEllipses(params.targetPlanFigures)];
+  const poolPlanes: MetrologyPlane[] = [...collectPlanPlanes(params.targetPlanFigures)];
+
+  const nextPoints = cleanedPoints.map((pt) => {
+    if (isMetrologyPointReference(pt)) return pt;
+    const trimmed = pt.name.trim();
+    if (trimmed && isMetrologyPointNameTaken(poolPoints, trimmed)) {
+      const nextName = nextMetrologyPointName(poolPoints);
+      renamed.push({ kind: "point", from: trimmed, to: nextName });
+      const updated = { ...pt, name: nextName };
+      poolPoints.push(updated);
+      return updated;
+    }
+    poolPoints.push(pt);
+    return pt;
+  });
+
+  const nextLines = cloned.lines.map((ln) => {
+    const trimmed = ln.name.trim();
+    if (trimmed && isMetrologyLineNameTaken(poolLines, trimmed)) {
+      const nextName = nextMetrologyLineName(poolLines);
+      renamed.push({ kind: "line", from: trimmed, to: nextName });
+      const updated = { ...ln, name: nextName };
+      poolLines.push(updated);
+      return updated;
+    }
+    poolLines.push(ln);
+    return ln;
+  });
+
+  const nextCircles = cloned.circles?.map((c) => {
+    const trimmed = c.name.trim();
+    if (trimmed && isMetrologyCircleNameTaken(poolCircles, trimmed)) {
+      const nextName = nextMetrologyCircleName(poolCircles);
+      renamed.push({ kind: "circle", from: trimmed, to: nextName });
+      const updated = { ...c, name: nextName };
+      poolCircles.push(updated);
+      return updated;
+    }
+    poolCircles.push(c);
+    return c;
+  });
+
+  const nextEllipses = cloned.ellipses?.map((el) => {
+    const trimmed = el.name.trim();
+    if (trimmed && isMetrologyEllipseNameTaken(poolEllipses, trimmed)) {
+      const nextName = nextMetrologyEllipseName(poolEllipses);
+      renamed.push({ kind: "ellipse", from: trimmed, to: nextName });
+      const updated = { ...el, name: nextName };
+      poolEllipses.push(updated);
+      return updated;
+    }
+    poolEllipses.push(el);
+    return el;
+  });
+
+  const nextPlanes = cloned.planes?.map((pl) => {
+    const trimmed = pl.name.trim();
+    if (trimmed && isMetrologyPlaneNameTaken(poolPlanes, trimmed)) {
+      const nextName = nextMetrologyPlaneName(poolPlanes);
+      renamed.push({ kind: "plane", from: trimmed, to: nextName });
+      const updated = { ...pl, name: nextName };
+      poolPlanes.push(updated);
+      return updated;
+    }
+    poolPlanes.push(pl);
+    return pl;
+  });
+
+  return {
+    figure: {
+      ...cloned,
+      title: uniqueTitle,
+      points: nextPoints,
+      lines: nextLines,
+      ...(nextCircles ? { circles: nextCircles } : {}),
+      ...(nextEllipses ? { ellipses: nextEllipses } : {}),
+      ...(nextPlanes ? { planes: nextPlanes } : {}),
+      locked: false,
+    },
+    renamed,
+  };
 }
 
 export function createPdfMetrologyFigure(params: {

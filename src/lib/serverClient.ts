@@ -6,7 +6,7 @@ import { parseVersionString } from "./releaseVersion";
 
 export const PROTOCOL_VERSION = 1;
 export const CLIENT_VERSION = "0.2.0-beta.2";
-export const REQUIRED_SERVER_VERSION = "0.1.1";
+export const REQUIRED_SERVER_VERSION = "0.2.0";
 
 export function isServerVersionSupported(
   serverVersion: string,

@@ -203,6 +203,7 @@ pub fn run() {
             project::remove_project_asset_bytes,
             project::clear_project_assets,
             project::save_project,
+            project::export_binary_file,
             project::open_project,
             project::set_project_password,
             project::clear_project_password,
