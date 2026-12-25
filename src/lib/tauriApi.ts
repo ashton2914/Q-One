@@ -151,6 +151,35 @@ export async function pickSaveProjectFile(
     : `${selected}.qone`;
 }
 
+export async function pickSaveImageFile(
+  defaultName: string,
+  options?: { title?: string; filterName?: string },
+): Promise<string | null> {
+  const safeBase = (defaultName.trim() || "figure").replace(/[/\\?%*:|"<>]/g, "_");
+  const defaultPath = safeBase.toLowerCase().endsWith(".png")
+    ? safeBase
+    : `${safeBase}.png`;
+  const selected = await save({
+    title: options?.title ?? "Export Figure Image",
+    defaultPath,
+    filters: [{ name: options?.filterName ?? "PNG Image", extensions: ["png"] }],
+  });
+  if (!selected) return null;
+  return selected.toLowerCase().endsWith(".png")
+    ? selected
+    : `${selected}.png`;
+}
+
+export async function exportBinaryFile(
+  path: string,
+  bytes: Uint8Array,
+): Promise<void> {
+  await invoke("export_binary_file", {
+    path,
+    bytes: Array.from(bytes),
+  });
+}
+
 export async function importPdf(path: string): Promise<ImportedPdfPayload> {
   const raw = await invoke<RawImportedPdfPayload>("import_pdf", { path });
   return {

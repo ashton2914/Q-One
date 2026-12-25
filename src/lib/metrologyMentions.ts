@@ -8,7 +8,13 @@ import type {
 import { getAnnotationKind } from "./annotations";
 import { getAnnotationPage } from "./dimensions";
 
-export type MetrologyMtdElementKind = "point" | "line" | "circle" | "ellipse";
+export type MetrologyMtdElementKind =
+  | "point"
+  | "line"
+  | "circle"
+  | "ellipse"
+  | "plane"
+  | "figure";
 
 export type MetrologyMentionCandidate =
   | {
@@ -109,6 +115,39 @@ function buildMtdFromFigure(
       searchText: `${name} ellipse ${figLabel}`.toLowerCase(),
       elementKind: "ellipse",
       elementId: el.id,
+      figureId: fig.id,
+      figureMode,
+    });
+  }
+
+  for (const pl of fig.planes ?? []) {
+    const name = pl.name.trim();
+    if (!name) continue;
+    const token = `@${name}`;
+    out.push({
+      group: "mtd",
+      token,
+      label: name,
+      subtitle: figLabel,
+      searchText: `${name} plane ${figLabel}`.toLowerCase(),
+      elementKind: "plane",
+      elementId: pl.id,
+      figureId: fig.id,
+      figureMode,
+    });
+  }
+
+  const figTitle = fig.title.trim();
+  if (figTitle) {
+    const token = `@${figTitle}`;
+    out.push({
+      group: "mtd",
+      token,
+      label: figTitle,
+      subtitle: `${figureMode === "lab" ? "Lab" : "Gage"} · Figure`,
+      searchText: `${figTitle} figure ${figureMode}`.toLowerCase(),
+      elementKind: "figure",
+      elementId: fig.id,
       figureId: fig.id,
       figureMode,
     });
@@ -311,7 +350,7 @@ export type MetrologyClickedFigureElement =
     }
   | {
       kind: "mtdElement";
-      elementKind: "line" | "circle" | "ellipse";
+      elementKind: "line" | "circle" | "ellipse" | "plane";
       elementId: string;
       figureId: string;
     }

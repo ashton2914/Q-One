@@ -16,11 +16,14 @@ import {
   clampNormalizedCoord,
   collectEntryLines,
   collectEntryPoints,
+  collectPlanPlanes,
+  collectPlanPoints,
   collectReferencedAssetIds,
   createEmptyMetrologyDimensionEntry,
   createImageMetrologyFigure,
   createMetrologyDesign,
   createPdfMetrologyFigure,
+  detectFigurePasteConflicts,
   duplicateMetrologyDesign,
   ensureDefaultLabDrawingFigures,
   canRemoveMetrologyFigure,
@@ -34,14 +37,17 @@ import {
   insertMetrologyStepsAfter,
   isMetrologyFigureTitleTaken,
   isMetrologyLineNameTaken,
+  isMetrologyPlaneNameTaken,
   isMetrologyPointNameTaken,
   isMetrologyPointReference,
   moveMetrologyStep,
   nextMetrologyDesignName,
   nextMetrologyFigureTitle,
   nextMetrologyLineName,
+  nextMetrologyPlaneName,
   nextMetrologyPointName,
   parseBalloonRangeExpression,
+  prepareFigureForPaste,
   previewMetrologyDesignRebind,
   rebindMetrologyDesignToAnnotset,
   reorderMetrologyFigures,
@@ -403,6 +409,7 @@ describe("metrology domain helpers", () => {
       lineIds: ["l1"],
       circleIds: [],
       ellipseIds: [],
+      planeIds: [],
     });
   });
 
@@ -1518,5 +1525,173 @@ describe("buildMetrologyDimensionHeaderInfo", () => {
     });
     expect(dup.entries["dim-1"].gage.fixtureName).toBe("Go/No-Go Nest A");
     expect(dup.entries["dim-1"].gagePlans?.[0].fixtureName).toBe("Go/No-Go Nest A");
+  });
+
+  it("isolates per-plan element pools and supports plane naming (#320, #322)", () => {
+    const figA = {
+      ...createImageMetrologyFigure({
+        assetId: "a1",
+        title: "Top",
+        idFactory: () => "fig-a",
+      }),
+      points: [{ id: "pa1", name: "P1", x: 0.2, y: 0.2 }],
+      lines: [{ id: "la1", name: "L1", x1: 0.1, y1: 0.1, x2: 0.3, y2: 0.3 }],
+      planes: [
+        {
+          id: "pla1",
+          name: "PL1",
+          vertices: [
+            { x: 0.1, y: 0.1 },
+            { x: 0.4, y: 0.1 },
+            { x: 0.4, y: 0.4 },
+          ],
+        },
+      ],
+    };
+    const figB = {
+      ...createImageMetrologyFigure({
+        assetId: "a2",
+        title: "Side",
+        idFactory: () => "fig-b",
+      }),
+      points: [{ id: "pb1", name: "P1", x: 0.5, y: 0.5 }],
+      lines: [],
+      planes: [],
+    };
+
+    expect(collectPlanPoints([figA]).map((p) => p.name)).toEqual(["P1"]);
+    expect(collectPlanPoints([figB]).map((p) => p.name)).toEqual(["P1"]);
+    expect(nextMetrologyPointName(collectPlanPoints([figB]))).toBe("P2");
+    expect(nextMetrologyPlaneName(collectPlanPlanes([figA]))).toBe("PL2");
+    expect(nextMetrologyPlaneName(collectPlanPlanes([figB]))).toBe("PL1");
+    expect(isMetrologyPlaneNameTaken(collectPlanPlanes([figA]), "pl1")).toBe(true);
+    expect(isMetrologyPlaneNameTaken(collectPlanPlanes([figA]), "pl1", "pla1")).toBe(false);
+  });
+
+  it("detects figure paste conflicts and auto-renames or strips annotations (#317)", () => {
+    const sourceFig = {
+      ...createImageMetrologyFigure({
+        assetId: "asset-src",
+        title: "Setup View",
+        idFactory: () => "fig-src",
+      }),
+      points: [
+        { id: "pt-s1", name: "P1", x: 0.1, y: 0.1 },
+        { id: "pt-s2", name: "P2", x: 0.5, y: 0.1 },
+        { id: "pt-s3", name: "P3", x: 0.5, y: 0.5 },
+        { id: "pt-ext-ref", name: "P99", x: 0.2, y: 0.8, refPointId: "non-existent" },
+      ],
+      lines: [
+        {
+          id: "ln-s1",
+          name: "L1",
+          x1: 0.1,
+          y1: 0.1,
+          x2: 0.5,
+          y2: 0.1,
+          constructionKind: "fit_line" as const,
+          sourcePointIds: ["pt-s1", "pt-s2"],
+        },
+      ],
+      circles: [
+        {
+          id: "cir-s1",
+          name: "C1",
+          cx: 0.3,
+          cy: 0.3,
+          rx: 0.1,
+          ry: 0.1,
+          sourcePointIds: ["pt-s1", "pt-s2", "pt-s3"],
+        },
+      ],
+      planes: [
+        {
+          id: "pln-s1",
+          name: "PL1",
+          vertices: [
+            { x: 0.1, y: 0.1 },
+            { x: 0.5, y: 0.1 },
+            { x: 0.5, y: 0.5 },
+          ],
+          sourcePointIds: ["pt-s1", "pt-s2", "pt-s3"],
+        },
+      ],
+      locked: true,
+    };
+
+    const targetFig = {
+      ...createImageMetrologyFigure({
+        assetId: "asset-tgt",
+        title: "Setup View",
+        idFactory: () => "fig-tgt",
+      }),
+      points: [{ id: "pt-t1", name: "P1", x: 0.2, y: 0.2 }],
+      lines: [{ id: "ln-t1", name: "L1", x1: 0.2, y1: 0.2, x2: 0.4, y2: 0.4 }],
+      circles: [],
+      planes: [
+        {
+          id: "pln-t1",
+          name: "PL1",
+          vertices: [
+            { x: 0.1, y: 0.1 },
+            { x: 0.2, y: 0.1 },
+            { x: 0.2, y: 0.2 },
+          ],
+        },
+      ],
+    };
+
+    const conflicts = detectFigurePasteConflicts(sourceFig, [targetFig]);
+    expect(conflicts).toEqual([
+      { kind: "point", name: "P1" },
+      { kind: "line", name: "L1" },
+      { kind: "plane", name: "PL1" },
+    ]);
+
+    let seq = 0;
+    const imageOnly = prepareFigureForPaste({
+      copiedFigure: sourceFig,
+      includeAnnotations: false,
+      targetPlanFigures: [targetFig],
+      idFactory: (p) => `${p}-${++seq}`,
+    });
+    expect(imageOnly.figure.title).toBe("Setup View (2)");
+    expect(imageOnly.figure.locked).toBe(false);
+    expect(imageOnly.figure.points).toEqual([]);
+    expect(imageOnly.figure.lines).toEqual([]);
+    expect(imageOnly.figure.planes).toBeUndefined();
+    expect(imageOnly.renamed).toEqual([]);
+
+    const withAnnotations = prepareFigureForPaste({
+      copiedFigure: sourceFig,
+      includeAnnotations: true,
+      targetPlanFigures: [targetFig],
+      conflictStrategy: "auto-rename",
+      idFactory: (p) => `${p}-${++seq}`,
+    });
+    expect(withAnnotations.figure.title).toBe("Setup View (2)");
+    expect(withAnnotations.figure.locked).toBe(false);
+    expect(withAnnotations.renamed).toEqual([
+      { kind: "point", from: "P1", to: "P2" },
+      { kind: "point", from: "P2", to: "P3" },
+      { kind: "point", from: "P3", to: "P4" },
+      { kind: "line", from: "L1", to: "L2" },
+      { kind: "plane", from: "PL1", to: "PL2" },
+    ]);
+    // P1 collided -> P2, so P2 in sourceFig also sees P2 in pool -> P3, P3 -> P4
+    expect(withAnnotations.figure.points.map((p) => p.name)).toEqual([
+      "P2",
+      "P3",
+      "P4",
+      "P99",
+    ]);
+    // External dangling refPointId should be stripped
+    expect(withAnnotations.figure.points[3].refPointId).toBeUndefined();
+    // Internal sourcePointIds should be remapped to the new point IDs
+    expect(withAnnotations.figure.planes?.[0].sourcePointIds).toEqual([
+      withAnnotations.figure.points[0].id,
+      withAnnotations.figure.points[1].id,
+      withAnnotations.figure.points[2].id,
+    ]);
   });
 });
