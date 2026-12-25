@@ -32,7 +32,7 @@ impl Db {
         Ok(db)
     }
 
-    fn migrate(&self) -> Result<(), String> {
+    pub fn migrate(&self) -> Result<(), String> {
         let conn = self.conn.lock().map_err(|_| "DB lock poisoned".to_string())?;
         conn.execute_batch(
             r#"
@@ -199,6 +199,7 @@ impl Db {
                 project_id TEXT NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
                 part_id TEXT NOT NULL,
                 group_key TEXT NOT NULL,
+                role_level TEXT NOT NULL DEFAULT 'admin',
                 principal_type TEXT NOT NULL,
                 principal_id TEXT NOT NULL,
                 include_downstream INTEGER NOT NULL DEFAULT 0,
@@ -224,6 +225,64 @@ impl Db {
             "ALTER TABLE part_group_members ADD COLUMN include_downstream INTEGER NOT NULL DEFAULT 0",
             [],
         );
+        let _ = conn.execute(
+            "ALTER TABLE part_group_members ADD COLUMN role_level TEXT NOT NULL DEFAULT 'admin'",
+            [],
+        );
+        let has_legacy_part_groups: bool = conn
+            .query_row(
+                "SELECT EXISTS(SELECT 1 FROM part_group_members WHERE group_key IN ('access', 'part_admin', 'drawing_admin', 'annotset_admin', 'metrology_admin', 'measurement_admin'))",
+                [],
+                |r| r.get(0),
+            )
+            .unwrap_or(false);
+        if has_legacy_part_groups {
+            conn.execute_batch(
+                r#"
+                BEGIN IMMEDIATE;
+                UPDATE part_group_members
+                SET include_downstream = 1
+                WHERE group_key = 'part_admin'
+                  AND EXISTS (
+                      SELECT 1 FROM part_group_members a
+                      WHERE a.project_id = part_group_members.project_id
+                        AND a.part_id = part_group_members.part_id
+                        AND a.principal_type = part_group_members.principal_type
+                        AND a.principal_id = part_group_members.principal_id
+                        AND a.group_key = 'access'
+                        AND a.include_downstream = 1
+                  );
+                DELETE FROM part_group_members
+                WHERE group_key = 'access'
+                  AND EXISTS (
+                      SELECT 1 FROM part_group_members p
+                      WHERE p.project_id = part_group_members.project_id
+                        AND p.part_id = part_group_members.part_id
+                        AND p.principal_type = part_group_members.principal_type
+                        AND p.principal_id = part_group_members.principal_id
+                        AND p.group_key IN ('part_admin', 'part')
+                  );
+                DELETE FROM part_group_members
+                WHERE group_key = 'part_admin'
+                  AND EXISTS (
+                      SELECT 1 FROM part_group_members p
+                      WHERE p.project_id = part_group_members.project_id
+                        AND p.part_id = part_group_members.part_id
+                        AND p.principal_type = part_group_members.principal_type
+                        AND p.principal_id = part_group_members.principal_id
+                        AND p.group_key = 'part'
+                  );
+                UPDATE part_group_members SET group_key = 'part', role_level = 'access' WHERE group_key = 'access';
+                UPDATE part_group_members SET group_key = 'part', role_level = 'admin' WHERE group_key = 'part_admin';
+                UPDATE part_group_members SET group_key = 'drawing', role_level = 'admin' WHERE group_key = 'drawing_admin';
+                UPDATE part_group_members SET group_key = 'annotset', role_level = 'admin' WHERE group_key = 'annotset_admin';
+                UPDATE part_group_members SET group_key = 'metrology', role_level = 'admin' WHERE group_key = 'metrology_admin';
+                UPDATE part_group_members SET group_key = 'measurement', role_level = 'admin' WHERE group_key = 'measurement_admin';
+                COMMIT;
+                "#,
+            )
+            .map_err(|e| format!("Failed to migrate legacy part_group_members: {e}"))?;
+        }
         let teams_ddl: String = conn
             .query_row(
                 "SELECT COALESCE(sql, '') FROM sqlite_master WHERE type = 'table' AND name = 'teams'",
@@ -258,6 +317,11 @@ impl Db {
             [],
         )
         .map_err(|e| format!("Failed to create teams sibling unique index: {e}"))?;
+        conn.execute(
+            "DELETE FROM project_group_members WHERE group_key != 'project_admin'",
+            [],
+        )
+        .map_err(|e| format!("Failed to drop legacy project_access rows: {e}"))?;
         conn.execute(
             r#"
             INSERT OR IGNORE INTO project_group_members (id, project_id, group_key, principal_type, principal_id)

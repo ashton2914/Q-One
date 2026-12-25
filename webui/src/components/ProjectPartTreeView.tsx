@@ -1,5 +1,5 @@
-import { useEffect, useMemo, useState, type ReactNode } from "react";
-import { ArrowLeft, FolderKanban, Lock, Plus, Save, Search, Shield, User, UsersRound, X } from "lucide-react";
+import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { ArrowLeft, ChevronDown, ChevronRight, FolderKanban, Lock, Plus, Save, Search, Shield, User, UsersRound, X } from "lucide-react";
 import { PartTreeCanvas } from "@shared/components/shared/PartTreeCanvas";
 import { E2eeRpcClient } from "../lib/e2eeClient";
 import type {
@@ -7,14 +7,39 @@ import type {
   AuthenticatedUser,
   EffectivePartCaps,
   PartGroupKey,
+  PartGroupMemberEntry,
   PartGroupState,
   PartTreePart,
   ProjectGroupKey,
   ProjectGroupState,
   ProjectListEntry,
+  RoleLevel,
   TeamSummary,
 } from "../lib/types";
-import { Badge, Button, Input, Switch } from "./ui";
+import { Badge, Button, Input, Modal, Switch } from "./ui";
+
+type PendingRemoval =
+  | {
+      kind: "projectMember";
+      groupKey: ProjectGroupKey;
+      principalType: "team" | "user";
+      principalId: string;
+      displayName: string;
+    }
+  | {
+      kind: "partMember";
+      groupKey: PartGroupKey;
+      scopeLabel: string;
+      partName: string;
+      principalType: "team" | "user";
+      principalId: string;
+      displayName: string;
+    }
+  | {
+      kind: "part";
+      partId: string;
+      partName: string;
+    };
 
 interface PartTreePayload {
   parts: PartTreePart[];
@@ -26,64 +51,6 @@ interface PartTreePayload {
   teams: TeamSummary[];
   users: AdminUserSummary[];
 }
-
-const PROJECT_GROUP_META: {
-  key: ProjectGroupKey;
-  label: string;
-  subtitle: string;
-  isReadOnly?: boolean;
-}[] = [
-  {
-    key: "project_access",
-    label: "Project Access",
-    subtitle: "Global read-only visibility across the entire project.",
-    isReadOnly: true,
-  },
-  {
-    key: "project_admin",
-    label: "Project Admin",
-    subtitle: "Edit BOM part tree and manage global & part permissions.",
-  },
-];
-
-const PART_GROUP_META: {
-  key: PartGroupKey;
-  label: string;
-  subtitle: string;
-  isBaseAccess?: boolean;
-}[] = [
-  {
-    key: "access",
-    label: "Part Access",
-    subtitle: "Read-only visibility for this part.",
-    isBaseAccess: true,
-  },
-  {
-    key: "part_admin",
-    label: "Part Admin",
-    subtitle: "Assign module admins for this part (BOM stays read-only).",
-  },
-  {
-    key: "drawing_admin",
-    label: "Drawing Admin",
-    subtitle: "Upload, replace, and delete 2D drawings.",
-  },
-  {
-    key: "annotset_admin",
-    label: "Annotset Admin",
-    subtitle: "Create, edit, and delete annotation sets.",
-  },
-  {
-    key: "metrology_admin",
-    label: "Metrology Admin",
-    subtitle: "Create, edit, and delete metrology designs.",
-  },
-  {
-    key: "measurement_admin",
-    label: "Measurement Admin",
-    subtitle: "Create, edit, and delete measurement datasets.",
-  },
-];
 
 export function ProjectPartTreeView({
   client,
@@ -110,9 +77,63 @@ export function ProjectPartTreeView({
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
-  const [inspectorTab, setInspectorTab] = useState<"part" | "project">("part");
   const [openPickerKey, setOpenPickerKey] = useState<string | null>(null);
   const [pickerQuery, setPickerQuery] = useState("");
+  const [pendingRemoval, setPendingRemoval] = useState<PendingRemoval | null>(null);
+  const [collapsedScopes, setCollapsedScopes] = useState<Record<PartGroupKey, boolean>>({
+    part: false,
+    drawing: false,
+    annotset: false,
+    metrology: false,
+    measurement: false,
+  });
+
+  function toggleScope(key: PartGroupKey) {
+    setCollapsedScopes((prev) => ({ ...prev, [key]: !prev[key] }));
+  }
+  const [sidebarWidth, setSidebarWidth] = useState<number>(() => {
+    try {
+      const saved = Number(localStorage.getItem("qone.server.partInspectorWidth"));
+      if (Number.isFinite(saved) && saved >= 360 && saved <= 760) return saved;
+    } catch {
+      // ignore storage errors
+    }
+    return 480;
+  });
+  const [isResizingSidebar, setIsResizingSidebar] = useState(false);
+  const splitContainerRef = useRef<HTMLDivElement | null>(null);
+
+  function startSidebarResize(e: React.PointerEvent<HTMLDivElement>) {
+    if (e.button !== 0) return;
+    e.preventDefault();
+    const startX = e.clientX;
+    const startWidth = sidebarWidth;
+    setIsResizingSidebar(true);
+
+    const onMove = (ev: PointerEvent) => {
+      const containerWidth = splitContainerRef.current?.clientWidth ?? 1200;
+      const maxAllowed = Math.min(760, Math.max(360, containerWidth - 320));
+      const next = Math.round(Math.min(maxAllowed, Math.max(360, startWidth + (startX - ev.clientX))));
+      setSidebarWidth(next);
+    };
+    const onUp = () => {
+      window.removeEventListener("pointermove", onMove);
+      window.removeEventListener("pointerup", onUp);
+      window.removeEventListener("pointercancel", onUp);
+      setIsResizingSidebar(false);
+      setSidebarWidth((w) => {
+        try {
+          localStorage.setItem("qone.server.partInspectorWidth", String(w));
+        } catch {
+          // ignore
+        }
+        return w;
+      });
+    };
+    window.addEventListener("pointermove", onMove);
+    window.addEventListener("pointerup", onUp);
+    window.addEventListener("pointercancel", onUp);
+  }
 
   async function loadTree() {
     setLoading(true);
@@ -137,9 +158,7 @@ export function ProjectPartTreeView({
       setUsers(res.result.users);
       setDirty(false);
       setSelectedPartId((prev) =>
-        prev && res.result!.parts.some((p) => p.id === prev)
-          ? prev
-          : res.result!.parts[0]?.id ?? null,
+        prev && res.result!.parts.some((p) => p.id === prev) ? prev : null,
       );
     } finally {
       setLoading(false);
@@ -153,7 +172,7 @@ export function ProjectPartTreeView({
   useEffect(() => {
     setOpenPickerKey(null);
     setPickerQuery("");
-  }, [selectedPartId, inspectorTab]);
+  }, [selectedPartId]);
 
   const partBadges = useMemo(() => {
     const map: Record<string, ReactNode> = {};
@@ -196,8 +215,6 @@ export function ProjectPartTreeView({
   }, [teams]);
 
   // Compute Teams & Users that have effective Part Access on selectedPartId
-  // (direct or inherited in `access`, or global `project_access` / `project_admin`,
-  // including nested sub-teams under any authorized parent team).
   const { accessTeamIds, accessUserIds } = useMemo(() => {
     const authTeams = new Set<string>();
     const authUsers = new Set<string>();
@@ -211,9 +228,9 @@ export function ProjectPartTreeView({
 
     if (selectedPartId) {
       const groups = partGroups[selectedPartId] ?? [];
-      const accessGroup = groups.find((g) => g.groupKey === "access");
-      if (accessGroup) {
-        for (const m of accessGroup.members) {
+      const partGroup = groups.find((g) => g.groupKey === "part");
+      if (partGroup) {
+        for (const m of partGroup.members) {
           if (m.principalType === "team") authTeams.add(m.principalId);
           else authUsers.add(m.principalId);
         }
@@ -275,6 +292,15 @@ export function ProjectPartTreeView({
 
   function handleDeletePart(partId: string) {
     if (!canEditPartTree) return;
+    const target = parts.find((p) => p.id === partId);
+    setPendingRemoval({
+      kind: "part",
+      partId,
+      partName: target?.name || "this part",
+    });
+  }
+
+  function executeDeletePart(partId: string) {
     setParts((prev) => {
       const target = prev.find((p) => p.id === partId);
       const fallbackParent = target?.parentId ?? null;
@@ -286,6 +312,23 @@ export function ProjectPartTreeView({
       setSelectedPartId(null);
     }
     setDirty(true);
+  }
+
+  async function confirmPendingRemoval() {
+    if (!pendingRemoval) return;
+    const item = pendingRemoval;
+    if (item.kind === "part") {
+      executeDeletePart(item.partId);
+      setPendingRemoval(null);
+      return;
+    }
+    if (item.kind === "projectMember") {
+      await handleRemoveProjectGroupMember(item.groupKey, item.principalType, item.principalId);
+      setPendingRemoval(null);
+      return;
+    }
+    await handleRemovePartGroupMember(item.groupKey, item.principalType, item.principalId);
+    setPendingRemoval(null);
   }
 
   async function handleSaveTree() {
@@ -335,8 +378,37 @@ export function ProjectPartTreeView({
     }
   }
 
+  async function handleChangePartMemberRole(
+    groupKey: PartGroupKey,
+    principalType: "team" | "user",
+    principalId: string,
+    roleLevel: RoleLevel,
+  ) {
+    if (!selectedPartId) return;
+    setSaving(true);
+    setError(null);
+    try {
+      const res = await client.call("project.partGroups.setMemberRole", {
+        projectId: project.id,
+        partId: selectedPartId,
+        groupKey,
+        roleLevel,
+        principalType,
+        principalId,
+      });
+      if (res.status !== 200) {
+        setError(res.error ?? "Failed to update member role.");
+        return;
+      }
+      await loadTree();
+    } finally {
+      setSaving(false);
+    }
+  }
+
   async function handleAddPartGroupMember(
     groupKey: PartGroupKey,
+    roleLevel: RoleLevel,
     principalType: "team" | "user",
     principalId: string,
   ) {
@@ -348,6 +420,7 @@ export function ProjectPartTreeView({
         projectId: project.id,
         partId: selectedPartId,
         groupKey,
+        roleLevel,
         principalType,
         principalId,
         includeDownstream: false,
@@ -442,9 +515,51 @@ export function ProjectPartTreeView({
 
   const selectedPart = parts.find((p) => p.id === selectedPartId) ?? null;
   const selectedGroups = selectedPartId ? partGroups[selectedPartId] ?? [] : [];
-  const canManageSelected =
-    selectedPart !== null &&
-    (canEditPartTree || Boolean(caps[selectedPart.id]?.canManageParts));
+  const selectedCaps = selectedPart ? caps[selectedPart.id] : undefined;
+
+  function canManageScopeRole(groupKey: PartGroupKey, roleLevel: RoleLevel): boolean {
+    if (canEditPartTree) return true;
+    if (!selectedCaps) return false;
+    const isTargetAdmin = roleLevel === "admin";
+    switch (groupKey) {
+      case "part":
+        return !isTargetAdmin && selectedCaps.canManageParts;
+      case "drawing":
+        return isTargetAdmin
+          ? selectedCaps.canManageParts
+          : selectedCaps.canManageParts || selectedCaps.drawingRole === "admin";
+      case "annotset":
+        return isTargetAdmin
+          ? selectedCaps.canManageParts || selectedCaps.drawingRole === "admin"
+          : selectedCaps.canManageParts ||
+              selectedCaps.drawingRole === "admin" ||
+              selectedCaps.annotsetRole === "admin";
+      case "metrology":
+        return isTargetAdmin
+          ? selectedCaps.canManageParts
+          : selectedCaps.canManageParts || selectedCaps.metrologyRole === "admin";
+      case "measurement":
+        return isTargetAdmin
+          ? selectedCaps.canManageParts
+          : selectedCaps.canManageParts || selectedCaps.measurementRole === "admin";
+    }
+  }
+
+  const combinedProjectMembers = useMemo(() => {
+    const list: (PartGroupMemberEntry & { groupKey: ProjectGroupKey })[] = [];
+    for (const pg of projectGroups) {
+      for (const m of pg.members) {
+        list.push({ ...m, groupKey: pg.groupKey });
+      }
+    }
+    list.sort((a, b) => {
+      const aType = a.principalType === "team" ? 0 : 1;
+      const bType = b.principalType === "team" ? 0 : 1;
+      if (aType !== bType) return aType - bType;
+      return a.principalName.toLowerCase().localeCompare(b.principalName.toLowerCase());
+    });
+    return list;
+  }, [projectGroups]);
 
   const renderUnifiedPicker = (
     pickerId: string,
@@ -605,8 +720,13 @@ export function ProjectPartTreeView({
           Loading part tree...
         </div>
       ) : (
-        <div className="grid min-h-0 flex-1 grid-cols-1 gap-3 lg:grid-cols-3">
-          <div className="flex min-h-[420px] flex-col lg:col-span-2">
+        <div
+          ref={splitContainerRef}
+          className={`flex min-h-0 flex-1 flex-col gap-3 lg:flex-row lg:gap-0 ${
+            isResizingSidebar ? "select-none" : ""
+          }`}
+        >
+          <div className="flex min-h-[420px] min-w-0 flex-1 flex-col">
             <PartTreeCanvas
               parts={parts}
               selectedPartId={selectedPartId}
@@ -621,323 +741,560 @@ export function ProjectPartTreeView({
             />
           </div>
 
-          <div className="flex max-h-[calc(100vh-190px)] flex-col gap-3 overflow-y-auto rounded-lg border border-border-subtle bg-surface-chrome p-4">
-            <div className="flex items-center justify-between gap-2 border-b border-border-subtle pb-2">
-              <div className="flex items-center gap-1 rounded-md border border-border-subtle bg-surface-canvas p-0.5">
-                <button
-                  type="button"
-                  onClick={() => setInspectorTab("part")}
-                  className={`flex items-center gap-1.5 rounded px-2.5 py-1 text-xs font-medium cursor-pointer ${
-                    inspectorTab === "part"
-                      ? "bg-surface-raised text-ink-primary"
-                      : "text-ink-muted hover:text-ink-primary"
-                  }`}
-                >
-                  <Shield className="h-3.5 w-3.5" /> Part
-                </button>
-                {canManageProjectPermissions && (
-                  <button
-                    type="button"
-                    onClick={() => setInspectorTab("project")}
-                    className={`flex items-center gap-1.5 rounded px-2.5 py-1 text-xs font-medium cursor-pointer ${
-                      inspectorTab === "project"
-                        ? "bg-surface-raised text-ink-primary"
-                        : "text-ink-muted hover:text-ink-primary"
-                    }`}
-                  >
-                    <FolderKanban className="h-3.5 w-3.5" /> Project
-                  </button>
-                )}
-              </div>
-              {inspectorTab === "part" && selectedPart && (
-                <span className="truncate font-mono text-[11px] text-ink-muted">
-                  {selectedPart.name}
-                </span>
-              )}
-            </div>
+          <div
+            role="separator"
+            aria-orientation="vertical"
+            aria-label="Resize permissions sidebar"
+            onPointerDown={startSidebarResize}
+            className="group hidden w-3 shrink-0 cursor-col-resize items-center justify-center lg:flex"
+            title="Drag to resize sidebar"
+          >
+            <div
+              className={`h-full w-0.5 rounded-full transition-colors ${
+                isResizingSidebar
+                  ? "bg-accent-blue"
+                  : "bg-transparent group-hover:bg-border-strong"
+              }`}
+            />
+          </div>
 
-            {inspectorTab === "project" && canManageProjectPermissions ? (
-              <div className="space-y-3">
-                {PROJECT_GROUP_META.map((meta) => {
-                  const groupState = projectGroups.find((g) => g.groupKey === meta.key) ?? {
-                    groupKey: meta.key,
-                    members: [],
-                  };
-                  const existingTeamIds = new Set(
-                    groupState.members
-                      .filter((m) => m.principalType === "team")
-                      .map((m) => m.principalId),
-                  );
-                  const existingUserIds = new Set(
-                    groupState.members
-                      .filter((m) => m.principalType === "user")
-                      .map((m) => m.principalId),
-                  );
-                  const pickerId = `proj:${meta.key}`;
-                  const isPickerOpen = openPickerKey === pickerId;
+          <div
+            style={{ ["--inspector-w" as string]: `${sidebarWidth}px` }}
+            className="flex max-h-[calc(100vh-190px)] w-full flex-col gap-3 overflow-y-auto rounded-lg border border-border-subtle bg-surface-chrome p-4 lg:w-[var(--inspector-w)] lg:shrink-0"
+          >
+            {!selectedPart ? (
+              <>
+                <div className="flex items-center justify-between gap-2 border-b border-border-subtle pb-2">
+                  <div className="flex items-center gap-2">
+                    <FolderKanban className="h-4 w-4 text-accent-blue" />
+                    <span className="text-xs font-semibold text-ink-primary">
+                      Project Permissions
+                    </span>
+                  </div>
+                  <span className="text-[11px] text-ink-muted">
+                    Select a part for part settings
+                  </span>
+                </div>
 
-                  return (
-                    <div
-                      key={meta.key}
-                      className="space-y-2 rounded-md border border-border-subtle bg-surface-panel p-3"
-                    >
-                      <div className="flex items-start justify-between gap-2">
-                        <div className="min-w-0">
-                          <div className="flex items-center gap-1.5">
-                            <span className="text-xs font-semibold text-ink-primary">
-                              {meta.label}
-                            </span>
-                            {meta.isReadOnly && <Badge tone="neutral">Read-Only</Badge>}
-                            {groupState.members.length > 0 && (
-                              <Badge tone="blue" className="font-mono">
-                                {groupState.members.length}
-                              </Badge>
-                            )}
-                          </div>
-                          <p className="text-[11px] text-ink-muted">{meta.subtitle}</p>
+                {!canManageProjectPermissions ? (
+                  <p className="text-xs text-ink-muted">
+                    Only Project Admins or Server Admins can view and edit project-level permissions.
+                  </p>
+                ) : (
+                  <>
+                    <div className="flex flex-wrap items-center gap-x-3 gap-y-1 rounded border border-border-subtle/70 bg-surface-canvas/50 px-2.5 py-1.5 text-[11px] text-ink-muted">
+                      <span><strong className="font-medium text-ink-primary">Admin</strong> Manage BOM tree, Project Admins, and Part Admins (read-only across project)</span>
+                    </div>
+                    <div className="space-y-2 rounded-md border border-border-subtle bg-surface-panel p-3">
+                      <div className="flex items-center justify-between gap-2">
+                        <div className="flex items-center gap-1.5">
+                          <span className="text-xs font-semibold text-ink-primary">Project Admin</span>
+                          {combinedProjectMembers.length > 0 && (
+                            <Badge tone="blue" className="font-mono">
+                              {combinedProjectMembers.length}
+                            </Badge>
+                          )}
                         </div>
                         <Button
                           type="button"
-                          variant="secondary"
-                          size="sm"
-                          onClick={() => {
-                            setOpenPickerKey(isPickerOpen ? null : pickerId);
-                            setPickerQuery("");
-                          }}
-                        >
-                          <Plus className="h-3 w-3" /> Add
-                        </Button>
-                      </div>
+                        variant="secondary"
+                        size="sm"
+                        onClick={() => {
+                          setOpenPickerKey(openPickerKey === "proj" ? null : "proj");
+                          setPickerQuery("");
+                        }}
+                      >
+                        <Plus className="h-3 w-3" /> Add
+                      </Button>
+                    </div>
 
-                      {groupState.members.length > 0 && (
-                        <div className="space-y-1.5 pt-1">
-                          {groupState.members.map((m) => (
+                    {combinedProjectMembers.length > 0 && (
+                      <div className="space-y-1.5 pt-1">
+                        {combinedProjectMembers.map((m) => {
+                          const displayName =
+                            m.principalType === "team"
+                              ? teamPathMap.get(m.principalId) ?? m.principalName
+                              : m.principalName;
+                          return (
                             <div
-                              key={m.id}
-                              className="flex items-center justify-between gap-2 rounded border border-border-subtle bg-surface-canvas px-2.5 py-1.5 text-[11px]"
+                              key={`${m.groupKey}:${m.id}`}
+                              className="flex items-center justify-between gap-2 rounded border border-accent-point/20 bg-accent-point/10 px-2.5 py-1.5 text-[11px]"
                             >
-                              <div className="flex min-w-0 items-center gap-1.5">
+                              <div
+                                className="flex min-w-0 flex-1 items-center gap-1.5 overflow-hidden"
+                                title={
+                                  m.principalSubtitle
+                                    ? `${displayName} (${m.principalSubtitle})`
+                                    : displayName
+                                }
+                              >
                                 {m.principalType === "team" ? (
                                   <UsersRound className="h-3 w-3 shrink-0 text-accent-blue" />
                                 ) : (
                                   <User className="h-3 w-3 shrink-0 text-ink-muted" />
                                 )}
                                 <span className="truncate font-medium text-ink-primary">
-                                  {m.principalType === "team"
-                                    ? teamPathMap.get(m.principalId) ?? m.principalName
-                                    : m.principalName}
+                                  {displayName}
                                 </span>
                                 {m.principalSubtitle && (
-                                  <span className="shrink-0 font-mono text-[10px] text-ink-muted">
+                                  <span className="truncate font-mono text-[10px] text-ink-muted">
                                     {m.principalSubtitle}
                                   </span>
                                 )}
                               </div>
-                              <button
-                                type="button"
-                                disabled={saving}
-                                onClick={() =>
-                                  void handleRemoveProjectGroupMember(
-                                    meta.key,
-                                    m.principalType,
-                                    m.principalId,
-                                  )
-                                }
-                                className="shrink-0 text-ink-muted hover:text-accent-danger cursor-pointer"
-                                title="Remove"
-                              >
-                                <X className="h-3.5 w-3.5" />
-                              </button>
+                              <div className="flex w-4 shrink-0 items-center justify-center">
+                                <button
+                                  type="button"
+                                  disabled={saving}
+                                  onClick={() =>
+                                    setPendingRemoval({
+                                      kind: "projectMember",
+                                      groupKey: m.groupKey,
+                                      principalType: m.principalType,
+                                      principalId: m.principalId,
+                                      displayName,
+                                    })
+                                  }
+                                  className="text-ink-muted hover:text-accent-danger cursor-pointer"
+                                  title="Remove"
+                                >
+                                  <X className="h-3.5 w-3.5" />
+                                </button>
+                              </div>
                             </div>
-                          ))}
-                        </div>
+                          );
+                        })}
+                      </div>
+                    )}
+
+                    {openPickerKey === "proj" &&
+                      renderUnifiedPicker(
+                        "proj",
+                        new Set(
+                          combinedProjectMembers
+                            .filter((m) => m.principalType === "team")
+                            .map((m) => m.principalId),
+                        ),
+                        new Set(
+                          combinedProjectMembers
+                            .filter((m) => m.principalType === "user")
+                            .map((m) => m.principalId),
+                        ),
+                        false,
+                        (pt, pid) => void handleAddProjectGroupMember("project_admin", pt, pid),
                       )}
-
-                      {isPickerOpen &&
-                        renderUnifiedPicker(
-                          pickerId,
-                          existingTeamIds,
-                          existingUserIds,
-                          false,
-                          (pt, pid) => void handleAddProjectGroupMember(meta.key, pt, pid),
-                        )}
                     </div>
-                  );
-                })}
-              </div>
-            ) : !selectedPart ? (
-              <p className="text-xs text-ink-muted">
-                Select a part node to configure Part Access and module admin groups.
-              </p>
+                  </>
+                )}
+              </>
             ) : (
-              <div className="space-y-3">
-                {PART_GROUP_META.map((meta) => {
-                  const groupState = selectedGroups.find((g) => g.groupKey === meta.key) ?? {
-                    groupKey: meta.key,
-                    members: [],
-                  };
-                  const directMembers = groupState.members.filter((m) => !m.inherited);
-                  const inheritedMembers = groupState.members.filter((m) => m.inherited);
+              <>
+                <div className="flex items-center gap-2 border-b border-border-subtle pb-2">
+                  <Shield className="h-4 w-4 shrink-0 text-accent-blue" />
+                  <span className="truncate font-mono text-xs font-semibold text-ink-primary">
+                    {selectedPart.name}
+                  </span>
+                </div>
 
-                  const existingTeamIds = new Set(
-                    directMembers
-                      .filter((m) => m.principalType === "team")
-                      .map((m) => m.principalId),
-                  );
-                  const existingUserIds = new Set(
-                    directMembers
-                      .filter((m) => m.principalType === "user")
-                      .map((m) => m.principalId),
-                  );
+                <div className="flex flex-wrap items-center gap-x-3 gap-y-1 rounded border border-border-subtle/70 bg-surface-canvas/50 px-2.5 py-1.5 text-[11px] text-ink-muted">
+                  <span><strong className="font-medium text-ink-primary">Access</strong> Read-only</span>
+                  <span><strong className="font-medium text-ink-primary">Maintainer</strong> Read/write own</span>
+                  <span><strong className="font-medium text-ink-primary">Admin</strong> Full control</span>
+                </div>
 
-                  const pickerId = `part:${meta.key}`;
-                  const isPickerOpen = openPickerKey === pickerId;
+                {(() => {
+                  const renderScopeBox = (
+                    groupKey: PartGroupKey,
+                    label: string,
+                    depth: 0 | 1 | 2,
+                    containerClass: string,
+                    children?: ReactNode,
+                  ) => {
+                    const groupState = selectedGroups.find((g) => g.groupKey === groupKey) ?? {
+                      groupKey,
+                      members: [],
+                    };
+                    const directMembers = groupState.members.filter((m) => !m.inherited);
+                    const inheritedMembers = groupState.members.filter((m) => m.inherited);
 
-                  return (
-                    <div
-                      key={meta.key}
-                      className="space-y-2 rounded-md border border-border-subtle bg-surface-panel p-3"
-                    >
-                      <div className="flex items-start justify-between gap-2">
-                        <div className="min-w-0">
-                          <div className="flex items-center gap-1.5">
-                            <span className="text-xs font-semibold text-ink-primary">
-                              {meta.label}
-                            </span>
-                            {meta.isBaseAccess && <Badge tone="neutral">Read-Only</Badge>}
+                    const existingTeamIds = new Set(
+                      directMembers
+                        .filter((m) => m.principalType === "team")
+                        .map((m) => m.principalId),
+                    );
+                    const existingUserIds = new Set(
+                      directMembers
+                        .filter((m) => m.principalType === "user")
+                        .map((m) => m.principalId),
+                    );
+
+                    const pickerId = `part:${groupKey}`;
+                    const isPickerOpen = openPickerKey === pickerId;
+                    const isCollapsed = collapsedScopes[groupKey];
+                    const roleRank = (rl: RoleLevel) =>
+                      rl === "admin" ? 3 : rl === "maintainer" ? 2 : 1;
+                    const inheritedRankMap = new Map<string, number>();
+                    for (const m of inheritedMembers) {
+                      const k = `${m.principalType}:${m.principalId}`;
+                      const r = roleRank(m.roleLevel);
+                      if (r > (inheritedRankMap.get(k) ?? 0)) {
+                        inheritedRankMap.set(k, r);
+                      }
+                    }
+                    const blockedTeamIds = new Set(existingTeamIds);
+                    const blockedUserIds = new Set(existingUserIds);
+                    for (const [k, r] of inheritedRankMap.entries()) {
+                      if (r >= 3 || (r === 2 && !canManageScopeRole(groupKey, "admin"))) {
+                        const [pt, pid] = k.split(":");
+                        if (pt === "team") blockedTeamIds.add(pid);
+                        else blockedUserIds.add(pid);
+                      }
+                    }
+                    const canAddInScope = canManageScopeRole(groupKey, "access");
+                    const rowRightPad =
+                      depth === 0 ? "pr-[32px]" : depth === 1 ? "pr-[21px]" : "pr-2.5";
+
+                    return (
+                      <div
+                        key={groupKey}
+                        className={`space-y-2 rounded-md border border-border-subtle p-2.5 ${containerClass}`}
+                      >
+                        <div className="flex items-center justify-between gap-2">
+                          <button
+                            type="button"
+                            onClick={() => toggleScope(groupKey)}
+                            className="flex min-w-0 items-center gap-1.5 text-left cursor-pointer"
+                          >
+                            {isCollapsed ? (
+                              <ChevronRight className="h-3.5 w-3.5 shrink-0 text-ink-muted" />
+                            ) : (
+                              <ChevronDown className="h-3.5 w-3.5 shrink-0 text-ink-muted" />
+                            )}
+                            <span className="text-xs font-semibold text-ink-primary">{label}</span>
                             {groupState.members.length > 0 && (
                               <Badge tone="blue" className="font-mono">
                                 {groupState.members.length}
                               </Badge>
                             )}
-                          </div>
-                          <p className="text-[11px] text-ink-muted">{meta.subtitle}</p>
+                          </button>
+                          {canAddInScope && (
+                            <Button
+                              type="button"
+                              variant="secondary"
+                              size="sm"
+                              onClick={() => {
+                                if (isCollapsed) {
+                                  setCollapsedScopes((prev) => ({ ...prev, [groupKey]: false }));
+                                }
+                                setOpenPickerKey(isPickerOpen ? null : pickerId);
+                                setPickerQuery("");
+                              }}
+                            >
+                              <Plus className="h-3 w-3" /> Add
+                            </Button>
+                          )}
                         </div>
-                        {canManageSelected && (
-                          <Button
-                            type="button"
-                            variant="secondary"
-                            size="sm"
-                            onClick={() => {
-                              setOpenPickerKey(isPickerOpen ? null : pickerId);
-                              setPickerQuery("");
-                            }}
-                          >
-                            <Plus className="h-3 w-3" /> Add
-                          </Button>
+
+                        {!isCollapsed && (
+                          <>
+                            {(directMembers.length > 0 || inheritedMembers.length > 0) && (
+                              <div className="space-y-1.5">
+                                {inheritedMembers.map((m) => {
+                                  const srcGroupLabel =
+                                    m.inheritedFromGroup === "part" ? "Part" : "Drawing";
+                                  const sourceLabel = m.inheritedFromGroup
+                                    ? m.inheritedFromPartName
+                                      ? `${m.inheritedFromPartName} · ${srcGroupLabel}`
+                                      : srcGroupLabel
+                                    : m.inheritedFromPartName ?? "upstream";
+                                  const displayName =
+                                    m.principalType === "team"
+                                      ? teamPathMap.get(m.principalId) ?? m.principalName
+                                      : m.principalName;
+                                  return (
+                                    <div
+                                      key={m.id}
+                                      className={`flex items-center justify-between gap-2 rounded border border-accent-point/10 bg-accent-point/5 py-1.5 pl-2.5 text-[11px] opacity-85 ${rowRightPad}`}
+                                      title={`Inherited from ${sourceLabel} (read-only)`}
+                                    >
+                                      <div className="flex min-w-0 flex-1 items-center gap-1.5 overflow-hidden">
+                                        {m.principalType === "team" ? (
+                                          <UsersRound className="h-3 w-3 shrink-0 text-accent-blue" />
+                                        ) : (
+                                          <User className="h-3 w-3 shrink-0 text-ink-muted" />
+                                        )}
+                                        <span className="truncate font-medium text-ink-primary">
+                                          {displayName}
+                                        </span>
+                                        {m.principalSubtitle && (
+                                          <span className="truncate font-mono text-[10px] text-ink-muted">
+                                            {m.principalSubtitle}
+                                          </span>
+                                        )}
+                                      </div>
+                                      <div className="flex shrink-0 items-center gap-2 whitespace-nowrap">
+                                        <select
+                                          value={m.roleLevel}
+                                          disabled
+                                          className="w-[92px] cursor-not-allowed rounded border border-border-subtle bg-surface-panel px-1.5 py-0.5 text-[11px] text-ink-primary opacity-60"
+                                        >
+                                          <option value="access">Access</option>
+                                          <option value="maintainer">Maintainer</option>
+                                          <option value="admin">Admin</option>
+                                        </select>
+                                        <label className="flex w-[98px] items-center justify-end gap-1.5 text-[10px] text-ink-muted opacity-60">
+                                          <span>Downstream</span>
+                                          <Switch
+                                            checked={m.includeDownstream}
+                                            disabled
+                                            onChange={() => {}}
+                                          />
+                                        </label>
+                                        <div
+                                          className="flex w-4 items-center justify-center text-ink-muted"
+                                          title={`Inherited from ${sourceLabel}`}
+                                        >
+                                          <Lock className="h-3.5 w-3.5" />
+                                        </div>
+                                      </div>
+                                    </div>
+                                  );
+                                })}
+
+                                {directMembers.map((m) => {
+                                  const canEditThisRow = canManageScopeRole(groupKey, m.roleLevel);
+                                  const inheritedRank =
+                                    inheritedRankMap.get(`${m.principalType}:${m.principalId}`) ?? 0;
+                                  const displayName =
+                                    m.principalType === "team"
+                                      ? teamPathMap.get(m.principalId) ?? m.principalName
+                                      : m.principalName;
+                                  const showAccess =
+                                    m.roleLevel === "access" || inheritedRank < 1;
+                                  const showMaintainer =
+                                    m.roleLevel === "maintainer" || inheritedRank < 2;
+                                  const showAdmin =
+                                    m.roleLevel === "admin" ||
+                                    (inheritedRank < 3 && canManageScopeRole(groupKey, "admin"));
+                                  return (
+                                    <div
+                                      key={m.id}
+                                      className={`flex items-center justify-between gap-2 rounded border border-accent-point/20 bg-accent-point/10 py-1.5 pl-2.5 text-[11px] ${rowRightPad}`}
+                                    >
+                                      <div
+                                        className="flex min-w-0 flex-1 items-center gap-1.5 overflow-hidden"
+                                        title={
+                                          m.principalSubtitle
+                                            ? `${displayName} (${m.principalSubtitle})`
+                                            : displayName
+                                        }
+                                      >
+                                        {m.principalType === "team" ? (
+                                          <UsersRound className="h-3 w-3 shrink-0 text-accent-blue" />
+                                        ) : (
+                                          <User className="h-3 w-3 shrink-0 text-ink-muted" />
+                                        )}
+                                        <span className="truncate font-medium text-ink-primary">
+                                          {displayName}
+                                        </span>
+                                        {m.principalSubtitle && (
+                                          <span className="truncate font-mono text-[10px] text-ink-muted">
+                                            {m.principalSubtitle}
+                                          </span>
+                                        )}
+                                      </div>
+                                      <div className="flex shrink-0 items-center gap-2 whitespace-nowrap">
+                                        <select
+                                          value={m.roleLevel}
+                                          disabled={!canEditThisRow || saving}
+                                          onChange={(e) =>
+                                            void handleChangePartMemberRole(
+                                              groupKey,
+                                              m.principalType,
+                                              m.principalId,
+                                              e.target.value as RoleLevel,
+                                            )
+                                          }
+                                          className={`w-[92px] rounded border border-border-subtle bg-surface-panel px-1.5 py-0.5 text-[11px] text-ink-primary focus:outline-none focus:ring-1 focus:ring-accent-blue ${
+                                            canEditThisRow
+                                              ? "cursor-pointer"
+                                              : "cursor-not-allowed opacity-60"
+                                          }`}
+                                        >
+                                          {showAccess && <option value="access">Access</option>}
+                                          {showMaintainer && (
+                                            <option value="maintainer">Maintainer</option>
+                                          )}
+                                          {showAdmin && <option value="admin">Admin</option>}
+                                        </select>
+                                        <label
+                                          className={`flex w-[98px] items-center justify-end gap-1.5 text-[10px] text-ink-muted ${
+                                            canEditThisRow ? "" : "opacity-60"
+                                          }`}
+                                        >
+                                          <span>Downstream</span>
+                                          <Switch
+                                            checked={m.includeDownstream}
+                                            disabled={!canEditThisRow || saving}
+                                            onChange={(checked) =>
+                                              void handleToggleMemberDownstream(
+                                                groupKey,
+                                                m.principalType,
+                                                m.principalId,
+                                                checked,
+                                              )
+                                            }
+                                          />
+                                        </label>
+                                        <div className="flex w-4 items-center justify-center">
+                                          {canEditThisRow ? (
+                                            <button
+                                              type="button"
+                                              disabled={saving}
+                                              onClick={() =>
+                                                setPendingRemoval({
+                                                  kind: "partMember",
+                                                  groupKey,
+                                                  scopeLabel: label,
+                                                  partName: selectedPart.name,
+                                                  principalType: m.principalType,
+                                                  principalId: m.principalId,
+                                                  displayName,
+                                                })
+                                              }
+                                              className="text-ink-muted hover:text-accent-danger cursor-pointer"
+                                              title="Remove"
+                                            >
+                                              <X className="h-3.5 w-3.5" />
+                                            </button>
+                                          ) : (
+                                            <Lock className="h-3.5 w-3.5 text-ink-muted" />
+                                          )}
+                                        </div>
+                                      </div>
+                                    </div>
+                                  );
+                                })}
+                              </div>
+                            )}
+
+                            {isPickerOpen &&
+                              canAddInScope &&
+                              renderUnifiedPicker(
+                                pickerId,
+                                blockedTeamIds,
+                                blockedUserIds,
+                                false,
+                                (pt, pid) => {
+                                  const inh = inheritedRankMap.get(`${pt}:${pid}`) ?? 0;
+                                  const nextRole: RoleLevel =
+                                    inh >= 2 ? "admin" : inh === 1 ? "maintainer" : "access";
+                                  void handleAddPartGroupMember(groupKey, nextRole, pt, pid);
+                                },
+                              )}
+
+                            {children && <div className="space-y-2 pt-1">{children}</div>}
+                          </>
                         )}
                       </div>
+                    );
+                  };
 
-                      {(directMembers.length > 0 || inheritedMembers.length > 0) && (
-                        <div className="space-y-1.5 pt-1">
-                          {inheritedMembers.map((m) => (
-                            <div
-                              key={m.id}
-                              className="flex items-center justify-between gap-2 rounded border border-border-subtle/70 bg-surface-canvas/50 px-2.5 py-1.5 text-[11px] opacity-85"
-                              title={`Inherited from ${m.inheritedFromPartName ?? "upstream part"} (read-only)`}
-                            >
-                              <div className="flex min-w-0 items-center gap-1.5">
-                                <Lock className="h-3 w-3 shrink-0 text-ink-muted" />
-                                {m.principalType === "team" ? (
-                                  <UsersRound className="h-3 w-3 shrink-0 text-accent-blue" />
-                                ) : (
-                                  <User className="h-3 w-3 shrink-0 text-ink-muted" />
-                                )}
-                                <span className="truncate font-medium text-ink-primary">
-                                  {m.principalType === "team"
-                                    ? teamPathMap.get(m.principalId) ?? m.principalName
-                                    : m.principalName}
-                                </span>
-                                {m.principalSubtitle && (
-                                  <span className="shrink-0 font-mono text-[10px] text-ink-muted">
-                                    {m.principalSubtitle}
-                                  </span>
-                                )}
-                              </div>
-                              <Badge tone="neutral" className="shrink-0 text-[10px]">
-                                from {m.inheritedFromPartName ?? "upstream"}
-                              </Badge>
-                            </div>
-                          ))}
-
-                          {directMembers.map((m) => (
-                            <div
-                              key={m.id}
-                              className="flex items-center justify-between gap-2 rounded border border-border-subtle bg-surface-canvas px-2.5 py-1.5 text-[11px]"
-                            >
-                              <div className="flex min-w-0 items-center gap-1.5">
-                                {m.principalType === "team" ? (
-                                  <UsersRound className="h-3 w-3 shrink-0 text-accent-blue" />
-                                ) : (
-                                  <User className="h-3 w-3 shrink-0 text-ink-muted" />
-                                )}
-                                <span className="truncate font-medium text-ink-primary">
-                                  {m.principalType === "team"
-                                    ? teamPathMap.get(m.principalId) ?? m.principalName
-                                    : m.principalName}
-                                </span>
-                                {m.principalSubtitle && (
-                                  <span className="shrink-0 font-mono text-[10px] text-ink-muted">
-                                    {m.principalSubtitle}
-                                  </span>
-                                )}
-                              </div>
-                              <div className="flex shrink-0 items-center gap-2">
-                                <label className="flex items-center gap-1.5 text-[10px] text-ink-muted">
-                                  <span>Downstream</span>
-                                  <Switch
-                                    checked={m.includeDownstream}
-                                    disabled={!canManageSelected || saving}
-                                    onChange={(checked) =>
-                                      void handleToggleMemberDownstream(
-                                        meta.key,
-                                        m.principalType,
-                                        m.principalId,
-                                        checked,
-                                      )
-                                    }
-                                  />
-                                </label>
-                                {canManageSelected && (
-                                  <button
-                                    type="button"
-                                    disabled={saving}
-                                    onClick={() =>
-                                      void handleRemovePartGroupMember(
-                                        meta.key,
-                                        m.principalType,
-                                        m.principalId,
-                                      )
-                                    }
-                                    className="text-ink-muted hover:text-accent-danger cursor-pointer"
-                                    title="Remove"
-                                  >
-                                    <X className="h-3.5 w-3.5" />
-                                  </button>
-                                )}
-                              </div>
-                            </div>
-                          ))}
-                        </div>
+                  return renderScopeBox(
+                    "part",
+                    "Part",
+                    0,
+                    "bg-surface-panel",
+                    <>
+                      {renderScopeBox(
+                        "drawing",
+                        "Drawing",
+                        1,
+                        "bg-surface-canvas/60",
+                        renderScopeBox("annotset", "Annotset", 2, "bg-surface-panel/80"),
                       )}
-
-                      {isPickerOpen &&
-                        canManageSelected &&
-                        renderUnifiedPicker(
-                          pickerId,
-                          existingTeamIds,
-                          existingUserIds,
-                          !meta.isBaseAccess,
-                          (pt, pid) => void handleAddPartGroupMember(meta.key, pt, pid),
-                        )}
-                    </div>
+                      {renderScopeBox("metrology", "Metrology", 1, "bg-surface-canvas/60")}
+                      {renderScopeBox("measurement", "Measurement", 1, "bg-surface-canvas/60")}
+                    </>,
                   );
-                })}
-              </div>
+                })()}
+              </>
             )}
           </div>
         </div>
       )}
+
+      <Modal
+        open={pendingRemoval !== null}
+        onClose={() => {
+          if (!saving) setPendingRemoval(null);
+        }}
+        title={
+          pendingRemoval?.kind === "part" ? "Confirm Part Deletion" : "Confirm Permission Removal"
+        }
+      >
+        {pendingRemoval && (
+          <div className="space-y-4">
+            <p className="text-xs leading-relaxed text-ink-secondary">
+              {pendingRemoval.kind === "part" ? (
+                <>
+                  Delete part{" "}
+                  <span className="font-mono font-semibold text-ink-primary">
+                    {pendingRemoval.partName}
+                  </span>
+                  ? Child parts will be re-attached to its parent.
+                </>
+              ) : pendingRemoval.kind === "projectMember" ? (
+                <>
+                  Remove{" "}
+                  <span className="font-semibold text-ink-primary">
+                    {pendingRemoval.displayName}
+                  </span>{" "}
+                  from <span className="font-semibold text-ink-primary">Project Admin</span>?
+                </>
+              ) : (
+                <>
+                  Remove{" "}
+                  <span className="font-semibold text-ink-primary">
+                    {pendingRemoval.displayName}
+                  </span>{" "}
+                  from{" "}
+                  <span className="font-semibold text-ink-primary">
+                    {pendingRemoval.scopeLabel}
+                  </span>{" "}
+                  on{" "}
+                  <span className="font-mono font-semibold text-ink-primary">
+                    {pendingRemoval.partName}
+                  </span>
+                  ?
+                </>
+              )}
+            </p>
+            <div className="flex justify-end gap-2">
+              <Button
+                type="button"
+                variant="secondary"
+                disabled={saving}
+                onClick={() => setPendingRemoval(null)}
+              >
+                Cancel
+              </Button>
+              <Button
+                type="button"
+                variant="danger"
+                disabled={saving}
+                onClick={() => void confirmPendingRemoval()}
+              >
+                {saving
+                  ? "Removing..."
+                  : pendingRemoval.kind === "part"
+                    ? "Delete"
+                    : "Remove"}
+              </Button>
+            </div>
+          </div>
+        )}
+      </Modal>
     </div>
   );
 }

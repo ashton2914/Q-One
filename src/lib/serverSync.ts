@@ -47,6 +47,8 @@ export interface ServerUnitSummary {
   updatedBy: string;
 }
 
+export type ServerModuleAccessLevel = "none" | "access" | "maintainer" | "admin";
+
 export interface ServerPartCapabilities {
   canView: boolean;
   canManageParts: boolean;
@@ -55,6 +57,10 @@ export interface ServerPartCapabilities {
   canManageMetrology: boolean;
   canManageMeasurements: boolean;
   canEditContents: boolean;
+  drawingRole?: ServerModuleAccessLevel;
+  annotsetRole?: ServerModuleAccessLevel;
+  metrologyRole?: ServerModuleAccessLevel;
+  measurementRole?: ServerModuleAccessLevel;
 }
 
 export interface ServerProjectOutline {

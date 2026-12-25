@@ -100,6 +100,8 @@ export interface BackupConfig {
   retainCount: number;
 }
 
+export type ModuleAccessLevel = "none" | "access" | "maintainer" | "admin";
+
 export interface PartCapabilities {
   canManageParts: boolean;
   canManageDrawings: boolean;
@@ -108,6 +110,10 @@ export interface PartCapabilities {
   canManageMeasurements: boolean;
   canEditContents: boolean;
   canView: boolean;
+  drawingRole?: ModuleAccessLevel;
+  annotsetRole?: ModuleAccessLevel;
+  metrologyRole?: ModuleAccessLevel;
+  measurementRole?: ModuleAccessLevel;
 }
 
 export type EffectivePartCaps = PartCapabilities;
@@ -129,14 +135,17 @@ export interface TeamSummary {
 }
 
 export type PartGroupKey =
-  | "access"
-  | "part_admin"
-  | "drawing_admin"
-  | "annotset_admin"
-  | "metrology_admin"
-  | "measurement_admin";
+  | "part"
+  | "drawing"
+  | "annotset"
+  | "metrology"
+  | "measurement";
 
-export type ProjectGroupKey = "project_access" | "project_admin";
+export type PartRoleLevel = "access" | "admin";
+export type ModuleRoleLevel = "maintainer" | "admin";
+export type RoleLevel = PartRoleLevel | ModuleRoleLevel;
+
+export type ProjectGroupKey = "project_admin";
 
 export interface PartGroupMemberEntry {
   id: string;
@@ -144,10 +153,12 @@ export interface PartGroupMemberEntry {
   principalId: string;
   principalName: string;
   principalSubtitle?: string | null;
+  roleLevel: RoleLevel;
   includeDownstream: boolean;
   inherited: boolean;
   inheritedFromPartId?: string | null;
   inheritedFromPartName?: string | null;
+  inheritedFromGroup?: PartGroupKey | null;
 }
 
 export interface PartGroupState {

@@ -1370,7 +1370,7 @@ export default function App() {
     if (activePartId && remotePartCaps[activePartId]) {
       return remotePartCaps[activePartId];
     }
-    if (remoteSession.projectSummary.isProjectAdmin) {
+    if (remoteSession.user.isServerAdmin) {
       return {
         canView: true,
         canManageParts: true,
@@ -1379,6 +1379,25 @@ export default function App() {
         canManageMetrology: true,
         canManageMeasurements: true,
         canEditContents: true,
+        drawingRole: "admin",
+        annotsetRole: "admin",
+        metrologyRole: "admin",
+        measurementRole: "admin",
+      };
+    }
+    if (remoteSession.projectSummary.isProjectAdmin) {
+      return {
+        canView: true,
+        canManageParts: true,
+        canManageDrawings: false,
+        canManageAnnotsets: false,
+        canManageMetrology: false,
+        canManageMeasurements: false,
+        canEditContents: false,
+        drawingRole: "none",
+        annotsetRole: "none",
+        metrologyRole: "none",
+        measurementRole: "none",
       };
     }
     return null;
