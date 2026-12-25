@@ -1640,6 +1640,7 @@ async fn dispatch_authed_rpc(
                     "enabled": cfg.auto_backup_enabled,
                     "intervalHours": cfg.auto_backup_interval_hours,
                     "retainCount": cfg.auto_backup_retain_count,
+                    "includeProjects": cfg.auto_backup_include_projects,
                 }
             }))
         }
@@ -1647,7 +1648,17 @@ async fn dispatch_authed_rpc(
             if !user.is_server_admin {
                 return RpcInnerResponse::err(403, "Server Admin required.");
             }
-            match create_backup(&state.db, &state.project_locks, &data_dir, "manual", None).await {
+            let include_projects = params["includeProjects"].as_bool().unwrap_or(true);
+            match create_backup(
+                &state.db,
+                &state.project_locks,
+                &data_dir,
+                "manual",
+                None,
+                include_projects,
+            )
+            .await
+            {
                 Ok(entry) => RpcInnerResponse::ok(serde_json::to_value(entry).unwrap()),
                 Err(e) => RpcInnerResponse::err(500, e),
             }
@@ -1846,9 +1857,13 @@ async fn dispatch_authed_rpc(
             let interval_hours = params["intervalHours"].as_u64().unwrap_or(24).clamp(1, 720) as u32;
             let retain_count = params["retainCount"].as_u64().unwrap_or(7).clamp(1, 100) as u32;
             let mut cfg = state.config.write().await;
+            let include_projects = params["includeProjects"]
+                .as_bool()
+                .unwrap_or(cfg.auto_backup_include_projects);
             cfg.auto_backup_enabled = enabled;
             cfg.auto_backup_interval_hours = interval_hours;
             cfg.auto_backup_retain_count = retain_count;
+            cfg.auto_backup_include_projects = include_projects;
             let cfg_path = default_config_path(&cfg.data_dir);
             if let Err(e) = save_config(&cfg_path, &cfg) {
                 return RpcInnerResponse::err(500, e);
@@ -1857,6 +1872,7 @@ async fn dispatch_authed_rpc(
                 "enabled": cfg.auto_backup_enabled,
                 "intervalHours": cfg.auto_backup_interval_hours,
                 "retainCount": cfg.auto_backup_retain_count,
+                "includeProjects": cfg.auto_backup_include_projects,
             }))
         }
         "admin.updateNetworkConfig" => {

@@ -92,12 +92,14 @@ export interface BackupEntry {
   sizeBytes: number;
   createdAt: string;
   trigger: string;
+  includeProjects?: boolean;
 }
 
 export interface BackupConfig {
   enabled: boolean;
   intervalHours: number;
   retainCount: number;
+  includeProjects?: boolean;
 }
 
 export type ModuleAccessLevel = "none" | "access" | "maintainer" | "admin";

@@ -33,7 +33,9 @@ export function SettingsView({
     enabled: false,
     intervalHours: 24,
     retainCount: 7,
+    includeProjects: true,
   });
+  const [manualIncludeProjects, setManualIncludeProjects] = useState(true);
   const [backupNotice, setBackupNotice] = useState<string | null>(null);
   const [backupBusy, setBackupBusy] = useState(false);
   const [backupProgress, setBackupProgress] = useState<{ label: string; done: number; total: number } | null>(null);
@@ -73,6 +75,7 @@ export function SettingsView({
         enabled: next.enabled,
         intervalHours: next.intervalHours,
         retainCount: next.retainCount,
+        includeProjects: next.includeProjects ?? true,
       });
       if (res.status !== 200 || !res.result) {
         setError(res.error ?? "Failed to update backup schedule.");
@@ -92,7 +95,9 @@ export function SettingsView({
     setBackupNotice(null);
     setBackupBusy(true);
     try {
-      const res = await client.call<BackupEntry>("admin.backup.create");
+      const res = await client.call<BackupEntry>("admin.backup.create", {
+        includeProjects: manualIncludeProjects,
+      });
       if (res.status !== 200 || !res.result) {
         setError(res.error ?? "Failed to create backup.");
         return;
@@ -446,14 +451,14 @@ export function SettingsView({
           Backup &amp; Restore
         </h3>
         <div className="divide-y divide-border-subtle rounded-lg border border-border-subtle bg-surface-chrome">
-          <div className="flex flex-wrap items-center justify-between gap-4 px-4 py-3">
-            <div>
-              <div className="text-xs font-medium text-ink-primary">Automatic Backups</div>
-              <div className="text-[11px] text-ink-muted">
-                Periodically snapshot database, configuration, identity key, and all project blobs
+          <div className="space-y-3 px-4 py-3">
+            <div className="flex items-center justify-between gap-4">
+              <div>
+                <div className="text-xs font-medium text-ink-primary">Automatic Backups</div>
+                <div className="text-[11px] text-ink-muted">
+                  Periodically snapshot database, configuration, identity key, and optional project blobs
+                </div>
               </div>
-            </div>
-            <div className="flex flex-wrap items-center gap-2">
               <Switch
                 checked={backupConfig.enabled}
                 disabled={backupBusy}
@@ -464,37 +469,66 @@ export function SettingsView({
                   void handleSaveBackupConfig(updated);
                 }}
               />
-              <Input
-                type="number"
-                min={1}
-                max={720}
-                value={String(backupConfig.intervalHours)}
-                disabled={backupBusy}
-                onChange={(e) =>
-                  setBackupConfig((prev) => ({
-                    ...prev,
-                    intervalHours: Math.max(1, Number(e.target.value) || 24),
-                  }))
-                }
-                className="w-20 font-mono"
-                title="Interval (hours)"
-              />
-              <span className="text-[11px] text-ink-muted">h · keep</span>
-              <Input
-                type="number"
-                min={1}
-                max={100}
-                value={String(backupConfig.retainCount)}
-                disabled={backupBusy}
-                onChange={(e) =>
-                  setBackupConfig((prev) => ({
-                    ...prev,
-                    retainCount: Math.max(1, Number(e.target.value) || 7),
-                  }))
-                }
-                className="w-16 font-mono"
-                title="Retain count"
-              />
+            </div>
+
+            <div className="flex flex-wrap items-center justify-between gap-3 border-t border-border-subtle/60 pt-2.5">
+              <div className="flex flex-wrap items-center gap-3 text-xs text-ink-muted">
+                <label className="flex items-center gap-1.5">
+                  <span>Every</span>
+                  <input
+                    type="number"
+                    min={1}
+                    max={720}
+                    value={String(backupConfig.intervalHours)}
+                    disabled={backupBusy}
+                    onChange={(e) =>
+                      setBackupConfig((prev) => ({
+                        ...prev,
+                        intervalHours: Math.max(1, Number(e.target.value) || 24),
+                      }))
+                    }
+                    className="h-7 w-16 rounded-md border border-border-control bg-surface-canvas px-2 font-mono text-xs text-ink-primary focus:border-border-focus focus:outline-none disabled:opacity-50"
+                    title="Interval (hours)"
+                  />
+                  <span>h</span>
+                </label>
+
+                <label className="flex items-center gap-1.5">
+                  <span>Keep</span>
+                  <input
+                    type="number"
+                    min={1}
+                    max={100}
+                    value={String(backupConfig.retainCount)}
+                    disabled={backupBusy}
+                    onChange={(e) =>
+                      setBackupConfig((prev) => ({
+                        ...prev,
+                        retainCount: Math.max(1, Number(e.target.value) || 7),
+                      }))
+                    }
+                    className="h-7 w-14 rounded-md border border-border-control bg-surface-canvas px-2 font-mono text-xs text-ink-primary focus:border-border-focus focus:outline-none disabled:opacity-50"
+                    title="Retain count"
+                  />
+                </label>
+
+                <span className="h-4 w-px bg-border-subtle" />
+
+                <label className="flex items-center gap-1.5 cursor-pointer">
+                  <Switch
+                    checked={backupConfig.includeProjects !== false}
+                    disabled={backupBusy}
+                    label="Include projects &amp; permissions"
+                    onChange={(next) => {
+                      const updated = { ...backupConfig, includeProjects: next };
+                      setBackupConfig(updated);
+                      void handleSaveBackupConfig(updated);
+                    }}
+                  />
+                  <span>Include projects</span>
+                </label>
+              </div>
+
               <Button
                 type="button"
                 variant="secondary"
@@ -511,10 +545,28 @@ export function SettingsView({
             <div>
               <div className="text-xs font-medium text-ink-primary">Manual Backup &amp; Upload</div>
               <div className="text-[11px] text-ink-muted">
-                Create a full server snapshot or upload a <span className="font-mono">.qone-backup.zip</span> archive
+                Create a server snapshot or upload a <span className="font-mono">.qone-backup.zip</span> archive
               </div>
             </div>
-            <div className="flex items-center gap-2">
+            <div className="flex flex-wrap items-center gap-2.5">
+              <label className="flex items-center gap-1.5 text-xs text-ink-muted cursor-pointer">
+                <Switch
+                  checked={manualIncludeProjects}
+                  disabled={backupBusy}
+                  label="Include project files &amp; permissions"
+                  onChange={setManualIncludeProjects}
+                />
+                <span>Include projects</span>
+              </label>
+              <Button
+                type="button"
+                variant="primary"
+                disabled={backupBusy}
+                onClick={() => void handleCreateBackup()}
+              >
+                <Archive className="h-3.5 w-3.5" /> Create Backup
+              </Button>
+              <span className="h-4 w-px bg-border-subtle" />
               <input
                 ref={uploadInputRef}
                 type="file"
@@ -533,14 +585,6 @@ export function SettingsView({
                 onClick={() => uploadInputRef.current?.click()}
               >
                 <Upload className="h-3.5 w-3.5" /> Upload Backup
-              </Button>
-              <Button
-                type="button"
-                variant="primary"
-                disabled={backupBusy}
-                onClick={() => void handleCreateBackup()}
-              >
-                <Archive className="h-3.5 w-3.5" /> Create Backup
               </Button>
             </div>
           </div>
@@ -590,6 +634,9 @@ export function SettingsView({
                       </span>
                       <Badge tone={b.trigger === "auto" ? "blue" : b.trigger === "pre-restore" ? "amber" : "neutral"}>
                         {b.trigger}
+                      </Badge>
+                      <Badge tone={b.includeProjects === false ? "amber" : "emerald"}>
+                        {b.includeProjects === false ? "Config Only" : "Full"}
                       </Badge>
                     </div>
                     <div className="mt-0.5 font-mono text-[11px] text-ink-muted">
@@ -642,10 +689,19 @@ export function SettingsView({
         {restoreConfirm && (
           <div className="space-y-4">
             <p className="text-xs text-ink-secondary">
-              Restore database, configuration, and all project files from{" "}
+              Restore database and configuration
+              {restoreConfirm.includeProjects !== false ? ", and all project files" : ""} from{" "}
               <span className="font-mono text-ink-primary">{restoreConfirm.filename}</span>? A
               pre-restore safety backup will be created automatically before overwriting live data.
             </p>
+            {restoreConfirm.includeProjects === false && (
+              <div className="rounded-md border border-amber-500/30 bg-amber-500/10 px-3 py-2 text-xs text-amber-300">
+                This is a <span className="font-semibold">Config Only</span> backup (excludes
+                project files and project-internal permissions). Restoring it will replace the
+                live project list with an empty project list, while preserving users, teams, and
+                server settings.
+              </div>
+            )}
             <div className="flex justify-end gap-2">
               <Button
                 type="button"
