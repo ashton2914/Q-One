@@ -3,6 +3,7 @@ import type { MetrologyFigure } from "../../types/project";
 import {
   METROLOGY_FIGURE_ASPECT_RATIO,
   adjustMidlineEndpointOffset,
+  buildPlanePolygonFromPoints,
   computeContentFrameFromView,
   computeDefaultFitFrame,
   computeFigureFitFractions,
@@ -16,6 +17,7 @@ import {
   fitCircleFromPoints,
   fitEllipseFromPoints,
   fitLineFromPoints,
+  getPlaneCentroid,
   isNormalizedPointVisibleInFigure,
   isValidMetrologyFigureFrame,
   recomputeAssociatedGeometry,
@@ -690,5 +692,66 @@ describe("metrology CAD geometry engine", () => {
     expect(defaultFrame.x1).toBeGreaterThan(1);
     expect(defaultFrame.y0).toBeLessThan(0);
     expect(defaultFrame.y1).toBeGreaterThan(1);
+  });
+
+  it("builds non-self-intersecting plane polygons from 3+ points and recomputes on move (#322)", () => {
+    // Rejects <3 points or collinear points
+    expect(buildPlanePolygonFromPoints([{ x: 0.1, y: 0.1 }, { x: 0.5, y: 0.5 }])).toBeNull();
+    expect(
+      buildPlanePolygonFromPoints([
+        { x: 0.1, y: 0.1 },
+        { x: 0.3, y: 0.3 },
+        { x: 0.5, y: 0.5 },
+      ]),
+    ).toBeNull();
+
+    // Bowtie order gets sorted into simple quad
+    const bowtie = [
+      { x: 0.2, y: 0.2 },
+      { x: 0.6, y: 0.6 },
+      { x: 0.6, y: 0.2 },
+      { x: 0.2, y: 0.6 },
+    ];
+    const quad = buildPlanePolygonFromPoints(bowtie, 1, true);
+    expect(quad).toHaveLength(4);
+    const centroid = getPlaneCentroid(quad!);
+    expect(centroid.x).toBeCloseTo(0.4, 4);
+    expect(centroid.y).toBeCloseTo(0.4, 4);
+
+    // Recomputes plane vertices when a source point moves
+    const fig: MetrologyFigure = {
+      id: "fig-p",
+      title: "Plane Fig",
+      sourceKind: "image",
+      view: { zoomFactor: 1, panX: 0, panY: 0 },
+      points: [
+        { id: "p1", name: "P1", x: 0.1, y: 0.1 },
+        { id: "p2", name: "P2", x: 0.5, y: 0.1 },
+        { id: "p3", name: "P3", x: 0.5, y: 0.5 },
+      ],
+      lines: [],
+      planes: [
+        {
+          id: "pl1",
+          name: "PL1",
+          vertices: [
+            { x: 0.1, y: 0.1 },
+            { x: 0.5, y: 0.1 },
+            { x: 0.5, y: 0.5 },
+          ],
+          sourcePointIds: ["p1", "p2", "p3"],
+        },
+      ],
+      locked: false,
+    };
+
+    const translated = translateFigureSelection(
+      fig,
+      new Set(["point:p3"]),
+      0.1,
+      0.1,
+      1,
+    );
+    expect(translated.planes?.[0].vertices).toContainEqual({ x: 0.6, y: 0.6 });
   });
 });

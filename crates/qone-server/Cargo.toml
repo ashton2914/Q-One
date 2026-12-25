@@ -1,6 +1,6 @@
 [package]
 name = "qone-server"
-version = "0.1.2"
+version = "0.2.0"
 description = "Standalone single-binary collaboration server for Q-One"
 authors = ["Q-One"]
 license = "MIT"

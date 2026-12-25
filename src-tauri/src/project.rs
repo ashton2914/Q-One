@@ -800,6 +800,11 @@ pub fn clear_project_password(
     clear_project_password_inner(&win_state)
 }
 
+#[tauri::command]
+pub fn export_binary_file(path: String, bytes: Vec<u8>) -> Result<(), String> {
+    std::fs::write(&path, &bytes).map_err(|e| format!("Failed to write file: {e}"))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1674,6 +1679,10 @@ mod tests {
                         y: 0.31,
                         ref_point_id: None,
                         ref_drawing_point_id: None,
+                        coord_x: None,
+                        coord_y: None,
+                        coord_z: None,
+                        notes: None,
                     }],
                     lines: vec![MetrologyAuxLine {
                         id: "ln-1".to_string(),
@@ -1707,6 +1716,7 @@ mod tests {
                         rotation_deg: 25.0,
                         source_point_ids: vec![],
                     }],
+                    planes: vec![],
                     locked: true,
                     needs_review: Some(false),
                 }],
@@ -1730,6 +1740,7 @@ mod tests {
                     lines: vec![],
                     circles: vec![],
                     ellipses: vec![],
+                    planes: vec![],
                     locked: false,
                     needs_review: None,
                 }],
@@ -1900,6 +1911,10 @@ mod tests {
             y: 0.5,
             ref_point_id: Some("pt-1".to_string()),
             ref_drawing_point_id: None,
+            coord_x: None,
+            coord_y: None,
+            coord_z: None,
+            notes: None,
         };
         let ref_mtd_json = serde_json::to_string(&ref_mtd).unwrap();
         assert!(ref_mtd_json.contains("\"refPointId\":\"pt-1\""));
@@ -1916,6 +1931,10 @@ mod tests {
             y: 0.9,
             ref_point_id: None,
             ref_drawing_point_id: Some("dim-pt-1".to_string()),
+            coord_x: None,
+            coord_y: None,
+            coord_z: None,
+            notes: None,
         };
         let ref_drw_json = serde_json::to_string(&ref_drw).unwrap();
         assert!(ref_drw_json.contains("\"refDrawingPointId\":\"dim-pt-1\""));

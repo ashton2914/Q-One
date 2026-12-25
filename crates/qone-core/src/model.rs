@@ -476,6 +476,14 @@ pub struct MetrologyPoint {
     pub ref_point_id: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub ref_drawing_point_id: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub coord_x: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub coord_y: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub coord_z: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub notes: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
@@ -528,6 +536,24 @@ pub struct MetrologyEllipse {
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 #[serde(rename_all = "camelCase")]
+pub struct MetrologyPlaneVertex {
+    pub x: f64,
+    pub y: f64,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct MetrologyPlane {
+    pub id: String,
+    pub name: String,
+    #[serde(default)]
+    pub vertices: Vec<MetrologyPlaneVertex>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub source_point_ids: Vec<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
 pub struct MetrologyFigure {
     pub id: String,
     #[serde(default)]
@@ -548,6 +574,8 @@ pub struct MetrologyFigure {
     pub circles: Vec<MetrologyCircle>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub ellipses: Vec<MetrologyEllipse>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub planes: Vec<MetrologyPlane>,
     #[serde(default)]
     pub locked: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -855,5 +883,41 @@ mod tests {
         let roundtripped: MetrologyDimensionEntry =
             serde_json::from_str(&serde_json::to_string(&entry).unwrap()).unwrap();
         assert_eq!(roundtripped, entry);
+    }
+
+    #[test]
+    fn roundtrips_metrology_point_coords_notes_and_planes() {
+        let raw = r#"{
+            "id": "fig-plane",
+            "title": "Top View",
+            "sourceKind": "image",
+            "assetId": "ast-1",
+            "view": {"zoomFactor": 1.0, "panX": 0.0, "panY": 0.0},
+            "points": [
+                {"id": "p1", "name": "P1", "x": 0.1, "y": 0.2, "coordX": "10.5", "coordY": "20.0", "coordZ": "0.0", "notes": "Datum A"},
+                {"id": "p2", "name": "P2", "x": 0.5, "y": 0.2},
+                {"id": "p3", "name": "P3", "x": 0.5, "y": 0.6}
+            ],
+            "lines": [],
+            "planes": [
+                {"id": "pl1", "name": "PL1", "vertices": [{"x": 0.1, "y": 0.2}, {"x": 0.5, "y": 0.2}, {"x": 0.5, "y": 0.6}], "sourcePointIds": ["p1", "p2", "p3"]}
+            ],
+            "locked": false
+        }"#;
+
+        let fig: MetrologyFigure =
+            serde_json::from_str(raw).expect("figure with planes and xyz/notes should deserialize");
+        assert_eq!(fig.points[0].coord_x.as_deref(), Some("10.5"));
+        assert_eq!(fig.points[0].coord_y.as_deref(), Some("20.0"));
+        assert_eq!(fig.points[0].coord_z.as_deref(), Some("0.0"));
+        assert_eq!(fig.points[0].notes.as_deref(), Some("Datum A"));
+        assert_eq!(fig.points[1].coord_x, None);
+        assert_eq!(fig.planes.len(), 1);
+        assert_eq!(fig.planes[0].vertices.len(), 3);
+        assert_eq!(fig.planes[0].source_point_ids, vec!["p1", "p2", "p3"]);
+
+        let roundtripped: MetrologyFigure =
+            serde_json::from_str(&serde_json::to_string(&fig).unwrap()).unwrap();
+        assert_eq!(roundtripped, fig);
     }
 }
