@@ -828,6 +828,51 @@ fn build_drawing_part_map(parts: &[Part]) -> HashMap<String, String> {
     map
 }
 
+fn augment_drawing_part_map_from_units(
+    db: &Db,
+    keychain: &KeychainState,
+    project_id: &str,
+    drw_map: &mut HashMap<String, String>,
+) -> Result<(), String> {
+    let rows: Vec<(String, Vec<u8>, bool)> = {
+        let conn = db.conn.lock().map_err(|_| "DB lock poisoned".to_string())?;
+        let mut stmt = conn
+            .prepare(
+                "SELECT unit_key, payload_json, is_smk_encrypted
+                 FROM project_units WHERE project_id = ?1 AND unit_key LIKE 'drawing:%'",
+            )
+            .map_err(|e| e.to_string())?;
+        let mapped = stmt
+            .query_map(params![project_id], |r| {
+                Ok((
+                    r.get::<_, String>(0)?,
+                    r.get::<_, Vec<u8>>(1)?,
+                    r.get::<_, i64>(2)? != 0,
+                ))
+            })
+            .map_err(|e| e.to_string())?;
+        mapped
+            .collect::<Result<Vec<_>, _>>()
+            .map_err(|e| e.to_string())?
+    };
+    for (ukey, blob, is_enc) in rows {
+        let Some(drw_id) = ukey.strip_prefix("drawing:") else {
+            continue;
+        };
+        if drw_map.contains_key(drw_id) {
+            continue;
+        }
+        if let Ok(val) = decode_unit_payload(keychain, &blob, is_enc) {
+            if let Some(pid) = val.get("partId").and_then(|v| v.as_str()) {
+                if !pid.is_empty() {
+                    drw_map.insert(drw_id.to_string(), pid.to_string());
+                }
+            }
+        }
+    }
+    Ok(())
+}
+
 pub fn load_all_parts(
     db: &Db,
     keychain: &KeychainState,
@@ -936,7 +981,8 @@ pub fn get_unit(
         let filtered = filter_parts_rooted_subtree(&all_parts, &caps);
         payload = serde_json::to_value(filtered).map_err(|e| e.to_string())?;
     } else if has_acls && !is_pa {
-        let drw_map = build_drawing_part_map(&all_parts);
+        let mut drw_map = build_drawing_part_map(&all_parts);
+        augment_drawing_part_map_from_units(db, keychain, project_id, &mut drw_map)?;
         if let Some(pid) = resolve_unit_part_id(unit_key, Some(&payload), &drw_map) {
             if !caps.get(&pid).is_some_and(|c| can_view_unit(unit_key, c)) {
                 return Err("Forbidden: module access required.".to_string());
@@ -1371,14 +1417,18 @@ pub async fn commit_unit(
     let has_acls = project_has_part_acls(db, project_id).map_err(CommitError::Other)?;
     let via_part_acl = user_has_any_part_access(db, project_id, &actor.user_id).map_err(CommitError::Other)?;
     let is_pa = is_effective_project_admin(db, project_id, actor).map_err(CommitError::Other)?;
+    let mut resolved_target_pid: Option<String> = None;
     if actor.is_server_admin || is_pa || has_acls || via_part_acl {
         let (_, all_parts) = load_all_parts(db, keychain, project_id).map_err(CommitError::Other)?;
         let caps = resolve_project_part_caps(db, project_id, actor, &all_parts)
             .map_err(CommitError::Other)?;
-        let drw_map = build_drawing_part_map(&all_parts);
+        let mut drw_map = build_drawing_part_map(&all_parts);
+        augment_drawing_part_map_from_units(db, keychain, project_id, &mut drw_map)
+            .map_err(CommitError::Other)?;
         let target_pid = authoritative_part_id
             .clone()
             .or_else(|| resolve_unit_part_id(unit_key, Some(&new_payload), &drw_map));
+        resolved_target_pid = target_pid.clone();
         let part_caps = if actor.is_server_admin {
             Some(EffectivePartCaps::all())
         } else {
@@ -1553,6 +1603,57 @@ pub async fn commit_unit(
         }
     }
 
+    if let SyncUnitKind::Drawing(ref drw_id) = kind {
+        if let Some(ref target_part_id) = resolved_target_pid.clone().or_else(|| {
+            new_payload
+                .get("partId")
+                .and_then(|v| v.as_str())
+                .filter(|s| !s.is_empty())
+                .map(str::to_string)
+        }) {
+            let pt_row: Option<(Vec<u8>, bool)> = tx
+                .query_row(
+                    "SELECT payload_json, is_smk_encrypted FROM project_units WHERE project_id = ?1 AND unit_key = 'part_tree'",
+                    params![project_id],
+                    |r| Ok((r.get(0)?, r.get::<_, i64>(1)? != 0)),
+                )
+                .optional()
+                .map_err(|e| CommitError::Other(e.to_string()))?;
+            if let Some((pt_blob, pt_enc)) = pt_row {
+                if let Ok(pt_val) = decode_unit_payload(keychain, &pt_blob, pt_enc) {
+                    if let Ok(mut parts) =
+                        serde_json::from_value::<Vec<qone_core::model::Part>>(pt_val)
+                    {
+                        let already_registered =
+                            parts.iter().any(|p| p.drawing_ids.iter().any(|id| id == drw_id));
+                        if !already_registered {
+                            let mut changed = false;
+                            for part in &mut parts {
+                                if part.id == *target_part_id {
+                                    part.drawing_ids.push(drw_id.clone());
+                                    changed = true;
+                                    break;
+                                }
+                            }
+                            if changed {
+                                let next_val = serde_json::to_value(&parts)
+                                    .map_err(|e| CommitError::Other(e.to_string()))?;
+                                let (next_bytes, next_enc) =
+                                    encode_unit_payload(keychain, enc_mode, &next_val)
+                                        .map_err(CommitError::Other)?;
+                                tx.execute(
+                                    "UPDATE project_units SET version = version + 1, updated_at = ?1, updated_by = ?2, payload_json = ?3, is_smk_encrypted = ?4 WHERE project_id = ?5 AND unit_key = 'part_tree'",
+                                    params![now, actor.username, next_bytes, next_enc as i64, project_id],
+                                )
+                                .map_err(|e| CommitError::Other(e.to_string()))?;
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
     tx.execute(
         "UPDATE projects SET updated_at = ?1 WHERE id = ?2",
         params![now, project_id],
@@ -1672,7 +1773,9 @@ pub async fn delete_unit(
         let (_, all_parts) = load_all_parts(db, keychain, project_id).map_err(CommitError::Other)?;
         let caps = resolve_project_part_caps(db, project_id, actor, &all_parts)
             .map_err(CommitError::Other)?;
-        let drw_map = build_drawing_part_map(&all_parts);
+        let mut drw_map = build_drawing_part_map(&all_parts);
+        augment_drawing_part_map_from_units(db, keychain, project_id, &mut drw_map)
+            .map_err(CommitError::Other)?;
         let target_pid = authoritative_part_id
             .clone()
             .or_else(|| resolve_unit_part_id(unit_key, Some(&snap), &drw_map));
@@ -3075,7 +3178,9 @@ pub async fn get_blob(
         }
         if has_acls && !ctx.is_project_admin && archive_path.starts_with("drawings/") {
             let mut allowed_drawing = false;
-            let drw_map = build_drawing_part_map(&all_parts);
+            let mut drw_map = build_drawing_part_map(&all_parts);
+            augment_drawing_part_map_from_units(db, keychain, project_id, &mut drw_map)
+                .map_err(CommitError::Other)?;
             let rows: Vec<(String, Vec<u8>, bool)> = {
                 let conn = db.conn.lock().map_err(|_| CommitError::Other("DB lock poisoned".into()))?;
                 let mut stmt = conn
@@ -3092,8 +3197,14 @@ pub async fn get_blob(
                 if let Ok(val) = decode_unit_payload(keychain, &blob, is_enc) {
                     if val.get("archivePath").and_then(|v| v.as_str()) == Some(archive_path) {
                         if let Some(drw_id) = ukey.strip_prefix("drawing:") {
-                            if let Some(pid) = drw_map.get(drw_id) {
-                                if caps.get(pid).is_some_and(|c| {
+                            let resolved_pid = drw_map.get(drw_id).cloned().or_else(|| {
+                                val.get("partId")
+                                    .and_then(|v| v.as_str())
+                                    .filter(|s| !s.is_empty())
+                                    .map(str::to_string)
+                            });
+                            if let Some(pid) = resolved_pid {
+                                if caps.get(&pid).is_some_and(|c| {
                                     c.drawing_role >= ModuleAccessLevel::Access
                                         || c.annotset_role >= ModuleAccessLevel::Access
                                 }) {
@@ -3503,5 +3614,132 @@ mod tests {
             read_qone_with_password(&bob_export, Some("bob-export-pw")).unwrap();
         assert_eq!(opened.measurements[0].name, "CPK Updated");
         assert!(!get_audit_logs(&db, &pid, &bob, 10).unwrap().is_empty());
+    }
+
+    #[tokio::test]
+    async fn part_admin_can_upload_new_drawing_and_edit_its_annotset() {
+        let dir = tempdir().unwrap();
+        let db = Db::open(dir.path()).unwrap();
+        let kc = KeychainState::default();
+        let locks = ProjectLocks::default();
+
+        let root_id = create_admin(&db, &kc, "root", "Root", "pw").unwrap();
+        let part_admin_id = create_user(&db, &kc, "ashton", "Ashton", None, "pw", false).unwrap();
+        let root = AuthenticatedUser {
+            user_id: root_id,
+            username: "root".to_string(),
+            display_name: "Root".to_string(),
+            is_server_admin: true,
+            must_change_password: false,
+        };
+        let ashton = AuthenticatedUser {
+            user_id: part_admin_id.clone(),
+            username: "ashton".to_string(),
+            display_name: "Ashton".to_string(),
+            is_server_admin: false,
+            must_change_password: false,
+        };
+
+        let project_id = create_empty_project(&db, &kc, dir.path(), "Drw Reg Test", &root).unwrap();
+        let parts = vec![serde_json::json!({
+            "id": "part-assy",
+            "parentId": null,
+            "name": "Assembly",
+            "partNumber": "D001",
+            "revision": "A",
+            "notes": "",
+            "drawingIds": []
+        })];
+        commit_unit(
+            &db,
+            &kc,
+            &locks,
+            &project_id,
+            "part_tree",
+            1,
+            None,
+            ProjectAction::EditPartTree,
+            serde_json::Value::Array(parts),
+            "Add Assembly part",
+            &root,
+        )
+        .await
+        .unwrap();
+
+        let parents = HashMap::from([("part-assy".to_string(), None)]);
+        crate::part_rbac::add_part_group_member(
+            &db,
+            &kc,
+            &project_id,
+            "part-assy",
+            "part",
+            "admin",
+            "user",
+            &part_admin_id,
+            false,
+            &parents,
+        )
+        .unwrap();
+
+        let drw_payload = serde_json::json!({
+            "id": "drw-q",
+            "version": "Q",
+            "filename": "q.pdf",
+            "archivePath": "drawings/drw-q.pdf",
+            "pageCount": 1,
+            "annotsets": [],
+            "latestAnnotsetId": "ann-q1",
+            "partId": "part-assy"
+        });
+        let drw_env = commit_unit(
+            &db,
+            &kc,
+            &locks,
+            &project_id,
+            "drawing:drw-q",
+            0,
+            None,
+            ProjectAction::EditDrawingFiles,
+            drw_payload,
+            "Uploaded drawing Q",
+            &ashton,
+        )
+        .await
+        .unwrap();
+        assert_eq!(drw_env.version, 1);
+
+        let (_, parts_after) = load_all_parts(&db, &kc, &project_id).unwrap();
+        assert_eq!(parts_after[0].drawing_ids, vec!["drw-q".to_string()]);
+
+        let ann_payload = serde_json::json!({
+            "drawingId": "drw-q",
+            "annotset": {
+                "id": "ann-q1",
+                "name": "Annotset 1",
+                "createdAt": "2026-12-25T00:00:00Z",
+                "locked": false,
+                "reviewResults": {},
+                "pageGrids": [],
+                "discussions": []
+            },
+            "dimensions": [],
+            "pointGroups": []
+        });
+        let ann_env = commit_unit(
+            &db,
+            &kc,
+            &locks,
+            &project_id,
+            "annotset:ann-q1",
+            0,
+            None,
+            ProjectAction::CreateChildUnit,
+            ann_payload,
+            "Created annotset 1",
+            &ashton,
+        )
+        .await
+        .unwrap();
+        assert_eq!(ann_env.version, 1);
     }
 }

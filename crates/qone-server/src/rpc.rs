@@ -16,10 +16,10 @@ use crate::keychain::{
 use crate::part_rbac::{
     add_part_group_member, add_project_group_member, add_team_member, can_manage_scope_role,
     create_team, default_role_for_group, delete_team, filter_parts_rooted_subtree,
-    get_part_group_member_role, is_effective_project_admin, list_part_groups, list_project_groups,
-    list_teams, remove_part_group_member, remove_project_group_member, remove_team_member,
-    resolve_project_part_caps, set_part_group_member_downstream, set_part_group_member_role,
-    set_project_group_member_role, update_team,
+    get_part_group_member_effective_role, is_effective_project_admin, list_part_groups,
+    list_project_groups, list_teams, remove_part_group_member, remove_project_group_member,
+    remove_team_member, resolve_project_part_caps, set_part_group_member_downstream,
+    set_part_group_member_role, set_project_group_member_role, update_team,
 };
 use crate::project_store::{
     commit_unit, create_empty_project, delete_project, delete_unit, disable_encrypted_mode,
@@ -1130,13 +1130,18 @@ async fn dispatch_authed_rpc(
                 Err(e) => return RpcInnerResponse::err(403, e),
             };
             let is_pa = is_effective_project_admin(&state.db, project_id, user).unwrap_or(false);
-            let existing_role = get_part_group_member_role(
+            let part_parents: std::collections::HashMap<String, Option<String>> = all_parts
+                .iter()
+                .map(|p| (p.id.clone(), p.parent_id.clone()))
+                .collect();
+            let existing_role = get_part_group_member_effective_role(
                 &state.db,
                 project_id,
                 part_id,
                 group_key,
                 principal_type,
                 principal_id,
+                &part_parents,
             )
             .ok()
             .flatten()
@@ -1153,6 +1158,7 @@ async fn dispatch_authed_rpc(
                 principal_type,
                 principal_id,
                 include_downstream,
+                &part_parents,
             ) {
                 Ok(_) => RpcInnerResponse::ok(serde_json::json!({ "ok": true })),
                 Err(e) => RpcInnerResponse::err(400, e),
@@ -1219,13 +1225,18 @@ async fn dispatch_authed_rpc(
                 Err(e) => return RpcInnerResponse::err(403, e),
             };
             let is_pa = is_effective_project_admin(&state.db, project_id, user).unwrap_or(false);
-            let existing_role = get_part_group_member_role(
+            let part_parents: std::collections::HashMap<String, Option<String>> = all_parts
+                .iter()
+                .map(|p| (p.id.clone(), p.parent_id.clone()))
+                .collect();
+            let existing_role = get_part_group_member_effective_role(
                 &state.db,
                 project_id,
                 part_id,
                 group_key,
                 principal_type,
                 principal_id,
+                &part_parents,
             )
             .ok()
             .flatten()
@@ -1244,6 +1255,7 @@ async fn dispatch_authed_rpc(
                 principal_type,
                 principal_id,
                 role_level,
+                &part_parents,
             ) {
                 Ok(_) => RpcInnerResponse::ok(serde_json::json!({ "ok": true })),
                 Err(e) => RpcInnerResponse::err(400, e),
@@ -1265,13 +1277,18 @@ async fn dispatch_authed_rpc(
                 Err(e) => return RpcInnerResponse::err(403, e),
             };
             let is_pa = is_effective_project_admin(&state.db, project_id, user).unwrap_or(false);
-            let existing_role = get_part_group_member_role(
+            let part_parents: std::collections::HashMap<String, Option<String>> = all_parts
+                .iter()
+                .map(|p| (p.id.clone(), p.parent_id.clone()))
+                .collect();
+            let existing_role = get_part_group_member_effective_role(
                 &state.db,
                 project_id,
                 part_id,
                 group_key,
                 principal_type,
                 principal_id,
+                &part_parents,
             )
             .ok()
             .flatten()
