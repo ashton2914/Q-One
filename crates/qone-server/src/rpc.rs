@@ -14,10 +14,12 @@ use crate::keychain::{
     setup_initial_admin, unlock_with_admin_password, KeychainState,
 };
 use crate::part_rbac::{
-    add_part_group_member, add_project_group_member, add_team_member, create_team, delete_team,
-    filter_parts_rooted_subtree, is_effective_project_admin, list_part_groups,
-    list_project_groups, list_teams, remove_part_group_member, remove_project_group_member,
-    remove_team_member, resolve_project_part_caps, set_part_group_member_downstream, update_team,
+    add_part_group_member, add_project_group_member, add_team_member, can_manage_scope_role,
+    create_team, default_role_for_group, delete_team, filter_parts_rooted_subtree,
+    get_part_group_member_role, is_effective_project_admin, list_part_groups, list_project_groups,
+    list_teams, remove_part_group_member, remove_project_group_member, remove_team_member,
+    resolve_project_part_caps, set_part_group_member_downstream, set_part_group_member_role,
+    set_project_group_member_role, update_team,
 };
 use crate::project_store::{
     commit_unit, create_empty_project, delete_project, delete_unit, disable_encrypted_mode,
@@ -1088,6 +1090,27 @@ async fn dispatch_authed_rpc(
                 Err(e) => RpcInnerResponse::err(400, e),
             }
         }
+        "project.projectGroups.setMemberRole" => {
+            let project_id = params["projectId"].as_str().unwrap_or("");
+            let group_key = params["groupKey"].as_str().unwrap_or("");
+            let principal_type = params["principalType"].as_str().unwrap_or("");
+            let principal_id = params["principalId"].as_str().unwrap_or("");
+
+            if !is_effective_project_admin(&state.db, project_id, user).unwrap_or(false) {
+                return RpcInnerResponse::err(403, "Forbidden: Project Admin or Server Admin required.");
+            }
+            match set_project_group_member_role(
+                &state.db,
+                &state.keychain,
+                project_id,
+                principal_type,
+                principal_id,
+                group_key,
+            ) {
+                Ok(entry) => RpcInnerResponse::ok(serde_json::to_value(entry).unwrap()),
+                Err(e) => RpcInnerResponse::err(400, e),
+            }
+        }
         "project.partGroups.setMemberDownstream" => {
             let project_id = params["projectId"].as_str().unwrap_or("");
             let part_id = params["partId"].as_str().unwrap_or("");
@@ -1104,8 +1127,21 @@ async fn dispatch_authed_rpc(
                 Ok(c) => c,
                 Err(e) => return RpcInnerResponse::err(403, e),
             };
-            if !caps.get(part_id).is_some_and(|c| c.can_manage_parts) {
-                return RpcInnerResponse::err(403, "Forbidden: Part Admin or Project Admin required.");
+            let is_pa = is_effective_project_admin(&state.db, project_id, user).unwrap_or(false);
+            let existing_role = get_part_group_member_role(
+                &state.db,
+                project_id,
+                part_id,
+                group_key,
+                principal_type,
+                principal_id,
+            )
+            .ok()
+            .flatten()
+            .unwrap_or_else(|| "access".to_string());
+            let part_caps = caps.get(part_id).cloned().unwrap_or_default();
+            if !can_manage_scope_role(is_pa, &part_caps, group_key, &existing_role) {
+                return RpcInnerResponse::err(403, "Forbidden: insufficient admin permission for this scope.");
             }
             match set_part_group_member_downstream(
                 &state.db,
@@ -1124,6 +1160,9 @@ async fn dispatch_authed_rpc(
             let project_id = params["projectId"].as_str().unwrap_or("");
             let part_id = params["partId"].as_str().unwrap_or("");
             let group_key = params["groupKey"].as_str().unwrap_or("");
+            let role_level = params["roleLevel"]
+                .as_str()
+                .unwrap_or_else(|| default_role_for_group(group_key));
             let principal_type = params["principalType"].as_str().unwrap_or("");
             let principal_id = params["principalId"].as_str().unwrap_or("");
             let include_downstream = params["includeDownstream"].as_bool().unwrap_or(false);
@@ -1136,8 +1175,10 @@ async fn dispatch_authed_rpc(
                 Ok(c) => c,
                 Err(e) => return RpcInnerResponse::err(403, e),
             };
-            if !caps.get(part_id).is_some_and(|c| c.can_manage_parts) {
-                return RpcInnerResponse::err(403, "Forbidden: Part Admin or Project Admin required.");
+            let is_pa = is_effective_project_admin(&state.db, project_id, user).unwrap_or(false);
+            let part_caps = caps.get(part_id).cloned().unwrap_or_default();
+            if !can_manage_scope_role(is_pa, &part_caps, group_key, role_level) {
+                return RpcInnerResponse::err(403, "Forbidden: insufficient admin permission for this scope.");
             }
             let part_parents: std::collections::HashMap<String, Option<String>> = all_parts
                 .iter()
@@ -1149,12 +1190,60 @@ async fn dispatch_authed_rpc(
                 project_id,
                 part_id,
                 group_key,
+                role_level,
                 principal_type,
                 principal_id,
                 include_downstream,
                 &part_parents,
             ) {
                 Ok(entry) => RpcInnerResponse::ok(serde_json::to_value(entry).unwrap()),
+                Err(e) => RpcInnerResponse::err(400, e),
+            }
+        }
+        "project.partGroups.setMemberRole" => {
+            let project_id = params["projectId"].as_str().unwrap_or("");
+            let part_id = params["partId"].as_str().unwrap_or("");
+            let group_key = params["groupKey"].as_str().unwrap_or("");
+            let role_level = params["roleLevel"].as_str().unwrap_or("");
+            let principal_type = params["principalType"].as_str().unwrap_or("");
+            let principal_id = params["principalId"].as_str().unwrap_or("");
+
+            let (_, all_parts) = match load_all_parts(&state.db, &state.keychain, project_id) {
+                Ok(r) => r,
+                Err(e) => return RpcInnerResponse::err(400, e),
+            };
+            let caps = match resolve_project_part_caps(&state.db, project_id, user, &all_parts) {
+                Ok(c) => c,
+                Err(e) => return RpcInnerResponse::err(403, e),
+            };
+            let is_pa = is_effective_project_admin(&state.db, project_id, user).unwrap_or(false);
+            let existing_role = get_part_group_member_role(
+                &state.db,
+                project_id,
+                part_id,
+                group_key,
+                principal_type,
+                principal_id,
+            )
+            .ok()
+            .flatten()
+            .unwrap_or_else(|| "access".to_string());
+            let part_caps = caps.get(part_id).cloned().unwrap_or_default();
+            if !can_manage_scope_role(is_pa, &part_caps, group_key, &existing_role)
+                || !can_manage_scope_role(is_pa, &part_caps, group_key, role_level)
+            {
+                return RpcInnerResponse::err(403, "Forbidden: insufficient admin permission for this scope.");
+            }
+            match set_part_group_member_role(
+                &state.db,
+                project_id,
+                part_id,
+                group_key,
+                principal_type,
+                principal_id,
+                role_level,
+            ) {
+                Ok(_) => RpcInnerResponse::ok(serde_json::json!({ "ok": true })),
                 Err(e) => RpcInnerResponse::err(400, e),
             }
         }
@@ -1173,8 +1262,21 @@ async fn dispatch_authed_rpc(
                 Ok(c) => c,
                 Err(e) => return RpcInnerResponse::err(403, e),
             };
-            if !caps.get(part_id).is_some_and(|c| c.can_manage_parts) {
-                return RpcInnerResponse::err(403, "Forbidden: Part Admin or Project Admin required.");
+            let is_pa = is_effective_project_admin(&state.db, project_id, user).unwrap_or(false);
+            let existing_role = get_part_group_member_role(
+                &state.db,
+                project_id,
+                part_id,
+                group_key,
+                principal_type,
+                principal_id,
+            )
+            .ok()
+            .flatten()
+            .unwrap_or_else(|| "access".to_string());
+            let part_caps = caps.get(part_id).cloned().unwrap_or_default();
+            if !can_manage_scope_role(is_pa, &part_caps, group_key, &existing_role) {
+                return RpcInnerResponse::err(403, "Forbidden: insufficient admin permission for this scope.");
             }
             match remove_part_group_member(
                 &state.db,

@@ -93,6 +93,7 @@ export function PartTreeCanvas({
     startClientY: number;
     startScrollLeft: number;
     startScrollTop: number;
+    moved: boolean;
   } | null>(null);
 
   const layout = useMemo(() => layoutPartTree(parts, EMPTY_COLLAPSED), [parts]);
@@ -285,6 +286,7 @@ export function PartTreeCanvas({
       startClientY: e.clientY,
       startScrollLeft: el.scrollLeft,
       startScrollTop: el.scrollTop,
+      moved: false,
     };
     setIsPanning(true);
     e.currentTarget.setPointerCapture(e.pointerId);
@@ -294,8 +296,13 @@ export function PartTreeCanvas({
     const pan = panRef.current;
     const el = viewportRef.current;
     if (!pan || !el || pan.pointerId !== e.pointerId) return;
-    el.scrollLeft = Math.max(0, pan.startScrollLeft - (e.clientX - pan.startClientX));
-    el.scrollTop = Math.max(0, pan.startScrollTop - (e.clientY - pan.startClientY));
+    const dx = e.clientX - pan.startClientX;
+    const dy = e.clientY - pan.startClientY;
+    if (!pan.moved && Math.hypot(dx, dy) > 4) {
+      pan.moved = true;
+    }
+    el.scrollLeft = Math.max(0, pan.startScrollLeft - dx);
+    el.scrollTop = Math.max(0, pan.startScrollTop - dy);
   };
 
   const stopCanvasPan = (e: React.PointerEvent<HTMLDivElement>) => {
@@ -304,8 +311,12 @@ export function PartTreeCanvas({
     if (e.currentTarget.hasPointerCapture(e.pointerId)) {
       e.currentTarget.releasePointerCapture(e.pointerId);
     }
+    const shouldDeselect = !pan.moved && e.type === "pointerup";
     panRef.current = null;
     setIsPanning(false);
+    if (shouldDeselect) {
+      onSelectPart(null);
+    }
   };
 
   const startCardDrag = (e: React.PointerEvent<HTMLDivElement>, partId: string) => {

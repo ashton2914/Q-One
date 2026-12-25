@@ -7,16 +7,15 @@ use serde::{Deserialize, Serialize};
 use std::collections::{HashMap, HashSet};
 use uuid::Uuid;
 
-pub const PART_GROUP_KEYS: [&str; 6] = [
-    "access",
-    "part_admin",
-    "drawing_admin",
-    "annotset_admin",
-    "metrology_admin",
-    "measurement_admin",
+pub const PART_GROUP_KEYS: [&str; 5] = [
+    "part",
+    "drawing",
+    "annotset",
+    "metrology",
+    "measurement",
 ];
 
-pub const PROJECT_GROUP_KEYS: [&str; 2] = ["project_access", "project_admin"];
+pub const PROJECT_GROUP_KEYS: [&str; 1] = ["project_admin"];
 
 pub fn is_valid_group_key(key: &str) -> bool {
     PART_GROUP_KEYS.contains(&key)
@@ -24,6 +23,40 @@ pub fn is_valid_group_key(key: &str) -> bool {
 
 pub fn is_valid_project_group_key(key: &str) -> bool {
     PROJECT_GROUP_KEYS.contains(&key)
+}
+
+pub fn is_valid_role_for_group(group_key: &str, role_level: &str) -> bool {
+    PART_GROUP_KEYS.contains(&group_key)
+        && matches!(role_level, "access" | "maintainer" | "admin")
+}
+
+pub fn default_role_for_group(_group_key: &str) -> &'static str {
+    "access"
+}
+
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum ModuleAccessLevel {
+    #[default]
+    None,
+    Access,
+    Maintainer,
+    Admin,
+}
+
+impl ModuleAccessLevel {
+    pub fn parse(raw: &str) -> Self {
+        match raw.trim().to_ascii_lowercase().as_str() {
+            "admin" => Self::Admin,
+            "maintainer" => Self::Maintainer,
+            "access" => Self::Access,
+            _ => Self::None,
+        }
+    }
+
+    pub fn is_at_least(self, required: Self) -> bool {
+        self >= required
+    }
 }
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq, Eq)]
@@ -36,6 +69,10 @@ pub struct PartCapabilities {
     pub can_manage_metrology: bool,
     pub can_manage_measurements: bool,
     pub can_edit_contents: bool,
+    pub drawing_role: ModuleAccessLevel,
+    pub annotset_role: ModuleAccessLevel,
+    pub metrology_role: ModuleAccessLevel,
+    pub measurement_role: ModuleAccessLevel,
 }
 
 pub type EffectivePartCaps = PartCapabilities;
@@ -50,6 +87,10 @@ impl PartCapabilities {
             can_manage_metrology: true,
             can_manage_measurements: true,
             can_edit_contents: true,
+            drawing_role: ModuleAccessLevel::Admin,
+            annotset_role: ModuleAccessLevel::Admin,
+            metrology_role: ModuleAccessLevel::Admin,
+            measurement_role: ModuleAccessLevel::Admin,
         }
     }
 
@@ -86,10 +127,12 @@ pub struct PartGroupMemberEntry {
     pub principal_id: String,
     pub principal_name: String,
     pub principal_subtitle: Option<String>,
+    pub role_level: String,
     pub include_downstream: bool,
     pub inherited: bool,
     pub inherited_from_part_id: Option<String>,
     pub inherited_from_part_name: Option<String>,
+    pub inherited_from_group: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -653,7 +696,7 @@ pub fn has_effective_project_access(
     has_project_group_match(
         &conn,
         project_id,
-        &["project_access", "project_admin"],
+        &["project_admin"],
         "user",
         user_id,
     )
@@ -701,7 +744,7 @@ pub fn list_project_groups(
             &principal_id,
         )?;
         by_group
-            .entry(group_key)
+            .entry(group_key.clone())
             .or_default()
             .push(PartGroupMemberEntry {
                 id,
@@ -709,10 +752,16 @@ pub fn list_project_groups(
                 principal_id,
                 principal_name,
                 principal_subtitle,
+                role_level: if group_key == "project_admin" {
+                    "admin".to_string()
+                } else {
+                    "access".to_string()
+                },
                 include_downstream: false,
                 inherited: false,
                 inherited_from_part_id: None,
                 inherited_from_part_name: None,
+                inherited_from_group: None,
             });
     }
 
@@ -760,6 +809,15 @@ pub fn add_project_group_member(
         principal_id,
     )?;
 
+    conn.execute(
+        r#"
+        DELETE FROM project_group_members
+        WHERE project_id = ?1 AND principal_type = ?2 AND principal_id = ?3 AND group_key != ?4
+        "#,
+        params![project_id, principal_type, principal_id, group_key],
+    )
+    .map_err(|e| format!("Failed to clear previous project group role: {e}"))?;
+
     let id = format!("prgm_{}", Uuid::new_v4().simple());
     conn.execute(
         r#"
@@ -788,11 +846,35 @@ pub fn add_project_group_member(
         principal_id: principal_id.to_string(),
         principal_name,
         principal_subtitle,
+        role_level: if group_key == "project_admin" {
+            "admin".to_string()
+        } else {
+            "access".to_string()
+        },
         include_downstream: false,
         inherited: false,
         inherited_from_part_id: None,
         inherited_from_part_name: None,
+        inherited_from_group: None,
     })
+}
+
+pub fn set_project_group_member_role(
+    db: &Db,
+    keychain: &KeychainState,
+    project_id: &str,
+    principal_type: &str,
+    principal_id: &str,
+    new_group_key: &str,
+) -> Result<PartGroupMemberEntry, String> {
+    add_project_group_member(
+        db,
+        keychain,
+        project_id,
+        new_group_key,
+        principal_type,
+        principal_id,
+    )
 }
 
 pub fn remove_project_group_member(
@@ -835,7 +917,7 @@ pub fn list_part_groups(
     let mut stmt = conn
         .prepare(
             r#"
-            SELECT id, part_id, group_key, principal_type, principal_id, include_downstream
+            SELECT id, part_id, group_key, role_level, principal_type, principal_id, include_downstream
             FROM part_group_members
             WHERE project_id = ?1
             ORDER BY CASE principal_type WHEN 'team' THEN 0 ELSE 1 END, id ASC
@@ -850,7 +932,8 @@ pub fn list_part_groups(
                 r.get::<_, String>(2)?,
                 r.get::<_, String>(3)?,
                 r.get::<_, String>(4)?,
-                r.get::<_, i64>(5)? != 0,
+                r.get::<_, String>(5)?,
+                r.get::<_, i64>(6)? != 0,
             ))
         })
         .map_err(|e| format!("Failed to read part group members: {e}"))?;
@@ -858,6 +941,7 @@ pub fn list_part_groups(
     #[derive(Clone)]
     struct RawMember {
         id: String,
+        role_level: String,
         principal_type: String,
         principal_id: String,
         include_downstream: bool,
@@ -865,13 +949,14 @@ pub fn list_part_groups(
 
     let mut by_part_group: HashMap<(String, String), Vec<RawMember>> = HashMap::new();
     for row in rows {
-        let (id, pid, gkey, ptype, prid, inc) =
+        let (id, pid, gkey, role_level, ptype, prid, inc) =
             row.map_err(|e| format!("Failed to decode part group member: {e}"))?;
         by_part_group
             .entry((pid, gkey))
             .or_default()
             .push(RawMember {
                 id,
+                role_level,
                 principal_type: ptype,
                 principal_id: prid,
                 include_downstream: inc,
@@ -923,10 +1008,12 @@ pub fn list_part_groups(
                     principal_id: m.principal_id.clone(),
                     principal_name,
                     principal_subtitle,
+                    role_level: m.role_level.clone(),
                     include_downstream: m.include_downstream,
                     inherited: false,
                     inherited_from_part_id: None,
                     inherited_from_part_name: None,
+                    inherited_from_group: None,
                 });
             }
         }
@@ -958,13 +1045,121 @@ pub fn list_part_groups(
                         principal_id: m.principal_id.clone(),
                         principal_name,
                         principal_subtitle,
+                        role_level: m.role_level.clone(),
                         include_downstream: true,
                         inherited: true,
                         inherited_from_part_id: Some(anc_id.clone()),
                         inherited_from_part_name: Some(anc_name.clone()),
+                        inherited_from_group: None,
                     });
                 }
             }
+        }
+
+        // Inward inheritance:
+        // - Drawing, Metrology, Measurement inherit from Part
+        // - Annotset inherits from Drawing (and Part)
+        let source_groups: &[&str] = match key {
+            "drawing" | "metrology" | "measurement" => &["part"],
+            "annotset" => &["drawing", "part"],
+            _ => &[],
+        };
+        if !source_groups.is_empty() {
+            let mut group_inherited: HashMap<(String, String), PartGroupMemberEntry> =
+                HashMap::new();
+            let role_rank = |rl: &str| -> u8 {
+                match rl {
+                    "admin" => 3,
+                    "maintainer" => 2,
+                    "access" => 1,
+                    _ => 0,
+                }
+            };
+
+            for &src_group in source_groups {
+                if let Some(direct_src) =
+                    by_part_group.get(&(part_id.to_string(), src_group.to_string()))
+                {
+                    for m in direct_src {
+                        let k = (m.principal_type.clone(), m.principal_id.clone());
+                        if let Some(existing) = group_inherited.get(&k) {
+                            if role_rank(&existing.role_level) >= role_rank(&m.role_level) {
+                                continue;
+                            }
+                        }
+                        let (principal_name, principal_subtitle) = resolve_principal_label(
+                            &conn,
+                            &user_map,
+                            &team_paths,
+                            &m.principal_type,
+                            &m.principal_id,
+                        )?;
+                        group_inherited.insert(
+                            k,
+                            PartGroupMemberEntry {
+                                id: format!("inherited-group:{src_group}:{}", m.id),
+                                principal_type: m.principal_type.clone(),
+                                principal_id: m.principal_id.clone(),
+                                principal_name,
+                                principal_subtitle,
+                                role_level: m.role_level.clone(),
+                                include_downstream: m.include_downstream,
+                                inherited: true,
+                                inherited_from_part_id: None,
+                                inherited_from_part_name: None,
+                                inherited_from_group: Some(src_group.to_string()),
+                            },
+                        );
+                    }
+                }
+
+                for anc_id in &ancestors {
+                    if let Some(anc_src) =
+                        by_part_group.get(&(anc_id.clone(), src_group.to_string()))
+                    {
+                        let anc_name = part_by_id
+                            .get(anc_id.as_str())
+                            .map(|p| p.name.clone())
+                            .unwrap_or_else(|| anc_id.clone());
+                        for m in anc_src {
+                            if !m.include_downstream {
+                                continue;
+                            }
+                            let k = (m.principal_type.clone(), m.principal_id.clone());
+                            if let Some(existing) = group_inherited.get(&k) {
+                                if role_rank(&existing.role_level) >= role_rank(&m.role_level) {
+                                    continue;
+                                }
+                            }
+                            let (principal_name, principal_subtitle) = resolve_principal_label(
+                                &conn,
+                                &user_map,
+                                &team_paths,
+                                &m.principal_type,
+                                &m.principal_id,
+                            )?;
+                            group_inherited.insert(
+                                k,
+                                PartGroupMemberEntry {
+                                    id: format!("inherited-group:{src_group}:{anc_id}:{}", m.id),
+                                    principal_type: m.principal_type.clone(),
+                                    principal_id: m.principal_id.clone(),
+                                    principal_name,
+                                    principal_subtitle,
+                                    role_level: m.role_level.clone(),
+                                    include_downstream: true,
+                                    inherited: true,
+                                    inherited_from_part_id: Some(anc_id.clone()),
+                                    inherited_from_part_name: Some(anc_name.clone()),
+                                    inherited_from_group: Some(src_group.to_string()),
+                                },
+                            );
+                        }
+                    }
+                }
+            }
+
+            members.extend(group_inherited.into_values());
         }
 
         sort_members(&mut members);
@@ -974,6 +1169,68 @@ pub fn list_part_groups(
         });
     }
     Ok(out)
+}
+
+pub fn get_part_group_member_role(
+    db: &Db,
+    project_id: &str,
+    part_id: &str,
+    group_key: &str,
+    principal_type: &str,
+    principal_id: &str,
+) -> Result<Option<String>, String> {
+    let conn = db.conn.lock().map_err(|_| "DB lock poisoned".to_string())?;
+    conn.query_row(
+        r#"
+        SELECT role_level FROM part_group_members
+        WHERE project_id = ?1 AND part_id = ?2 AND group_key = ?3 AND principal_type = ?4 AND principal_id = ?5
+        "#,
+        params![project_id, part_id, group_key, principal_type, principal_id],
+        |r| r.get(0),
+    )
+    .optional()
+    .map_err(|e| format!("Failed to lookup member role: {e}"))
+}
+
+pub fn set_part_group_member_role(
+    db: &Db,
+    project_id: &str,
+    part_id: &str,
+    group_key: &str,
+    principal_type: &str,
+    principal_id: &str,
+    role_level: &str,
+) -> Result<(), String> {
+    if !is_valid_group_key(group_key) {
+        return Err(format!("Invalid part group key '{group_key}'"));
+    }
+    if !is_valid_role_for_group(group_key, role_level) {
+        return Err(format!(
+            "Invalid role level '{role_level}' for group '{group_key}'"
+        ));
+    }
+    let conn = db.conn.lock().map_err(|_| "DB lock poisoned".to_string())?;
+    let affected = conn
+        .execute(
+            r#"
+            UPDATE part_group_members
+            SET role_level = ?1
+            WHERE project_id = ?2 AND part_id = ?3 AND group_key = ?4 AND principal_type = ?5 AND principal_id = ?6
+            "#,
+            params![
+                role_level,
+                project_id,
+                part_id,
+                group_key,
+                principal_type,
+                principal_id
+            ],
+        )
+        .map_err(|e| format!("Failed to update member role: {e}"))?;
+    if affected == 0 {
+        return Err("Direct part group member not found".to_string());
+    }
+    Ok(())
 }
 
 pub fn set_part_group_member_downstream(
@@ -1012,91 +1269,93 @@ pub fn set_part_group_member_downstream(
     Ok(())
 }
 
-/// Checks whether `(principal_type, principal_id)` already has `Part Access` on `part_id`
-/// directly, inherited from an upstream part whose member has `include_downstream = true`,
-/// or via project-wide `project_access` / `project_admin`.
-fn principal_has_part_access(
-    conn: &Connection,
-    project_id: &str,
-    part_id: &str,
-    principal_type: &str,
-    principal_id: &str,
-    part_parents: &HashMap<String, Option<String>>,
-) -> Result<bool, String> {
-    if has_project_group_match(
-        conn,
-        project_id,
-        &["project_access", "project_admin"],
-        principal_type,
-        principal_id,
-    )? {
-        return Ok(true);
-    }
-
-    let allowed_teams = principal_allowed_teams(conn, principal_type, principal_id)?;
-    let mut access_members_by_part: HashMap<String, Vec<(String, String, bool)>> = HashMap::new();
-    let mut m_stmt = conn
-        .prepare(
-            "SELECT part_id, principal_type, principal_id, include_downstream FROM part_group_members WHERE project_id = ?1 AND group_key = 'access'",
-        )
-        .map_err(|e| format!("Failed to query access group members: {e}"))?;
-    for row in m_stmt
-        .query_map(params![project_id], |r| {
-            Ok((
-                r.get::<_, String>(0)?,
-                r.get::<_, String>(1)?,
-                r.get::<_, String>(2)?,
-                r.get::<_, i64>(3)? != 0,
-            ))
-        })
-        .map_err(|e| format!("Failed to read access group members: {e}"))?
-    {
-        let (pid, pt, prid, inc) =
-            row.map_err(|e| format!("Failed to decode access member: {e}"))?;
-        access_members_by_part
-            .entry(pid)
-            .or_default()
-            .push((pt, prid, inc));
-    }
-
-    let mut cursor = Some(part_id.to_string());
-    let mut visited = HashSet::new();
-    while let Some(cur) = cursor {
-        if !visited.insert(cur.clone()) {
-            break;
-        }
-        let is_direct = cur == part_id;
-        if let Some(members) = access_members_by_part.get(&cur) {
-            for (pt, prid, inc_downstream) in members {
-                if !is_direct && !*inc_downstream {
-                    continue;
-                }
-                if principal_type == "user" && pt == "user" && prid == principal_id {
-                    return Ok(true);
-                }
-                if pt == "team" && allowed_teams.contains(prid) {
-                    return Ok(true);
-                }
+pub fn can_manage_scope_role(
+    is_project_admin: bool,
+    caps: &PartCapabilities,
+    group_key: &str,
+    role_level: &str,
+) -> bool {
+    let is_target_admin = role_level == "admin";
+    match group_key {
+        "part" => {
+            if is_target_admin {
+                is_project_admin
+            } else {
+                is_project_admin || caps.can_manage_parts
             }
         }
-        cursor = part_parents.get(&cur).cloned().flatten();
+        "drawing" => {
+            if is_target_admin {
+                is_project_admin || caps.can_manage_parts
+            } else {
+                is_project_admin
+                    || caps.can_manage_parts
+                    || caps.drawing_role == ModuleAccessLevel::Admin
+            }
+        }
+        "annotset" => {
+            if is_target_admin {
+                is_project_admin
+                    || caps.can_manage_parts
+                    || caps.drawing_role == ModuleAccessLevel::Admin
+            } else {
+                is_project_admin
+                    || caps.can_manage_parts
+                    || caps.drawing_role == ModuleAccessLevel::Admin
+                    || caps.annotset_role == ModuleAccessLevel::Admin
+            }
+        }
+        "metrology" => {
+            if is_target_admin {
+                is_project_admin || caps.can_manage_parts
+            } else {
+                is_project_admin
+                    || caps.can_manage_parts
+                    || caps.metrology_role == ModuleAccessLevel::Admin
+            }
+        }
+        "measurement" => {
+            if is_target_admin {
+                is_project_admin || caps.can_manage_parts
+            } else {
+                is_project_admin
+                    || caps.can_manage_parts
+                    || caps.measurement_role == ModuleAccessLevel::Admin
+            }
+        }
+        _ => false,
     }
-    Ok(false)
 }
 
+pub fn can_manage_any_scope(is_project_admin: bool, caps: &PartCapabilities) -> bool {
+    is_project_admin
+        || caps.can_manage_parts
+        || caps.drawing_role == ModuleAccessLevel::Admin
+        || caps.annotset_role == ModuleAccessLevel::Admin
+        || caps.metrology_role == ModuleAccessLevel::Admin
+        || caps.measurement_role == ModuleAccessLevel::Admin
+}
+
+#[allow(clippy::too_many_arguments)]
 pub fn add_part_group_member(
     db: &Db,
     keychain: &KeychainState,
     project_id: &str,
     part_id: &str,
     group_key: &str,
+    role_level: &str,
     principal_type: &str,
     principal_id: &str,
     include_downstream: bool,
-    part_parents: &HashMap<String, Option<String>>,
+    _part_parents: &HashMap<String, Option<String>>,
 ) -> Result<PartGroupMemberEntry, String> {
     if !is_valid_group_key(group_key) {
         return Err(format!("Invalid part group key '{group_key}'"));
+    }
+    if !is_valid_role_for_group(group_key, role_level) {
+        return Err(format!(
+            "Invalid role level '{role_level}' for group '{group_key}'"
+        ));
     }
     let user_map = if principal_type == "user" {
         load_user_display_map(db, keychain)
@@ -1114,31 +1373,20 @@ pub fn add_part_group_member(
         principal_id,
     )?;
 
-    if group_key != "access"
-        && !principal_has_part_access(
-            &conn,
-            project_id,
-            part_id,
-            principal_type,
-            principal_id,
-            part_parents,
-        )?
-    {
-        return Err("Principal must have Part Access (or Project Access) before being added to an admin group".to_string());
-    }
-
     let id = format!("pgm_{}", Uuid::new_v4().simple());
     conn.execute(
         r#"
-        INSERT INTO part_group_members (id, project_id, part_id, group_key, principal_type, principal_id, include_downstream)
-        VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)
-        ON CONFLICT(project_id, part_id, group_key, principal_type, principal_id) DO NOTHING
+        INSERT INTO part_group_members (id, project_id, part_id, group_key, role_level, principal_type, principal_id, include_downstream)
+        VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)
+        ON CONFLICT(project_id, part_id, group_key, principal_type, principal_id)
+        DO UPDATE SET role_level = excluded.role_level
         "#,
         params![
             id,
             project_id,
             part_id,
             group_key,
+            role_level,
             principal_type,
             principal_id,
             if include_downstream { 1 } else { 0 }
@@ -1146,14 +1394,14 @@ pub fn add_part_group_member(
     )
     .map_err(|e| format!("Failed to add part group member: {e}"))?;
 
-    let (stored_id, stored_inc): (String, bool) = conn
+    let (stored_id, stored_role, stored_inc): (String, String, bool) = conn
         .query_row(
             r#"
-            SELECT id, include_downstream FROM part_group_members
+            SELECT id, role_level, include_downstream FROM part_group_members
             WHERE project_id = ?1 AND part_id = ?2 AND group_key = ?3 AND principal_type = ?4 AND principal_id = ?5
             "#,
             params![project_id, part_id, group_key, principal_type, principal_id],
-            |r| Ok((r.get(0)?, r.get::<_, i64>(1)? != 0)),
+            |r| Ok((r.get(0)?, r.get(1)?, r.get::<_, i64>(2)? != 0)),
         )
         .map_err(|e| format!("Failed to reload part group member: {e}"))?;
 
@@ -1163,10 +1411,12 @@ pub fn add_part_group_member(
         principal_id: principal_id.to_string(),
         principal_name,
         principal_subtitle,
+        role_level: stored_role,
         include_downstream: stored_inc,
         inherited: false,
         inherited_from_part_id: None,
         inherited_from_part_name: None,
+        inherited_from_group: None,
     })
 }
 
@@ -1194,7 +1444,7 @@ pub fn project_has_part_acls(db: &Db, project_id: &str) -> Result<bool, String> 
     let conn = db.conn.lock().map_err(|_| "DB lock poisoned".to_string())?;
     conn.query_row(
         r#"
-        SELECT EXISTS(SELECT 1 FROM part_group_members WHERE project_id = ?1 AND group_key = 'access')
+        SELECT EXISTS(SELECT 1 FROM part_group_members WHERE project_id = ?1)
             OR EXISTS(SELECT 1 FROM project_group_members WHERE project_id = ?1)
         "#,
         params![project_id],
@@ -1208,7 +1458,7 @@ pub fn user_has_any_part_access(db: &Db, project_id: &str, user_id: &str) -> Res
     if has_project_group_match(
         &conn,
         project_id,
-        &["project_access", "project_admin"],
+        &["project_admin"],
         "user",
         user_id,
     )? {
@@ -1217,7 +1467,7 @@ pub fn user_has_any_part_access(db: &Db, project_id: &str, user_id: &str) -> Res
     let effective_teams = user_effective_team_ids(&conn, user_id)?;
     let mut stmt = conn
         .prepare(
-            "SELECT principal_type, principal_id FROM part_group_members WHERE project_id = ?1 AND group_key = 'access'",
+            "SELECT principal_type, principal_id FROM part_group_members WHERE project_id = ?1",
         )
         .map_err(|e| format!("Failed to query project access groups: {e}"))?;
     let rows = stmt
@@ -1240,7 +1490,7 @@ pub fn resolve_project_part_caps(
     user: &AuthenticatedUser,
     parts: &[Part],
 ) -> Result<HashMap<String, PartCapabilities>, String> {
-    if is_effective_project_admin(db, project_id, user)? {
+    if user.is_server_admin {
         return Ok(parts
             .iter()
             .map(|p| (p.id.clone(), PartCapabilities::admin_full()))
@@ -1301,21 +1551,22 @@ pub fn resolve_part_caps_by_parents(
     part_parents: &HashMap<String, Option<String>>,
 ) -> Result<HashMap<String, PartCapabilities>, String> {
     let conn = db.conn.lock().map_err(|_| "DB lock poisoned".to_string())?;
-    if has_project_group_match(&conn, project_id, &["project_admin"], "user", user_id)? {
-        return Ok(part_parents
-            .keys()
-            .map(|k| (k.clone(), PartCapabilities::admin_full()))
-            .collect());
-    }
-    let has_proj_access =
-        has_project_group_match(&conn, project_id, &["project_access"], "user", user_id)?;
+    let legacy_pa: bool = conn
+        .query_row(
+            "SELECT COALESCE((SELECT is_project_admin FROM project_members WHERE project_id = ?1 AND user_id = ?2), 0)",
+            params![project_id, user_id],
+            |r| Ok(r.get::<_, i64>(0)? != 0),
+        )
+        .map_err(|e| format!("Failed to check project membership: {e}"))?;
+    let is_proj_admin = legacy_pa
+        || has_project_group_match(&conn, project_id, &["project_admin"], "user", user_id)?;
     let effective_teams = user_effective_team_ids(&conn, user_id)?;
 
-    let mut members_by_part_group: HashMap<(String, String), Vec<(String, String, bool)>> =
+    let mut members_by_part_group: HashMap<(String, String), Vec<(String, String, String, bool)>> =
         HashMap::new();
     let mut stmt = conn
         .prepare(
-            "SELECT part_id, group_key, principal_type, principal_id, include_downstream FROM part_group_members WHERE project_id = ?1",
+            "SELECT part_id, group_key, role_level, principal_type, principal_id, include_downstream FROM part_group_members WHERE project_id = ?1",
         )
         .map_err(|e| format!("Failed to query part group members: {e}"))?;
     for row in stmt
@@ -1325,17 +1576,18 @@ pub fn resolve_part_caps_by_parents(
                 r.get::<_, String>(1)?,
                 r.get::<_, String>(2)?,
                 r.get::<_, String>(3)?,
-                r.get::<_, i64>(4)? != 0,
+                r.get::<_, String>(4)?,
+                r.get::<_, i64>(5)? != 0,
             ))
         })
         .map_err(|e| format!("Failed to read part group members: {e}"))?
     {
-        let (pid, gkey, pt, prid, inc) =
+        let (pid, gkey, role_level, pt, prid, inc) =
             row.map_err(|e| format!("Failed to decode part group member: {e}"))?;
         members_by_part_group
             .entry((pid, gkey))
             .or_default()
-            .push((pt, prid, inc));
+            .push((role_level, pt, prid, inc));
     }
 
     let mut out = HashMap::with_capacity(part_parents.len());
@@ -1351,38 +1603,60 @@ pub fn resolve_part_caps_by_parents(
             cursor = part_parents.get(&cur).cloned().flatten();
         }
 
-        let has_group = |group_key: &str| -> bool {
+        let max_module_role = |group_key: &str| -> ModuleAccessLevel {
+            let mut best = ModuleAccessLevel::None;
             for (depth, anc_id) in chain.iter().enumerate() {
                 if let Some(members) =
                     members_by_part_group.get(&(anc_id.clone(), group_key.to_string()))
                 {
-                    for (pt, prid, inc_downstream) in members {
+                    for (role_level, pt, prid, inc_downstream) in members {
                         if depth > 0 && !*inc_downstream {
                             continue;
                         }
                         if (pt == "user" && prid == user_id)
                             || (pt == "team" && effective_teams.contains(prid))
                         {
-                            return true;
+                            let lvl = ModuleAccessLevel::parse(role_level);
+                            if lvl > best {
+                                best = lvl;
+                            }
                         }
                     }
                 }
             }
-            false
+            best
         };
 
-        if !has_proj_access && !has_group("access") {
+        let project_base = if is_proj_admin {
+            ModuleAccessLevel::Access
+        } else {
+            ModuleAccessLevel::None
+        };
+        let part_role = max_module_role("part");
+        let effective_part_role = part_role.max(project_base);
+        let drawing_role = max_module_role("drawing").max(effective_part_role);
+        let annotset_role = max_module_role("annotset").max(drawing_role);
+        let metrology_role = max_module_role("metrology").max(effective_part_role);
+        let measurement_role = max_module_role("measurement").max(effective_part_role);
+
+        let can_view = effective_part_role >= ModuleAccessLevel::Access
+            || drawing_role >= ModuleAccessLevel::Access
+            || annotset_role >= ModuleAccessLevel::Access
+            || metrology_role >= ModuleAccessLevel::Access
+            || measurement_role >= ModuleAccessLevel::Access;
+
+        if !can_view {
             out.insert(part_id.clone(), PartCapabilities::default());
             continue;
         }
 
-        let can_manage_parts = has_group("part_admin");
-        let can_manage_drawings = has_group("drawing_admin");
-        let can_manage_annotsets = has_group("annotset_admin");
-        let can_manage_metrology = has_group("metrology_admin");
-        let can_manage_measurements = has_group("measurement_admin");
-        let can_edit_contents = can_manage_parts
-            || can_manage_drawings
+        let can_manage_parts = is_proj_admin || part_role == ModuleAccessLevel::Admin;
+
+        let can_manage_drawings = drawing_role >= ModuleAccessLevel::Maintainer;
+        let can_manage_annotsets = annotset_role >= ModuleAccessLevel::Maintainer;
+        let can_manage_metrology = metrology_role >= ModuleAccessLevel::Maintainer;
+        let can_manage_measurements = measurement_role >= ModuleAccessLevel::Maintainer;
+        let can_edit_contents = can_manage_drawings
             || can_manage_annotsets
             || can_manage_metrology
             || can_manage_measurements;
@@ -1397,6 +1671,10 @@ pub fn resolve_part_caps_by_parents(
                 can_manage_metrology,
                 can_manage_measurements,
                 can_edit_contents,
+                drawing_role,
+                annotset_role,
+                metrology_role,
+                measurement_role,
             },
         );
     }
@@ -1479,19 +1757,46 @@ mod tests {
         parents.insert("sub".to_string(), Some("root".to_string()));
         parents.insert("leaf".to_string(), Some("sub".to_string()));
 
-        // Bob cannot be added to drawing_admin without Part Access or Project Access
-        assert!(add_part_group_member(
+        // Bob CAN be added directly to drawing as Access without Part Access, seeing only Drawing & Annotset
+        add_part_group_member(
             &db,
             &kc,
             "proj1",
             "sub",
-            "drawing_admin",
+            "drawing",
+            "access",
             "user",
             &bob_id,
             false,
-            &parents
+            &parents,
         )
-        .is_err());
+        .unwrap();
+        let bob_drw_only = resolve_part_caps_by_parents(&db, "proj1", &bob_id, &parents).unwrap();
+        assert!(bob_drw_only["sub"].can_view);
+        assert_eq!(bob_drw_only["sub"].drawing_role, ModuleAccessLevel::Access);
+        assert_eq!(bob_drw_only["sub"].annotset_role, ModuleAccessLevel::Access);
+        assert_eq!(bob_drw_only["sub"].metrology_role, ModuleAccessLevel::None);
+        assert_eq!(bob_drw_only["sub"].measurement_role, ModuleAccessLevel::None);
+        remove_part_group_member(&db, "proj1", "sub", "drawing", "user", &bob_id).unwrap();
+
+        // Verify symmetric pyramid management helper
+        let part_admin_caps = PartCapabilities {
+            can_manage_parts: true,
+            ..Default::default()
+        };
+        assert!(!can_manage_scope_role(false, &part_admin_caps, "part", "admin"));
+        assert!(can_manage_scope_role(false, &part_admin_caps, "part", "access"));
+        assert!(can_manage_scope_role(false, &part_admin_caps, "drawing", "admin"));
+
+        let drawing_admin_caps = PartCapabilities {
+            drawing_role: ModuleAccessLevel::Admin,
+            annotset_role: ModuleAccessLevel::Admin,
+            ..Default::default()
+        };
+        assert!(!can_manage_scope_role(false, &drawing_admin_caps, "drawing", "admin"));
+        assert!(can_manage_scope_role(false, &drawing_admin_caps, "drawing", "maintainer"));
+        assert!(can_manage_scope_role(false, &drawing_admin_caps, "annotset", "admin"));
+        assert!(!can_manage_scope_role(false, &drawing_admin_caps, "metrology", "access"));
 
         // Grant JDM1 Team Part Access on sub (include_downstream = false by default)
         add_part_group_member(
@@ -1499,6 +1804,7 @@ mod tests {
             &kc,
             "proj1",
             "sub",
+            "part",
             "access",
             "team",
             &jdm1.id,
@@ -1515,30 +1821,32 @@ mod tests {
             &db,
             "proj1",
             "sub",
-            "access",
+            "part",
             "team",
             &jdm1.id,
             true,
         )
         .unwrap();
 
-        // Leaf part must list JDM1 Team as inherited (read-only) in access group
+        // Leaf part must list JDM1 Team as inherited (read-only) in part group
         let leaf_groups = list_part_groups(&db, &kc, "proj1", "leaf", &parts).unwrap();
-        let leaf_access = leaf_groups.iter().find(|g| g.group_key == "access").unwrap();
+        let leaf_access = leaf_groups.iter().find(|g| g.group_key == "part").unwrap();
         assert_eq!(leaf_access.members.len(), 1);
         assert!(leaf_access.members[0].inherited);
+        assert_eq!(leaf_access.members[0].role_level, "access");
         assert_eq!(
             leaf_access.members[0].inherited_from_part_name.as_deref(),
             Some("Sub-Assembly")
         );
 
-        // Add PM Team to drawing_admin on sub (include_downstream = false)
+        // Add PM Team to drawing Maintainer on sub (include_downstream = false)
         add_part_group_member(
             &db,
             &kc,
             "proj1",
             "sub",
-            "drawing_admin",
+            "drawing",
+            "maintainer",
             "team",
             &pm_team.id,
             false,
@@ -1549,16 +1857,129 @@ mod tests {
         let alice_caps = resolve_part_caps_by_parents(&db, "proj1", &alice_id, &parents).unwrap();
         assert!(!alice_caps["root"].can_view);
         assert!(alice_caps["sub"].can_view);
-        assert!(alice_caps["sub"].can_manage_drawings);
+        assert_eq!(alice_caps["sub"].drawing_role, ModuleAccessLevel::Maintainer);
+        assert_eq!(
+            alice_caps["sub"].annotset_role,
+            ModuleAccessLevel::Maintainer,
+            "Drawing Maintainer inherits Annotset Maintainer"
+        );
+        assert_eq!(alice_caps["sub"].metrology_role, ModuleAccessLevel::Access);
+        assert_eq!(alice_caps["sub"].measurement_role, ModuleAccessLevel::Access);
         assert!(alice_caps["leaf"].can_view);
-        assert!(!alice_caps["leaf"].can_manage_drawings);
+        assert_eq!(alice_caps["leaf"].drawing_role, ModuleAccessLevel::Access);
 
-        // Project Access grants Bob global read-only visibility across root, sub, leaf
-        add_project_group_member(&db, &kc, "proj1", "project_access", "user", &bob_id).unwrap();
-        let bob_caps = resolve_part_caps_by_parents(&db, "proj1", &bob_id, &parents).unwrap();
-        assert!(bob_caps["root"].can_view);
-        assert!(!bob_caps["root"].can_manage_parts);
-        assert!(bob_caps["leaf"].can_view);
+        let sub_groups = list_part_groups(&db, &kc, "proj1", "sub", &parts).unwrap();
+        // Drawing inherits JDM1 Team (Access) from Part
+        let sub_drawing = sub_groups.iter().find(|g| g.group_key == "drawing").unwrap();
+        assert_eq!(sub_drawing.members.len(), 2);
+        assert!(sub_drawing.members.iter().any(|m| {
+            m.inherited
+                && m.inherited_from_group.as_deref() == Some("part")
+                && m.role_level == "access"
+        }));
+
+        // Sub annotset group lists PM Team (Maintainer, from Drawing) and JDM1 Team (Access, from Part)
+        let sub_annot = sub_groups.iter().find(|g| g.group_key == "annotset").unwrap();
+        assert_eq!(sub_annot.members.len(), 2);
+        let pm_annot = sub_annot
+            .members
+            .iter()
+            .find(|m| m.principal_id == pm_team.id)
+            .unwrap();
+        assert!(pm_annot.inherited);
+        assert_eq!(pm_annot.inherited_from_group.as_deref(), Some("drawing"));
+        assert_eq!(pm_annot.role_level, "maintainer");
+
+        // Promote JDM1 Team on Part to Maintainer -> inherits Maintainer into Metrology & Measurement
+        set_part_group_member_role(&db, "proj1", "sub", "part", "team", &jdm1.id, "maintainer")
+            .unwrap();
+        let alice_part_maint =
+            resolve_part_caps_by_parents(&db, "proj1", &alice_id, &parents).unwrap();
+        assert_eq!(
+            alice_part_maint["sub"].metrology_role,
+            ModuleAccessLevel::Maintainer
+        );
+        assert_eq!(
+            alice_part_maint["sub"].measurement_role,
+            ModuleAccessLevel::Maintainer
+        );
+
+        // Promote PM Team to Drawing Admin -> Annotset Admin
+        set_part_group_member_role(
+            &db,
+            "proj1",
+            "sub",
+            "drawing",
+            "team",
+            &pm_team.id,
+            "admin",
+        )
+        .unwrap();
+        let alice_caps_promoted =
+            resolve_part_caps_by_parents(&db, "proj1", &alice_id, &parents).unwrap();
+        assert_eq!(alice_caps_promoted["sub"].drawing_role, ModuleAccessLevel::Admin);
+        assert_eq!(alice_caps_promoted["sub"].annotset_role, ModuleAccessLevel::Admin);
+
+        // Project Access is no longer supported; only Project Admin is valid
+        assert!(
+            add_project_group_member(&db, &kc, "proj1", "project_access", "user", &bob_id).is_err()
+        );
+
+        // Project Admin grants Bob global read-only + part management, NOT module edit (Scheme 1)
+        add_project_group_member(&db, &kc, "proj1", "project_admin", "user", &bob_id).unwrap();
+        let bob_pa_caps = resolve_part_caps_by_parents(&db, "proj1", &bob_id, &parents).unwrap();
+        assert!(bob_pa_caps["root"].can_view);
+        assert!(bob_pa_caps["root"].can_manage_parts);
+        assert!(!bob_pa_caps["root"].can_edit_contents);
+        assert_eq!(bob_pa_caps["root"].drawing_role, ModuleAccessLevel::Access);
+
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn migrates_legacy_part_group_members_and_merges_part_access_admin() {
+        let dir = std::env::temp_dir().join(format!("qone_pgm_mig_{}", Uuid::new_v4().simple()));
+        std::fs::create_dir_all(&dir).unwrap();
+        {
+            let db = Db::open(&dir).unwrap();
+            let conn = db.conn.lock().unwrap();
+            conn.execute_batch(
+                r#"
+                INSERT INTO users (id, username, password_hash, created_at) VALUES ('u1', 'alice', 'h', 't');
+                INSERT INTO projects (id, name, created_at, updated_at) VALUES ('p1', 'Proj', 't', 't');
+                INSERT INTO project_group_members (id, project_id, group_key, principal_type, principal_id)
+                VALUES ('pg1', 'p1', 'project_access', 'user', 'u1');
+                INSERT INTO part_group_members (id, project_id, part_id, group_key, principal_type, principal_id, include_downstream)
+                VALUES
+                    ('m1', 'p1', 'part1', 'access', 'user', 'u1', 1),
+                    ('m2', 'p1', 'part1', 'part_admin', 'user', 'u1', 0),
+                    ('m3', 'p1', 'part1', 'drawing_admin', 'user', 'u1', 0),
+                    ('m4', 'p1', 'part1', 'metrology_admin', 'user', 'u1', 0);
+                "#,
+            )
+            .unwrap();
+        }
+
+        let db = Db::open(&dir).unwrap();
+        let kc = KeychainState::default();
+        let proj_groups = list_project_groups(&db, &kc, "p1").unwrap();
+        assert_eq!(proj_groups.len(), 1);
+        assert_eq!(proj_groups[0].group_key, "project_admin");
+        assert!(proj_groups[0].members.is_empty(), "legacy project_access rows should be dropped");
+        let parts = vec![mk_part("part1", None, "Part 1")];
+        let groups = list_part_groups(&db, &kc, "p1", "part1", &parts).unwrap();
+        let part_g = groups.iter().find(|g| g.group_key == "part").unwrap();
+        assert_eq!(part_g.members.len(), 1);
+        assert_eq!(part_g.members[0].role_level, "admin");
+        assert!(part_g.members[0].include_downstream, "merged include_downstream should be preserved");
+
+        let drw_g = groups.iter().find(|g| g.group_key == "drawing").unwrap();
+        assert_eq!(drw_g.members.iter().filter(|m| !m.inherited).count(), 1);
+        assert_eq!(drw_g.members[0].role_level, "admin");
+
+        let met_g = groups.iter().find(|g| g.group_key == "metrology").unwrap();
+        assert_eq!(met_g.members.iter().filter(|m| !m.inherited).count(), 1);
+        assert_eq!(met_g.members[0].role_level, "admin");
 
         let _ = std::fs::remove_dir_all(&dir);
     }
