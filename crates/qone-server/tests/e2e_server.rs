@@ -1324,23 +1324,23 @@ async fn supply_chain_teams_roles_and_part_subtree_isolation_e2e() {
     // Grant Vendor A team Part Access to `sub`, Vendor A Drawing sub-team to Drawing Admin on `sub`,
     // and v_part to Part Access + Part Admin on `sub` (per-member includeDownstream)
     let (st, _) = admin
-        .call("project.partGroups.addMember", json!({ "projectId": pid, "partId": "sub", "groupKey": "access", "principalType": "team", "principalId": team_id, "includeDownstream": true }))
+        .call("project.partGroups.addMember", json!({ "projectId": pid, "partId": "sub", "groupKey": "part", "roleLevel": "access", "principalType": "team", "principalId": team_id, "includeDownstream": true }))
         .await;
     assert_eq!(st, 200);
     let (st, _) = admin
-        .call("project.partGroups.addMember", json!({ "projectId": pid, "partId": "sub", "groupKey": "drawing_admin", "principalType": "team", "principalId": sub_team_id }))
+        .call("project.partGroups.addMember", json!({ "projectId": pid, "partId": "sub", "groupKey": "drawing", "roleLevel": "admin", "principalType": "team", "principalId": sub_team_id }))
         .await;
     assert_eq!(st, 200);
     let (st, _) = admin
-        .call("project.partGroups.addMember", json!({ "projectId": pid, "partId": "sub", "groupKey": "access", "principalType": "user", "principalId": part_admin_id }))
+        .call("project.partGroups.addMember", json!({ "projectId": pid, "partId": "sub", "groupKey": "part", "roleLevel": "access", "principalType": "user", "principalId": part_admin_id }))
         .await;
     assert_eq!(st, 200);
     let (st, _) = admin
-        .call("project.partGroups.setMemberDownstream", json!({ "projectId": pid, "partId": "sub", "groupKey": "access", "principalType": "user", "principalId": part_admin_id, "includeDownstream": true }))
+        .call("project.partGroups.setMemberDownstream", json!({ "projectId": pid, "partId": "sub", "groupKey": "part", "principalType": "user", "principalId": part_admin_id, "includeDownstream": true }))
         .await;
     assert_eq!(st, 200);
     let (st, _) = admin
-        .call("project.partGroups.addMember", json!({ "projectId": pid, "partId": "sub", "groupKey": "part_admin", "principalType": "user", "principalId": part_admin_id, "includeDownstream": true }))
+        .call("project.partGroups.setMemberRole", json!({ "projectId": pid, "partId": "sub", "groupKey": "part", "roleLevel": "admin", "principalType": "user", "principalId": part_admin_id }))
         .await;
     assert_eq!(st, 200);
 
@@ -1405,7 +1405,8 @@ async fn supply_chain_teams_roles_and_part_subtree_isolation_e2e() {
         .await;
     assert_eq!(st, 403);
 
-    // Part Admin on `sub` can manage module admins on `sub`, but CANNOT modify the global BOM (`project.savePartTree` -> 403)
+    // Part Admin on `sub` can manage module roles on `sub` and inherits module Admin on `sub`,
+    // but CANNOT assign Part Admin (403) and CANNOT modify the global BOM (403)
     let (mut part_client, _) = E2eeTestClient::connect(&base_url, Some(&fp)).await;
     let (st, pl) = part_client.call("auth.login", json!({ "username": "v_part", "password": "pw" })).await;
     assert_eq!(st, 200);
@@ -1413,8 +1414,32 @@ async fn supply_chain_teams_roles_and_part_subtree_isolation_e2e() {
     let (st, _) = part_client
         .call(
             "project.partGroups.addMember",
-            json!({ "projectId": pid, "partId": "sub", "groupKey": "annotset_admin", "principalType": "user", "principalId": view_id }),
+            json!({ "projectId": pid, "partId": "sub", "groupKey": "annotset", "roleLevel": "maintainer", "principalType": "user", "principalId": view_id }),
         )
+        .await;
+    assert_eq!(st, 200);
+    let (st, _) = part_client
+        .call(
+            "project.partGroups.addMember",
+            json!({ "projectId": pid, "partId": "sub", "groupKey": "part", "roleLevel": "admin", "principalType": "user", "principalId": view_id }),
+        )
+        .await;
+    assert_eq!(st, 403, "Part Admin must not appoint Part Admin");
+    let (st, _) = part_client
+        .call(
+            "project.commitUnit",
+            json!({
+                "projectId": pid,
+                "unitKey": "drawing:drw-pa-ok",
+                "baseVersion": 0,
+                "payload": { "id": "drw-pa-ok", "partId": "sub", "version": "A", "filename": "x.pdf", "archivePath": "drawings/x.pdf", "pageCount": 1, "annotsets": [] },
+                "summary": "Part Admin inherits Drawing Admin on sub"
+            }),
+        )
+        .await;
+    assert_eq!(st, 200, "Part Admin inherits Drawing Admin on sub");
+    let (st, _) = part_client
+        .call("project.deleteUnit", json!({ "projectId": pid, "unitKey": "drawing:drw-pa-ok", "baseVersion": 0 }))
         .await;
     assert_eq!(st, 200);
     let (st, _) = part_client
@@ -1432,7 +1457,82 @@ async fn supply_chain_teams_roles_and_part_subtree_isolation_e2e() {
         .await;
     assert_eq!(st, 403, "Part Admin must not edit BOM part tree");
 
-    // Grant v_part Project Admin via project.projectGroups.addMember -> can now edit global BOM
+    // Drawing Admin inherits Annotset Admin (can create annotset on `sub` and manage Annotset roles),
+    // CANNOT create metrology (independent), and CANNOT manage Metrology roles (403)
+    let (st, _) = draw_client
+        .call(
+            "project.commitUnit",
+            json!({
+                "projectId": pid,
+                "unitKey": "annotset:as-draw-1",
+                "baseVersion": 0,
+                "payload": { "drawingId": "drw-sub", "annotset": { "id": "as-draw-1", "name": "Draw AS", "locked": false }, "dimensions": [], "pointGroups": [] },
+                "summary": "Drawing Admin creates annotset"
+            }),
+        )
+        .await;
+    assert_eq!(st, 200);
+    let (st, _) = draw_client
+        .call(
+            "project.partGroups.addMember",
+            json!({ "projectId": pid, "partId": "sub", "groupKey": "annotset", "roleLevel": "admin", "principalType": "user", "principalId": view_id }),
+        )
+        .await;
+    assert_eq!(st, 200, "Drawing Admin can appoint Annotset Admin");
+    let (st, _) = draw_client
+        .call(
+            "project.partGroups.addMember",
+            json!({ "projectId": pid, "partId": "sub", "groupKey": "metrology", "roleLevel": "access", "principalType": "user", "principalId": view_id }),
+        )
+        .await;
+    assert_eq!(st, 403, "Drawing Admin must not manage Metrology");
+    let (st, _) = draw_client
+        .call(
+            "project.commitUnit",
+            json!({
+                "projectId": pid,
+                "unitKey": "mtd:mtd-draw-fail",
+                "baseVersion": 0,
+                "payload": { "id": "mtd-draw-fail", "partId": "sub", "name": "M1", "locked": false },
+                "summary": "Drawing Admin cannot create metrology"
+            }),
+        )
+        .await;
+    assert_eq!(st, 403);
+    // Reset v_view's annotset role back to maintainer for the ownership test below
+    let (st, _) = draw_client
+        .call(
+            "project.partGroups.setMemberRole",
+            json!({ "projectId": pid, "partId": "sub", "groupKey": "annotset", "roleLevel": "maintainer", "principalType": "user", "principalId": view_id }),
+        )
+        .await;
+    assert_eq!(st, 200);
+
+    // Annotset Maintainer (v_view) can create & delete OWN annotset, but CANNOT delete Drawing Admin's annotset or upload drawings
+    let (st, _) = view_client
+        .call(
+            "project.commitUnit",
+            json!({
+                "projectId": pid,
+                "unitKey": "annotset:as-view-own",
+                "baseVersion": 0,
+                "payload": { "drawingId": "drw-sub", "annotset": { "id": "as-view-own", "name": "View AS", "locked": false }, "dimensions": [], "pointGroups": [] },
+                "summary": "Annotset Maintainer creates own"
+            }),
+        )
+        .await;
+    assert_eq!(st, 200);
+    let (st, _) = view_client
+        .call("project.deleteUnit", json!({ "projectId": pid, "unitKey": "annotset:as-draw-1", "baseVersion": 0 }))
+        .await;
+    assert_eq!(st, 403, "Maintainer must not delete another user's annotset");
+    let (st, _) = view_client
+        .call("project.deleteUnit", json!({ "projectId": pid, "unitKey": "annotset:as-view-own", "baseVersion": 0 }))
+        .await;
+    assert_eq!(st, 200, "Maintainer can delete own annotset");
+
+    // Grant v_part Project Admin via project.projectGroups.addMember -> can edit global BOM & assign Part Admin,
+    // still cannot create drawings without explicit Drawing role (Scheme 1)
     let (st, _) = admin
         .call(
             "project.projectGroups.addMember",
@@ -1440,6 +1540,19 @@ async fn supply_chain_teams_roles_and_part_subtree_isolation_e2e() {
         )
         .await;
     assert_eq!(st, 200);
+    let (st, _) = part_client
+        .call(
+            "project.commitUnit",
+            json!({
+                "projectId": pid,
+                "unitKey": "drawing:drw-proj-admin-fail",
+                "baseVersion": 0,
+                "payload": { "id": "drw-proj-admin-fail", "partId": "sys", "version": "A", "filename": "x.pdf", "archivePath": "drawings/x.pdf", "pageCount": 1, "annotsets": [] },
+                "summary": "Project Admin without Part/Drawing role on sys"
+            }),
+        )
+        .await;
+    assert_eq!(st, 403, "Project Admin without Part/Drawing role on sys must not create drawings");
     let (st, pt_res) = part_client
         .call(
             "project.savePartTree",

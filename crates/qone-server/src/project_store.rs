@@ -5,8 +5,9 @@ use crate::keychain::{
     verify_password, KeychainState,
 };
 use crate::part_rbac::{
-    filter_parts_rooted_subtree, is_effective_project_admin, project_has_part_acls,
-    resolve_project_part_caps, user_has_any_part_access, EffectivePartCaps,
+    can_manage_any_scope, filter_parts_rooted_subtree, is_effective_project_admin,
+    project_has_part_acls, resolve_project_part_caps, user_has_any_part_access, EffectivePartCaps,
+    ModuleAccessLevel,
 };
 use chrono::Utc;
 use qone_core::archive::{stream_assemble_qone_from_blobs, stream_extract_qone_to_blobs};
@@ -772,19 +773,22 @@ pub fn load_permission_context(
         .optional()
         .map_err(|e| e.to_string())?;
 
-    let Some(is_pa) = is_project_admin_opt else {
-        return Ok(PermissionContext::default());
-    };
+    let is_member = is_project_admin_opt.is_some();
+    let is_pa = is_project_admin_opt.unwrap_or(0);
 
-    let is_part_drawing_admin = if let Some(pid) = part_id {
-        conn.query_row(
-            "SELECT 1 FROM part_drawing_admins WHERE project_id = ?1 AND part_id = ?2 AND user_id = ?3",
-            params![project_id, pid, user_id],
-            |_| Ok(true),
-        )
-        .optional()
-        .map_err(|e| e.to_string())?
-        .unwrap_or(false)
+    let is_part_drawing_admin = if is_member {
+        if let Some(pid) = part_id {
+            conn.query_row(
+                "SELECT 1 FROM part_drawing_admins WHERE project_id = ?1 AND part_id = ?2 AND user_id = ?3",
+                params![project_id, pid, user_id],
+                |_| Ok(true),
+            )
+            .optional()
+            .map_err(|e| e.to_string())?
+            .unwrap_or(false)
+        } else {
+            false
+        }
     } else {
         false
     };
@@ -804,7 +808,7 @@ pub fn load_permission_context(
     };
 
     Ok(PermissionContext {
-        is_member: true,
+        is_member,
         is_project_admin: is_pa != 0,
         is_part_drawing_admin,
         resource_role,
@@ -852,7 +856,9 @@ fn resolve_unit_part_id(
     drawing_part_map: &HashMap<String, String>,
 ) -> Option<String> {
     if let Some(drw_id) = unit_key.strip_prefix("drawing:") {
-        return drawing_part_map.get(drw_id).cloned();
+        if let Some(pid) = drawing_part_map.get(drw_id) {
+            return Some(pid.clone());
+        }
     }
     let p = payload?;
     if let Some(pid) = p.get("partId").and_then(|v| v.as_str()) {
@@ -866,6 +872,16 @@ fn resolve_unit_part_id(
         }
     }
     None
+}
+
+fn can_view_unit(unit_key: &str, caps: &EffectivePartCaps) -> bool {
+    match SyncUnitKind::parse(unit_key) {
+        Some(SyncUnitKind::Drawing(_)) => caps.drawing_role >= ModuleAccessLevel::Access,
+        Some(SyncUnitKind::Annotset(_)) => caps.annotset_role >= ModuleAccessLevel::Access,
+        Some(SyncUnitKind::Mtd(_)) => caps.metrology_role >= ModuleAccessLevel::Access,
+        Some(SyncUnitKind::Measurement(_)) => caps.measurement_role >= ModuleAccessLevel::Access,
+        _ => caps.can_view,
+    }
 }
 
 pub fn get_unit(
@@ -920,8 +936,8 @@ pub fn get_unit(
     } else if has_acls && !is_pa {
         let drw_map = build_drawing_part_map(&all_parts);
         if let Some(pid) = resolve_unit_part_id(unit_key, Some(&payload), &drw_map) {
-            if !caps.get(&pid).is_some_and(|c| c.can_view) {
-                return Err("Forbidden: part access required.".to_string());
+            if !caps.get(&pid).is_some_and(|c| can_view_unit(unit_key, c)) {
+                return Err("Forbidden: module access required.".to_string());
             }
         }
     }
@@ -1006,7 +1022,7 @@ pub fn get_units_batch(
             payload = serde_json::to_value(filtered).map_err(|e| e.to_string())?;
         } else if has_acls && !is_pa {
             if let Some(pid) = resolve_unit_part_id(&unit_key, Some(&payload), &drw_map) {
-                if !caps.get(&pid).is_some_and(|c| c.can_view) {
+                if !caps.get(&pid).is_some_and(|c| can_view_unit(&unit_key, c)) {
                     continue;
                 }
             }
@@ -1088,7 +1104,7 @@ pub fn get_project_outline(
                 resolve_unit_part_id(&unit_key, decoded.as_ref(), &drw_map)
             };
             if let Some(ref p) = pid {
-                if !caps.get(p).is_some_and(|c| c.can_view) {
+                if !caps.get(p).is_some_and(|c| can_view_unit(&unit_key, c)) {
                     continue;
                 }
             }
@@ -1220,7 +1236,7 @@ pub async fn commit_unit(
     let has_acls = project_has_part_acls(db, project_id).map_err(CommitError::Other)?;
     let via_part_acl = user_has_any_part_access(db, project_id, &actor.user_id).map_err(CommitError::Other)?;
     let is_pa = is_effective_project_admin(db, project_id, actor).map_err(CommitError::Other)?;
-    if is_pa || has_acls || via_part_acl {
+    if actor.is_server_admin || is_pa || has_acls || via_part_acl {
         let (_, all_parts) = load_all_parts(db, keychain, project_id).map_err(CommitError::Other)?;
         let caps = resolve_project_part_caps(db, project_id, actor, &all_parts)
             .map_err(CommitError::Other)?;
@@ -1228,45 +1244,74 @@ pub async fn commit_unit(
         let target_pid = authoritative_part_id
             .clone()
             .or_else(|| resolve_unit_part_id(unit_key, Some(&new_payload), &drw_map));
-        let part_caps = if is_pa {
+        let part_caps = if actor.is_server_admin {
             Some(EffectivePartCaps::all())
         } else {
             target_pid.as_deref().and_then(|pid| caps.get(pid)).cloned()
         };
+        let is_owner = ctx.resource_role == Some(ResourceRole::Owner);
         let allowed = match &kind {
             SyncUnitKind::PartTree => is_pa,
             SyncUnitKind::Drawing(_) => {
                 if current_snapshot.is_none() {
-                    part_caps.is_some_and(|c| c.can_manage_drawings)
+                    part_caps.is_some_and(|c| c.drawing_role >= ModuleAccessLevel::Maintainer)
+                } else if matches!(authoritative_action, ProjectAction::SelectAnnotset) {
+                    part_caps.is_some_and(|c| {
+                        c.drawing_role == ModuleAccessLevel::Admin
+                            || (c.drawing_role == ModuleAccessLevel::Maintainer && is_owner)
+                            || c.annotset_role == ModuleAccessLevel::Admin
+                    })
                 } else {
-                    part_caps.is_some_and(|c| c.can_manage_drawings || c.can_edit_contents)
+                    part_caps.is_some_and(|c| {
+                        c.drawing_role == ModuleAccessLevel::Admin
+                            || (c.drawing_role == ModuleAccessLevel::Maintainer && is_owner)
+                    })
                 }
             }
             SyncUnitKind::Annotset(_) => {
-                if current_snapshot.is_none() || matches!(authoritative_action, ProjectAction::ManageUnitLifecycleAndAcl) {
-                    part_caps.is_some_and(|c| c.can_manage_annotsets)
+                if current_snapshot.is_none() {
+                    part_caps.is_some_and(|c| c.annotset_role >= ModuleAccessLevel::Maintainer)
+                } else if matches!(authoritative_action, ProjectAction::ManageUnitLifecycleAndAcl) {
+                    part_caps.is_some_and(|c| {
+                        c.annotset_role == ModuleAccessLevel::Admin
+                            || (c.annotset_role == ModuleAccessLevel::Maintainer && is_owner)
+                    })
                 } else {
-                    !is_locked && part_caps.is_some_and(|c| c.can_edit_contents || c.can_manage_annotsets)
+                    !is_locked
+                        && part_caps.is_some_and(|c| {
+                            c.annotset_role == ModuleAccessLevel::Admin
+                                || (c.annotset_role == ModuleAccessLevel::Maintainer && is_owner)
+                        })
                 }
             }
             SyncUnitKind::Mtd(_) => {
-                if current_snapshot.is_none() || matches!(authoritative_action, ProjectAction::ManageUnitLifecycleAndAcl) {
-                    part_caps.is_some_and(|c| c.can_manage_metrology)
+                if current_snapshot.is_none() {
+                    part_caps.is_some_and(|c| c.metrology_role >= ModuleAccessLevel::Maintainer)
+                } else if matches!(authoritative_action, ProjectAction::ManageUnitLifecycleAndAcl) {
+                    part_caps.is_some_and(|c| {
+                        c.metrology_role == ModuleAccessLevel::Admin
+                            || (c.metrology_role == ModuleAccessLevel::Maintainer && is_owner)
+                    })
                 } else {
-                    !is_locked && part_caps.is_some_and(|c| c.can_edit_contents || c.can_manage_metrology)
+                    !is_locked
+                        && part_caps.is_some_and(|c| {
+                            c.metrology_role == ModuleAccessLevel::Admin
+                                || (c.metrology_role == ModuleAccessLevel::Maintainer && is_owner)
+                        })
                 }
             }
             SyncUnitKind::Measurement(_) => {
                 if current_snapshot.is_none() {
-                    part_caps.is_some_and(|c| c.can_manage_measurements)
+                    part_caps.is_some_and(|c| c.measurement_role >= ModuleAccessLevel::Maintainer)
                 } else {
-                    part_caps.is_some_and(|c| c.can_edit_contents || c.can_manage_measurements)
+                    part_caps.is_some_and(|c| {
+                        c.measurement_role == ModuleAccessLevel::Admin
+                            || (c.measurement_role == ModuleAccessLevel::Maintainer && is_owner)
+                    })
                 }
             }
             SyncUnitKind::Asset(_) => {
-                actor.is_server_admin
-                    || ctx.is_project_admin
-                    || caps.values().any(|c| c.can_edit_contents || c.can_manage_drawings || c.can_manage_metrology)
+                actor.is_server_admin || caps.values().any(|c| c.can_edit_contents)
             }
         };
         if !allowed {
@@ -1330,7 +1375,10 @@ pub async fn commit_unit(
         if let Some(rid) = kind.resource_id() {
             if matches!(
                 kind,
-                SyncUnitKind::Annotset(_) | SyncUnitKind::Mtd(_) | SyncUnitKind::Measurement(_)
+                SyncUnitKind::Drawing(_)
+                    | SyncUnitKind::Annotset(_)
+                    | SyncUnitKind::Mtd(_)
+                    | SyncUnitKind::Measurement(_)
             ) {
                 tx.execute(
                     "INSERT OR IGNORE INTO resource_acls (project_id, resource_kind, resource_id, user_id, role)
@@ -1456,7 +1504,8 @@ pub async fn delete_unit(
     .map_err(CommitError::Other)?;
     let has_acls = project_has_part_acls(db, project_id).map_err(CommitError::Other)?;
     let via_part_acl = user_has_any_part_access(db, project_id, &actor.user_id).map_err(CommitError::Other)?;
-    if actor.is_server_admin || has_acls || via_part_acl {
+    let is_pa = is_effective_project_admin(db, project_id, actor).map_err(CommitError::Other)?;
+    if actor.is_server_admin || is_pa || has_acls || via_part_acl {
         let (_, all_parts) = load_all_parts(db, keychain, project_id).map_err(CommitError::Other)?;
         let caps = resolve_project_part_caps(db, project_id, actor, &all_parts)
             .map_err(CommitError::Other)?;
@@ -1464,21 +1513,32 @@ pub async fn delete_unit(
         let target_pid = authoritative_part_id
             .clone()
             .or_else(|| resolve_unit_part_id(unit_key, Some(&snap), &drw_map));
-        let part_caps = if actor.is_server_admin || ctx.is_project_admin {
+        let part_caps = if actor.is_server_admin {
             Some(EffectivePartCaps::all())
         } else {
             target_pid.as_deref().and_then(|pid| caps.get(pid)).cloned()
         };
+        let is_owner = ctx.resource_role == Some(ResourceRole::Owner);
         let allowed = match &kind {
             SyncUnitKind::PartTree => false,
-            SyncUnitKind::Drawing(_) => part_caps.is_some_and(|c| c.can_manage_drawings),
-            SyncUnitKind::Annotset(_) => part_caps.is_some_and(|c| c.can_manage_annotsets),
-            SyncUnitKind::Mtd(_) => part_caps.is_some_and(|c| c.can_manage_metrology),
-            SyncUnitKind::Measurement(_) => part_caps.is_some_and(|c| c.can_manage_measurements),
+            SyncUnitKind::Drawing(_) => part_caps.is_some_and(|c| {
+                c.drawing_role == ModuleAccessLevel::Admin
+                    || (c.drawing_role == ModuleAccessLevel::Maintainer && is_owner)
+            }),
+            SyncUnitKind::Annotset(_) => part_caps.is_some_and(|c| {
+                c.annotset_role == ModuleAccessLevel::Admin
+                    || (c.annotset_role == ModuleAccessLevel::Maintainer && is_owner)
+            }),
+            SyncUnitKind::Mtd(_) => part_caps.is_some_and(|c| {
+                c.metrology_role == ModuleAccessLevel::Admin
+                    || (c.metrology_role == ModuleAccessLevel::Maintainer && is_owner)
+            }),
+            SyncUnitKind::Measurement(_) => part_caps.is_some_and(|c| {
+                c.measurement_role == ModuleAccessLevel::Admin
+                    || (c.measurement_role == ModuleAccessLevel::Maintainer && is_owner)
+            }),
             SyncUnitKind::Asset(_) => {
-                actor.is_server_admin
-                    || ctx.is_project_admin
-                    || caps.values().any(|c| c.can_edit_contents)
+                actor.is_server_admin || caps.values().any(|c| c.can_edit_contents)
             }
         };
         if !allowed {
@@ -1865,11 +1925,11 @@ pub fn list_projects(
              WHERE pm.user_id IS NOT NULL
                 OR EXISTS (
                     SELECT 1 FROM part_group_members pgm
-                    WHERE pgm.project_id = p.id AND pgm.group_key = 'access' AND pgm.principal_type = 'user' AND pgm.principal_id = ?1
+                    WHERE pgm.project_id = p.id AND pgm.principal_type = 'user' AND pgm.principal_id = ?1
                 )
                 OR EXISTS (
                     SELECT 1 FROM part_group_members pgm
-                    WHERE pgm.project_id = p.id AND pgm.group_key = 'access' AND pgm.principal_type = 'team'
+                    WHERE pgm.project_id = p.id AND pgm.principal_type = 'team'
                       AND pgm.principal_id IN (SELECT team_id FROM effective_teams)
                 )
                 OR EXISTS (
@@ -1908,7 +1968,7 @@ pub fn list_projects(
         } else {
             let (_, parts) = load_all_parts(db, keychain, &id).unwrap_or((0, Vec::new()));
             resolve_project_part_caps(db, &id, actor, &parts)
-                .map(|m| m.values().any(|c| c.can_manage_parts))
+                .map(|m| m.values().any(|c| can_manage_any_scope(false, c)))
                 .unwrap_or(false)
         };
         let blob_bytes = dir_files_bytes(&project_blobs_dir(data_dir, &id));
@@ -2072,7 +2132,8 @@ pub async fn put_blob(
     .map_err(CommitError::Other)?;
     let has_acls = project_has_part_acls(db, project_id).map_err(CommitError::Other)?;
     let via_part_acl = user_has_any_part_access(db, project_id, &actor.user_id).map_err(CommitError::Other)?;
-    if actor.is_server_admin || has_acls || via_part_acl {
+    let is_pa = is_effective_project_admin(db, project_id, actor).map_err(CommitError::Other)?;
+    if actor.is_server_admin || is_pa || has_acls || via_part_acl {
         let (_, all_parts) = load_all_parts(db, keychain, project_id).map_err(CommitError::Other)?;
         let caps = resolve_project_part_caps(db, project_id, actor, &all_parts)
             .map_err(CommitError::Other)?;
@@ -2080,8 +2141,7 @@ pub async fn put_blob(
             caps.get(pid).is_some_and(|c| c.can_manage_drawings)
         } else {
             actor.is_server_admin
-                || ctx.is_project_admin
-                || caps.values().any(|c| c.can_edit_contents || c.can_manage_metrology)
+                || caps.values().any(|c| c.can_edit_contents)
         };
         if !allowed {
             return Err(CommitError::Forbidden(
@@ -2147,7 +2207,10 @@ pub async fn get_blob(
                     if val.get("archivePath").and_then(|v| v.as_str()) == Some(archive_path) {
                         if let Some(drw_id) = ukey.strip_prefix("drawing:") {
                             if let Some(pid) = drw_map.get(drw_id) {
-                                if caps.get(pid).is_some_and(|c| c.can_view) {
+                                if caps.get(pid).is_some_and(|c| {
+                                    c.drawing_role >= ModuleAccessLevel::Access
+                                        || c.annotset_role >= ModuleAccessLevel::Access
+                                }) {
                                     allowed_drawing = true;
                                 }
                             }

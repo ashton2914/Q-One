@@ -340,6 +340,7 @@ pub async fn restore_backup(
             .step(-1)
             .map_err(|e| format!("Failed to restore SQLite database: {e}"))?;
     }
+    db.migrate()?;
 
     let live_projects = data_dir.join("projects");
     let old_projects = stage_dir.path().join("projects_old");

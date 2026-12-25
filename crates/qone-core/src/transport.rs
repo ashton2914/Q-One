@@ -11,7 +11,7 @@ use sha2::{Digest, Sha256};
 use x25519_dalek::{EphemeralSecret, PublicKey as X25519PublicKey};
 
 pub const PROTOCOL_VERSION: u32 = 1;
-pub const REQUIRED_SERVER_VERSION: &str = "0.2.0";
+pub const REQUIRED_SERVER_VERSION: &str = "0.3.0";
 pub const MIN_CLIENT_VERSION: &str = "0.2.0-beta.2";
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -344,7 +344,7 @@ mod tests {
             client_type: None,
         };
         let (resp, server_keys) =
-            server_complete_handshake(&req, &server_sk, "sess-1".to_string(), "0.2.0", false)
+            server_complete_handshake(&req, &server_sk, "sess-1".to_string(), "0.3.0", false)
                 .unwrap();
 
         let expected_fp = server_identity_fingerprint(&server_sk.verifying_key().to_bytes());

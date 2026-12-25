@@ -1,6 +1,6 @@
 [package]
 name = "qone-core"
-version = "0.2.0"
+version = "0.3.0"
 description = "Shared .qone domain models, archive I/O, and cryptography for Q-One"
 authors = ["Q-One"]
 license = "MIT"
