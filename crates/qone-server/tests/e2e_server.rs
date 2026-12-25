@@ -1643,3 +1643,458 @@ async fn initial_admin_web_setup_bootstrap_and_lockout() {
     assert_eq!(st, 200);
     assert_eq!(me_res["result"]["username"], "rootadmin");
 }
+
+
+#[tokio::test]
+async fn resource_collaboration_annotset_mtd_measurement_e2e() {
+    let dir = tempdir().unwrap();
+    let cfg = load_or_init_config(&dir.path().join("config.json"), dir.path()).unwrap();
+    let (id_key, fp) = load_or_create_identity_key(dir.path()).unwrap();
+    let db = Db::open(dir.path()).unwrap();
+    let state = Arc::new(ServerState::new(cfg, id_key, db));
+    let app = build_router(state);
+
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let addr = listener.local_addr().unwrap();
+    tokio::spawn(async move {
+        axum::serve(listener, app).await.unwrap();
+    });
+    let base_url = format!("http://{addr}");
+
+    let (mut admin, _) = E2eeTestClient::connect(&base_url, Some(&fp)).await;
+    let (st, setup) = admin
+        .call("admin.setup", json!({ "username": "root", "displayName": "Root", "password": "pw" }))
+        .await;
+    assert_eq!(st, 200);
+    admin.auth_token = Some(setup["result"]["token"].as_str().unwrap().to_string());
+
+    // Create owner (alice), collaborator (bob), access viewer (carol), module admin (dave), and outsider (eve)
+    let mut uids = std::collections::HashMap::new();
+    for (un, dn) in [
+        ("alice", "Alice"),
+        ("bob", "Bob"),
+        ("carol", "Carol"),
+        ("dave", "Dave"),
+        ("eve", "Eve"),
+    ] {
+        let (st, cu) = admin
+            .call("admin.createUser", json!({ "username": un, "displayName": dn, "password": "pw", "isServerAdmin": false }))
+            .await;
+        assert_eq!(st, 200);
+        uids.insert(un.to_string(), cu["result"]["userId"].as_str().unwrap().to_string());
+    }
+
+    let (st, proj) = admin.call("project.create", json!({ "name": "Collab Demo" })).await;
+    assert_eq!(st, 200);
+    let pid = proj["result"]["projectId"].as_str().unwrap().to_string();
+
+    // Save part tree & drawing
+    let (st, _) = admin
+        .call(
+            "project.savePartTree",
+            json!({
+                "projectId": pid,
+                "parts": [
+                    { "id": "p1", "parentId": null, "name": "Housing", "partNumber": "H-1", "revision": "A", "notes": "", "drawingIds": ["drw-1"] }
+                ]
+            }),
+        )
+        .await;
+    assert_eq!(st, 200);
+    let (st, _) = admin
+        .call(
+            "project.commitUnit",
+            json!({
+                "projectId": pid,
+                "unitKey": "drawing:drw-1",
+                "baseVersion": 0,
+                "payload": { "id": "drw-1", "partId": "p1", "version": "A", "filename": "drw-1.pdf", "archivePath": "drawings/drw-1.pdf", "pageCount": 1, "annotsets": [] },
+                "summary": "Add drawing"
+            }),
+        )
+        .await;
+    assert_eq!(st, 200);
+
+    // Assign Part Maintainer to alice & bob, Part Access to carol, Part Admin to dave
+    for (un, role) in [("alice", "maintainer"), ("bob", "maintainer"), ("carol", "access"), ("dave", "admin")] {
+        let (st, _) = admin
+            .call("project.partGroups.addMember", json!({ "projectId": pid, "partId": "p1", "groupKey": "part", "roleLevel": role, "principalType": "user", "principalId": uids[un] }))
+            .await;
+        assert_eq!(st, 200);
+    }
+
+    let mut clients = std::collections::HashMap::new();
+    for un in ["alice", "bob", "carol", "dave", "eve"] {
+        let (mut c, _) = E2eeTestClient::connect(&base_url, Some(&fp)).await;
+        let (st, l) = c.call("auth.login", json!({ "username": un, "password": "pw" })).await;
+        assert_eq!(st, 200);
+        c.auth_token = Some(l["result"]["token"].as_str().unwrap().to_string());
+        clients.insert(un.to_string(), c);
+    }
+
+    // Alice creates Annotset, Metrology, and Measurement on p1
+    let alice = clients.get_mut("alice").unwrap();
+    let (st, _) = alice
+        .call(
+            "project.commitUnit",
+            json!({
+                "projectId": pid,
+                "unitKey": "annotset:as-1",
+                "baseVersion": 0,
+                "payload": { "drawingId": "drw-1", "annotset": { "id": "as-1", "name": "Rev 1", "locked": false }, "dimensions": [], "pointGroups": [] },
+                "summary": "Create annotset"
+            }),
+        )
+        .await;
+    assert_eq!(st, 200);
+    let (st, _) = alice
+        .call(
+            "project.commitUnit",
+            json!({
+                "projectId": pid,
+                "unitKey": "mtd:mtd-1",
+                "baseVersion": 0,
+                "payload": { "id": "mtd-1", "partId": "p1", "drawingId": "drw-1", "annotsetId": "as-1", "name": "Plan A", "locked": false, "includedDimensionIds": ["d1"], "entries": { "d1": { "notes": "init" } } },
+                "summary": "Create mtd"
+            }),
+        )
+        .await;
+    assert_eq!(st, 200);
+    let (st, _) = alice
+        .call(
+            "project.commitUnit",
+            json!({
+                "projectId": pid,
+                "unitKey": "measurement:meas-1",
+                "baseVersion": 0,
+                "payload": { "id": "meas-1", "partId": "p1", "drawingId": "drw-1", "annotsetId": "as-1", "type": "fai", "name": "FAI 1", "excludedDimensionIds": ["d2"], "rows": [] },
+                "summary": "Create meas"
+            }),
+        )
+        .await;
+    assert_eq!(st, 200);
+
+    // Candidate list for as-1 includes bob (Maintainer), carol (Access), and dave (Admin), NOT eve (no access) or alice (Owner)
+    let (st, cg) = alice
+        .call("project.collab.get", json!({ "projectId": pid, "resourceKind": "annotset", "resourceId": "as-1" }))
+        .await;
+    assert_eq!(st, 200);
+    let cands = cg["result"]["candidates"].as_array().unwrap();
+    let cand_ids: Vec<&str> = cands.iter().map(|c| c["userId"].as_str().unwrap()).collect();
+    assert!(cand_ids.contains(&uids["bob"].as_str()));
+    assert!(cand_ids.contains(&uids["carol"].as_str()));
+    assert!(cand_ids.contains(&uids["dave"].as_str()));
+    assert!(!cand_ids.contains(&uids["eve"].as_str()));
+    assert!(!cand_ids.contains(&uids["alice"].as_str()));
+    let carol_cand = cands.iter().find(|c| c["userId"].as_str() == Some(uids["carol"].as_str())).unwrap();
+    assert_eq!(carol_cand["moduleRole"].as_str(), Some("access"));
+
+    // Search candidates RPC: empty query returns empty, substring query returns matching eligible users and respects limit
+    let (st, empty_search) = alice
+        .call("project.collab.searchCandidates", json!({ "projectId": pid, "resourceKind": "annotset", "resourceId": "as-1", "query": "", "limit": 8 }))
+        .await;
+    assert_eq!(st, 200);
+    assert_eq!(empty_search["result"]["candidates"].as_array().unwrap().len(), 0);
+    assert_eq!(empty_search["result"]["totalMatched"].as_u64(), Some(0));
+
+    let (st, carol_search) = alice
+        .call("project.collab.searchCandidates", json!({ "projectId": pid, "resourceKind": "annotset", "resourceId": "as-1", "query": "car", "limit": 8 }))
+        .await;
+    assert_eq!(st, 200);
+    assert_eq!(carol_search["result"]["totalMatched"].as_u64(), Some(1));
+    assert_eq!(carol_search["result"]["candidates"][0]["userId"].as_str(), Some(uids["carol"].as_str()));
+
+    let (st, eve_search) = alice
+        .call("project.collab.searchCandidates", json!({ "projectId": pid, "resourceKind": "annotset", "resourceId": "as-1", "query": "eve", "limit": 8 }))
+        .await;
+    assert_eq!(st, 200);
+    assert_eq!(eve_search["result"]["totalMatched"].as_u64(), Some(0));
+
+    // Eve (no part access) cannot be added as collaborator
+    let (st, _) = alice
+        .call("project.collab.set", json!({ "projectId": pid, "resourceKind": "annotset", "resourceId": "as-1", "userId": uids["eve"], "add": true }))
+        .await;
+    assert_eq!(st, 403);
+
+    // Before adding any collaborators, collab.listMine must NOT list Alice's owned resources,
+    // and Bob's project.outline must report "other_owner" for Alice's resources.
+    let (st, alice_before) = alice.call("collab.listMine", json!({})).await;
+    assert_eq!(st, 200);
+    assert_eq!(alice_before["result"]["sharedByMe"].as_array().unwrap().len(), 0);
+    let bob = clients.get_mut("bob").unwrap();
+    let (st, bob_outline) = bob.call("project.outline", json!({ "projectId": pid })).await;
+    assert_eq!(st, 200);
+    assert_eq!(
+        bob_outline["result"]["resourceRoles"]["annotset:as-1"].as_str(),
+        Some("other_owner")
+    );
+    assert_eq!(
+        bob_outline["result"]["resourceRoles"]["mtd:mtd-1"].as_str(),
+        Some("other_owner")
+    );
+    let alice = clients.get_mut("alice").unwrap();
+
+    // Alice adds Bob as collaborator on Annotset, Metrology, and Measurement
+    for (rk, rid) in [("annotset", "as-1"), ("mtd", "mtd-1"), ("measurement", "meas-1")] {
+        let (st, _) = alice
+            .call("project.collab.set", json!({ "projectId": pid, "resourceKind": rk, "resourceId": rid, "userId": uids["bob"], "add": true }))
+            .await;
+        assert_eq!(st, 200);
+    }
+
+    // Check collab.listMine for alice (sharedByMe) and bob (sharedWithMe)
+    let (st, alice_mine) = alice.call("collab.listMine", json!({})).await;
+    assert_eq!(st, 200);
+    assert_eq!(alice_mine["result"]["sharedByMe"].as_array().unwrap().len(), 3);
+    let bob = clients.get_mut("bob").unwrap();
+    let (st, bob_mine) = bob.call("collab.listMine", json!({})).await;
+    assert_eq!(st, 200);
+    assert_eq!(bob_mine["result"]["sharedWithMe"].as_array().unwrap().len(), 3);
+
+    // Bob (Collaborator) can edit Annotset contents, CANNOT lock or delete Annotset
+    let (st, _) = bob
+        .call(
+            "project.commitUnit",
+            json!({
+                "projectId": pid,
+                "unitKey": "annotset:as-1",
+                "baseVersion": 1,
+                "payload": { "drawingId": "drw-1", "annotset": { "id": "as-1", "name": "Rev 1", "locked": false }, "dimensions": [{ "id": "d1" }], "pointGroups": [] },
+                "summary": "Bob edits annotset contents"
+            }),
+        )
+        .await;
+    assert_eq!(st, 200);
+    let (st, _) = bob
+        .call(
+            "project.commitUnit",
+            json!({
+                "projectId": pid,
+                "unitKey": "annotset:as-1",
+                "baseVersion": 2,
+                "requestedAction": "manageUnitLifecycleAndAcl",
+                "payload": { "drawingId": "drw-1", "annotset": { "id": "as-1", "name": "Rev 1", "locked": true }, "dimensions": [{ "id": "d1" }], "pointGroups": [] },
+                "summary": "Bob tries to lock"
+            }),
+        )
+        .await;
+    assert_eq!(st, 403);
+    let (st, _) = bob
+        .call("project.deleteUnit", json!({ "projectId": pid, "unitKey": "annotset:as-1", "baseVersion": 2 }))
+        .await;
+    assert_eq!(st, 403);
+
+    // Bob can edit Metrology entry contents, CANNOT add/remove dimensions or delete
+    let (st, _) = bob
+        .call(
+            "project.commitUnit",
+            json!({
+                "projectId": pid,
+                "unitKey": "mtd:mtd-1",
+                "baseVersion": 1,
+                "payload": { "id": "mtd-1", "partId": "p1", "drawingId": "drw-1", "annotsetId": "as-1", "name": "Plan A", "locked": false, "includedDimensionIds": ["d1"], "entries": { "d1": { "notes": "bob updated" } } },
+                "summary": "Bob edits entry"
+            }),
+        )
+        .await;
+    assert_eq!(st, 200);
+    let (st, _) = bob
+        .call(
+            "project.commitUnit",
+            json!({
+                "projectId": pid,
+                "unitKey": "mtd:mtd-1",
+                "baseVersion": 2,
+                "payload": { "id": "mtd-1", "partId": "p1", "drawingId": "drw-1", "annotsetId": "as-1", "name": "Plan A", "locked": false, "includedDimensionIds": ["d1", "d2"], "entries": { "d1": { "notes": "bob updated" }, "d2": { "notes": "added" } } },
+                "summary": "Bob tries to add dimension"
+            }),
+        )
+        .await;
+    assert_eq!(st, 403);
+
+    // Bob can edit Measurement rows, CANNOT modify scope (excludedDimensionIds)
+    let (st, _) = bob
+        .call(
+            "project.commitUnit",
+            json!({
+                "projectId": pid,
+                "unitKey": "measurement:meas-1",
+                "baseVersion": 1,
+                "payload": { "id": "meas-1", "partId": "p1", "drawingId": "drw-1", "annotsetId": "as-1", "type": "fai", "name": "FAI 1", "excludedDimensionIds": ["d2"], "rows": [{ "id": "r1" }] },
+                "summary": "Bob edits measurement rows"
+            }),
+        )
+        .await;
+    assert_eq!(st, 200);
+    let (st, _) = bob
+        .call(
+            "project.commitUnit",
+            json!({
+                "projectId": pid,
+                "unitKey": "measurement:meas-1",
+                "baseVersion": 2,
+                "payload": { "id": "meas-1", "partId": "p1", "drawingId": "drw-1", "annotsetId": "as-1", "type": "fai", "name": "FAI 1", "excludedDimensionIds": [], "rows": [{ "id": "r1" }] },
+                "summary": "Bob tries to change scope"
+            }),
+        )
+        .await;
+    assert_eq!(st, 403);
+
+    // Dave (Admin) is unaffected even if added as collaborator: can add dimensions to Metrology
+    let dave = clients.get_mut("dave").unwrap();
+    let (st, _) = dave
+        .call(
+            "project.commitUnit",
+            json!({
+                "projectId": pid,
+                "unitKey": "mtd:mtd-1",
+                "baseVersion": 2,
+                "payload": { "id": "mtd-1", "partId": "p1", "drawingId": "drw-1", "annotsetId": "as-1", "name": "Plan A", "locked": false, "includedDimensionIds": ["d1", "d2"], "entries": { "d1": { "notes": "bob updated" }, "d2": { "notes": "admin added" } } },
+                "summary": "Admin adds dimension"
+            }),
+        )
+        .await;
+    assert_eq!(st, 200);
+
+    // Carol (Access) added as collaborator temporarily gains content-edit permission on Annotset, Metrology, and Measurement
+    let alice = clients.get_mut("alice").unwrap();
+    for (rk, rid) in [("annotset", "as-1"), ("mtd", "mtd-1"), ("measurement", "meas-1")] {
+        let (st, _) = alice
+            .call("project.collab.set", json!({ "projectId": pid, "resourceKind": rk, "resourceId": rid, "userId": uids["carol"], "add": true }))
+            .await;
+        assert_eq!(st, 200);
+    }
+    let carol = clients.get_mut("carol").unwrap();
+    let (st, _) = carol
+        .call(
+            "project.commitUnit",
+            json!({
+                "projectId": pid,
+                "unitKey": "annotset:as-1",
+                "baseVersion": 2,
+                "payload": { "drawingId": "drw-1", "annotset": { "id": "as-1", "name": "Rev 1", "locked": false }, "dimensions": [{ "id": "d1" }, { "id": "d3" }], "pointGroups": [] },
+                "summary": "Carol (Access) collaborates on annotset"
+            }),
+        )
+        .await;
+    assert_eq!(st, 200);
+    // Carol still CANNOT lock or delete Annotset
+    let (st, _) = carol
+        .call(
+            "project.commitUnit",
+            json!({
+                "projectId": pid,
+                "unitKey": "annotset:as-1",
+                "baseVersion": 3,
+                "requestedAction": "manageUnitLifecycleAndAcl",
+                "payload": { "drawingId": "drw-1", "annotset": { "id": "as-1", "name": "Rev 1", "locked": true }, "dimensions": [{ "id": "d1" }, { "id": "d3" }], "pointGroups": [] },
+                "summary": "Carol tries to lock"
+            }),
+        )
+        .await;
+    assert_eq!(st, 403);
+    // Carol can edit Metrology entry & Measurement rows, CANNOT add MTD dimensions or change Measurement scope
+    let (st, _) = carol
+        .call(
+            "project.commitUnit",
+            json!({
+                "projectId": pid,
+                "unitKey": "mtd:mtd-1",
+                "baseVersion": 3,
+                "payload": { "id": "mtd-1", "partId": "p1", "drawingId": "drw-1", "annotsetId": "as-1", "name": "Plan A", "locked": false, "includedDimensionIds": ["d1", "d2"], "entries": { "d1": { "notes": "carol updated" }, "d2": { "notes": "admin added" } } },
+                "summary": "Carol edits mtd entry"
+            }),
+        )
+        .await;
+    assert_eq!(st, 200);
+    let (st, _) = carol
+        .call(
+            "project.commitUnit",
+            json!({
+                "projectId": pid,
+                "unitKey": "measurement:meas-1",
+                "baseVersion": 2,
+                "payload": { "id": "meas-1", "partId": "p1", "drawingId": "drw-1", "annotsetId": "as-1", "type": "fai", "name": "FAI 1", "excludedDimensionIds": ["d2"], "rows": [{ "id": "r1" }, { "id": "r2" }] },
+                "summary": "Carol edits measurement rows"
+            }),
+        )
+        .await;
+    assert_eq!(st, 200);
+    let (st, _) = carol
+        .call(
+            "project.commitUnit",
+            json!({
+                "projectId": pid,
+                "unitKey": "measurement:meas-1",
+                "baseVersion": 3,
+                "payload": { "id": "meas-1", "partId": "p1", "drawingId": "drw-1", "annotsetId": "as-1", "type": "fai", "name": "FAI 1", "excludedDimensionIds": [], "rows": [{ "id": "r1" }, { "id": "r2" }] },
+                "summary": "Carol tries to change scope"
+            }),
+        )
+        .await;
+    assert_eq!(st, 403);
+
+    // Removing Carol as collaborator revokes her edit permission
+    let alice = clients.get_mut("alice").unwrap();
+    let (st, _) = alice
+        .call("project.collab.set", json!({ "projectId": pid, "resourceKind": "annotset", "resourceId": "as-1", "userId": uids["carol"], "add": false }))
+        .await;
+    assert_eq!(st, 200);
+    let carol = clients.get_mut("carol").unwrap();
+    let (st, _) = carol
+        .call(
+            "project.commitUnit",
+            json!({
+                "projectId": pid,
+                "unitKey": "annotset:as-1",
+                "baseVersion": 3,
+                "payload": { "drawingId": "drw-1", "annotset": { "id": "as-1", "name": "Rev 1", "locked": false }, "dimensions": [], "pointGroups": [] },
+                "summary": "Removed carol tries edit"
+            }),
+        )
+        .await;
+    assert_eq!(st, 403);
+
+    // Removing Bob's Part Access immediately revokes Bob's collaborator write access
+    let (st, _) = admin
+        .call("project.partGroups.removeMember", json!({ "projectId": pid, "partId": "p1", "groupKey": "part", "principalType": "user", "principalId": uids["bob"] }))
+        .await;
+    assert_eq!(st, 200);
+    let bob = clients.get_mut("bob").unwrap();
+    let (st, _) = bob
+        .call(
+            "project.commitUnit",
+            json!({
+                "projectId": pid,
+                "unitKey": "annotset:as-1",
+                "baseVersion": 3,
+                "payload": { "drawingId": "drw-1", "annotset": { "id": "as-1", "name": "Rev 1", "locked": false }, "dimensions": [], "pointGroups": [] },
+                "summary": "Revoked bob tries edit"
+            }),
+        )
+        .await;
+    assert_eq!(st, 403);
+
+    // Drawing Admin (dave) deleting drawing:drw-1 also prunes part_tree.drawingIds and child annotset:as-1
+    let dave = clients.get_mut("dave").unwrap();
+    let (st, _) = dave
+        .call("project.deleteUnit", json!({ "projectId": pid, "unitKey": "drawing:drw-1", "baseVersion": 1 }))
+        .await;
+    assert_eq!(st, 200);
+    let (st, after_del_outline) = dave.call("project.outline", json!({ "projectId": pid })).await;
+    assert_eq!(st, 200);
+    let unit_keys: Vec<&str> = after_del_outline["result"]["units"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|u| u["unitKey"].as_str().unwrap())
+        .collect();
+    assert!(!unit_keys.contains(&"drawing:drw-1"));
+    assert!(!unit_keys.contains(&"annotset:as-1"));
+    let (st, pt_res) = dave
+        .call("project.getUnit", json!({ "projectId": pid, "unitKey": "part_tree" }))
+        .await;
+    assert_eq!(st, 200);
+    let drawing_ids = pt_res["result"]["payload"][0]["drawingIds"].as_array().unwrap();
+    assert!(!drawing_ids.iter().any(|v| v.as_str() == Some("drw-1")));
+}

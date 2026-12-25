@@ -92,6 +92,7 @@ export interface MeasurementGridProps {
   datasetType?: MeasurementType;
   tabKey?: string;
   isActive?: boolean;
+  readOnly?: boolean;
   restoreScrollState?: {
     key: number;
     scrollLeft?: number;
@@ -568,6 +569,7 @@ export const MeasurementGrid = memo(function MeasurementGrid({
   datasetType,
   tabKey,
   isActive = true,
+  readOnly = false,
   restoreScrollState,
   onScrollStateChange,
   attributeColumns,
@@ -1200,6 +1202,7 @@ export const MeasurementGrid = memo(function MeasurementGrid({
 
   const startEditingCell = useCallback(
     (row: number, col: number, initialValue?: string) => {
+      if (readOnly) return;
       if (row < 0 || row >= rowCount || col < 0 || col >= totalCols) return;
       scrollCellIntoView(row, col);
       setEditCell({ row, col });
@@ -1218,6 +1221,7 @@ export const MeasurementGrid = memo(function MeasurementGrid({
       scrollCellIntoView,
       readCell,
       attrCount,
+      readOnly,
       measurementColumns,
     ],
   );
@@ -1671,6 +1675,7 @@ export const MeasurementGrid = memo(function MeasurementGrid({
 
   const handleTbodyDoubleClick = useCallback(
     (e: React.MouseEvent<HTMLTableSectionElement>) => {
+      if (readOnly) return;
       const target = e.target as HTMLElement | null;
       const cellEl = target?.closest<HTMLElement>(
         "[data-mgrid-row][data-mgrid-col]",
@@ -1681,7 +1686,7 @@ export const MeasurementGrid = memo(function MeasurementGrid({
       if (!Number.isFinite(row) || !Number.isFinite(col)) return;
       startEditingCellRef.current(row, col);
     },
-    [],
+    [readOnly],
   );
 
   const handleTbodyContextMenu = useCallback(
@@ -2201,7 +2206,7 @@ export const MeasurementGrid = memo(function MeasurementGrid({
     }
     if (e.key === "Backspace" || e.key === "Delete") {
       e.preventDefault();
-      clearSelection();
+      if (!readOnly) clearSelection();
       return;
     }
     if (e.key === "Escape") {
@@ -2227,6 +2232,7 @@ export const MeasurementGrid = memo(function MeasurementGrid({
             : null;
       if (quickBool) {
         e.preventDefault();
+        if (readOnly) return;
         if (selectedIndices) {
           const allBool = selectedIndices.colIndices.every(
             (c) =>
@@ -2255,12 +2261,14 @@ export const MeasurementGrid = memo(function MeasurementGrid({
     }
     if (!mod && !e.altKey && e.key.length === 1) {
       e.preventDefault();
-      startEditingCell(activeCell.row, activeCell.col, e.key);
+      if (!readOnly) {
+        startEditingCell(activeCell.row, activeCell.col, e.key);
+      }
     }
   };
 
   const handlePaste = (e: React.ClipboardEvent<HTMLDivElement>) => {
-    if (editCell || editingAttrId) return;
+    if (readOnly || editCell || editingAttrId) return;
     const text = e.clipboardData?.getData("text/plain");
     if (!text) return;
     e.preventDefault();
@@ -2502,6 +2510,7 @@ export const MeasurementGrid = memo(function MeasurementGrid({
                   }}
                   onPointerDown={(e) => handleColHeaderPointerDown(e, idx)}
                   onDoubleClick={(e) => {
+                    if (readOnly) return;
                     if (suppressAttrClickRef.current) {
                       e.preventDefault();
                       return;

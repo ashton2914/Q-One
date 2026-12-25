@@ -182,6 +182,45 @@ export interface PartTreePart {
   latestDrawingId?: string | null;
 }
 
+export interface CollabCandidateEntry {
+  userId: string;
+  username: string;
+  displayName: string;
+  moduleRole: string;
+}
+
+export interface CollabCandidateSearchResult {
+  candidates: CollabCandidateEntry[];
+  totalMatched: number;
+}
+
+export interface CollabMemberEntry {
+  userId: string;
+  username: string;
+  displayName: string;
+  role: string;
+}
+
+export interface MyCollabItem {
+  projectId: string;
+  projectName: string;
+  resourceKind: "annotset" | "mtd" | "measurement";
+  resourceId: string;
+  resourceName: string;
+  partId: string | null;
+  partName: string | null;
+  myRole: "owner" | "contributor";
+  canManage: boolean;
+  owners: CollabMemberEntry[];
+  collaborators: CollabMemberEntry[];
+  candidates: CollabCandidateEntry[];
+}
+
+export interface MyCollaborationsResponse {
+  sharedByMe: MyCollabItem[];
+  sharedWithMe: MyCollabItem[];
+}
+
 export function formatBytes(bytes: number): string {
   if (bytes <= 0) return "0 B";
   const units = ["B", "KiB", "MiB", "GiB", "TiB"];

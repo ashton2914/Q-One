@@ -18,6 +18,7 @@ import {
   Search,
   Settings2,
   Trash2,
+  Users,
 } from "lucide-react";
 import type {
   AnnotationKind,
@@ -117,6 +118,7 @@ import {
 export interface MetrologyWorkspaceProps {
   activePart: Part | null;
   readOnly?: boolean;
+  canCreateDesign?: boolean;
   drawings: DrawingEntry[];
   dimensions: Dimension[];
   pointGroups: PointGroup[];
@@ -153,6 +155,9 @@ export interface MetrologyWorkspaceProps {
     dimensionId: string,
   ) => void;
   onNotify?: (kind: "info" | "error", text: string) => void;
+  onCollaborateDesign?: (designId: string, name: string) => void;
+  canCollaborateDesign?: (designId: string) => boolean;
+  canManageDesignLifecycle?: (designId: string) => boolean;
 }
 
 const KIND_BADGE_CLASSES: Record<AnnotationKind, string> = {
@@ -167,6 +172,7 @@ const KIND_BADGE_CLASSES: Record<AnnotationKind, string> = {
 export const MetrologyWorkspace = memo(function MetrologyWorkspace({
   activePart,
   readOnly = false,
+  canCreateDesign,
   drawings,
   dimensions,
   pointGroups,
@@ -190,8 +196,12 @@ export const MetrologyWorkspace = memo(function MetrologyWorkspace({
   onGoToDrawing,
   onLocateDimensionInDrawing,
   onNotify,
+  onCollaborateDesign,
+  canCollaborateDesign,
+  canManageDesignLifecycle,
 }: MetrologyWorkspaceProps) {
   const { t } = useI18n();
+  const effectiveCanCreateDesign = canCreateDesign ?? !readOnly;
 
   const partDesigns = useMemo(
     () =>
@@ -213,6 +223,13 @@ export const MetrologyWorkspace = memo(function MetrologyWorkspace({
       null,
     [activeDesignId, partDesigns],
   );
+
+  const canEditActiveDesignScope = useMemo(() => {
+    if (readOnly || !activeDesign) return false;
+    return canManageDesignLifecycle
+      ? canManageDesignLifecycle(activeDesign.id)
+      : true;
+  }, [readOnly, activeDesign, canManageDesignLifecycle]);
 
   // Sync activeDesignId if current selection fell outside partDesigns
   useEffect(() => {
@@ -1262,6 +1279,7 @@ export const MetrologyWorkspace = memo(function MetrologyWorkspace({
             <Button
               variant="secondary"
               size="xs"
+              disabled={!canEditActiveDesignScope}
               onClick={() => handleLockDesign()}
             >
               <Lock className="h-3.5 w-3.5 text-emerald-400" />
@@ -1373,7 +1391,7 @@ export const MetrologyWorkspace = memo(function MetrologyWorkspace({
                       </div>
                       {activeDesign &&
                         activeSubModule === "design" &&
-                        !readOnly &&
+                        canEditActiveDesignScope &&
                         !activeDesign.locked && (
                           <IconButton
                             variant="ghost"
@@ -1471,7 +1489,8 @@ export const MetrologyWorkspace = memo(function MetrologyWorkspace({
                                 {t("metrology.emptyReportTitle")}
                               </p>
                               {!activeDesign.locked &&
-                                activeSubModule === "design" && (
+                                activeSubModule === "design" &&
+                                canEditActiveDesignScope && (
                                   <Button
                                     variant="secondary"
                                     size="xs"
@@ -1611,7 +1630,7 @@ export const MetrologyWorkspace = memo(function MetrologyWorkspace({
                       <div className="space-y-1.5">
                         <button
                           type="button"
-                          disabled={readOnly}
+                          disabled={!effectiveCanCreateDesign}
                           onClick={openCreateModal}
                           className="flex w-full items-center justify-center gap-1.5 rounded-md border border-dashed border-border-control bg-surface-canvas/70 px-3 py-2 text-xs font-medium text-ink-primary transition-colors hover:border-ink-subtle hover:bg-surface-raised hover:text-white disabled:cursor-not-allowed disabled:opacity-40"
                         >
@@ -1787,6 +1806,7 @@ export const MetrologyWorkspace = memo(function MetrologyWorkspace({
                     <Button
                       variant="primary"
                       size="sm"
+                      disabled={!effectiveCanCreateDesign}
                       onClick={openCreateModal}
                     >
                       <Plus className="h-4 w-4" />
@@ -1807,6 +1827,7 @@ export const MetrologyWorkspace = memo(function MetrologyWorkspace({
                     <Button
                       variant="primary"
                       size="sm"
+                      disabled={!canEditActiveDesignScope}
                       onClick={() => handleLockDesign()}
                     >
                       <Lock className="h-4 w-4" />
@@ -1846,14 +1867,16 @@ export const MetrologyWorkspace = memo(function MetrologyWorkspace({
                   title={t("metrology.emptyReportTitle")}
                   description={t("metrology.emptyReportDescription")}
                   actions={
-                    <Button
-                      variant="primary"
-                      size="sm"
-                      onClick={openAddDimsModal}
-                    >
-                      <Plus className="h-4 w-4" />
-                      {t("metrology.addDimensions")}
-                    </Button>
+                    canEditActiveDesignScope ? (
+                      <Button
+                        variant="primary"
+                        size="sm"
+                        onClick={openAddDimsModal}
+                      >
+                        <Plus className="h-4 w-4" />
+                        {t("metrology.addDimensions")}
+                      </Button>
+                    ) : undefined
                   }
                 />
               </div>
@@ -2076,21 +2099,47 @@ export const MetrologyWorkspace = memo(function MetrologyWorkspace({
       )}
 
       {/* Portal Floating Menu for Design Actions */}
-      {menuState && menuDesign && (
+      {menuState && menuDesign && (() => {
+        const canLifecycle =
+          !readOnly &&
+          (canManageDesignLifecycle
+            ? canManageDesignLifecycle(menuDesign.id)
+            : true);
+        const canCollab = Boolean(
+          onCollaborateDesign && canCollaborateDesign?.(menuDesign.id),
+        );
+        return (
         <FloatingMenu
           x={menuState.x}
           y={menuState.y}
           onPointerDown={(e) => e.stopPropagation()}
           className="w-44 rounded-md border border-border-control bg-surface-chrome py-1 shadow-2xl"
         >
+          {canCollab && (
+            <>
+              <button
+                type="button"
+                onClick={() => {
+                  setMenuState(null);
+                  onCollaborateDesign?.(menuDesign.id, menuDesign.name);
+                }}
+                className="flex w-full items-center gap-2 px-3 py-1.5 text-left text-xs text-ink-secondary hover:bg-surface-raised hover:text-ink-primary"
+              >
+                <Users className="h-3.5 w-3.5" />
+                {t("collab.menuAction")}
+              </button>
+              <div className="my-1 border-t border-border-subtle" />
+            </>
+          )}
           <button
             type="button"
+            disabled={!canLifecycle}
             onClick={() => {
               setRenamingDesignId(menuDesign.id);
               setRenameValue(menuDesign.name);
               setMenuState(null);
             }}
-            className="flex w-full items-center gap-2 px-3 py-1.5 text-left text-xs text-ink-secondary hover:bg-surface-raised hover:text-ink-primary"
+            className="flex w-full items-center gap-2 px-3 py-1.5 text-left text-xs text-ink-secondary hover:bg-surface-raised hover:text-ink-primary disabled:cursor-not-allowed disabled:opacity-40"
           >
             <Pencil className="h-3.5 w-3.5" />
             {t("metrology.rename")}
@@ -2098,12 +2147,13 @@ export const MetrologyWorkspace = memo(function MetrologyWorkspace({
           {!menuDesign.locked && (
             <button
               type="button"
+              disabled={!canLifecycle}
               onClick={() => {
                 const target = menuDesign;
                 setMenuState(null);
                 handleLockDesign(target);
               }}
-              className="flex w-full items-center gap-2 px-3 py-1.5 text-left text-xs text-ink-secondary hover:bg-surface-raised hover:text-ink-primary"
+              className="flex w-full items-center gap-2 px-3 py-1.5 text-left text-xs text-ink-secondary hover:bg-surface-raised hover:text-ink-primary disabled:cursor-not-allowed disabled:opacity-40"
             >
               <Lock className="h-3.5 w-3.5 text-emerald-400" />
               {t("metrology.lockDesign")}
@@ -2111,11 +2161,12 @@ export const MetrologyWorkspace = memo(function MetrologyWorkspace({
           )}
           <button
             type="button"
+            disabled={!effectiveCanCreateDesign}
             onClick={() => {
               onDuplicateDesign(menuDesign.id);
               setMenuState(null);
             }}
-            className="flex w-full items-center gap-2 px-3 py-1.5 text-left text-xs text-ink-secondary hover:bg-surface-raised hover:text-ink-primary"
+            className="flex w-full items-center gap-2 px-3 py-1.5 text-left text-xs text-ink-secondary hover:bg-surface-raised hover:text-ink-primary disabled:cursor-not-allowed disabled:opacity-40"
           >
             <CopyPlus className="h-3.5 w-3.5" />
             {t("metrology.duplicate")}
@@ -2123,13 +2174,13 @@ export const MetrologyWorkspace = memo(function MetrologyWorkspace({
           {!menuDesign.locked && (
             <button
               type="button"
-              disabled={rebindTargetOptions.length === 0}
+              disabled={!canLifecycle || rebindTargetOptions.length === 0}
               onClick={() => {
                 onSelectDesign(menuDesign.id);
                 setMenuState(null);
                 openRebindModal();
               }}
-              className="flex w-full items-center gap-2 px-3 py-1.5 text-left text-xs text-ink-secondary hover:bg-surface-raised hover:text-ink-primary disabled:opacity-40"
+              className="flex w-full items-center gap-2 px-3 py-1.5 text-left text-xs text-ink-secondary hover:bg-surface-raised hover:text-ink-primary disabled:cursor-not-allowed disabled:opacity-40"
             >
               <RefreshCw className="h-3.5 w-3.5" />
               {t("metrology.rebind")}
@@ -2138,18 +2189,20 @@ export const MetrologyWorkspace = memo(function MetrologyWorkspace({
           <div className="my-1 border-t border-border-subtle" />
           <button
             type="button"
+            disabled={!canLifecycle}
             onClick={() => {
               const target = menuDesign;
               setMenuState(null);
               void handleDeleteDesign(target);
             }}
-            className="flex w-full items-center gap-2 px-3 py-1.5 text-left text-xs text-rose-400 hover:bg-rose-950/50"
+            className="flex w-full items-center gap-2 px-3 py-1.5 text-left text-xs text-rose-400 hover:bg-rose-950/50 disabled:cursor-not-allowed disabled:opacity-40"
           >
             <Trash2 className="h-3.5 w-3.5" />
             {t("metrology.delete")}
           </button>
         </FloatingMenu>
-      )}
+        );
+      })()}
 
       {/* Portal Floating Menu for Verify Study Cards (GRR / ARR) */}
       {verifyCardMenu && activeDesign && (
@@ -2249,12 +2302,13 @@ export const MetrologyWorkspace = memo(function MetrologyWorkspace({
               <div className="my-1 border-t border-border-subtle" />
               <button
                 type="button"
+                disabled={!canEditActiveDesignScope}
                 onClick={() => {
                   const targets = [...dimContextMenu.targetIds];
                   setDimContextMenu(null);
                   void handleConfirmRemoveDimensions(targets);
                 }}
-                className="flex w-full items-center gap-2 px-3 py-1.5 text-left text-xs text-rose-400 hover:bg-rose-950/50"
+                className="flex w-full items-center gap-2 px-3 py-1.5 text-left text-xs text-rose-400 hover:bg-rose-950/50 disabled:cursor-not-allowed disabled:opacity-40"
               >
                 <Trash2 className="h-3.5 w-3.5" />
                 {dimContextMenu.targetIds.length === 1

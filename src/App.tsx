@@ -7,18 +7,13 @@ import { listen } from "@tauri-apps/api/event";
 import { getCurrentWebview } from "@tauri-apps/api/webview";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import {
-  Download,
   ExternalLink,
   FilePlus2,
   FileWarning,
   FolderOpen,
-  History,
   Minimize2,
   Network,
   Save,
-  Server,
-  ShieldCheck,
-  Users,
   X,
 } from "lucide-react";
 import { AboutModal, type AboutModalMode } from "./components/AboutModal";
@@ -66,9 +61,9 @@ import { WelcomeScreen } from "./components/WelcomeScreen";
 import {
   AuditHistoryModal,
   RemoteExportModal,
-  SharePermissionsModal,
 } from "./components/ServerCollabModals";
-import { fromBase64 } from "./lib/serverClient";
+import { ResourceCollabModal } from "./components/ResourceCollabModal";
+import { fromBase64, toBase64 } from "./lib/serverClient";
 import {
   applyRemoteUnitUpdate,
   assembleProjectFromUnits,
@@ -79,6 +74,7 @@ import {
   type ServerPartCapabilities,
   type ServerPresenceEntry,
   type ServerProjectOutline,
+  type ServerResourceRole,
   type ServerUnitEnvelope,
 } from "./lib/serverSync";
 import {
@@ -122,7 +118,7 @@ import {
   createRemoteRecentProjectEntry,
   type RecentProjectEntry,
 } from "./lib/recentProjects";
-import { Badge, Button, EmptyState } from "./components/ui";
+import { Button, EmptyState } from "./components/ui";
 import { confirmAction } from "./lib/confirm";
 import {
   DEFAULT_DIMENSION_FILTER,
@@ -594,11 +590,19 @@ export default function App() {
   const [remotePartCaps, setRemotePartCaps] = useState<
     Record<string, ServerPartCapabilities>
   >({});
+  const [remoteResourceRoles, setRemoteResourceRoles] = useState<
+    Record<string, ServerResourceRole>
+  >({});
+  const [resourceCollabTarget, setResourceCollabTarget] = useState<{
+    resourceKind: "annotset" | "mtd" | "measurement";
+    resourceId: string;
+    resourceName: string;
+    partId: string;
+  } | null>(null);
   const [remotePresence, setRemotePresence] = useState<ServerPresenceEntry[]>([]);
   const [remoteConflict, setRemoteConflict] =
     useState<ServerConflictPayload | null>(null);
   const [historyOpen, setHistoryOpen] = useState(false);
-  const [shareOpen, setShareOpen] = useState(false);
   const [remoteExportOpen, setRemoteExportOpen] = useState(false);
   const remoteUnitVersionsRef = useRef<Record<string, number>>({});
   const lastSyncedUnitsRef = useRef<Record<string, unknown>>({});
@@ -1408,6 +1412,46 @@ export default function App() {
   const canEditMetrology = !remoteSession || Boolean(activePartCaps?.canManageMetrology);
   const canEditMeasurements = !remoteSession || Boolean(activePartCaps?.canManageMeasurements);
 
+  const canCollaborateResource = useCallback(
+    (kind: "annotset" | "mtd" | "measurement"): boolean => {
+      if (!remoteSession || !activePartId) return false;
+      if (remoteSession.user.isServerAdmin || remoteSession.projectSummary.isProjectAdmin) {
+        return true;
+      }
+      const caps = remotePartCaps[activePartId];
+      if (!caps) return false;
+      if (kind === "annotset") return caps.canManageAnnotsets;
+      if (kind === "mtd") return caps.canManageMetrology;
+      return caps.canManageMeasurements;
+    },
+    [remoteSession, activePartId, remotePartCaps],
+  );
+
+  const canManageResourceLifecycle = useCallback(
+    (
+      kind: "drawing" | "annotset" | "mtd" | "measurement",
+      resourceId: string,
+    ): boolean => {
+      if (!remoteSession) return true;
+      if (remoteSession.user.isServerAdmin) return true;
+      const caps = activePartId ? remotePartCaps[activePartId] : null;
+      const partRole =
+        kind === "drawing"
+          ? caps?.drawingRole
+          : kind === "annotset"
+            ? caps?.annotsetRole
+            : kind === "mtd"
+              ? caps?.metrologyRole
+              : caps?.measurementRole;
+      if (partRole === "admin") return true;
+      if (partRole !== "maintainer") return false;
+      const resRole = remoteResourceRoles[`${kind}:${resourceId}`];
+      if (resRole === "contributor" || resRole === "other_owner") return false;
+      return true;
+    },
+    [remoteSession, activePartId, remotePartCaps, remoteResourceRoles],
+  );
+
   const activePartDrawings = useMemo<DrawingEntry[]>(() => {
     if (!project?.drawings || !activePart) return [];
     const byId = new Map(project.drawings.map((d) => [d.id, d]));
@@ -1487,6 +1531,64 @@ export default function App() {
       ) ?? null
     );
   }, [project?.measurements, activeMeasurementDatasetId]);
+
+  const canEditActiveAnnotset = useMemo(() => {
+    if (!remoteSession) return true;
+    if (remoteSession.user.isServerAdmin) return true;
+    const caps = activePartId ? remotePartCaps[activePartId] : null;
+    const role = caps?.annotsetRole ?? "none";
+    if (role === "admin") return true;
+    const resRole = resolvedActiveRevisionId
+      ? remoteResourceRoles[`annotset:${resolvedActiveRevisionId}`]
+      : undefined;
+    if (role === "maintainer") return resRole !== "other_owner";
+    if (role === "access") return resRole === "contributor";
+    return false;
+  }, [
+    remoteSession,
+    activePartId,
+    remotePartCaps,
+    resolvedActiveRevisionId,
+    remoteResourceRoles,
+  ]);
+  const canEditActiveMetrology = useMemo(() => {
+    if (!remoteSession) return true;
+    if (remoteSession.user.isServerAdmin) return true;
+    const caps = activePartId ? remotePartCaps[activePartId] : null;
+    const role = caps?.metrologyRole ?? "none";
+    if (role === "admin") return true;
+    const resRole = activeMetrologyDesignId
+      ? remoteResourceRoles[`mtd:${activeMetrologyDesignId}`]
+      : undefined;
+    if (role === "maintainer") return resRole !== "other_owner";
+    if (role === "access") return resRole === "contributor";
+    return false;
+  }, [
+    remoteSession,
+    activePartId,
+    remotePartCaps,
+    activeMetrologyDesignId,
+    remoteResourceRoles,
+  ]);
+  const canEditActiveMeasurement = useMemo(() => {
+    if (!remoteSession) return true;
+    if (remoteSession.user.isServerAdmin) return true;
+    const caps = activePartId ? remotePartCaps[activePartId] : null;
+    const role = caps?.measurementRole ?? "none";
+    if (role === "admin") return true;
+    const resRole = activeMeasurementDatasetId
+      ? remoteResourceRoles[`measurement:${activeMeasurementDatasetId}`]
+      : undefined;
+    if (role === "maintainer") return resRole !== "other_owner";
+    if (role === "access") return resRole === "contributor";
+    return false;
+  }, [
+    remoteSession,
+    activePartId,
+    remotePartCaps,
+    activeMeasurementDatasetId,
+    remoteResourceRoles,
+  ]);
 
   const menuBarBreadcrumb = useMemo(
     () =>
@@ -1575,7 +1677,7 @@ export default function App() {
       dimensions: project?.dimensions,
       pointGroups: project?.pointGroups,
     };
-    if (isActiveRevisionLocked || !canEditAnnotsets || applyingRemoteRef.current) return;
+    if (isActiveRevisionLocked || !canEditActiveAnnotset || applyingRemoteRef.current) return;
     if (!scopeKey || prev.scopeKey !== scopeKey) return;
     if (
       prev.dimensions === project?.dimensions &&
@@ -2594,21 +2696,49 @@ export default function App() {
     try {
       const canCommitUnitKey = (unitKey: string): boolean => {
         if (remoteSession.projectSummary.isProjectAdmin) return true;
+        const syncedPartTree = (lastSyncedUnitsRef.current["part_tree"] as Part[] | undefined) ?? [];
         const resolveDrawingOwnerPartId = (drwId: string): string | null =>
-          project.parts.find((p) => p.drawingIds.includes(drwId))?.id ?? null;
+          project.parts.find((p) => p.drawingIds.includes(drwId))?.id ??
+          syncedPartTree.find((p) => p.drawingIds.includes(drwId))?.id ??
+          null;
 
         if (unitKey.startsWith("drawing:")) {
-          const pid = resolveDrawingOwnerPartId(unitKey.slice("drawing:".length));
+          const drwId = unitKey.slice("drawing:".length);
+          const pid = resolveDrawingOwnerPartId(drwId);
           return pid ? Boolean(remotePartCaps[pid]?.canManageDrawings) : false;
         }
         if (unitKey.startsWith("annotset:")) {
-          const drwId = unitKey.split(":")[1] ?? "";
-          const pid = resolveDrawingOwnerPartId(drwId);
+          if (
+            remoteResourceRoles[unitKey] === "contributor" ||
+            remoteResourceRoles[unitKey] === "owner"
+          ) {
+            return true;
+          }
+          const annId = unitKey.slice("annotset:".length);
+          const syncedUnit = lastSyncedUnitsRef.current[unitKey] as
+            | { drawingId?: string }
+            | undefined;
+          const ownerDrw = project.drawings.find((d) =>
+            (d.annotsets ?? []).some((a) => a.id === annId),
+          );
+          const drwId = ownerDrw?.id ?? syncedUnit?.drawingId ?? null;
+          const pid = drwId ? resolveDrawingOwnerPartId(drwId) : null;
           return pid ? Boolean(remotePartCaps[pid]?.canManageAnnotsets) : false;
         }
-        if (unitKey.startsWith("metrology:")) {
-          const desId = unitKey.slice("metrology:".length);
-          const des = (project.metrologyDesigns ?? []).find((d) => d.id === desId);
+        if (unitKey.startsWith("mtd:") || unitKey.startsWith("metrology:")) {
+          if (
+            remoteResourceRoles[unitKey] === "contributor" ||
+            remoteResourceRoles[unitKey] === "owner"
+          ) {
+            return true;
+          }
+          const desId = unitKey.startsWith("mtd:")
+            ? unitKey.slice("mtd:".length)
+            : unitKey.slice("metrology:".length);
+          const syncedDes = lastSyncedUnitsRef.current[unitKey] as
+            | { partId?: string | null; drawingId?: string }
+            | undefined;
+          const des = (project.metrologyDesigns ?? []).find((d) => d.id === desId) ?? syncedDes;
           const pid =
             des?.partId ??
             (des?.drawingId ? resolveDrawingOwnerPartId(des.drawingId) : null) ??
@@ -2616,8 +2746,17 @@ export default function App() {
           return pid ? Boolean(remotePartCaps[pid]?.canManageMetrology) : false;
         }
         if (unitKey.startsWith("measurement:")) {
+          if (
+            remoteResourceRoles[unitKey] === "contributor" ||
+            remoteResourceRoles[unitKey] === "owner"
+          ) {
+            return true;
+          }
           const dsId = unitKey.slice("measurement:".length);
-          const ds = (project.measurements ?? []).find((m) => m.id === dsId);
+          const syncedDs = lastSyncedUnitsRef.current[unitKey] as
+            | { partId?: string | null; drawingId?: string }
+            | undefined;
+          const ds = (project.measurements ?? []).find((m) => m.id === dsId) ?? syncedDs;
           const pid =
             ds?.partId ??
             (ds?.drawingId ? resolveDrawingOwnerPartId(ds.drawingId) : null) ??
@@ -2625,7 +2764,12 @@ export default function App() {
           return pid ? Boolean(remotePartCaps[pid]?.canManageMeasurements) : false;
         }
         if (unitKey.startsWith("asset:")) {
-          return Object.values(remotePartCaps).some((c) => c.canEditContents);
+          return (
+            Object.values(remotePartCaps).some((c) => c.canEditContents) ||
+            Object.values(remoteResourceRoles).some(
+              (r) => r === "contributor" || r === "owner",
+            )
+          );
         }
         return false;
       };
@@ -2651,7 +2795,10 @@ export default function App() {
         (k) => k !== "part_tree" && canCommitUnitKey(k) && !isLockedImmutableUnit(k),
       );
       const deletedKeys = diffDeletedUnits(lastSyncedUnitsRef.current, nextUnits).filter(
-        (k) => loadedUnitKeysRef.current.has(k) && canCommitUnitKey(k),
+        (k) =>
+          !k.startsWith("asset:") &&
+          loadedUnitKeysRef.current.has(k) &&
+          canCommitUnitKey(k),
       );
       if (dirtyKeys.length === 0 && deletedKeys.length === 0) {
         setIsDirty(false);
@@ -2949,6 +3096,7 @@ export default function App() {
       remoteUnitVersionsRef.current = versions;
       lastSyncedUnitsRef.current = extractUnitsFromProject(assembled);
       setRemotePartCaps(outline.partCapabilities ?? {});
+      setRemoteResourceRoles(outline.resourceRoles ?? {});
       setRemoteConflict(null);
       setRemotePresence([]);
       setRemoteSession(ctx);
@@ -3161,6 +3309,17 @@ export default function App() {
               },
             ];
           });
+        } else if (ev.type === "aclUpdated" && ev.project_id === outline.id) {
+          void ctx.client
+            .call<ServerProjectOutline>("project.outline", {
+              projectId: outline.id,
+            })
+            .then((res) => {
+              if (res.status === 200 && res.result) {
+                setRemotePartCaps(res.result.partCapabilities ?? {});
+                setRemoteResourceRoles(res.result.resourceRoles ?? {});
+              }
+            });
         }
       });
     },
@@ -3201,8 +3360,12 @@ export default function App() {
   }, [remoteSession, commitRemoteDirtyUnits, persistProject, showStatus, t]);
 
   const handleSaveAs = useCallback(() => {
+    if (remoteSession) {
+      setRemoteExportOpen(true);
+      return;
+    }
     void persistProject(true);
-  }, [persistProject]);
+  }, [remoteSession, persistProject]);
 
   const handleCloseProject = useCallback(async () => {
     if (!project) return;
@@ -3229,6 +3392,8 @@ export default function App() {
     remoteProjectRef.current = null;
     clearRemoteCachedBlobs();
     setRemotePartCaps({});
+    setRemoteResourceRoles({});
+    setResourceCollabTarget(null);
     setRemoteSession(null);
     setRemotePresence([]);
     setRemoteConflict(null);
@@ -3415,6 +3580,17 @@ export default function App() {
           ],
           latestAnnotsetId: defaultRevId,
         };
+        if (remoteSession) {
+          const putRes = await remoteSession.client.call("project.putBlob", {
+            projectId: remoteSession.projectSummary.id,
+            archivePath: newDrawing.archivePath,
+            bytesBase64: toBase64(imported.pdfBytes),
+            partId,
+          });
+          if (putRes.status !== 200) {
+            throw new Error(putRes.error ?? "Failed to upload drawing PDF to server.");
+          }
+        }
         setProject((prev) => {
           if (!prev) return prev;
           return {
@@ -3450,7 +3626,7 @@ export default function App() {
         showStatus("error", err instanceof Error ? err.message : String(err));
       }
     },
-    [project, activePartId, markDirty, showStatus],
+    [project, activePartId, remoteSession, markDirty, showStatus],
   );
 
   const handleUpdateDrawingVersion = useCallback(
@@ -3560,7 +3736,7 @@ export default function App() {
       );
       return newRev.id;
     },
-    [project, markDirty, showStatus],
+    [project, remoteSession, markDirty, showStatus],
   );
 
   const handleSelectAnnotsetMode = useCallback(
@@ -3924,7 +4100,7 @@ export default function App() {
         !activeDrawingId ||
         !resolvedActiveRevisionId ||
         isActiveRevisionLocked ||
-        !canEditAnnotsets
+        !canEditActiveAnnotset
       ) {
         return;
       }
@@ -3946,7 +4122,7 @@ export default function App() {
       activeDrawingId,
       resolvedActiveRevisionId,
       isActiveRevisionLocked,
-      canEditAnnotsets,
+      canEditActiveAnnotset,
       markDirty,
     ],
   );
@@ -4157,7 +4333,7 @@ export default function App() {
       markDirty();
       showStatus("info", `Created review "${newRev.name}"`);
     },
-    [project, markDirty, showStatus],
+    [project, remoteSession, markDirty, showStatus],
   );
 
   const handleRenameAnnotationRevision = useCallback(
@@ -4195,7 +4371,7 @@ export default function App() {
       });
       markDirty();
     },
-    [project, markDirty, showStatus],
+    [project, remoteSession, markDirty, showStatus],
   );
 
   const handleMarkLatestAnnotationRevision = useCallback(
@@ -4221,7 +4397,7 @@ export default function App() {
         showStatus("info", `Marked "${targetRev.name}" as Selected`);
       }
     },
-    [project, markDirty, showStatus],
+    [project, remoteSession, markDirty, showStatus],
   );
 
   const handleDeleteAnnotationRevision = useCallback(
@@ -4811,11 +4987,22 @@ export default function App() {
       if (!project) return null;
       try {
         const buffer = await file.arrayBuffer();
+        const bytes = new Uint8Array(buffer);
         const entry = await importProjectAssetBytes({
           filename: file.name || "image.png",
           mimeType: file.type || "image/png",
-          bytes: new Uint8Array(buffer),
+          bytes,
         });
+        if (remoteSession) {
+          const putRes = await remoteSession.client.call("project.putBlob", {
+            projectId: remoteSession.projectSummary.id,
+            archivePath: entry.archivePath,
+            bytesBase64: toBase64(bytes),
+          });
+          if (putRes.status !== 200) {
+            throw new Error(putRes.error ?? "Failed to upload image to server.");
+          }
+        }
         setProject((prev) =>
           prev
             ? {
@@ -5707,7 +5894,7 @@ export default function App() {
       markDirty();
       showStatus("info", "Ungrouped points");
     },
-    [project, markDirty, showStatus],
+    [project, remoteSession, markDirty, showStatus],
   );
 
   const handleAddPointsToGroup = useCallback(
@@ -9235,76 +9422,36 @@ export default function App() {
         onOpenAbout={() => setAboutModalMode("about")}
         onCheckUpdates={() => setAboutModalMode("update")}
         updateState={updateState}
+        remoteServer={
+          remoteSession
+            ? {
+                serverLabel: remoteSession.connection.label,
+                serverUrl: remoteSession.connection.url,
+                fingerprint: remoteSession.serverInfo.fingerprint,
+                displayName:
+                  remoteSession.user.displayName || remoteSession.user.username,
+                username: remoteSession.user.username,
+                isServerAdmin: remoteSession.user.isServerAdmin,
+                isProjectAdmin: remoteSession.projectSummary.isProjectAdmin,
+                presenceUsers: remotePresence.map((p) => ({
+                  userId: p.userId,
+                  username: p.username,
+                })),
+                onOpenHistory: () => setHistoryOpen(true),
+                onDisconnect: async () => {
+                  const confirmed = await confirmAction(
+                    t("server.confirmDisconnect", {
+                      label: remoteSession.connection.label,
+                    }),
+                    { title: t("server.disconnect"), kind: "warning" },
+                  );
+                  if (!confirmed) return;
+                  void handleCloseProject();
+                },
+              }
+            : null
+        }
       />
-      )}
-
-      {remoteSession && (
-        <div className="flex h-8 shrink-0 items-center justify-between border-b border-border-subtle bg-surface-chrome px-3 text-xs">
-          <div className="flex items-center gap-2">
-            <Server className="h-3.5 w-3.5 text-ink-secondary" />
-            <span className="font-medium text-ink-primary">
-              {remoteSession.connection.label}
-            </span>
-            <Badge tone="active">
-              <ShieldCheck className="h-3 w-3" /> E2EE
-            </Badge>
-            <span className="font-mono text-[11px] text-ink-muted">
-              @{remoteSession.user.username}
-            </span>
-            {remotePresence.length > 0 && (
-              <div className="flex items-center gap-1 pl-2">
-                {remotePresence.map((p) => (
-                  <Badge key={p.userId} tone="accent">
-                    {p.username}
-                  </Badge>
-                ))}
-              </div>
-            )}
-          </div>
-          <div className="flex items-center gap-1.5">
-            <Button
-              type="button"
-              variant="ghost"
-              size="sm"
-              onClick={() => setHistoryOpen(true)}
-            >
-              <History className="h-3.5 w-3.5" /> History
-            </Button>
-            <Button
-              type="button"
-              variant="ghost"
-              size="sm"
-              onClick={() => setShareOpen(true)}
-            >
-              <Users className="h-3.5 w-3.5" /> Share
-            </Button>
-            <Button
-              type="button"
-              variant="ghost"
-              size="sm"
-              onClick={() => setRemoteExportOpen(true)}
-            >
-              <Download className="h-3.5 w-3.5" /> .qone
-            </Button>
-            <Button
-              type="button"
-              variant="ghost"
-              size="sm"
-              onClick={async () => {
-                const confirmed = await confirmAction(
-                  t("server.confirmDisconnect", {
-                    label: remoteSession.connection.label,
-                  }),
-                  { title: t("server.disconnect"), kind: "warning" },
-                );
-                if (!confirmed) return;
-                void handleCloseProject();
-              }}
-            >
-              {t("server.disconnect")}
-            </Button>
-          </div>
-        </div>
       )}
 
       {remoteConflict && remoteSession && (
@@ -9532,7 +9679,8 @@ export default function App() {
                     : activeTabIdByModule.metrology
                 }
                 activePart={activePart}
-                readOnly={!canEditMetrology}
+                readOnly={!canEditActiveMetrology}
+                canCreateDesign={canEditMetrology}
                 drawings={project.drawings}
                 dimensions={project.dimensions}
                 pointGroups={project.pointGroups ?? EMPTY_POINT_GROUPS}
@@ -9556,6 +9704,21 @@ export default function App() {
                 onGoToDrawing={handleMeasurementGoToDrawing}
                 onLocateDimensionInDrawing={handleMeasurementLocateInDrawing}
                 onNotify={showStatus}
+                onCollaborateDesign={
+                  remoteSession && activePartId
+                    ? (designId, name) =>
+                        setResourceCollabTarget({
+                          resourceKind: "mtd",
+                          resourceId: designId,
+                          resourceName: name,
+                          partId: activePartId,
+                        })
+                    : undefined
+                }
+                canCollaborateDesign={() => canCollaborateResource("mtd")}
+                canManageDesignLifecycle={(designId) =>
+                  canManageResourceLifecycle("mtd", designId)
+                }
               />
             </div>
 
@@ -9568,7 +9731,8 @@ export default function App() {
             >
               <MeasurementWorkspace
                 isActive={!isActiveModuleDetached && activeModule === "measurement"}
-                readOnly={!canEditMeasurements}
+                readOnly={!canEditActiveMeasurement}
+                canCreateDataset={canEditMeasurements}
                 activePart={activePart}
                 drawings={project.drawings}
                 dimensions={project.dimensions}
@@ -9594,6 +9758,23 @@ export default function App() {
                 restoreScrollState={measurementRestoreScroll}
                 onScrollStateChange={handleMeasurementScrollStateChange}
                 onNotify={showStatus}
+                onCollaborateDataset={
+                  remoteSession && activePartId
+                    ? (datasetId, name) =>
+                        setResourceCollabTarget({
+                          resourceKind: "measurement",
+                          resourceId: datasetId,
+                          resourceName: name,
+                          partId: activePartId,
+                        })
+                    : undefined
+                }
+                canCollaborateDataset={() =>
+                  canCollaborateResource("measurement")
+                }
+                canManageDatasetLifecycle={(datasetId) =>
+                  canManageResourceLifecycle("measurement", datasetId)
+                }
               />
             </div>
 
@@ -9770,7 +9951,7 @@ export default function App() {
                             return (
                               <DiscussionSidebar
                                 readOnly={
-                                  isActiveRevisionLocked || !canEditAnnotsets
+                                  isActiveRevisionLocked || !canEditActiveAnnotset
                                 }
                                 pageCount={pageCount}
                                 pageGrids={activePageGrids}
@@ -9798,7 +9979,7 @@ export default function App() {
                             !isComparing &&
                             isShowingDimensions
                           }
-                          readOnly={isActiveRevisionLocked || !canEditAnnotsets}
+                          readOnly={isActiveRevisionLocked || !canEditActiveAnnotset}
                           pageGrids={activePageGrids}
                           annotsetMode={drawingAnnotsetMode}
                           onSelectAnnotsetMode={handleSelectAnnotsetMode}
@@ -9918,6 +10099,26 @@ export default function App() {
                           }
                           autoEditVersionRequest={autoEditDrawingVersionRequest}
                           onGoToProject={handleGoToProject}
+                          onCollaborateAnnotset={
+                            remoteSession && activePartId
+                              ? (_drawingId, revisionId, name) =>
+                                  setResourceCollabTarget({
+                                    resourceKind: "annotset",
+                                    resourceId: revisionId,
+                                    resourceName: name,
+                                    partId: activePartId,
+                                  })
+                              : undefined
+                          }
+                          canCollaborateAnnotset={() =>
+                            canCollaborateResource("annotset")
+                          }
+                          canManageAnnotsetLifecycle={(revisionId) =>
+                            canManageResourceLifecycle("annotset", revisionId)
+                          }
+                          canManageDrawingLifecycle={(drawingId) =>
+                            canManageResourceLifecycle("drawing", drawingId)
+                          }
                         />
                       </div>
                     </div>
@@ -9970,7 +10171,7 @@ export default function App() {
                 onZoomChange={setZoom}
                 onFitToView={handleFitToView}
                 onPlaceMarker={
-                  isActiveRevisionLocked || !canEditAnnotsets
+                  isActiveRevisionLocked || !canEditActiveAnnotset
                     ? noopVoid
                     : handlePlaceMarker
                 }
@@ -9979,12 +10180,12 @@ export default function App() {
                 onApplyPointCapture={handleApplyPointCaptureCb}
                 onCancelPointCapture={handleCancelPointCapture}
                 pointEntrySession={
-                  isActiveRevisionLocked || !canEditAnnotsets
+                  isActiveRevisionLocked || !canEditActiveAnnotset
                     ? null
                     : pointEntrySession
                 }
                 onTogglePointEntry={
-                  isActiveRevisionLocked || !canEditAnnotsets
+                  isActiveRevisionLocked || !canEditActiveAnnotset
                     ? undefined
                     : handleTogglePointEntry
                 }
@@ -10002,7 +10203,7 @@ export default function App() {
                 onClearSelection={clearSelection}
                 onMoveMarker={isActiveRevisionLocked ? noopVoid : handleMoveMarker}
                 onBatchMoveMarkers={
-                  isActiveRevisionLocked || !canEditAnnotsets
+                  isActiveRevisionLocked || !canEditActiveAnnotset
                     ? undefined
                     : handleBatchMoveMarkers
                 }
@@ -10099,7 +10300,7 @@ export default function App() {
                       annotationsOverlayOpen
                     }
                     onClose={() => setAnnotationsOverlayOpen(false)}
-                    readOnly={isActiveRevisionLocked || !canEditAnnotsets}
+                    readOnly={isActiveRevisionLocked || !canEditActiveAnnotset}
                     onDuplicateToEdit={handleDuplicateActiveRevisionToEdit}
                     activeDrawing={activeDrawing}
                     drawingOptions={drawingSwitchOptions}
@@ -10289,14 +10490,27 @@ export default function App() {
         onClose={() => setHistoryOpen(false)}
       />
 
-      <SharePermissionsModal
-        open={shareOpen}
+      <ResourceCollabModal
+        open={Boolean(resourceCollabTarget)}
         client={remoteSession?.client ?? null}
         projectId={remoteSession?.projectSummary.id ?? null}
-        canManageProjectMembers={
-          Boolean(remoteSession?.user.isServerAdmin || remoteSession?.projectSummary.isProjectAdmin)
-        }
-        onClose={() => setShareOpen(false)}
+        resourceKind={resourceCollabTarget?.resourceKind ?? "annotset"}
+        resourceId={resourceCollabTarget?.resourceId ?? null}
+        resourceName={resourceCollabTarget?.resourceName ?? ""}
+        onUpdated={() => {
+          if (!remoteSession) return;
+          void remoteSession.client
+            .call<ServerProjectOutline>("project.outline", {
+              projectId: remoteSession.projectSummary.id,
+            })
+            .then((res) => {
+              if (res.status === 200 && res.result) {
+                setRemotePartCaps(res.result.partCapabilities ?? {});
+                setRemoteResourceRoles(res.result.resourceRoles ?? {});
+              }
+            });
+        }}
+        onClose={() => setResourceCollabTarget(null)}
       />
 
       <RemoteExportModal

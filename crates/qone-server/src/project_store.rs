@@ -1,4 +1,4 @@
-use crate::auth::AuthenticatedUser;
+use crate::auth::{list_users, AuthenticatedUser};
 use crate::db::Db;
 use crate::keychain::{
     generate_project_qone_password, hash_password, is_encrypted_mode, smk_decrypt, smk_encrypt,
@@ -193,6 +193,8 @@ pub struct ProjectOutline {
     pub name: String,
     pub units: Vec<UnitSummary>,
     pub part_capabilities: HashMap<String, EffectivePartCaps>,
+    #[serde(default)]
+    pub resource_roles: HashMap<String, String>,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -1062,7 +1064,7 @@ pub fn get_project_outline(
     }
 
     let drw_map = build_drawing_part_map(&all_parts);
-    let (name, raw_rows) = {
+    let (name, raw_rows, resource_roles) = {
         let conn = db.conn.lock().map_err(|_| "DB lock poisoned".to_string())?;
         let name: String = conn
             .query_row(
@@ -1091,7 +1093,54 @@ pub fn get_project_outline(
             .map_err(|e| e.to_string())?
             .collect::<Result<Vec<_>, _>>()
             .map_err(|e| e.to_string())?;
-        (name, rows)
+
+        let mut acl_stmt = conn
+            .prepare(
+                "SELECT resource_kind, resource_id, user_id, role FROM resource_acls WHERE project_id = ?1",
+            )
+            .map_err(|e| e.to_string())?;
+        let mut roles_map: HashMap<String, String> = HashMap::new();
+        for r in acl_stmt
+            .query_map(params![project_id], |r| {
+                Ok((
+                    r.get::<_, String>(0)?,
+                    r.get::<_, String>(1)?,
+                    r.get::<_, String>(2)?,
+                    r.get::<_, String>(3)?,
+                ))
+            })
+            .map_err(|e| e.to_string())?
+        {
+            let (rk, rid, uid, role) = r.map_err(|e| e.to_string())?;
+            let key = format!("{rk}:{rid}");
+            let candidate = if uid == user.user_id {
+                if role == "owner" || role == "contributor" {
+                    Some(role)
+                } else {
+                    None
+                }
+            } else if role == "owner" {
+                Some("other_owner".to_string())
+            } else {
+                None
+            };
+            if let Some(new_role) = candidate {
+                let rank = |r: &str| match r {
+                    "owner" => 3,
+                    "contributor" => 2,
+                    "other_owner" => 1,
+                    _ => 0,
+                };
+                let replace = roles_map
+                    .get(&key)
+                    .map(|cur| rank(&new_role) > rank(cur))
+                    .unwrap_or(true);
+                if replace {
+                    roles_map.insert(key, new_role);
+                }
+            }
+        }
+        (name, rows, roles_map)
     };
 
     let mut units = Vec::new();
@@ -1121,7 +1170,93 @@ pub fn get_project_outline(
         name,
         units,
         part_capabilities: caps,
+        resource_roles,
     })
+}
+
+fn sorted_string_set(arr: Option<&serde_json::Value>) -> Option<std::collections::BTreeSet<String>> {
+    let items = arr?.as_array()?;
+    Some(
+        items
+            .iter()
+            .filter_map(|v| v.as_str().map(str::to_string))
+            .collect(),
+    )
+}
+
+fn validate_collaborator_mutation(
+    kind: &SyncUnitKind,
+    prev: &serde_json::Value,
+    next: &serde_json::Value,
+) -> Result<(), String> {
+    match kind {
+        SyncUnitKind::Annotset(_) => {
+            let p_ann = prev.get("annotset");
+            let n_ann = next.get("annotset");
+            if p_ann.and_then(|a| a.get("name")) != n_ann.and_then(|a| a.get("name"))
+                || p_ann.and_then(|a| a.get("locked")) != n_ann.and_then(|a| a.get("locked"))
+            {
+                return Err(
+                    "Forbidden: Annotset collaborators can only edit contents, not rename or lock."
+                        .to_string(),
+                );
+            }
+            Ok(())
+        }
+        SyncUnitKind::Mtd(_) => {
+            for field in ["partId", "drawingId", "annotsetId", "name", "locked"] {
+                if prev.get(field) != next.get(field) {
+                    return Err(format!(
+                        "Forbidden: Metrology collaborators cannot modify '{field}'."
+                    ));
+                }
+            }
+            if sorted_string_set(prev.get("includedDimensionIds"))
+                != sorted_string_set(next.get("includedDimensionIds"))
+            {
+                return Err(
+                    "Forbidden: Metrology collaborators cannot add or remove dimensions."
+                        .to_string(),
+                );
+            }
+            let prev_keys: std::collections::BTreeSet<&str> = prev
+                .get("entries")
+                .and_then(|e| e.as_object())
+                .map(|m| m.keys().map(String::as_str).collect())
+                .unwrap_or_default();
+            let next_keys: std::collections::BTreeSet<&str> = next
+                .get("entries")
+                .and_then(|e| e.as_object())
+                .map(|m| m.keys().map(String::as_str).collect())
+                .unwrap_or_default();
+            if prev_keys != next_keys {
+                return Err(
+                    "Forbidden: Metrology collaborators cannot add or remove dimension entries."
+                        .to_string(),
+                );
+            }
+            Ok(())
+        }
+        SyncUnitKind::Measurement(_) => {
+            for field in ["partId", "drawingId", "annotsetId", "type", "name"] {
+                if prev.get(field) != next.get(field) {
+                    return Err(format!(
+                        "Forbidden: Measurement collaborators cannot modify '{field}'."
+                    ));
+                }
+            }
+            if sorted_string_set(prev.get("excludedDimensionIds"))
+                != sorted_string_set(next.get("excludedDimensionIds"))
+            {
+                return Err(
+                    "Forbidden: Measurement collaborators cannot modify dimension scope."
+                        .to_string(),
+                );
+            }
+            Ok(())
+        }
+        _ => Ok(()),
+    }
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -1250,6 +1385,22 @@ pub async fn commit_unit(
             target_pid.as_deref().and_then(|pid| caps.get(pid)).cloned()
         };
         let is_owner = ctx.resource_role == Some(ResourceRole::Owner);
+        let is_contributor = ctx.resource_role == Some(ResourceRole::Contributor);
+        let is_module_admin = match &kind {
+            SyncUnitKind::Annotset(_) => {
+                actor.is_server_admin
+                    || part_caps.as_ref().is_some_and(|c| c.annotset_role == ModuleAccessLevel::Admin)
+            }
+            SyncUnitKind::Mtd(_) => {
+                actor.is_server_admin
+                    || part_caps.as_ref().is_some_and(|c| c.metrology_role == ModuleAccessLevel::Admin)
+            }
+            SyncUnitKind::Measurement(_) => {
+                actor.is_server_admin
+                    || part_caps.as_ref().is_some_and(|c| c.measurement_role == ModuleAccessLevel::Admin)
+            }
+            _ => actor.is_server_admin,
+        };
         let allowed = match &kind {
             SyncUnitKind::PartTree => is_pa,
             SyncUnitKind::Drawing(_) => {
@@ -1281,6 +1432,7 @@ pub async fn commit_unit(
                         && part_caps.is_some_and(|c| {
                             c.annotset_role == ModuleAccessLevel::Admin
                                 || (c.annotset_role == ModuleAccessLevel::Maintainer && is_owner)
+                                || (c.annotset_role >= ModuleAccessLevel::Access && is_contributor)
                         })
                 }
             }
@@ -1297,6 +1449,7 @@ pub async fn commit_unit(
                         && part_caps.is_some_and(|c| {
                             c.metrology_role == ModuleAccessLevel::Admin
                                 || (c.metrology_role == ModuleAccessLevel::Maintainer && is_owner)
+                                || (c.metrology_role >= ModuleAccessLevel::Access && is_contributor)
                         })
                 }
             }
@@ -1307,17 +1460,27 @@ pub async fn commit_unit(
                     part_caps.is_some_and(|c| {
                         c.measurement_role == ModuleAccessLevel::Admin
                             || (c.measurement_role == ModuleAccessLevel::Maintainer && is_owner)
+                            || (c.measurement_role >= ModuleAccessLevel::Access && is_contributor)
                     })
                 }
             }
             SyncUnitKind::Asset(_) => {
-                actor.is_server_admin || caps.values().any(|c| c.can_edit_contents)
+                actor.is_server_admin
+                    || caps.values().any(|c| c.can_edit_contents)
+                    || user_has_any_contributor_acl(db, project_id, &actor.user_id)
+                        .map_err(CommitError::Other)?
             }
         };
         if !allowed {
             return Err(CommitError::Forbidden(
                 "Forbidden: insufficient part/module permission.".to_string(),
             ));
+        }
+        if !is_module_admin && !is_owner && is_contributor {
+            if let Some(ref snap) = current_snapshot {
+                validate_collaborator_mutation(&kind, snap, &new_payload)
+                    .map_err(CommitError::Forbidden)?;
+            }
         }
     } else {
         authorize(&ctx, authoritative_action).map_err(|e| CommitError::Forbidden(e.to_string()))?;
@@ -1537,9 +1700,7 @@ pub async fn delete_unit(
                 c.measurement_role == ModuleAccessLevel::Admin
                     || (c.measurement_role == ModuleAccessLevel::Maintainer && is_owner)
             }),
-            SyncUnitKind::Asset(_) => {
-                actor.is_server_admin || caps.values().any(|c| c.can_edit_contents)
-            }
+            SyncUnitKind::Asset(_) => actor.is_server_admin || is_pa,
         };
         if !allowed {
             return Err(CommitError::Forbidden(
@@ -1562,6 +1723,7 @@ pub async fn delete_unit(
 
     let new_version = current_version + 1;
     let now = Utc::now().to_rfc3339();
+    let enc_mode = is_encrypted_mode(db).map_err(CommitError::Other)?;
     let mut conn = db
         .conn
         .lock()
@@ -1578,6 +1740,79 @@ pub async fn delete_unit(
             "DELETE FROM resource_acls WHERE project_id = ?1 AND resource_kind = ?2 AND resource_id = ?3",
             params![project_id, kind.resource_kind(), rid],
         );
+    }
+
+    if let SyncUnitKind::Drawing(ref drw_id) = kind {
+        let pt_row: Option<(Vec<u8>, bool)> = tx
+            .query_row(
+                "SELECT payload_json, is_smk_encrypted FROM project_units WHERE project_id = ?1 AND unit_key = 'part_tree'",
+                params![project_id],
+                |r| Ok((r.get(0)?, r.get::<_, i64>(1)? != 0)),
+            )
+            .optional()
+            .map_err(|e| CommitError::Other(e.to_string()))?;
+        if let Some((pt_blob, pt_enc)) = pt_row {
+            if let Ok(pt_val) = decode_unit_payload(keychain, &pt_blob, pt_enc) {
+                if let Ok(mut parts) = serde_json::from_value::<Vec<qone_core::model::Part>>(pt_val) {
+                    let mut changed = false;
+                    for part in &mut parts {
+                        let before = part.drawing_ids.len();
+                        part.drawing_ids.retain(|id| id != drw_id);
+                        if part.drawing_ids.len() != before {
+                            changed = true;
+                        }
+                        if part.latest_drawing_id.as_deref() == Some(drw_id.as_str()) {
+                            part.latest_drawing_id = part.drawing_ids.last().cloned();
+                            changed = true;
+                        }
+                    }
+                    if changed {
+                        let next_val = serde_json::to_value(&parts)
+                            .map_err(|e| CommitError::Other(e.to_string()))?;
+                        let (next_bytes, next_enc) =
+                            encode_unit_payload(keychain, enc_mode, &next_val)
+                                .map_err(CommitError::Other)?;
+                        tx.execute(
+                            "UPDATE project_units SET version = version + 1, updated_at = ?1, updated_by = ?2, payload_json = ?3, is_smk_encrypted = ?4 WHERE project_id = ?5 AND unit_key = 'part_tree'",
+                            params![now, actor.username, next_bytes, next_enc as i64, project_id],
+                        )
+                        .map_err(|e| CommitError::Other(e.to_string()))?;
+                    }
+                }
+            }
+        }
+
+        let mut child_ann_keys: Vec<(String, String)> = Vec::new();
+        {
+            let mut stmt = tx
+                .prepare("SELECT unit_key, payload_json, is_smk_encrypted FROM project_units WHERE project_id = ?1 AND unit_key LIKE 'annotset:%'")
+                .map_err(|e| CommitError::Other(e.to_string()))?;
+            let rows = stmt
+                .query_map(params![project_id], |r| {
+                    Ok((r.get::<_, String>(0)?, r.get::<_, Vec<u8>>(1)?, r.get::<_, i64>(2)? != 0))
+                })
+                .map_err(|e| CommitError::Other(e.to_string()))?;
+            for row in rows {
+                let (ukey, blob, is_enc) = row.map_err(|e| CommitError::Other(e.to_string()))?;
+                if let Ok(val) = decode_unit_payload(keychain, &blob, is_enc) {
+                    if val.get("drawingId").and_then(|v| v.as_str()) == Some(drw_id.as_str()) {
+                        if let Some(ann_id) = ukey.strip_prefix("annotset:").map(str::to_string) {
+                            child_ann_keys.push((ukey, ann_id));
+                        }
+                    }
+                }
+            }
+        }
+        for (ukey, ann_id) in child_ann_keys {
+            let _ = tx.execute(
+                "DELETE FROM project_units WHERE project_id = ?1 AND unit_key = ?2",
+                params![project_id, ukey],
+            );
+            let _ = tx.execute(
+                "DELETE FROM resource_acls WHERE project_id = ?1 AND resource_kind = 'annotset' AND resource_id = ?2",
+                params![project_id, ann_id],
+            );
+        }
     }
 
     tx.execute(
@@ -1815,6 +2050,654 @@ pub fn set_resource_acl(
     )?;
     tx.commit().map_err(|e| e.to_string())?;
     Ok(())
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct CollabCandidateEntry {
+    pub user_id: String,
+    pub username: String,
+    pub display_name: String,
+    pub module_role: String,
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct CollabMemberEntry {
+    pub user_id: String,
+    pub username: String,
+    pub display_name: String,
+    pub role: String,
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ResourceCollabState {
+    pub project_id: String,
+    pub resource_kind: String,
+    pub resource_id: String,
+    pub resource_name: String,
+    pub part_id: Option<String>,
+    pub part_name: Option<String>,
+    pub can_manage: bool,
+    pub owners: Vec<CollabMemberEntry>,
+    pub collaborators: Vec<CollabMemberEntry>,
+    pub candidates: Vec<CollabCandidateEntry>,
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct MyCollabItem {
+    pub project_id: String,
+    pub project_name: String,
+    pub resource_kind: String,
+    pub resource_id: String,
+    pub resource_name: String,
+    pub part_id: Option<String>,
+    pub part_name: Option<String>,
+    pub my_role: String,
+    pub can_manage: bool,
+    pub owners: Vec<CollabMemberEntry>,
+    pub collaborators: Vec<CollabMemberEntry>,
+    pub candidates: Vec<CollabCandidateEntry>,
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct MyCollaborationsResponse {
+    pub shared_by_me: Vec<MyCollabItem>,
+    pub shared_with_me: Vec<MyCollabItem>,
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct CollabCandidateSearchResult {
+    pub candidates: Vec<CollabCandidateEntry>,
+    pub total_matched: usize,
+}
+
+fn user_has_any_contributor_acl(db: &Db, project_id: &str, user_id: &str) -> Result<bool, String> {
+    let conn = db.conn.lock().map_err(|_| "DB lock poisoned".to_string())?;
+    let count: i64 = conn
+        .query_row(
+            "SELECT COUNT(*) FROM resource_acls WHERE project_id = ?1 AND user_id = ?2 AND role = 'contributor'",
+            params![project_id, user_id],
+            |r| r.get(0),
+        )
+        .map_err(|e| e.to_string())?;
+    Ok(count > 0)
+}
+
+fn is_valid_collab_kind(kind: &str) -> bool {
+    matches!(kind, "annotset" | "mtd" | "measurement")
+}
+
+fn collab_unit_key(resource_kind: &str, resource_id: &str) -> String {
+    format!("{resource_kind}:{resource_id}")
+}
+
+fn extract_resource_name(resource_kind: &str, resource_id: &str, payload: &serde_json::Value) -> String {
+    match resource_kind {
+        "annotset" => payload
+            .get("annotset")
+            .and_then(|a| a.get("name"))
+            .and_then(|v| v.as_str())
+            .filter(|s| !s.is_empty())
+            .unwrap_or(resource_id)
+            .to_string(),
+        _ => payload
+            .get("name")
+            .and_then(|v| v.as_str())
+            .filter(|s| !s.is_empty())
+            .unwrap_or(resource_id)
+            .to_string(),
+    }
+}
+
+fn module_role_for_kind(caps: &EffectivePartCaps, resource_kind: &str) -> ModuleAccessLevel {
+    match resource_kind {
+        "annotset" => caps.annotset_role,
+        "mtd" => caps.metrology_role,
+        "measurement" => caps.measurement_role,
+        _ => ModuleAccessLevel::None,
+    }
+}
+
+fn load_resource_meta_and_acls(
+    db: &Db,
+    keychain: &KeychainState,
+    project_id: &str,
+    resource_kind: &str,
+    resource_id: &str,
+) -> Result<(String, Option<String>, Option<String>, Vec<(String, String)>), String> {
+    let (_, all_parts) = load_all_parts(db, keychain, project_id)?;
+    let drw_map = build_drawing_part_map(&all_parts);
+    let unit_key = collab_unit_key(resource_kind, resource_id);
+
+    let unit_row: Option<(Vec<u8>, bool)> = {
+        let conn = db.conn.lock().map_err(|_| "DB lock poisoned".to_string())?;
+        conn.query_row(
+            "SELECT payload_json, is_smk_encrypted FROM project_units WHERE project_id = ?1 AND unit_key = ?2",
+            params![project_id, unit_key],
+            |r| Ok((r.get(0)?, r.get::<_, i64>(1)? != 0)),
+        )
+        .optional()
+        .map_err(|e| e.to_string())?
+    };
+
+    let (resource_name, part_id) = match unit_row {
+        Some((blob, is_enc)) => {
+            let payload = decode_unit_payload(keychain, &blob, is_enc)?;
+            let name = extract_resource_name(resource_kind, resource_id, &payload);
+            let pid = resolve_unit_part_id(&unit_key, Some(&payload), &drw_map);
+            (name, pid)
+        }
+        None => return Err(format!("Resource '{unit_key}' not found in project.")),
+    };
+
+    let part_name = part_id
+        .as_deref()
+        .and_then(|pid| all_parts.iter().find(|p| p.id == pid))
+        .map(|p| p.name.clone());
+
+    let acls: Vec<(String, String)> = {
+        let conn = db.conn.lock().map_err(|_| "DB lock poisoned".to_string())?;
+        let mut stmt = conn
+            .prepare(
+                "SELECT user_id, role FROM resource_acls WHERE project_id = ?1 AND resource_kind = ?2 AND resource_id = ?3",
+            )
+            .map_err(|e| e.to_string())?;
+        let rows = stmt
+            .query_map(params![project_id, resource_kind, resource_id], |r| {
+                Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?))
+            })
+            .map_err(|e| e.to_string())?;
+        rows.collect::<Result<Vec<_>, _>>().map_err(|e| e.to_string())?
+    };
+
+    Ok((resource_name, part_id, part_name, acls))
+}
+
+fn build_collab_lists(
+    db: &Db,
+    keychain: &KeychainState,
+    project_id: &str,
+    resource_kind: &str,
+    part_id: Option<&str>,
+    acls: &[(String, String)],
+) -> Result<(Vec<CollabMemberEntry>, Vec<CollabMemberEntry>, Vec<CollabCandidateEntry>), String> {
+    let users = list_users(db, keychain)?;
+    let user_map: HashMap<String, (String, String, bool)> = users
+        .iter()
+        .map(|u| {
+            let dn = if u.display_name.is_empty() {
+                u.username.clone()
+            } else {
+                u.display_name.clone()
+            };
+            (
+                u.user_id.clone(),
+                (u.username.clone(), dn, u.is_active && u.is_approved),
+            )
+        })
+        .collect();
+
+    let mut owners = Vec::new();
+    let mut collaborators = Vec::new();
+    let mut owner_ids = std::collections::HashSet::new();
+
+    for (uid, role) in acls {
+        let (username, display_name) = user_map
+            .get(uid)
+            .map(|(un, dn, _)| (un.clone(), dn.clone()))
+            .unwrap_or_else(|| (uid.clone(), uid.clone()));
+        if role == "owner" {
+            owner_ids.insert(uid.clone());
+            owners.push(CollabMemberEntry {
+                user_id: uid.clone(),
+                username,
+                display_name,
+                role: "owner".to_string(),
+            });
+        } else if role == "contributor" {
+            collaborators.push(CollabMemberEntry {
+                user_id: uid.clone(),
+                username,
+                display_name,
+                role: "contributor".to_string(),
+            });
+        }
+    }
+
+    let (_, all_parts) = load_all_parts(db, keychain, project_id)?;
+    let mut candidates = Vec::new();
+    for u in &users {
+        if !u.is_active || !u.is_approved || owner_ids.contains(&u.user_id) {
+            continue;
+        }
+        let auth_u = AuthenticatedUser {
+            user_id: u.user_id.clone(),
+            username: u.username.clone(),
+            display_name: u.display_name.clone(),
+            is_server_admin: u.is_server_admin,
+            must_change_password: u.must_change_password,
+        };
+        let caps_map = resolve_project_part_caps(db, project_id, &auth_u, &all_parts)?;
+        let role = match part_id {
+            Some(pid) => caps_map
+                .get(pid)
+                .map(|c| module_role_for_kind(c, resource_kind))
+                .unwrap_or(ModuleAccessLevel::None),
+            None => {
+                if u.is_server_admin {
+                    ModuleAccessLevel::Admin
+                } else {
+                    ModuleAccessLevel::None
+                }
+            }
+        };
+        if role >= ModuleAccessLevel::Access {
+            let dn = if u.display_name.is_empty() {
+                u.username.clone()
+            } else {
+                u.display_name.clone()
+            };
+            candidates.push(CollabCandidateEntry {
+                user_id: u.user_id.clone(),
+                username: u.username.clone(),
+                display_name: dn,
+                module_role: match role {
+                    ModuleAccessLevel::Admin => "admin".to_string(),
+                    ModuleAccessLevel::Maintainer => "maintainer".to_string(),
+                    _ => "access".to_string(),
+                },
+            });
+        }
+    }
+
+    owners.sort_by(|a, b| a.display_name.to_lowercase().cmp(&b.display_name.to_lowercase()));
+    collaborators.sort_by(|a, b| a.display_name.to_lowercase().cmp(&b.display_name.to_lowercase()));
+    candidates.sort_by(|a, b| a.display_name.to_lowercase().cmp(&b.display_name.to_lowercase()));
+
+    Ok((owners, collaborators, candidates))
+}
+
+pub fn get_resource_collaboration(
+    db: &Db,
+    keychain: &KeychainState,
+    project_id: &str,
+    resource_kind: &str,
+    resource_id: &str,
+    actor: &AuthenticatedUser,
+) -> Result<ResourceCollabState, String> {
+    if !is_valid_collab_kind(resource_kind) {
+        return Err(format!("Unsupported collaboration resource kind '{resource_kind}'."));
+    }
+    let (resource_name, part_id, part_name, acls) =
+        load_resource_meta_and_acls(db, keychain, project_id, resource_kind, resource_id)?;
+    let (_, all_parts) = load_all_parts(db, keychain, project_id)?;
+    let caps = resolve_project_part_caps(db, project_id, actor, &all_parts)?;
+    let mod_role = match part_id.as_deref() {
+        Some(pid) => caps
+            .get(pid)
+            .map(|c| module_role_for_kind(c, resource_kind))
+            .unwrap_or(ModuleAccessLevel::None),
+        None => {
+            if actor.is_server_admin {
+                ModuleAccessLevel::Admin
+            } else {
+                ModuleAccessLevel::None
+            }
+        }
+    };
+    let is_owner = acls.iter().any(|(u, r)| u == &actor.user_id && r == "owner");
+    let is_contributor = acls
+        .iter()
+        .any(|(u, r)| u == &actor.user_id && r == "contributor");
+    let has_any_owner = acls.iter().any(|(_, r)| r == "owner");
+    let can_view = actor.is_server_admin
+        || mod_role >= ModuleAccessLevel::Access
+        || is_owner
+        || is_contributor;
+    if !can_view {
+        return Err("Forbidden: insufficient permission to view collaboration state.".to_string());
+    }
+    let can_manage = actor.is_server_admin
+        || mod_role == ModuleAccessLevel::Admin
+        || (mod_role >= ModuleAccessLevel::Maintainer && (is_owner || !has_any_owner));
+
+    let (owners, collaborators, candidates) = build_collab_lists(
+        db,
+        keychain,
+        project_id,
+        resource_kind,
+        part_id.as_deref(),
+        &acls,
+    )?;
+
+    Ok(ResourceCollabState {
+        project_id: project_id.to_string(),
+        resource_kind: resource_kind.to_string(),
+        resource_id: resource_id.to_string(),
+        resource_name,
+        part_id,
+        part_name,
+        can_manage,
+        owners,
+        collaborators,
+        candidates,
+    })
+}
+
+pub fn search_resource_collab_candidates(
+    db: &Db,
+    keychain: &KeychainState,
+    project_id: &str,
+    resource_kind: &str,
+    resource_id: &str,
+    query: &str,
+    limit: usize,
+    actor: &AuthenticatedUser,
+) -> Result<CollabCandidateSearchResult, String> {
+    if !is_valid_collab_kind(resource_kind) {
+        return Err(format!("Unsupported collaboration resource kind '{resource_kind}'."));
+    }
+    let trimmed = query.trim();
+    if trimmed.is_empty() {
+        return Ok(CollabCandidateSearchResult {
+            candidates: Vec::new(),
+            total_matched: 0,
+        });
+    }
+    let (_resource_name, part_id, _part_name, acls) =
+        load_resource_meta_and_acls(db, keychain, project_id, resource_kind, resource_id)?;
+    let (_, all_parts) = load_all_parts(db, keychain, project_id)?;
+    let caps = resolve_project_part_caps(db, project_id, actor, &all_parts)?;
+    let mod_role = match part_id.as_deref() {
+        Some(pid) => caps
+            .get(pid)
+            .map(|c| module_role_for_kind(c, resource_kind))
+            .unwrap_or(ModuleAccessLevel::None),
+        None => {
+            if actor.is_server_admin {
+                ModuleAccessLevel::Admin
+            } else {
+                ModuleAccessLevel::None
+            }
+        }
+    };
+    let is_owner = acls.iter().any(|(u, r)| u == &actor.user_id && r == "owner");
+    let is_contributor = acls
+        .iter()
+        .any(|(u, r)| u == &actor.user_id && r == "contributor");
+    if !(actor.is_server_admin || mod_role >= ModuleAccessLevel::Access || is_owner || is_contributor) {
+        return Err("Forbidden: insufficient permission to search collaborators.".to_string());
+    }
+
+    let existing_ids: std::collections::HashSet<&str> =
+        acls.iter().map(|(uid, _)| uid.as_str()).collect();
+    let q_lower = trimmed.to_lowercase();
+    let users = list_users(db, keychain)?;
+
+    let mut text_matched: Vec<_> = users
+        .into_iter()
+        .filter(|u| {
+            u.is_active
+                && u.is_approved
+                && !existing_ids.contains(u.user_id.as_str())
+                && (u.username.to_lowercase().contains(&q_lower)
+                    || u.display_name.to_lowercase().contains(&q_lower))
+        })
+        .collect();
+
+    text_matched.sort_by(|a, b| {
+        let a_dn = if a.display_name.is_empty() {
+            &a.username
+        } else {
+            &a.display_name
+        };
+        let b_dn = if b.display_name.is_empty() {
+            &b.username
+        } else {
+            &b.display_name
+        };
+        let a_prefix = a.username.to_lowercase().starts_with(&q_lower)
+            || a_dn.to_lowercase().starts_with(&q_lower);
+        let b_prefix = b.username.to_lowercase().starts_with(&q_lower)
+            || b_dn.to_lowercase().starts_with(&q_lower);
+        b_prefix
+            .cmp(&a_prefix)
+            .then_with(|| a_dn.to_lowercase().cmp(&b_dn.to_lowercase()))
+    });
+
+    let capped_limit = limit.clamp(1, 20);
+    let mut candidates = Vec::new();
+    let mut total_matched = 0usize;
+
+    for u in text_matched {
+        let auth_u = AuthenticatedUser {
+            user_id: u.user_id.clone(),
+            username: u.username.clone(),
+            display_name: u.display_name.clone(),
+            is_server_admin: u.is_server_admin,
+            must_change_password: u.must_change_password,
+        };
+        let caps_map = resolve_project_part_caps(db, project_id, &auth_u, &all_parts)?;
+        let role = match part_id.as_deref() {
+            Some(pid) => caps_map
+                .get(pid)
+                .map(|c| module_role_for_kind(c, resource_kind))
+                .unwrap_or(ModuleAccessLevel::None),
+            None => {
+                if u.is_server_admin {
+                    ModuleAccessLevel::Admin
+                } else {
+                    ModuleAccessLevel::None
+                }
+            }
+        };
+        if role >= ModuleAccessLevel::Access {
+            total_matched += 1;
+            if candidates.len() < capped_limit {
+                let dn = if u.display_name.is_empty() {
+                    u.username.clone()
+                } else {
+                    u.display_name.clone()
+                };
+                candidates.push(CollabCandidateEntry {
+                    user_id: u.user_id,
+                    username: u.username,
+                    display_name: dn,
+                    module_role: match role {
+                        ModuleAccessLevel::Admin => "admin".to_string(),
+                        ModuleAccessLevel::Maintainer => "maintainer".to_string(),
+                        _ => "access".to_string(),
+                    },
+                });
+            }
+        }
+    }
+
+    Ok(CollabCandidateSearchResult {
+        candidates,
+        total_matched,
+    })
+}
+
+pub fn set_resource_collaborator(
+    db: &Db,
+    keychain: &KeychainState,
+    project_id: &str,
+    resource_kind: &str,
+    resource_id: &str,
+    target_user_id: &str,
+    add: bool,
+    actor: &AuthenticatedUser,
+) -> Result<ResourceCollabState, String> {
+    let state =
+        get_resource_collaboration(db, keychain, project_id, resource_kind, resource_id, actor)?;
+    if !state.can_manage {
+        return Err("Forbidden: Owner or module Admin permission required to manage collaborators.".to_string());
+    }
+    if add {
+        if state.owners.iter().any(|o| o.user_id == target_user_id) {
+            return Err("User is already an Owner of this resource.".to_string());
+        }
+        if !state.candidates.iter().any(|c| c.user_id == target_user_id) {
+            return Err(
+                "Target user must have at least Access permission for this part/module."
+                    .to_string(),
+            );
+        }
+    }
+
+    {
+        let mut conn = db.conn.lock().map_err(|_| "DB lock poisoned".to_string())?;
+        let tx = conn.transaction().map_err(|e| e.to_string())?;
+        if state.owners.is_empty() {
+            tx.execute(
+                "INSERT OR IGNORE INTO resource_acls (project_id, resource_kind, resource_id, user_id, role)
+                 VALUES (?1, ?2, ?3, ?4, 'owner')",
+                params![project_id, resource_kind, resource_id, actor.user_id],
+            )
+            .map_err(|e| e.to_string())?;
+        }
+        if add {
+            tx.execute(
+                "INSERT INTO resource_acls (project_id, resource_kind, resource_id, user_id, role)
+                 VALUES (?1, ?2, ?3, ?4, 'contributor')
+                 ON CONFLICT(project_id, resource_kind, resource_id, user_id) DO UPDATE SET role = excluded.role",
+                params![project_id, resource_kind, resource_id, target_user_id],
+            )
+            .map_err(|e| e.to_string())?;
+        } else {
+            tx.execute(
+                "DELETE FROM resource_acls
+                 WHERE project_id = ?1 AND resource_kind = ?2 AND resource_id = ?3 AND user_id = ?4 AND role = 'contributor'",
+                params![project_id, resource_kind, resource_id, target_user_id],
+            )
+            .map_err(|e| e.to_string())?;
+        }
+        append_audit_log(
+            &tx,
+            project_id,
+            actor,
+            resource_kind,
+            resource_id,
+            &state.resource_name,
+            if add { "collab_add" } else { "collab_remove" },
+            &format!(
+                "{} collaborator {}",
+                if add { "Added" } else { "Removed" },
+                target_user_id
+            ),
+        )?;
+        tx.commit().map_err(|e| e.to_string())?;
+    }
+
+    get_resource_collaboration(db, keychain, project_id, resource_kind, resource_id, actor)
+}
+
+pub fn list_my_collaborations(
+    db: &Db,
+    keychain: &KeychainState,
+    actor: &AuthenticatedUser,
+) -> Result<MyCollaborationsResponse, String> {
+    let entries: Vec<(String, String, String, String)> = {
+        let conn = db.conn.lock().map_err(|_| "DB lock poisoned".to_string())?;
+        let mut stmt = conn
+            .prepare(
+                r#"
+                SELECT DISTINCT r.project_id, p.name, r.resource_kind, r.resource_id
+                FROM resource_acls r
+                JOIN projects p ON p.id = r.project_id
+                WHERE r.resource_kind IN ('annotset', 'mtd', 'measurement')
+                  AND EXISTS (
+                    SELECT 1 FROM resource_acls r2
+                    WHERE r2.project_id = r.project_id
+                      AND r2.resource_kind = r.resource_kind
+                      AND r2.resource_id = r.resource_id
+                      AND r2.role = 'contributor'
+                  )
+                ORDER BY p.name ASC, r.resource_kind ASC, r.resource_id ASC
+                "#,
+            )
+            .map_err(|e| e.to_string())?;
+        let rows = stmt
+            .query_map([], |r| {
+                Ok((
+                    r.get::<_, String>(0)?,
+                    r.get::<_, String>(1)?,
+                    r.get::<_, String>(2)?,
+                    r.get::<_, String>(3)?,
+                ))
+            })
+            .map_err(|e| e.to_string())?;
+        rows.collect::<Result<Vec<_>, _>>().map_err(|e| e.to_string())?
+    };
+
+    let mut shared_by_me = Vec::new();
+    let mut shared_with_me = Vec::new();
+
+    for (project_id, project_name, resource_kind, resource_id) in entries {
+        let Ok(state) = get_resource_collaboration(
+            db,
+            keychain,
+            &project_id,
+            &resource_kind,
+            &resource_id,
+            actor,
+        ) else {
+            continue;
+        };
+        if state.collaborators.is_empty() {
+            continue;
+        }
+        let is_owner = state.owners.iter().any(|o| o.user_id == actor.user_id);
+        let is_collab = state
+            .collaborators
+            .iter()
+            .any(|c| c.user_id == actor.user_id);
+
+        if is_owner || (state.can_manage && !state.collaborators.is_empty()) {
+            let my_role = if is_owner { "owner" } else { "admin" }.to_string();
+            shared_by_me.push(MyCollabItem {
+                project_id: project_id.clone(),
+                project_name: project_name.clone(),
+                resource_kind: resource_kind.clone(),
+                resource_id: resource_id.clone(),
+                resource_name: state.resource_name.clone(),
+                part_id: state.part_id.clone(),
+                part_name: state.part_name.clone(),
+                my_role,
+                can_manage: state.can_manage,
+                owners: state.owners.clone(),
+                collaborators: state.collaborators.clone(),
+                candidates: state.candidates.clone(),
+            });
+        }
+        if is_collab {
+            shared_with_me.push(MyCollabItem {
+                project_id,
+                project_name,
+                resource_kind,
+                resource_id,
+                resource_name: state.resource_name,
+                part_id: state.part_id,
+                part_name: state.part_name,
+                my_role: "contributor".to_string(),
+                can_manage: state.can_manage,
+                owners: state.owners,
+                collaborators: state.collaborators,
+                candidates: state.candidates,
+            });
+        }
+    }
+
+    Ok(MyCollaborationsResponse {
+        shared_by_me,
+        shared_with_me,
+    })
 }
 
 pub fn get_audit_logs(
@@ -2063,6 +2946,7 @@ pub fn remove_project_member(
     Ok(())
 }
 
+
 pub async fn delete_project(
     db: &Db,
     locks: &ProjectLocks,
@@ -2142,6 +3026,8 @@ pub async fn put_blob(
         } else {
             actor.is_server_admin
                 || caps.values().any(|c| c.can_edit_contents)
+                || user_has_any_contributor_acl(db, project_id, &actor.user_id)
+                    .map_err(CommitError::Other)?
         };
         if !allowed {
             return Err(CommitError::Forbidden(
@@ -2346,6 +3232,7 @@ pub async fn enable_encrypted_mode(
     Ok(())
 }
 
+
 pub async fn disable_encrypted_mode(
     db: &Db,
     keychain: &KeychainState,
@@ -2438,6 +3325,7 @@ pub async fn disable_encrypted_mode(
     tx.commit().map_err(|e| e.to_string())?;
     Ok(())
 }
+
 
 #[cfg(test)]
 mod tests {
