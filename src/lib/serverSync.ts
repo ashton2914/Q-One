@@ -158,10 +158,19 @@ export function extractUnitsFromProject(project: ProjectData): Record<string, un
   const units: Record<string, unknown> = {};
   units["part_tree"] = project.parts;
 
+  const drawingToPartId = new Map<string, string>();
+  for (const part of project.parts) {
+    for (const drwId of part.drawingIds) {
+      drawingToPartId.set(drwId, part.id);
+    }
+  }
+
   for (const drawing of project.drawings) {
+    const partId = drawingToPartId.get(drawing.id);
     units[`drawing:${drawing.id}`] = {
       ...drawing,
       annotsets: [],
+      ...(partId ? { partId } : {}),
     };
     for (const ann of drawing.annotsets ?? []) {
       const dims = project.dimensions.filter(
@@ -237,7 +246,7 @@ export function assembleProjectFromUnits(
     if (env.unitKey === "part_tree") {
       parts = Array.isArray(env.payload) ? (env.payload as Part[]) : [];
     } else if (env.unitKey.startsWith("drawing:")) {
-      const d = env.payload as DrawingEntry;
+      const { partId: _partId, ...d } = env.payload as DrawingEntry & { partId?: string };
       drawingsMap.set(d.id, { ...d, annotsets: [] });
     } else if (env.unitKey.startsWith("annotset:")) {
       const p = env.payload as AnnotsetUnitPayload;

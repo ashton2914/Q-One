@@ -132,6 +132,7 @@ describe("serverClient & serverSync", () => {
 
     const unitsA = extractUnitsFromProject(project);
     expect(Object.keys(unitsA).sort()).toEqual(["annotset:ann-1", "drawing:drw-1", "part_tree"]);
+    expect((unitsA["drawing:drw-1"] as { partId?: string }).partId).toBe("part-1");
 
     const updatedProject: ProjectData = {
       ...project,
@@ -173,6 +174,7 @@ describe("serverClient & serverSync", () => {
     );
     expect(versions["annotset:ann-1"]).toBe(1);
     expect(assembled.drawings[0].annotsets?.[0].name).toBe("Base");
+    expect((assembled.drawings[0] as unknown as { partId?: string }).partId).toBeUndefined();
 
     const remoteApplied = applyRemoteUnitUpdate(assembled, "annotset:ann-1", unitsB["annotset:ann-1"]);
     expect(remoteApplied.drawings[0].annotsets?.[0].name).toBe("Edited");
