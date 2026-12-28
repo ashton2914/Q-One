@@ -236,15 +236,16 @@ QONE_MCP_URL = "http://127.0.0.1:47891/mcp"
 
 ---
 
-### Local Clone Fallback & Authentication
+### Offline / Corporate Network Zero-Dependency Mode (`--local`)
 
-If you are working offline or developing `Q-One-Plugin` locally, replace the `uvx` command with `uv --directory`:
+`Q-One-Plugin` has **zero mandatory third-party PyPI runtime dependencies** — its stdio MCP server and Q-One HTTP bridge run purely on the Python (>= 3.10) standard library. In restricted enterprise networks where `files.pythonhosted.org` is blocked, clone the repository once and pass `--local` (`-Local` on Windows), or replace `uvx` with:
 
 ```json
 {
-  "command": "uv",
-  "args": ["--directory", "/ABSOLUTE/PATH/TO/Q-One-Plugin", "run", "qone-plugin"],
+  "command": "python3",
+  "args": ["-m", "qone_plugin.server"],
   "env": {
+    "PYTHONPATH": "/ABSOLUTE/PATH/TO/Q-One-Plugin/src",
     "QONE_MCP_URL": "http://127.0.0.1:47891/mcp"
   }
 }
