@@ -1,12 +1,17 @@
+use crate::mcp::drafts::{
+    apply_draft_model3d_attachment, draft_updated_kind_for_tool,
+    prepare_capture_draft_viewport_request, CaptureDraftViewportRequest,
+    CaptureDraftViewportResult, DraftUpdatedEventPayload,
+};
 use crate::mcp::grid::format_marker_location;
 use crate::mcp::protocol::{handle_jsonrpc_message_multi, JsonRpcOutcome};
 use crate::mcp::tools::{
-    execute_get_drawing_pdf_with_lookup, prepare_render_page_request, resolve_target_window_label,
-    RenderPageRequest, RenderPageResult,
+    execute_get_drawing_pdf_with_lookup, execute_tool_on_project_with_state,
+    prepare_render_page_request, resolve_target_window_label, RenderPageRequest, RenderPageResult,
 };
 use crate::mcp::validation::McpCreatedAnnotsetPayload;
 use crate::mcp::McpWindowProjectEntry;
-use crate::project::{get_drawing_bytes_inner, WindowStateMap};
+use crate::project::{get_drawing_bytes_inner, DrawingStatus, Model3dAttachment, WindowStateMap};
 use crate::settings::McpSettings;
 use axum::body::Bytes;
 use axum::extract::State;
@@ -40,6 +45,25 @@ pub type AnnotsetCreatedHook =
 
 pub type PageRenderFuture = Pin<Box<dyn Future<Output = Result<RenderPageResult, String>> + Send>>;
 pub type PageRenderHook = Arc<dyn Fn(String, RenderPageRequest) -> PageRenderFuture + Send + Sync>;
+
+pub type CaptureDraftViewportFuture =
+    Pin<Box<dyn Future<Output = Result<CaptureDraftViewportResult, String>> + Send>>;
+pub type CaptureDraftViewportHook =
+    Arc<dyn Fn(String, CaptureDraftViewportRequest) -> CaptureDraftViewportFuture + Send + Sync>;
+
+pub type DraftModel3dFuture =
+    Pin<Box<dyn Future<Output = Result<Model3dAttachment, String>> + Send>>;
+pub type DraftModel3dHook =
+    Arc<dyn Fn(String, String, String) -> DraftModel3dFuture + Send + Sync>;
+
+pub type DraftUpdatedHook = Arc<dyn Fn(String, DraftUpdatedEventPayload) + Send + Sync>;
+
+#[derive(Clone, Default)]
+pub struct DraftServerHooks {
+    pub on_capture_draft_viewport: Option<CaptureDraftViewportHook>,
+    pub on_ingest_draft_model3d: Option<DraftModel3dHook>,
+    pub on_draft_updated: Option<DraftUpdatedHook>,
+}
 
 pub fn ct_eq(a: &[u8], b: &[u8]) -> bool {
     if a.len() != b.len() {
@@ -118,6 +142,7 @@ struct HttpHandlerState {
     api_key: String,
     on_annotset_created: AnnotsetCreatedHook,
     on_render_page: PageRenderHook,
+    draft_hooks: DraftServerHooks,
 }
 
 fn check_origin(headers: &HeaderMap) -> Result<Option<String>, Response> {
@@ -417,6 +442,340 @@ async fn handle_post_mcp(
                 attach_cors_headers(&mut resp, origin.as_deref());
                 return resp;
             }
+
+            if tool_name == "capture_draft_viewport" {
+                let prepared = {
+                    let proj_guard = match state.projects.read() {
+                        Ok(g) => g,
+                        Err(_) => {
+                            let mut resp = (
+                                StatusCode::INTERNAL_SERVER_ERROR,
+                                axum::Json(json!({ "error": "Internal state lock poisoned" })),
+                            )
+                                .into_response();
+                            attach_cors_headers(&mut resp, origin.as_deref());
+                            return resp;
+                        }
+                    };
+                    match resolve_target_window_label(&proj_guard, &args) {
+                        Ok(label) => {
+                            let entry_proj = proj_guard.get(&label).map(|e| &e.project);
+                            prepare_capture_draft_viewport_request(entry_proj, args)
+                                .map(|req| (label, req))
+                        }
+                        Err(msg) => Err(msg),
+                    }
+                };
+
+                let result_val = match prepared {
+                    Err(msg) => json!({
+                        "content": [{ "type": "text", "text": msg }],
+                        "isError": true
+                    }),
+                    Ok((window_label, req)) => {
+                        let meta_drawing_id = req.drawing_id.clone();
+                        if let Some(ref hook) = state.draft_hooks.on_capture_draft_viewport {
+                            match hook(window_label, req).await {
+                                Ok(captured) => {
+                                    let meta_text = serde_json::to_string_pretty(&json!({
+                                        "drawingId": meta_drawing_id,
+                                        "mode": captured.mode,
+                                        "width": captured.width,
+                                        "height": captured.height,
+                                    }))
+                                    .unwrap_or_else(|_| "{}".to_string());
+                                    json!({
+                                        "content": [
+                                            { "type": "text", "text": meta_text },
+                                            {
+                                                "type": "image",
+                                                "data": captured.png_base64,
+                                                "mimeType": "image/png"
+                                            }
+                                        ],
+                                        "isError": false
+                                    })
+                                }
+                                Err(err) => json!({
+                                    "content": [{ "type": "text", "text": err }],
+                                    "isError": true
+                                }),
+                            }
+                        } else {
+                            json!({
+                                "content": [{ "type": "text", "text": "Viewport capture hook is not configured." }],
+                                "isError": true
+                            })
+                        }
+                    }
+                };
+
+                let mut resp = (
+                    StatusCode::OK,
+                    axum::Json(json!({
+                        "jsonrpc": "2.0",
+                        "id": id,
+                        "result": result_val
+                    })),
+                )
+                    .into_response();
+                attach_cors_headers(&mut resp, origin.as_deref());
+                return resp;
+            }
+
+            if tool_name == "update_draft_model3d" {
+                let drawing_id = args
+                    .get("drawingId")
+                    .and_then(|v| v.as_str())
+                    .map(str::trim)
+                    .unwrap_or("")
+                    .to_string();
+                let file_path = args
+                    .get("filePath")
+                    .and_then(|v| v.as_str())
+                    .map(str::trim)
+                    .unwrap_or("")
+                    .to_string();
+                let summary = args
+                    .get("summary")
+                    .and_then(|v| v.as_str())
+                    .map(str::to_string);
+                let actor = args
+                    .get("actor")
+                    .and_then(|v| v.as_str())
+                    .map(str::to_string);
+
+                let precheck = if drawing_id.is_empty() || file_path.is_empty() {
+                    Err("Both drawingId and filePath are required.".to_string())
+                } else {
+                    let proj_guard = match state.projects.read() {
+                        Ok(g) => g,
+                        Err(_) => {
+                            let mut resp = (
+                                StatusCode::INTERNAL_SERVER_ERROR,
+                                axum::Json(json!({ "error": "Internal state lock poisoned" })),
+                            )
+                                .into_response();
+                            attach_cors_headers(&mut resp, origin.as_deref());
+                            return resp;
+                        }
+                    };
+                    match resolve_target_window_label(&proj_guard, &args) {
+                        Ok(label) => match proj_guard.get(&label) {
+                            Some(entry) => match entry.project.drawings.iter().find(|d| d.id == drawing_id) {
+                                Some(d) if d.status == DrawingStatus::Draft => Ok(label),
+                                Some(_) => Err(format!(
+                                    "Drawing '{drawing_id}' is Official; Draft tools only operate on Draft drawings."
+                                )),
+                                None => Err(format!(
+                                    "Drawing '{drawing_id}' not found in the currently open project."
+                                )),
+                            },
+                            None => Err("No project is currently open in Q-One.".to_string()),
+                        },
+                        Err(msg) => Err(msg),
+                    }
+                };
+
+                let result_val = match precheck {
+                    Err(msg) => json!({
+                        "content": [{ "type": "text", "text": msg }],
+                        "isError": true
+                    }),
+                    Ok(window_label) => {
+                        if let Some(ref hook) = state.draft_hooks.on_ingest_draft_model3d {
+                            match hook(window_label.clone(), drawing_id.clone(), file_path).await {
+                                Ok(attachment) => {
+                                    let mut proj_guard = match state.projects.write() {
+                                        Ok(g) => g,
+                                        Err(_) => {
+                                            let mut resp = (
+                                                StatusCode::INTERNAL_SERVER_ERROR,
+                                                axum::Json(json!({ "error": "Internal state lock poisoned" })),
+                                            )
+                                                .into_response();
+                                            attach_cors_headers(&mut resp, origin.as_deref());
+                                            return resp;
+                                        }
+                                    };
+                                    if let Some(entry) = proj_guard.get_mut(&window_label) {
+                                        match apply_draft_model3d_attachment(
+                                            &mut entry.project,
+                                            &drawing_id,
+                                            attachment,
+                                            summary.as_deref(),
+                                            actor.as_deref(),
+                                        ) {
+                                            Ok((val, updated_drawing)) => {
+                                                let pid = entry.project.project_id.clone();
+                                                if let Some(ref updated_hook) =
+                                                    state.draft_hooks.on_draft_updated
+                                                {
+                                                    updated_hook(
+                                                        window_label,
+                                                        DraftUpdatedEventPayload {
+                                                            project_id: pid,
+                                                            drawing_id: drawing_id.clone(),
+                                                            updated_kind: "model3d".to_string(),
+                                                            drawing: updated_drawing,
+                                                        },
+                                                    );
+                                                }
+                                                let text = serde_json::to_string_pretty(&val)
+                                                    .unwrap_or_else(|_| "{}".to_string());
+                                                json!({
+                                                    "content": [{ "type": "text", "text": text }],
+                                                    "isError": false
+                                                })
+                                            }
+                                            Err(err) => json!({
+                                                "content": [{ "type": "text", "text": err }],
+                                                "isError": true
+                                            }),
+                                        }
+                                    } else {
+                                        json!({
+                                            "content": [{ "type": "text", "text": "Target window project is no longer open." }],
+                                            "isError": true
+                                        })
+                                    }
+                                }
+                                Err(err) => json!({
+                                    "content": [{ "type": "text", "text": err }],
+                                    "isError": true
+                                }),
+                            }
+                        } else {
+                            json!({
+                                "content": [{ "type": "text", "text": "Draft 3D ingestion hook is not configured." }],
+                                "isError": true
+                            })
+                        }
+                    }
+                };
+
+                let mut resp = (
+                    StatusCode::OK,
+                    axum::Json(json!({
+                        "jsonrpc": "2.0",
+                        "id": id,
+                        "result": result_val
+                    })),
+                )
+                    .into_response();
+                attach_cors_headers(&mut resp, origin.as_deref());
+                return resp;
+            }
+
+            if matches!(
+                tool_name,
+                "create_draft_drawing"
+                    | "read_draft_source"
+                    | "write_draft_source"
+                    | "delete_draft_source"
+                    | "update_draft_drawing2d"
+            ) {
+                let target_label = {
+                    let proj_guard = match state.projects.read() {
+                        Ok(g) => g,
+                        Err(_) => {
+                            let mut resp = (
+                                StatusCode::INTERNAL_SERVER_ERROR,
+                                axum::Json(json!({ "error": "Internal state lock poisoned" })),
+                            )
+                                .into_response();
+                            attach_cors_headers(&mut resp, origin.as_deref());
+                            return resp;
+                        }
+                    };
+                    resolve_target_window_label(&proj_guard, &args)
+                };
+
+                let result_val = match target_label {
+                    Err(msg) => json!({
+                        "content": [{ "type": "text", "text": msg }],
+                        "isError": true
+                    }),
+                    Ok(window_label) => {
+                        let win_state = state
+                            .windows_map
+                            .lock()
+                            .ok()
+                            .and_then(|g| g.get(&window_label).cloned());
+                        let mut proj_guard = match state.projects.write() {
+                            Ok(g) => g,
+                            Err(_) => {
+                                let mut resp = (
+                                    StatusCode::INTERNAL_SERVER_ERROR,
+                                    axum::Json(json!({ "error": "Internal state lock poisoned" })),
+                                )
+                                    .into_response();
+                                attach_cors_headers(&mut resp, origin.as_deref());
+                                return resp;
+                            }
+                        };
+                        if let Some(entry) = proj_guard.get_mut(&window_label) {
+                            let outcome = execute_tool_on_project_with_state(
+                                &mut entry.project,
+                                win_state.as_deref(),
+                                Some(&window_label),
+                                tool_name,
+                                args.clone(),
+                            );
+                            if !outcome.is_error {
+                                if let Some(updated_kind) = draft_updated_kind_for_tool(tool_name) {
+                                    let parsed_out: Option<Value> =
+                                        serde_json::from_str(&outcome.text).ok();
+                                    let did = parsed_out
+                                        .as_ref()
+                                        .and_then(|v| v.get("drawingId"))
+                                        .and_then(|v| v.as_str())
+                                        .or_else(|| args.get("drawingId").and_then(|v| v.as_str()))
+                                        .unwrap_or("");
+                                    if let Some(drawing) =
+                                        entry.project.drawings.iter().find(|d| d.id == did).cloned()
+                                    {
+                                        if let Some(ref updated_hook) =
+                                            state.draft_hooks.on_draft_updated
+                                        {
+                                            updated_hook(
+                                                window_label.clone(),
+                                                DraftUpdatedEventPayload {
+                                                    project_id: entry.project.project_id.clone(),
+                                                    drawing_id: drawing.id.clone(),
+                                                    updated_kind: updated_kind.to_string(),
+                                                    drawing,
+                                                },
+                                            );
+                                        }
+                                    }
+                                }
+                            }
+                            json!({
+                                "content": [{ "type": "text", "text": outcome.text }],
+                                "isError": outcome.is_error
+                            })
+                        } else {
+                            json!({
+                                "content": [{ "type": "text", "text": "No project is currently open in Q-One." }],
+                                "isError": true
+                            })
+                        }
+                    }
+                };
+
+                let mut resp = (
+                    StatusCode::OK,
+                    axum::Json(json!({
+                        "jsonrpc": "2.0",
+                        "id": id,
+                        "result": result_val
+                    })),
+                )
+                    .into_response();
+                attach_cors_headers(&mut resp, origin.as_deref());
+                return resp;
+            }
         }
     }
 
@@ -514,6 +873,25 @@ pub async fn start_mcp_http_server(
     on_annotset_created: AnnotsetCreatedHook,
     on_render_page: PageRenderHook,
 ) -> Result<RunningMcpServer, String> {
+    start_mcp_http_server_with_hooks(
+        settings,
+        projects,
+        windows_map,
+        on_annotset_created,
+        on_render_page,
+        DraftServerHooks::default(),
+    )
+    .await
+}
+
+pub async fn start_mcp_http_server_with_hooks(
+    settings: &McpSettings,
+    projects: Arc<RwLock<HashMap<String, McpWindowProjectEntry>>>,
+    windows_map: WindowStateMap,
+    on_annotset_created: AnnotsetCreatedHook,
+    on_render_page: PageRenderHook,
+    draft_hooks: DraftServerHooks,
+) -> Result<RunningMcpServer, String> {
     let host = settings.host.trim();
     let effective_host = if host.is_empty() { "127.0.0.1" } else { host };
     let bind_addr = if effective_host.contains(':') && !effective_host.starts_with('[') {
@@ -535,6 +913,7 @@ pub async fn start_mcp_http_server(
         api_key: settings.api_key.clone(),
         on_annotset_created,
         on_render_page,
+        draft_hooks,
     };
 
     let app = Router::new()
@@ -654,6 +1033,8 @@ mod tests {
                 filename: "test.pdf".to_string(),
                 archive_path: "drawings/drw-1.pdf".to_string(),
                 page_count: 2,
+                status: crate::project::DrawingStatus::Official,
+                draft_workspace: None,
                 annotsets: vec![Annotset {
                     id: "rev-1".to_string(),
                     name: "Annotset 1".to_string(),
@@ -968,6 +1349,8 @@ mod tests {
                 filename: format!("{did}.pdf"),
                 archive_path: format!("drawings/{did}.pdf"),
                 page_count: 1,
+                status: crate::project::DrawingStatus::Official,
+                draft_workspace: None,
                 annotsets: vec![],
                 latest_annotset_id: None,
                 model3d: None,
@@ -1131,6 +1514,8 @@ mod tests {
                     filename: "a.pdf".to_string(),
                     archive_path: "drawings/drw-a.pdf".to_string(),
                     page_count: 1,
+                    status: crate::project::DrawingStatus::Official,
+                    draft_workspace: None,
                     annotsets: vec![Annotset {
                         id: "rev-a1".to_string(),
                         name: "Annotset 1".to_string(),
@@ -1157,6 +1542,8 @@ mod tests {
                     filename: "b.pdf".to_string(),
                     archive_path: "drawings/drw-b.pdf".to_string(),
                     page_count: 1,
+                    status: crate::project::DrawingStatus::Official,
+                    draft_workspace: None,
                     annotsets: vec![],
                     latest_annotset_id: None,
                     model3d: None,
@@ -1171,6 +1558,8 @@ mod tests {
                     filename: "c.pdf".to_string(),
                     archive_path: "drawings/drw-c.pdf".to_string(),
                     page_count: 1,
+                    status: crate::project::DrawingStatus::Official,
+                    draft_workspace: None,
                     annotsets: vec![],
                     latest_annotset_id: None,
                     model3d: None,

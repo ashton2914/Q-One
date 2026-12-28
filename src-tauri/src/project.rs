@@ -25,6 +25,7 @@ pub struct WindowProjectState {
     pub drawings: Arc<Mutex<HashMap<String, Vec<u8>>>>,
     pub assets: Arc<Mutex<HashMap<String, Vec<u8>>>>,
     pub dirty_model_paths: Arc<Mutex<HashMap<String, PathBuf>>>,
+    pub draft_sources: Arc<Mutex<HashMap<String, Vec<u8>>>>,
     pub drawing_cache: Mutex<BoundedByteLru>,
     pub asset_cache: Mutex<BoundedByteLru>,
     pub open_archive: Mutex<Option<OpenArchiveHandle>>,
@@ -39,6 +40,7 @@ impl Default for WindowProjectState {
             drawings: Arc::new(Mutex::new(HashMap::new())),
             assets: Arc::new(Mutex::new(HashMap::new())),
             dirty_model_paths: Arc::new(Mutex::new(HashMap::new())),
+            draft_sources: Arc::new(Mutex::new(HashMap::new())),
             drawing_cache: Mutex::new(BoundedByteLru::new(DEFAULT_DRAWING_RAM_CACHE_BYTES)),
             asset_cache: Mutex::new(BoundedByteLru::new(DEFAULT_ASSET_RAM_CACHE_BYTES)),
             open_archive: Mutex::new(None),
@@ -179,6 +181,278 @@ pub struct OpenedProjectPayload {
     pub is_encrypted: bool,
 }
 
+
+#[derive(Debug, Clone, serde::Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct EditPermissionInput {
+    pub is_member: bool,
+    pub is_project_admin: bool,
+    pub is_part_drawing_admin: bool,
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct DraftMutationResult {
+    pub project: ProjectData,
+    pub drawing: DrawingEntry,
+}
+
+fn authorize_draft_edit(permission: Option<EditPermissionInput>) -> Result<(), String> {
+    if let Some(perm) = permission {
+        let ctx = qone_core::permissions::PermissionContext {
+            is_member: perm.is_member,
+            is_project_admin: perm.is_project_admin,
+            is_part_drawing_admin: perm.is_part_drawing_admin,
+            resource_role: None,
+            is_locked: false,
+        };
+        qone_core::permissions::authorize(&ctx, qone_core::permissions::ProjectAction::EditDrawingFiles)
+            .map_err(|e| e.to_string())?;
+    }
+    Ok(())
+}
+
+pub fn create_blank_draft_drawing_inner(
+    project: &mut ProjectData,
+    part_id: Option<&str>,
+    version: Option<&str>,
+    filename: Option<&str>,
+    adapter_id: Option<&str>,
+    entry_path: Option<&str>,
+    actor: Option<&str>,
+) -> Result<DrawingEntry, String> {
+    if let Some(pid) = part_id.map(str::trim).filter(|s| !s.is_empty()) {
+        if !project.parts.iter().any(|p| p.id == pid) {
+            return Err(format!("Part '{pid}' not found in the project."));
+        }
+    }
+
+    let now = crate::mcp::validation::current_iso_timestamp();
+    let drawing_id = format!("drw-{}", Uuid::new_v4());
+    let clean_version = version
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .unwrap_or("Draft")
+        .to_string();
+    let clean_filename = filename
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .unwrap_or("Draft Drawing")
+        .to_string();
+
+    let workspace = DraftWorkspace {
+        adapter_id: adapter_id
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .map(str::to_string),
+        entry_path: entry_path
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .map(str::to_string),
+        ..Default::default()
+    };
+
+    let actor_opt = actor
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(str::to_string);
+
+    let entry = DrawingEntry {
+        id: drawing_id.clone(),
+        version: clean_version,
+        filename: clean_filename,
+        archive_path: String::new(),
+        page_count: 0,
+        status: DrawingStatus::Draft,
+        draft_workspace: Some(workspace),
+        annotsets: Vec::new(),
+        latest_annotset_id: None,
+        model3d: None,
+        created_by: actor_opt.clone(),
+        created_at: Some(now.clone()),
+        updated_by: actor_opt,
+        updated_at: Some(now.clone()),
+    };
+
+    if let Some(pid) = part_id.map(str::trim).filter(|s| !s.is_empty()) {
+        if let Some(part) = project.parts.iter_mut().find(|p| p.id == pid) {
+            part.drawing_ids.push(drawing_id);
+            part.updated_at = Some(now.clone());
+            // Never update Part.latest_drawing_id for Draft drawings
+        }
+    }
+
+    project.drawings.push(entry.clone());
+    project.updated_at = now;
+    Ok(entry)
+}
+
+#[tauri::command]
+pub fn create_blank_draft_drawing(
+    mut project: ProjectData,
+    part_id: Option<String>,
+    version: Option<String>,
+    filename: Option<String>,
+    actor: Option<String>,
+    permission: Option<EditPermissionInput>,
+) -> Result<DraftMutationResult, String> {
+    authorize_draft_edit(permission)?;
+    let drawing = create_blank_draft_drawing_inner(
+        &mut project,
+        part_id.as_deref(),
+        version.as_deref(),
+        filename.as_deref(),
+        None,
+        None,
+        actor.as_deref(),
+    )?;
+    Ok(DraftMutationResult { project, drawing })
+}
+
+#[tauri::command]
+pub fn clone_drawing_to_draft(
+    mut project: ProjectData,
+    source_drawing_id: String,
+    version: Option<String>,
+    actor: Option<String>,
+    permission: Option<EditPermissionInput>,
+    window: tauri::WebviewWindow,
+    state: tauri::State<'_, AppState>,
+    registry: tauri::State<'_, crate::windows::WindowRegistry>,
+) -> Result<DraftMutationResult, String> {
+    authorize_draft_edit(permission)?;
+    let win_state = state.window_state(&registry.owner_label_for(window.label()));
+
+    let source = project
+        .drawings
+        .iter()
+        .find(|d| d.id == source_drawing_id)
+        .cloned()
+        .ok_or_else(|| format!("Source drawing '{source_drawing_id}' not found."))?;
+
+    let now = crate::mcp::validation::current_iso_timestamp();
+    let draft_id = format!("drw-{}", Uuid::new_v4());
+    let clean_version = version
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(str::to_string)
+        .unwrap_or_else(|| format!("{} (Draft)", source.version));
+
+    let (archive_path, page_count) = if !source.archive_path.trim().is_empty() {
+        let bytes = get_drawing_bytes_inner(&source.id, &win_state)?;
+        let mut guard = win_state
+            .drawings
+            .lock()
+            .map_err(|_| "Internal state lock poisoned.".to_string())?;
+        guard.insert(draft_id.clone(), bytes);
+        (format!("drawings/{draft_id}.pdf"), source.page_count)
+    } else {
+        (String::new(), 0)
+    };
+
+    let actor_opt = actor
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(str::to_string);
+
+    let entry = DrawingEntry {
+        id: draft_id.clone(),
+        version: clean_version,
+        filename: source.filename.clone(),
+        archive_path,
+        page_count,
+        status: DrawingStatus::Draft,
+        draft_workspace: Some(DraftWorkspace::default()),
+        annotsets: Vec::new(),
+        latest_annotset_id: None,
+        model3d: source.model3d.clone(),
+        created_by: actor_opt.clone(),
+        created_at: Some(now.clone()),
+        updated_by: actor_opt,
+        updated_at: Some(now.clone()),
+    };
+
+    for part in &mut project.parts {
+        if part.drawing_ids.iter().any(|id| id == &source_drawing_id) {
+            part.drawing_ids.push(draft_id.clone());
+            part.updated_at = Some(now.clone());
+            // Never update Part.latest_drawing_id for Draft clones
+        }
+    }
+
+    project.drawings.push(entry.clone());
+    project.updated_at = now;
+    Ok(DraftMutationResult { project, drawing: entry })
+}
+
+pub fn promote_draft_to_official_inner(
+    project: &mut ProjectData,
+    drawing_id: &str,
+    version: Option<&str>,
+    actor: Option<&str>,
+) -> Result<DrawingEntry, String> {
+    let now = crate::mcp::validation::current_iso_timestamp();
+    let actor_opt = actor
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(str::to_string);
+
+    let drawing = project
+        .drawings
+        .iter_mut()
+        .find(|d| d.id == drawing_id)
+        .ok_or_else(|| format!("Drawing '{drawing_id}' not found."))?;
+
+    if drawing.status != DrawingStatus::Draft {
+        return Err(format!("Drawing '{drawing_id}' is already Official."));
+    }
+    if drawing.archive_path.trim().is_empty() {
+        return Err(format!(
+            "Draft drawing '{drawing_id}' has no 2D PDF attached. Attach a 2D PDF before promoting to Official."
+        ));
+    }
+
+    drawing.status = DrawingStatus::Official;
+    if let Some(v) = version.map(str::trim).filter(|s| !s.is_empty()) {
+        drawing.version = v.to_string();
+    }
+    if let Some(ref a) = actor_opt {
+        drawing.updated_by = Some(a.clone());
+    }
+    drawing.updated_at = Some(now.clone());
+    let updated_drawing = drawing.clone();
+
+    for part in &mut project.parts {
+        if part.drawing_ids.iter().any(|id| id == drawing_id) {
+            part.latest_drawing_id = Some(drawing_id.to_string());
+            part.updated_at = Some(now.clone());
+        }
+    }
+    project.updated_at = now;
+    Ok(updated_drawing)
+}
+
+#[tauri::command]
+pub fn promote_draft_to_official(
+    mut project: ProjectData,
+    drawing_id: String,
+    version: Option<String>,
+    actor: Option<String>,
+    permission: Option<EditPermissionInput>,
+) -> Result<DraftMutationResult, String> {
+    authorize_draft_edit(permission)?;
+    let drawing = promote_draft_to_official_inner(
+        &mut project,
+        &drawing_id,
+        version.as_deref(),
+        actor.as_deref(),
+    )?;
+    Ok(DraftMutationResult { project, drawing })
+}
 
 #[tauri::command]
 pub fn import_pdf(
@@ -888,6 +1162,8 @@ mod tests {
                     filename: "c_cover_asm.pdf".to_string(),
                     archive_path: "drawings/drw-1.pdf".to_string(),
                     page_count: 10,
+                    status: DrawingStatus::Official,
+                    draft_workspace: None,
                     model3d: None,
                     annotsets: vec![
                         Annotset {
@@ -972,6 +1248,8 @@ mod tests {
                     filename: "metal_c_cover.pdf".to_string(),
                     archive_path: "drawings/drw-2.pdf".to_string(),
                     page_count: 4,
+                    status: DrawingStatus::Official,
+                    draft_workspace: None,
                     annotsets: vec![],
                     latest_annotset_id: None,
                     model3d: None,

@@ -101,7 +101,7 @@ pub struct ToolExecutionOutcome {
 }
 
 impl ToolExecutionOutcome {
-    fn ok_json(val: Value) -> Self {
+    pub(crate) fn ok_json(val: Value) -> Self {
         Self {
             text: serde_json::to_string_pretty(&val).unwrap_or_else(|_| "{}".to_string()),
             is_error: false,
@@ -582,6 +582,7 @@ pub fn list_tool_definitions() -> Vec<Value> {
         }),
     ];
     tools.extend(project_tools.into_iter().map(with_project_id_prop));
+    tools.extend(crate::mcp::drafts::draft_tool_definitions());
     tools
 }
 
@@ -1019,6 +1020,9 @@ pub fn execute_tool_multi(
     if name == "list_open_projects" {
         return (execute_list_open_projects(projects), None);
     }
+    if name == "list_drafts" {
+        return (crate::mcp::drafts::execute_list_drafts_multi(projects, args), None);
+    }
 
     let window_label = match resolve_target_window_label(projects, &args) {
         Ok(label) => label,
@@ -1054,7 +1058,32 @@ pub fn execute_tool(
     execute_tool_on_project(project, None, name, args)
 }
 
+pub fn execute_tool_on_project_with_state(
+    project: &mut ProjectData,
+    win_state: Option<&crate::project::WindowProjectState>,
+    window_label: Option<&str>,
+    name: &str,
+    args: Value,
+) -> ToolExecutionOutcome {
+    if let Some(res) = crate::mcp::drafts::execute_draft_tool(project, win_state, name, args.clone()) {
+        return match res {
+            Ok(val) => ToolExecutionOutcome::ok_json(val),
+            Err(err) => ToolExecutionOutcome::err(err),
+        };
+    }
+    execute_tool_on_project_legacy(project, window_label, name, args)
+}
+
 fn execute_tool_on_project(
+    project: &mut ProjectData,
+    window_label: Option<&str>,
+    name: &str,
+    args: Value,
+) -> ToolExecutionOutcome {
+    execute_tool_on_project_with_state(project, None, window_label, name, args)
+}
+
+fn execute_tool_on_project_legacy(
     project: &mut ProjectData,
     window_label: Option<&str>,
     name: &str,
@@ -1567,6 +1596,8 @@ mod tests {
                     filename: "bracket.pdf".to_string(),
                     archive_path: "drawings/drw-1.pdf".to_string(),
                     page_count: 2,
+                    status: crate::project::DrawingStatus::Official,
+                    draft_workspace: None,
                     annotsets: vec![Annotset {
                         id: "rev-1".to_string(),
                         name: "Annotset 1".to_string(),
@@ -1593,6 +1624,8 @@ mod tests {
                     filename: "legacy.pdf".to_string(),
                     archive_path: "drawings/drw-legacy.pdf".to_string(),
                     page_count: 1,
+                    status: crate::project::DrawingStatus::Official,
+                    draft_workspace: None,
                     annotsets: vec![],
                     latest_annotset_id: None,
                     model3d: None,
@@ -1652,7 +1685,16 @@ mod tests {
                 "render_drawing_page",
                 "compare_annotsets",
                 "create_annotset",
-                "add_annotset_discussions"
+                "add_annotset_discussions",
+                "list_drafts",
+                "get_draft_workspace",
+                "create_draft_drawing",
+                "read_draft_source",
+                "write_draft_source",
+                "delete_draft_source",
+                "update_draft_model3d",
+                "update_draft_drawing2d",
+                "capture_draft_viewport"
             ]
         );
     }
@@ -2061,5 +2103,44 @@ mod tests {
         assert_eq!(payload.drawing_id, "drw-beta");
         assert_eq!(map["main"].project.drawings[0].annotsets.len(), 1);
         assert_eq!(map["project-1"].project.drawings[0].annotsets.len(), 2);
+    }
+
+    #[test]
+    fn create_annotset_and_add_discussions_reject_draft_drawing() {
+        let mut proj = sample_project();
+        proj.drawings[0].status = crate::project::DrawingStatus::Draft;
+        let mut opt = Some(proj);
+
+        let create_res = execute_tool(
+            &mut opt,
+            "create_annotset",
+            json!({
+                "drawingId": "drw-1",
+                "title": "Should Fail",
+                "dimensions": [{ "kind": "datum", "name": "A" }]
+            }),
+        );
+        assert!(create_res.is_error);
+        assert!(
+            create_res.text.to_lowercase().contains("draft"),
+            "expected draft rejection error, got: {}",
+            create_res.text
+        );
+
+        let disc_res = execute_tool(
+            &mut opt,
+            "add_annotset_discussions",
+            json!({
+                "drawingId": "drw-1",
+                "baseAnnotsetId": "rev-1",
+                "discussions": [{ "content": "Should fail on draft" }]
+            }),
+        );
+        assert!(disc_res.is_error);
+        assert!(
+            disc_res.text.to_lowercase().contains("draft"),
+            "expected draft rejection error, got: {}",
+            disc_res.text
+        );
     }
 }
