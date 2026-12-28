@@ -128,8 +128,8 @@ describe("workspaceTabs", () => {
       currentPage: 1,
     });
     expect(formatWorkspaceTabTitle(drwTabNoAnnotset, project, "Drawing")).toEqual({
-      title: "Annotset 1",
-      tooltip: "bracket.pdf (Rev A) · Annotset 1 · P1",
+      title: "Version: Rev A",
+      tooltip: "bracket.pdf (Rev A)",
     });
 
     const drwTabMissingDrawing = createWorkspaceTab("drawing", {

@@ -1524,7 +1524,7 @@ export default function App() {
   const pageCount = activeDrawing?.pageCount ?? 1;
 
   const resolvedActiveRevisionId = useMemo(() => {
-    if (!activeDrawing) return null;
+    if (!activeDrawing || isViewingDrawingOnly) return null;
     const revisions = activeDrawing.annotsets ?? [];
     if (
       activeAnnotsetId &&
@@ -1533,7 +1533,7 @@ export default function App() {
       return activeAnnotsetId;
     }
     return resolveLatestAnnotsetId(activeDrawing);
-  }, [activeDrawing, activeAnnotsetId]);
+  }, [activeDrawing, activeAnnotsetId, isViewingDrawingOnly]);
 
   const activeAnnotset = useMemo(() => {
     if (!activeDrawing || !resolvedActiveRevisionId) return null;
@@ -8498,9 +8498,14 @@ export default function App() {
     const drwLabel = activeDrawing.version?.trim()
       ? `Version: ${activeDrawing.version.trim()}`
       : activeDrawing.filename;
+    if (isViewingDrawingOnly) {
+      return drwLabel
+        ? `${drwLabel} · ${t("drawings.viewDrawing")}`
+        : t("drawings.viewDrawing");
+    }
     const revLabel = activeAnnotset?.name?.trim();
     return revLabel ? `${drwLabel} · ${revLabel}` : drwLabel;
-  }, [activeDrawing, activeAnnotset]);
+  }, [activeDrawing, activeAnnotset, isViewingDrawingOnly, t]);
   const handleDeletePointGroupCb = useCallback(
     (id: string) => {
       void handleDeletePointGroup(id);
