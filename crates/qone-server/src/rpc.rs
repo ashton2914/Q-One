@@ -440,6 +440,135 @@ async fn dispatch_rpc(
                 Err(e) => RpcInnerResponse::err(500, e),
             }
         }
+        "admin.setup.restoreUploadInit" => {
+            if has_any_admin(&state.db).unwrap_or(true) {
+                return RpcInnerResponse::err(403, "Initial admin account already exists.");
+            }
+            let data_dir = state.config.read().await.data_dir.clone();
+            let dir = backups_dir(&data_dir);
+            if let Err(e) = std::fs::create_dir_all(&dir) {
+                return RpcInnerResponse::err(500, e.to_string());
+            }
+            let now = Instant::now();
+            let mut stale = Vec::new();
+            {
+                let mut uploads = state.pending_backup_uploads.write().await;
+                uploads.retain(|_, p| {
+                    if now.duration_since(p.created_at) > Duration::from_secs(7200) {
+                        stale.push(p.temp_path.clone());
+                        false
+                    } else {
+                        true
+                    }
+                });
+            }
+            for p in stale {
+                let _ = std::fs::remove_file(p);
+            }
+            let upload_id = Uuid::new_v4().to_string();
+            let temp_path = dir.join(format!("upload-{upload_id}.backup.part"));
+            if let Err(e) = std::fs::File::create(&temp_path) {
+                return RpcInnerResponse::err(500, format!("Failed to create temp backup file: {e}"));
+            }
+            state.pending_backup_uploads.write().await.insert(
+                upload_id.clone(),
+                PendingImport {
+                    temp_path,
+                    user_id: format!("setup:{session_id}"),
+                    created_at: now,
+                    total_bytes: 0,
+                },
+            );
+            RpcInnerResponse::ok(serde_json::json!({ "uploadId": upload_id }))
+        }
+        "admin.setup.restoreUploadChunk" => {
+            if has_any_admin(&state.db).unwrap_or(true) {
+                return RpcInnerResponse::err(403, "Initial admin account already exists.");
+            }
+            let upload_id = req.params["uploadId"].as_str().unwrap_or("");
+            let b64 = req.params["chunkBase64"].as_str().unwrap_or("");
+            let Ok(bytes) = B64.decode(b64) else {
+                return RpcInnerResponse::err(400, "Invalid base64 chunk.");
+            };
+            let setup_owner = format!("setup:{session_id}");
+            let mut uploads = state.pending_backup_uploads.write().await;
+            let Some(pending) = uploads.get_mut(upload_id) else {
+                return RpcInnerResponse::err(404, "Backup upload session not found or expired.");
+            };
+            if pending.user_id != setup_owner {
+                return RpcInnerResponse::err(403, "Forbidden: upload belongs to another session.");
+            }
+            let mut file = match std::fs::OpenOptions::new().append(true).open(&pending.temp_path) {
+                Ok(f) => f,
+                Err(e) => return RpcInnerResponse::err(500, e.to_string()),
+            };
+            if let Err(e) = std::io::Write::write_all(&mut file, &bytes) {
+                return RpcInnerResponse::err(500, e.to_string());
+            }
+            pending.total_bytes = pending.total_bytes.saturating_add(bytes.len() as u64);
+            RpcInnerResponse::ok(serde_json::json!({ "receivedBytes": pending.total_bytes }))
+        }
+        "admin.setup.restoreUploadAbort" => {
+            if has_any_admin(&state.db).unwrap_or(true) {
+                return RpcInnerResponse::err(403, "Initial admin account already exists.");
+            }
+            let upload_id = req.params["uploadId"].as_str().unwrap_or("");
+            let setup_owner = format!("setup:{session_id}");
+            let removed = {
+                let mut uploads = state.pending_backup_uploads.write().await;
+                if uploads.get(upload_id).is_some_and(|p| p.user_id == setup_owner) {
+                    uploads.remove(upload_id)
+                } else {
+                    None
+                }
+            };
+            if let Some(p) = removed {
+                let _ = std::fs::remove_file(&p.temp_path);
+            }
+            RpcInnerResponse::ok(serde_json::json!({ "ok": true }))
+        }
+        "admin.setup.restoreUploadFinish" => {
+            if has_any_admin(&state.db).unwrap_or(true) {
+                return RpcInnerResponse::err(403, "Initial admin account already exists.");
+            }
+            let upload_id = req.params["uploadId"].as_str().unwrap_or("");
+            let setup_owner = format!("setup:{session_id}");
+            let pending = {
+                let mut uploads = state.pending_backup_uploads.write().await;
+                let Some(existing) = uploads.get(upload_id) else {
+                    return RpcInnerResponse::err(404, "Backup upload session not found or expired.");
+                };
+                if existing.user_id != setup_owner {
+                    return RpcInnerResponse::err(403, "Forbidden: upload belongs to another session.");
+                }
+                uploads.remove(upload_id).unwrap()
+            };
+            let data_dir = state.config.read().await.data_dir.clone();
+            let entry = match finalize_uploaded_backup(&pending.temp_path, &data_dir) {
+                Ok(entry) => entry,
+                Err(e) => {
+                    let _ = std::fs::remove_file(&pending.temp_path);
+                    return RpcInnerResponse::err(400, e);
+                }
+            };
+            match restore_backup(&state.db, &state.project_locks, &data_dir, &entry.id).await {
+                Ok(pre_restore) => {
+                    let cfg_path = default_config_path(&data_dir);
+                    if cfg_path.is_file() {
+                        if let Ok(reloaded) = load_or_init_config(&cfg_path, &data_dir) {
+                            *state.config.write().await = reloaded;
+                        }
+                    }
+                    state.sessions.write().await.retain(|sid, _| sid == session_id);
+                    RpcInnerResponse::ok(serde_json::json!({
+                        "ok": true,
+                        "restoredFrom": entry,
+                        "preRestoreBackup": pre_restore,
+                    }))
+                }
+                Err(e) => RpcInnerResponse::err(400, e),
+            }
+        }
         "admin.unlock" => {
             let username = req.params["username"].as_str().unwrap_or("");
             let password = req.params["password"].as_str().unwrap_or("");

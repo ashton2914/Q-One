@@ -1248,9 +1248,11 @@ export const MetrologyProcessQuadrant = forwardRef<
                 key={step.id}
                 className="group flex w-full shrink-0 items-center gap-1.5 rounded border border-border-subtle bg-surface-canvas/50 px-2 py-1"
               >
-                <span className="w-5 shrink-0 font-mono text-[10px] text-ink-subtle">
-                  {String(index + 1).padStart(2, "0")}
-                </span>
+                <span
+                  aria-hidden="true"
+                  data-step-number={String(index + 1).padStart(2, "0")}
+                  className="w-5 shrink-0 select-none font-mono text-[10px] text-ink-subtle before:content-[attr(data-step-number)]"
+                />
 
                 {isEditing ? (
                   <textarea
@@ -1302,6 +1304,10 @@ export const MetrologyProcessQuadrant = forwardRef<
                   <div
                     onClick={() => {
                       if (props.readOnly) return;
+                      const sel = window.getSelection();
+                      if (sel && !sel.isCollapsed && sel.toString().length > 0) {
+                        return;
+                      }
                       setEditingStepId(step.id);
                       setEditingStepValue(step.text);
                       setEditingStepMentions(step.mentions ?? []);
@@ -1358,7 +1364,7 @@ export const MetrologyProcessQuadrant = forwardRef<
                 )}
 
                 {!props.readOnly && !isEditing && (
-                  <div className="flex shrink-0 items-center gap-0.5 opacity-0 transition-opacity group-hover:opacity-100 focus-within:opacity-100">
+                  <div className="flex shrink-0 select-none items-center gap-0.5 opacity-0 transition-opacity group-hover:opacity-100 focus-within:opacity-100">
                     <IconButton
                       variant="ghost"
                       size="xs"
@@ -1567,9 +1573,11 @@ export const MetrologyProcessQuadrant = forwardRef<
             <div className="flex max-h-36 flex-col gap-1 overflow-y-auto rounded border border-border-subtle bg-surface-canvas p-2 font-mono text-[11px] text-ink-secondary">
               {pendingPaste.lines.slice(0, 5).map((line, idx) => (
                 <div key={idx} className="flex items-baseline gap-2 truncate">
-                  <span className="shrink-0 text-ink-subtle">
-                    {String(idx + 1).padStart(2, "0")}
-                  </span>
+                  <span
+                    aria-hidden="true"
+                    data-step-number={String(idx + 1).padStart(2, "0")}
+                    className="shrink-0 select-none text-ink-subtle before:content-[attr(data-step-number)]"
+                  />
                   <span className="truncate">{line}</span>
                 </div>
               ))}

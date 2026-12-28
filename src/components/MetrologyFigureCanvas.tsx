@@ -67,14 +67,17 @@ import {
   computeViewFromContentFrame,
   constructMidlineFromLines,
   constructMidlineFromPoints,
+  estimateMetrologyLabelSize,
   fitCircleFromPoints,
   fitEllipseFromPoints,
   fitLineFromPoints,
   getPlaneCentroid,
   isValidMetrologyFigureFrame,
+  layoutMetrologyOverlayLabels,
   recomputeAssociatedGeometry,
   resolveNormalizedFigurePan,
   translateFigureSelection,
+  type MetrologyLabelLayoutItem,
 } from "../lib/metrologyGeometry";
 import {
   computeMetrologyGroupBounds,
@@ -2977,6 +2980,222 @@ export function MetrologyFigureCanvas({
     );
   }, [contentSize, figure.drawingId, figure.page, figure.sourceKind, linkedNotes]);
 
+  const overlayLabelLayout = useMemo(() => {
+    if (!contentSize) {
+      return {
+        placements: {} as ReturnType<typeof layoutMetrologyOverlayLabels>,
+        leaders: [] as Array<{
+          key: string;
+          x1: number;
+          y1: number;
+          x2: number;
+          y2: number;
+          stroke: string;
+          isDimmed: boolean;
+        }>,
+      };
+    }
+
+    const items: MetrologyLabelLayoutItem[] = [];
+    const pointAnchors: Array<{ x: number; y: number }> = [];
+    const metaByKey = new Map<
+      string,
+      { anchorX: number; anchorY: number; stroke: string; isDimmed: boolean }
+    >();
+
+    for (const pt of visibleDrawingPoints) {
+      if (!pt.marker) continue;
+      pointAnchors.push(normalizedToViewport(pt.marker.x, pt.marker.y));
+    }
+
+    for (const pt of figure.points) {
+      const pos = normalizedToViewport(pt.x, pt.y);
+      pointAnchors.push(pos);
+      const isRef = isMetrologyPointReference(pt);
+      const displayName = resolveMetrologyPointDisplayName(
+        pt,
+        allDimensionPoints,
+        allDrawingPoints,
+      );
+      const hasExtraMeta = Boolean(
+        pt.coordX || pt.coordY || pt.coordZ || pt.notes,
+      );
+      const size = estimateMetrologyLabelSize(displayName, isRef || hasExtraMeta);
+      const key = `point:${pt.id}`;
+      const isHi =
+        (highlightedOverlay?.kind === "point" &&
+          (highlightedOverlay.id === pt.id ||
+            (pt.refPointId !== undefined &&
+              highlightedOverlay.id === pt.refPointId))) ||
+        (pt.refDrawingPointId !== undefined &&
+          highlightedDrawingPointIds.includes(pt.refDrawingPointId));
+      items.push({
+        key,
+        anchorX: pos.x,
+        anchorY: pos.y,
+        preferredDx: 8,
+        preferredDy: -8,
+        width: size.width,
+        height: size.height,
+        priority: 0,
+      });
+      metaByKey.set(key, {
+        anchorX: pos.x,
+        anchorY: pos.y,
+        stroke: "#c084fc",
+        isDimmed: hasAnyHighlight && !isHi,
+      });
+    }
+
+    for (const circle of circles) {
+      const pos = normalizedToViewport(circle.cx, circle.cy);
+      const size = estimateMetrologyLabelSize(circle.name);
+      const key = `circle:${circle.id}`;
+      const isHi =
+        highlightedOverlay?.kind === "circle" &&
+        highlightedOverlay.id === circle.id;
+      items.push({
+        key,
+        anchorX: pos.x,
+        anchorY: pos.y,
+        preferredDx: 6,
+        preferredDy: 6,
+        width: size.width,
+        height: size.height,
+        priority: 1,
+      });
+      metaByKey.set(key, {
+        anchorX: pos.x,
+        anchorY: pos.y,
+        stroke: "#34d399",
+        isDimmed: hasAnyHighlight && !isHi,
+      });
+    }
+
+    for (const el of ellipses) {
+      const pos = normalizedToViewport(el.cx, el.cy);
+      const size = estimateMetrologyLabelSize(el.name);
+      const key = `ellipse:${el.id}`;
+      const isHi =
+        highlightedOverlay?.kind === "ellipse" &&
+        highlightedOverlay.id === el.id;
+      items.push({
+        key,
+        anchorX: pos.x,
+        anchorY: pos.y,
+        preferredDx: 6,
+        preferredDy: 6,
+        width: size.width,
+        height: size.height,
+        priority: 1,
+      });
+      metaByKey.set(key, {
+        anchorX: pos.x,
+        anchorY: pos.y,
+        stroke: "#fbbf24",
+        isDimmed: hasAnyHighlight && !isHi,
+      });
+    }
+
+    for (const line of figure.lines) {
+      const p1 = normalizedToViewport(line.x1, line.y1);
+      const p2 = normalizedToViewport(line.x2, line.y2);
+      const mx = (p1.x + p2.x) / 2;
+      const my = (p1.y + p2.y) / 2;
+      const size = estimateMetrologyLabelSize(line.name);
+      const key = `line:${line.id}`;
+      const isHi =
+        highlightedOverlay?.kind === "line" &&
+        highlightedOverlay.id === line.id;
+      items.push({
+        key,
+        anchorX: mx,
+        anchorY: my,
+        preferredDx: -size.width / 2,
+        preferredDy: -12 - size.height / 2,
+        width: size.width,
+        height: size.height,
+        priority: 2,
+      });
+      metaByKey.set(key, {
+        anchorX: mx,
+        anchorY: my,
+        stroke: "#38bdf8",
+        isDimmed: hasAnyHighlight && !isHi,
+      });
+    }
+
+    for (const plane of planes) {
+      const centroid = getPlaneCentroid(plane.vertices);
+      const pos = normalizedToViewport(centroid.x, centroid.y);
+      const size = estimateMetrologyLabelSize(plane.name);
+      const key = `plane:${plane.id}`;
+      const isHi =
+        highlightedOverlay?.kind === "plane" &&
+        highlightedOverlay.id === plane.id;
+      items.push({
+        key,
+        anchorX: pos.x,
+        anchorY: pos.y,
+        preferredDx: -size.width / 2,
+        preferredDy: -size.height / 2,
+        width: size.width,
+        height: size.height,
+        priority: 3,
+      });
+      metaByKey.set(key, {
+        anchorX: pos.x,
+        anchorY: pos.y,
+        stroke: "#2dd4bf",
+        isDimmed: hasAnyHighlight && !isHi,
+      });
+    }
+
+    const placements = layoutMetrologyOverlayLabels(items, pointAnchors);
+    const leaders: Array<{
+      key: string;
+      x1: number;
+      y1: number;
+      x2: number;
+      y2: number;
+      stroke: string;
+      isDimmed: boolean;
+    }> = [];
+
+    for (const [key, placed] of Object.entries(placements)) {
+      if (!placed.displaced) continue;
+      const meta = metaByKey.get(key);
+      if (!meta) continue;
+      const x2 = Math.max(placed.x, Math.min(meta.anchorX, placed.x + placed.width));
+      const y2 = Math.max(placed.y, Math.min(meta.anchorY, placed.y + placed.height));
+      leaders.push({
+        key,
+        x1: meta.anchorX,
+        y1: meta.anchorY,
+        x2,
+        y2,
+        stroke: meta.stroke,
+        isDimmed: meta.isDimmed,
+      });
+    }
+
+    return { placements, leaders };
+  }, [
+    allDimensionPoints,
+    allDrawingPoints,
+    circles,
+    contentSize,
+    ellipses,
+    figure.lines,
+    figure.points,
+    hasAnyHighlight,
+    highlightedDrawingPointIds,
+    highlightedOverlay,
+    normalizedToViewport,
+    planes,
+    visibleDrawingPoints,
+  ]);
+
   return (
     <div
       ref={containerRef}
@@ -3789,6 +4008,21 @@ export function MetrologyFigureCanvas({
             );
           })}
 
+          {/* Displaced Label Leader Lines */}
+          {overlayLabelLayout.leaders.map((leader) => (
+            <line
+              key={`leader-${leader.key}`}
+              x1={leader.x1}
+              y1={leader.y1}
+              x2={leader.x2}
+              y2={leader.y2}
+              stroke={leader.stroke}
+              strokeWidth={1}
+              strokeDasharray="2 2"
+              strokeOpacity={leader.isDimmed ? 0.2 : 0.55}
+            />
+          ))}
+
           {/* Points */}
           {figure.points.map((pt) => {
             const pos = normalizedToViewport(pt.x, pt.y);
@@ -4007,6 +4241,9 @@ export function MetrologyFigureCanvas({
       {contentSize &&
         circles.map((circle) => {
           const pos = normalizedToViewport(circle.cx, circle.cy);
+          const placed = overlayLabelLayout.placements[`circle:${circle.id}`];
+          const labelLeft = placed ? placed.x : pos.x + 6;
+          const labelTop = placed ? placed.y : pos.y + 6;
           const isSel = selectedKeys.has(makeOverlayKey("circle", circle.id));
           const isHi =
             highlightedOverlay?.kind === "circle" &&
@@ -4018,7 +4255,7 @@ export function MetrologyFigureCanvas({
             <div
               key={`lbl-${circle.id}`}
               data-canvas-ui="true"
-              style={{ left: pos.x + 6, top: pos.y + 6 }}
+              style={{ left: labelLeft, top: labelTop }}
               className={`pointer-events-auto absolute transition-opacity duration-200 ${
                 isHi ? "z-30" : "z-20"
               } ${isDimmed ? "opacity-35" : ""}`}
@@ -4116,6 +4353,9 @@ export function MetrologyFigureCanvas({
       {contentSize &&
         ellipses.map((el) => {
           const pos = normalizedToViewport(el.cx, el.cy);
+          const placed = overlayLabelLayout.placements[`ellipse:${el.id}`];
+          const labelLeft = placed ? placed.x : pos.x + 6;
+          const labelTop = placed ? placed.y : pos.y + 6;
           const isSel = selectedKeys.has(makeOverlayKey("ellipse", el.id));
           const isHi =
             highlightedOverlay?.kind === "ellipse" &&
@@ -4127,7 +4367,7 @@ export function MetrologyFigureCanvas({
             <div
               key={`lbl-${el.id}`}
               data-canvas-ui="true"
-              style={{ left: pos.x + 6, top: pos.y + 6 }}
+              style={{ left: labelLeft, top: labelTop }}
               className={`pointer-events-auto absolute transition-opacity duration-200 ${
                 isHi ? "z-30" : "z-20"
               } ${isDimmed ? "opacity-35" : ""}`}
@@ -4228,6 +4468,7 @@ export function MetrologyFigureCanvas({
           const p2 = normalizedToViewport(line.x2, line.y2);
           const mx = (p1.x + p2.x) / 2;
           const my = (p1.y + p2.y) / 2;
+          const placed = overlayLabelLayout.placements[`line:${line.id}`];
           const isSel = selectedKeys.has(makeOverlayKey("line", line.id));
           const isHi =
             highlightedOverlay?.kind === "line" &&
@@ -4240,7 +4481,11 @@ export function MetrologyFigureCanvas({
             <div
               key={`lbl-${line.id}`}
               data-canvas-ui="true"
-              style={{ left: mx, top: my - 12, transform: "translate(-50%, -50%)" }}
+              style={
+                placed
+                  ? { left: placed.x, top: placed.y }
+                  : { left: mx, top: my - 12, transform: "translate(-50%, -50%)" }
+              }
               className={`pointer-events-auto absolute transition-opacity duration-200 ${
                 isHi ? "z-30" : "z-20"
               } ${isDimmed ? "opacity-35" : ""}`}
@@ -4339,6 +4584,7 @@ export function MetrologyFigureCanvas({
         planes.map((plane) => {
           const centroid = getPlaneCentroid(plane.vertices);
           const pos = normalizedToViewport(centroid.x, centroid.y);
+          const placed = overlayLabelLayout.placements[`plane:${plane.id}`];
           const isSel = selectedKeys.has(makeOverlayKey("plane", plane.id));
           const isHi =
             highlightedOverlay?.kind === "plane" &&
@@ -4351,7 +4597,11 @@ export function MetrologyFigureCanvas({
             <div
               key={`lbl-${plane.id}`}
               data-canvas-ui="true"
-              style={{ left: pos.x, top: pos.y, transform: "translate(-50%, -50%)" }}
+              style={
+                placed
+                  ? { left: placed.x, top: placed.y }
+                  : { left: pos.x, top: pos.y, transform: "translate(-50%, -50%)" }
+              }
               className={`pointer-events-auto absolute transition-opacity duration-200 ${
                 isHi ? "z-30" : "z-20"
               } ${isDimmed ? "opacity-35" : ""}`}
@@ -4449,6 +4699,9 @@ export function MetrologyFigureCanvas({
       {contentSize &&
         figure.points.map((pt) => {
           const pos = normalizedToViewport(pt.x, pt.y);
+          const placed = overlayLabelLayout.placements[`point:${pt.id}`];
+          const labelLeft = placed ? placed.x : pos.x + 8;
+          const labelTop = placed ? placed.y : pos.y - 8;
           const isSel = selectedKeys.has(makeOverlayKey("point", pt.id));
           const isRef = isMetrologyPointReference(pt);
           const displayName = resolveMetrologyPointDisplayName(
@@ -4482,7 +4735,7 @@ export function MetrologyFigureCanvas({
             <div
               key={`lbl-${pt.id}`}
               data-canvas-ui="true"
-              style={{ left: pos.x + 8, top: pos.y - 8 }}
+              style={{ left: labelLeft, top: labelTop }}
               className={`pointer-events-auto absolute transition-opacity duration-200 ${
                 isHi ? "z-30" : "z-20"
               } ${isDimmed ? "opacity-35" : ""}`}

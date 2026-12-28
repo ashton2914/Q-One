@@ -54,7 +54,9 @@ import {
 } from "./components/ProjectPasswordModal";
 import {
   ServerConnectModal,
+  ServerFingerprintMismatchModal,
   connectAndResolveRemoteProject,
+  invalidateServerClientCache,
   type ConnectedServerContext,
 } from "./components/ServerConnectModal";
 import { WelcomeScreen } from "./components/WelcomeScreen";
@@ -63,13 +65,19 @@ import {
   RemoteExportModal,
 } from "./components/ServerCollabModals";
 import { ResourceCollabModal } from "./components/ResourceCollabModal";
-import { fromBase64, toBase64 } from "./lib/serverClient";
+import {
+  ServerFingerprintMismatchError,
+  fromBase64,
+  toBase64,
+} from "./lib/serverClient";
 import {
   applyRemoteUnitUpdate,
   assembleProjectFromUnits,
+  classifyRemoteUnitEvent,
   diffDeletedUnits,
   diffDirtyUnits,
   extractUnitsFromProject,
+  type InFlightUnitCommit,
   type ServerConflictPayload,
   type ServerPartCapabilities,
   type ServerPresenceEntry,
@@ -90,6 +98,7 @@ import {
   subscribeRecentProjectsUpdated,
   subscribeUpdateState,
   upsertRecentProjectSetting,
+  type SavedServerConnection,
 } from "./lib/tauriApi";
 import {
   INITIAL_UPDATE_STATE,
@@ -585,6 +594,15 @@ export default function App() {
   const [passwordModalState, setPasswordModalState] =
     useState<ProjectPasswordModalState | null>(null);
   const [serverConnectOpen, setServerConnectOpen] = useState(false);
+  const [pendingRecentFingerprintMismatch, setPendingRecentFingerprintMismatch] =
+    useState<{
+      entry: RecentProjectEntry;
+      conn: SavedServerConnection;
+      expectedFingerprint: string;
+      actualFingerprint: string;
+    } | null>(null);
+  const [retryingRecentFingerprint, setRetryingRecentFingerprint] =
+    useState(false);
   const [remoteSession, setRemoteSession] =
     useState<ConnectedServerContext | null>(null);
   const [remotePartCaps, setRemotePartCaps] = useState<
@@ -609,6 +627,16 @@ export default function App() {
   const loadedUnitKeysRef = useRef<Set<string>>(new Set());
   const remoteHydrationSeqRef = useRef(0);
   const remoteProjectRef = useRef<ProjectData | null>(null);
+  const remoteSessionRef = useRef<ConnectedServerContext | null>(null);
+  remoteSessionRef.current = remoteSession;
+  const remotePartCapsRef = useRef<Record<string, ServerPartCapabilities>>({});
+  remotePartCapsRef.current = remotePartCaps;
+  const remoteResourceRolesRef = useRef<Record<string, ServerResourceRole>>({});
+  remoteResourceRolesRef.current = remoteResourceRoles;
+  const activePartIdRef = useRef<string | null>(null);
+  activePartIdRef.current = activePartId;
+  const inFlightCommitRef = useRef<InFlightUnitCommit | null>(null);
+  const commitRemoteDirtyUnitsRef = useRef<() => Promise<void>>(async () => {});
   const restoredRemoteWsRef = useRef<ProjectWorkspaceState | null>(null);
   const applyingRemoteRef = useRef(false);
   const localAutoSaveInFlightRef = useRef(false);
@@ -2687,30 +2715,36 @@ export default function App() {
   }, []);
 
   const commitRemoteDirtyUnits = useCallback(async () => {
-    if (!remoteSession || !project || applyingRemoteRef.current) return;
+    const currentSession = remoteSessionRef.current;
+    const currentProject = remoteProjectRef.current;
+    if (!currentSession || !currentProject || applyingRemoteRef.current) return;
     if (remoteSyncInFlightRef.current) {
       remoteSyncPendingRef.current = true;
       return;
     }
     remoteSyncInFlightRef.current = true;
     try {
+      const partCaps = remotePartCapsRef.current;
+      const resourceRoles = remoteResourceRolesRef.current;
+      const currentActivePartId = activePartIdRef.current;
+
       const canCommitUnitKey = (unitKey: string): boolean => {
-        if (remoteSession.projectSummary.isProjectAdmin) return true;
+        if (currentSession.projectSummary.isProjectAdmin) return true;
         const syncedPartTree = (lastSyncedUnitsRef.current["part_tree"] as Part[] | undefined) ?? [];
         const resolveDrawingOwnerPartId = (drwId: string): string | null =>
-          project.parts.find((p) => p.drawingIds.includes(drwId))?.id ??
+          currentProject.parts.find((p) => p.drawingIds.includes(drwId))?.id ??
           syncedPartTree.find((p) => p.drawingIds.includes(drwId))?.id ??
           null;
 
         if (unitKey.startsWith("drawing:")) {
           const drwId = unitKey.slice("drawing:".length);
           const pid = resolveDrawingOwnerPartId(drwId);
-          return pid ? Boolean(remotePartCaps[pid]?.canManageDrawings) : false;
+          return pid ? Boolean(partCaps[pid]?.canManageDrawings) : false;
         }
         if (unitKey.startsWith("annotset:")) {
           if (
-            remoteResourceRoles[unitKey] === "contributor" ||
-            remoteResourceRoles[unitKey] === "owner"
+            resourceRoles[unitKey] === "contributor" ||
+            resourceRoles[unitKey] === "owner"
           ) {
             return true;
           }
@@ -2718,17 +2752,17 @@ export default function App() {
           const syncedUnit = lastSyncedUnitsRef.current[unitKey] as
             | { drawingId?: string }
             | undefined;
-          const ownerDrw = project.drawings.find((d) =>
+          const ownerDrw = currentProject.drawings.find((d) =>
             (d.annotsets ?? []).some((a) => a.id === annId),
           );
           const drwId = ownerDrw?.id ?? syncedUnit?.drawingId ?? null;
           const pid = drwId ? resolveDrawingOwnerPartId(drwId) : null;
-          return pid ? Boolean(remotePartCaps[pid]?.canManageAnnotsets) : false;
+          return pid ? Boolean(partCaps[pid]?.canManageAnnotsets) : false;
         }
         if (unitKey.startsWith("mtd:") || unitKey.startsWith("metrology:")) {
           if (
-            remoteResourceRoles[unitKey] === "contributor" ||
-            remoteResourceRoles[unitKey] === "owner"
+            resourceRoles[unitKey] === "contributor" ||
+            resourceRoles[unitKey] === "owner"
           ) {
             return true;
           }
@@ -2738,17 +2772,17 @@ export default function App() {
           const syncedDes = lastSyncedUnitsRef.current[unitKey] as
             | { partId?: string | null; drawingId?: string }
             | undefined;
-          const des = (project.metrologyDesigns ?? []).find((d) => d.id === desId) ?? syncedDes;
+          const des = (currentProject.metrologyDesigns ?? []).find((d) => d.id === desId) ?? syncedDes;
           const pid =
             des?.partId ??
             (des?.drawingId ? resolveDrawingOwnerPartId(des.drawingId) : null) ??
-            activePartId;
-          return pid ? Boolean(remotePartCaps[pid]?.canManageMetrology) : false;
+            currentActivePartId;
+          return pid ? Boolean(partCaps[pid]?.canManageMetrology) : false;
         }
         if (unitKey.startsWith("measurement:")) {
           if (
-            remoteResourceRoles[unitKey] === "contributor" ||
-            remoteResourceRoles[unitKey] === "owner"
+            resourceRoles[unitKey] === "contributor" ||
+            resourceRoles[unitKey] === "owner"
           ) {
             return true;
           }
@@ -2756,17 +2790,17 @@ export default function App() {
           const syncedDs = lastSyncedUnitsRef.current[unitKey] as
             | { partId?: string | null; drawingId?: string }
             | undefined;
-          const ds = (project.measurements ?? []).find((m) => m.id === dsId) ?? syncedDs;
+          const ds = (currentProject.measurements ?? []).find((m) => m.id === dsId) ?? syncedDs;
           const pid =
             ds?.partId ??
             (ds?.drawingId ? resolveDrawingOwnerPartId(ds.drawingId) : null) ??
-            activePartId;
-          return pid ? Boolean(remotePartCaps[pid]?.canManageMeasurements) : false;
+            currentActivePartId;
+          return pid ? Boolean(partCaps[pid]?.canManageMeasurements) : false;
         }
         if (unitKey.startsWith("asset:")) {
           return (
-            Object.values(remotePartCaps).some((c) => c.canEditContents) ||
-            Object.values(remoteResourceRoles).some(
+            Object.values(partCaps).some((c) => c.canEditContents) ||
+            Object.values(resourceRoles).some(
               (r) => r === "contributor" || r === "owner",
             )
           );
@@ -2774,7 +2808,7 @@ export default function App() {
         return false;
       };
 
-      const nextUnits = extractUnitsFromProject(project);
+      const nextUnits = extractUnitsFromProject(currentProject);
       const isLockedImmutableUnit = (unitKey: string): boolean => {
         const prevUnit = lastSyncedUnitsRef.current[unitKey] as
           | { annotset?: { locked?: boolean }; locked?: boolean }
@@ -2801,19 +2835,28 @@ export default function App() {
           canCommitUnitKey(k),
       );
       if (dirtyKeys.length === 0 && deletedKeys.length === 0) {
-        setIsDirty(false);
+        if (remoteProjectRef.current === currentProject && !remoteSyncPendingRef.current) {
+          setIsDirty(false);
+        } else {
+          remoteSyncPendingRef.current = true;
+        }
         return;
       }
 
       for (const unitKey of dirtyKeys) {
         const baseVersion = remoteUnitVersionsRef.current[unitKey] ?? 0;
-        const res = await remoteSession.client.call<ServerUnitEnvelope>("project.commitUnit", {
-          projectId: remoteSession.projectSummary.id,
+        inFlightCommitRef.current = {
+          unitKey,
+          expectedVersion: baseVersion + 1,
+        };
+        const res = await currentSession.client.call<ServerUnitEnvelope>("project.commitUnit", {
+          projectId: currentSession.projectSummary.id,
           unitKey,
           baseVersion,
           payload: nextUnits[unitKey],
           summary: `Updated ${unitKey}`,
         });
+        inFlightCommitRef.current = null;
         if (res.status === 200 && res.result) {
           remoteUnitVersionsRef.current[unitKey] = res.result.version;
           lastSyncedUnitsRef.current[unitKey] = nextUnits[unitKey];
@@ -2833,10 +2876,10 @@ export default function App() {
 
       for (const unitKey of deletedKeys) {
         const baseVersion = remoteUnitVersionsRef.current[unitKey] ?? 0;
-        const res = await remoteSession.client.call<{ ok: boolean; version?: number }>(
+        const res = await currentSession.client.call<{ ok: boolean; version?: number }>(
           "project.deleteUnit",
           {
-            projectId: remoteSession.projectSummary.id,
+            projectId: currentSession.projectSummary.id,
             unitKey,
             baseVersion,
           },
@@ -2856,15 +2899,21 @@ export default function App() {
           return;
         }
       }
-      setIsDirty(false);
+      if (remoteProjectRef.current === currentProject && !remoteSyncPendingRef.current) {
+        setIsDirty(false);
+      } else {
+        remoteSyncPendingRef.current = true;
+      }
     } finally {
+      inFlightCommitRef.current = null;
       remoteSyncInFlightRef.current = false;
       if (remoteSyncPendingRef.current) {
         remoteSyncPendingRef.current = false;
-        void commitRemoteDirtyUnits();
+        void commitRemoteDirtyUnitsRef.current();
       }
     }
-  }, [remoteSession, project]);
+  }, []);
+  commitRemoteDirtyUnitsRef.current = commitRemoteDirtyUnits;
 
   // Persist per-machine UI/workspace state locally (separate from .qone and settings.json)
   const buildCurrentWorkspaceState = useCallback(
@@ -3284,12 +3333,25 @@ export default function App() {
 
       ctx.client.connectWs(outline.id, (ev) => {
         if (ev.type === "unitUpdated" && ev.project_id === outline.id) {
+          const action = classifyRemoteUnitEvent({
+            unitKey: ev.unit_key,
+            newVersion: ev.new_version,
+            isDelete: ev.unit_data === null,
+            knownVersion: remoteUnitVersionsRef.current[ev.unit_key] ?? 0,
+            inFlightCommit: inFlightCommitRef.current,
+          });
+          if (action === "ignore") {
+            return;
+          }
           if (ev.unit_data === null) {
             delete remoteUnitVersionsRef.current[ev.unit_key];
             delete lastSyncedUnitsRef.current[ev.unit_key];
           } else {
             remoteUnitVersionsRef.current[ev.unit_key] = ev.new_version;
             lastSyncedUnitsRef.current[ev.unit_key] = ev.unit_data;
+          }
+          if (action === "ack_only") {
+            return;
           }
           applyingRemoteRef.current = true;
           setProject((prev) =>
@@ -3390,6 +3452,8 @@ export default function App() {
     remoteSession?.client.disconnectWs();
     remoteHydrationSeqRef.current += 1;
     loadedUnitKeysRef.current.clear();
+    remoteSyncPendingRef.current = false;
+    inFlightCommitRef.current = null;
     remoteProjectRef.current = null;
     clearRemoteCachedBlobs();
     setRemotePartCaps({});
@@ -9567,6 +9631,15 @@ export default function App() {
                   );
                   await handleOpenRemoteProject(ctx);
                 } catch (err) {
+                  if (err instanceof ServerFingerprintMismatchError) {
+                    setPendingRecentFingerprintMismatch({
+                      entry,
+                      conn,
+                      expectedFingerprint: err.expectedFingerprint,
+                      actualFingerprint: err.actualFingerprint,
+                    });
+                    return;
+                  }
                   const msg = err instanceof Error ? err.message : String(err);
                   showStatus(
                     "error",
@@ -10482,6 +10555,57 @@ export default function App() {
         }}
         onOpenRemoteProject={handleOpenRemoteProject}
         onClose={() => setServerConnectOpen(false)}
+      />
+
+      <ServerFingerprintMismatchModal
+        open={Boolean(pendingRecentFingerprintMismatch)}
+        expectedFingerprint={
+          pendingRecentFingerprintMismatch?.expectedFingerprint ?? ""
+        }
+        actualFingerprint={
+          pendingRecentFingerprintMismatch?.actualFingerprint ?? ""
+        }
+        busy={retryingRecentFingerprint}
+        onClose={() => setPendingRecentFingerprintMismatch(null)}
+        onConfirm={() => {
+          if (!pendingRecentFingerprintMismatch) return;
+          const { entry, conn, actualFingerprint } =
+            pendingRecentFingerprintMismatch;
+          const updatedConn: SavedServerConnection = {
+            ...conn,
+            pinnedFingerprint: actualFingerprint,
+          };
+          const nextList = appSettings.savedServers.some(
+            (s) => s.id === updatedConn.id,
+          )
+            ? appSettings.savedServers.map((s) =>
+                s.id === updatedConn.id ? updatedConn : s,
+              )
+            : [updatedConn, ...appSettings.savedServers];
+          setRetryingRecentFingerprint(true);
+          setAppSettings((prev) => ({ ...prev, savedServers: nextList }));
+          void (async () => {
+            try {
+              await saveAppSettings({ savedServers: nextList });
+              invalidateServerClientCache(conn.id);
+              setPendingRecentFingerprintMismatch(null);
+              if (!entry.projectId) return;
+              const ctx = await connectAndResolveRemoteProject(
+                updatedConn,
+                entry.projectId,
+              );
+              await handleOpenRemoteProject(ctx);
+            } catch (err) {
+              const msg = err instanceof Error ? err.message : String(err);
+              showStatus(
+                "error",
+                t("app.recentRemoteOpenFailed", { error: msg }),
+              );
+            } finally {
+              setRetryingRecentFingerprint(false);
+            }
+          })();
+        }}
       />
 
       <AuditHistoryModal
