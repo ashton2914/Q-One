@@ -168,11 +168,8 @@ Pass `--local` (`-Local` in PowerShell) to point client configs at your local ch
 #### 2. Antigravity
 
 - **Installer flag**: `--client antigravity` (`-Client antigravity`)
-- **Installed paths**:
-  - Plugin & MCP manifest: `~/.gemini/antigravity/plugins/qone-plugin/`
-  - MCP config: `~/.gemini/antigravity/mcp_config.json`
-  - Skills: `~/.gemini/antigravity/skills/`
-- **Manual `~/.gemini/antigravity/mcp_config.json` entry**:
+- **Installed plugin bundle**: `~/.gemini/config/plugins/qone-plugin/` (`plugin.json`, `mcp_config.json`, `README.md`, and `skills/`)
+- **Manual `~/.gemini/config/plugins/qone-plugin/mcp_config.json` entry**:
 
 ```json
 {
