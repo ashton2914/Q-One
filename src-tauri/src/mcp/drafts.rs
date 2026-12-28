@@ -37,6 +37,8 @@ pub struct DraftUpdatedEventPayload {
     pub project_id: String,
     pub drawing_id: String,
     pub updated_kind: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub part_id: Option<String>,
     pub drawing: DrawingEntry,
 }
 
@@ -392,6 +394,16 @@ pub fn prepare_capture_draft_viewport_request(
     })
 }
 
+const MAX_DRAFT_REVISIONS: usize = 50;
+
+fn push_draft_revision_bounded(ws: &mut DraftWorkspace, snapshot: DraftRevisionSnapshot) {
+    ws.revisions.push(snapshot);
+    if ws.revisions.len() > MAX_DRAFT_REVISIONS {
+        let excess = ws.revisions.len() - MAX_DRAFT_REVISIONS;
+        ws.revisions.drain(..excess);
+    }
+}
+
 pub fn apply_draft_model3d_attachment(
     project: &mut ProjectData,
     drawing_id: &str,
@@ -419,14 +431,17 @@ pub fn apply_draft_model3d_attachment(
     let ws = drawing
         .draft_workspace
         .get_or_insert_with(DraftWorkspace::default);
-    ws.revisions.push(DraftRevisionSnapshot {
-        id: rev_id.clone(),
-        created_at: now.clone(),
-        summary: summary_str,
-        actor: actor_str,
-        model3d_sha256: sha,
-        drawing2d_sha256: None,
-    });
+    push_draft_revision_bounded(
+        ws,
+        DraftRevisionSnapshot {
+            id: rev_id.clone(),
+            created_at: now.clone(),
+            summary: summary_str,
+            actor: actor_str,
+            model3d_sha256: sha,
+            drawing2d_sha256: None,
+        },
+    );
     let updated_drawing = drawing.clone();
     project.updated_at = now.clone();
 
@@ -514,8 +529,14 @@ pub fn execute_draft_tool(
                 Ok(d) => d,
                 Err(e) => return Some(Err(e)),
             };
+            let linked_part_id = project
+                .parts
+                .iter()
+                .find(|p| p.drawing_ids.iter().any(|id| id == &entry.id))
+                .map(|p| p.id.clone());
             Some(Ok(json!({
                 "drawingId": entry.id,
+                "partId": linked_part_id,
                 "version": entry.version,
                 "filename": entry.filename,
                 "status": "draft",
@@ -762,26 +783,29 @@ pub fn execute_draft_tool(
             }
 
             let rev_id = format!("drev-{}", Uuid::new_v4());
-            dws.revisions.push(DraftRevisionSnapshot {
-                id: rev_id.clone(),
-                created_at: now.clone(),
-                summary: parsed
-                    .summary
-                    .as_deref()
-                    .map(str::trim)
-                    .filter(|s| !s.is_empty())
-                    .unwrap_or("Updated 2D drawing")
-                    .to_string(),
-                actor: parsed
-                    .actor
-                    .as_deref()
-                    .map(str::trim)
-                    .filter(|s| !s.is_empty())
-                    .unwrap_or("ai")
-                    .to_string(),
-                model3d_sha256: None,
-                drawing2d_sha256: Some(pdf_sha.clone()),
-            });
+            push_draft_revision_bounded(
+                dws,
+                DraftRevisionSnapshot {
+                    id: rev_id.clone(),
+                    created_at: now.clone(),
+                    summary: parsed
+                        .summary
+                        .as_deref()
+                        .map(str::trim)
+                        .filter(|s| !s.is_empty())
+                        .unwrap_or("Updated 2D drawing")
+                        .to_string(),
+                    actor: parsed
+                        .actor
+                        .as_deref()
+                        .map(str::trim)
+                        .filter(|s| !s.is_empty())
+                        .unwrap_or("ai")
+                        .to_string(),
+                    model3d_sha256: None,
+                    drawing2d_sha256: Some(pdf_sha.clone()),
+                },
+            );
 
             project.updated_at = now.clone();
             Some(Ok(json!({
@@ -1044,5 +1068,71 @@ mod tests {
         assert!(ws.revisions[0].drawing2d_sha256.is_some());
         assert_eq!(ws.sources.len(), 1);
         assert_eq!(ws.sources[0].kind, "dxf");
+    }
+
+    #[test]
+    fn draft_revisions_are_bounded_to_latest_50_entries() {
+        let mut proj = sample_draft_project();
+        let win_state = WindowProjectState::default();
+        let dir = tempdir().unwrap();
+
+        let created = execute_draft_tool(
+            &mut proj,
+            Some(&win_state),
+            "create_draft_drawing",
+            json!({ "partId": "part-1" }),
+        )
+        .expect("create_draft_drawing must be handled")
+        .expect("create_draft_drawing should succeed");
+        assert_eq!(created["partId"], "part-1");
+        let draft_id = created["drawingId"].as_str().unwrap().to_string();
+
+        let good_pdf = dir.path().join("bounded.pdf");
+        std::fs::write(
+            &good_pdf,
+            b"%PDF-1.4\n1 0 obj\n<< /Type /Catalog >>\nendobj\n%%EOF",
+        )
+        .unwrap();
+
+        for i in 0..55 {
+            let summary = format!("rev-{i}");
+            if i % 2 == 0 {
+                execute_draft_tool(
+                    &mut proj,
+                    Some(&win_state),
+                    "update_draft_drawing2d",
+                    json!({
+                        "drawingId": draft_id,
+                        "pdfPath": good_pdf.to_string_lossy(),
+                        "summary": summary,
+                    }),
+                )
+                .unwrap()
+                .unwrap();
+            } else {
+                apply_draft_model3d_attachment(
+                    &mut proj,
+                    &draft_id,
+                    Model3dAttachment {
+                        filename: "m.step".to_string(),
+                        archive_path: format!("models/{draft_id}.step"),
+                        format: "step".to_string(),
+                        file_size: 10,
+                        sha256: Some("abc".to_string()),
+                        qmesh_archive_path: None,
+                        saved_views: vec![],
+                    },
+                    Some(&summary),
+                    None,
+                )
+                .unwrap();
+            }
+        }
+
+        let drawing = proj.drawings.iter().find(|d| d.id == draft_id).unwrap();
+        let ws = drawing.draft_workspace.as_ref().unwrap();
+        assert_eq!(ws.revisions.len(), 50);
+        assert_eq!(ws.revisions.first().unwrap().summary, "rev-5");
+        assert_eq!(ws.revisions.last().unwrap().summary, "rev-54");
     }
 }

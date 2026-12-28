@@ -69,9 +69,9 @@ Q-One Desktop embeds a local Streamable HTTP **Model Context Protocol (MCP)** li
 
 ### Draft MCP Capabilities Exposed by Q-One Desktop
 
-- **Discovery**: `list_projects`, `list_drafts`, `get_draft_workspace`
+- **Discovery**: `list_open_projects`, `list_drafts`, `get_draft_workspace`
 - **Draft Creation & Sources**: `create_draft_drawing`, `read_draft_source`, `write_draft_source`, `delete_draft_source`
-- **Artifact Updates**: `update_draft_model3d` (`.step`/`.stp`/`.stl`/`.obj`/`.glb`/`.gltf`), `update_draft_drawing2d` (`.pdf` + optional `.dxf`)
+- **Artifact Updates**: `update_draft_model3d` (`.step`/`.stp`/`.iges`/`.igs`/`.brep`/`.stl`/`.obj`/`.glb`/`.gltf`/`.3mf`), `update_draft_drawing2d` (`.pdf` + optional `.dxf`)
 - **Viewport Verification**: `capture_draft_viewport` (`3d` or `2d` PNG snapshot)
 
 ---

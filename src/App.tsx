@@ -1429,6 +1429,7 @@ export default function App() {
           projectId: string;
           drawingId: string;
           updatedKind: string;
+          partId?: string | null;
           drawing: DrawingEntry;
         }>("mcp://draft-updated", (event) => {
           const payload = event.payload;
@@ -1445,10 +1446,11 @@ export default function App() {
             const isLinked = prev.parts.some((p) =>
               p.drawingIds.includes(payload.drawingId),
             );
+            const targetPartId = payload.partId?.trim() || null;
             const nextParts =
-              !isLinked && activePartIdRef.current
+              !isLinked && targetPartId
                 ? prev.parts.map((p) =>
-                    p.id === activePartIdRef.current
+                    p.id === targetPartId
                       ? {
                           ...p,
                           drawingIds: [...p.drawingIds, payload.drawingId],

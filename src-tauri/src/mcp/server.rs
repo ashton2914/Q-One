@@ -608,6 +608,16 @@ async fn handle_post_mcp(
                                         ) {
                                             Ok((val, updated_drawing)) => {
                                                 let pid = entry.project.project_id.clone();
+                                                let part_id = entry
+                                                    .project
+                                                    .parts
+                                                    .iter()
+                                                    .find(|p| {
+                                                        p.drawing_ids
+                                                            .iter()
+                                                            .any(|id| id == &drawing_id)
+                                                    })
+                                                    .map(|p| p.id.clone());
                                                 if let Some(ref updated_hook) =
                                                     state.draft_hooks.on_draft_updated
                                                 {
@@ -617,6 +627,7 @@ async fn handle_post_mcp(
                                                             project_id: pid,
                                                             drawing_id: drawing_id.clone(),
                                                             updated_kind: "model3d".to_string(),
+                                                            part_id,
                                                             drawing: updated_drawing,
                                                         },
                                                     );
@@ -735,6 +746,23 @@ async fn handle_post_mcp(
                                     if let Some(drawing) =
                                         entry.project.drawings.iter().find(|d| d.id == did).cloned()
                                     {
+                                        let part_id = entry
+                                            .project
+                                            .parts
+                                            .iter()
+                                            .find(|p| {
+                                                p.drawing_ids.iter().any(|id| id == &drawing.id)
+                                            })
+                                            .map(|p| p.id.clone())
+                                            .or_else(|| {
+                                                parsed_out
+                                                    .as_ref()
+                                                    .and_then(|v| v.get("partId"))
+                                                    .and_then(|v| v.as_str())
+                                                    .map(str::trim)
+                                                    .filter(|s| !s.is_empty())
+                                                    .map(str::to_string)
+                                            });
                                         if let Some(ref updated_hook) =
                                             state.draft_hooks.on_draft_updated
                                         {
@@ -744,6 +772,7 @@ async fn handle_post_mcp(
                                                     project_id: entry.project.project_id.clone(),
                                                     drawing_id: drawing.id.clone(),
                                                     updated_kind: updated_kind.to_string(),
+                                                    part_id,
                                                     drawing,
                                                 },
                                             );
