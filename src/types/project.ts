@@ -578,12 +578,51 @@ export interface Model3dAttachment {
   savedViews?: Model3dSavedView[];
 }
 
+export type DrawingStatus = "official" | "draft";
+
+export interface DraftSourceFile {
+  /** Relative path within the draft workspace, e.g. "src/bracket.py" or "2d/bracket.dxf" */
+  path: string;
+  /** Language or format tag: "python-build123d" | "python-cadquery" | "openscad" | "dxf" | "json" | "markdown" | "other" */
+  kind: string;
+  /** Archive path inside .qone: "drafts/<drawingId>/<path>" */
+  archivePath: string;
+  sha256?: string;
+  updatedAt: string;
+}
+
+export interface DraftRevisionSnapshot {
+  id: string;
+  createdAt: string;
+  summary: string;
+  actor: "ai" | "user";
+  model3dSha256?: string | null;
+  drawing2dSha256?: string | null;
+}
+
+export interface DraftWorkspace {
+  /** Active engineering adapter id, e.g. "mcad_opensource" */
+  adapterId?: string;
+  /** Primary entry script/file path, e.g. "src/part.py" */
+  entryPath?: string;
+  /** Parametric source files persisted inside .qone */
+  sources: DraftSourceFile[];
+  /** Optional build/execution metadata (units, kernel version, last build status) */
+  buildMetadata?: Record<string, string>;
+  /** Bounded revision log (latest 50 entries) */
+  revisions: DraftRevisionSnapshot[];
+  /** Frozen read-only after Draft -> Official promotion */
+  readOnly?: boolean;
+}
+
 export interface DrawingEntry {
   id: string;
   version?: string;
   filename: string;
   archivePath: string;
   pageCount: number;
+  status?: DrawingStatus;
+  draftWorkspace?: DraftWorkspace | null;
   annotsets?: Annotset[];
   latestAnnotsetId?: string | null;
   model3d?: Model3dAttachment | null;

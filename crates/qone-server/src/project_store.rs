@@ -3118,7 +3118,8 @@ pub async fn put_blob(
         || archive_path.contains("..")
         || (!archive_path.starts_with("drawings/")
             && !archive_path.starts_with("assets/")
-            && !archive_path.starts_with("models/"))
+            && !archive_path.starts_with("models/")
+            && !archive_path.starts_with("drafts/"))
     {
         return Err(CommitError::Other("Invalid archivePath.".to_string()));
     }
@@ -3143,6 +3144,17 @@ pub async fn put_blob(
             .map(|(id, _)| id)
             .unwrap_or(rest)
             .to_string();
+        let pid = find_part_id_for_drawing(db, keychain, project_id, &drw_id)
+            .map_err(CommitError::Other)?
+            .or_else(|| {
+                requested_part_id
+                    .map(str::trim)
+                    .filter(|s| !s.is_empty())
+                    .map(str::to_string)
+            });
+        (Some(drw_id), pid, ProjectAction::EditDrawingFiles)
+    } else if let Some(rest) = archive_path.strip_prefix("drafts/") {
+        let drw_id = rest.split('/').next().unwrap_or(rest).to_string();
         let pid = find_part_id_for_drawing(db, keychain, project_id, &drw_id)
             .map_err(CommitError::Other)?
             .or_else(|| {
@@ -3239,7 +3251,8 @@ pub async fn get_blob(
         || archive_path.contains("..")
         || (!archive_path.starts_with("drawings/")
             && !archive_path.starts_with("assets/")
-            && !archive_path.starts_with("models/"))
+            && !archive_path.starts_with("models/")
+            && !archive_path.starts_with("drafts/"))
     {
         return Err(CommitError::Other("Invalid archivePath.".to_string()));
     }
@@ -3960,5 +3973,99 @@ mod tests {
         .await
         .unwrap();
         assert_eq!(ann_env.version, 1);
+    }
+
+    #[tokio::test]
+    async fn server_blob_rbac_permits_drafts_prefix_for_part_drawing_admin() {
+        let dir = tempdir().unwrap();
+        let db = Db::open(dir.path()).unwrap();
+        let kc = KeychainState::default();
+        let locks = ProjectLocks::default();
+
+        let root_id = create_admin(&db, &kc, "root", "Root", "pw").unwrap();
+        let part_admin_id = create_user(&db, &kc, "ashton", "Ashton", None, "pw", false).unwrap();
+        let root = AuthenticatedUser {
+            user_id: root_id,
+            username: "root".to_string(),
+            display_name: "Root".to_string(),
+            is_server_admin: true,
+            must_change_password: false,
+        };
+        let ashton = AuthenticatedUser {
+            user_id: part_admin_id.clone(),
+            username: "ashton".to_string(),
+            display_name: "Ashton".to_string(),
+            is_server_admin: false,
+            must_change_password: false,
+        };
+
+        let project_id = create_empty_project(&db, &kc, dir.path(), "Draft Blobs", &root).unwrap();
+        let parts = vec![serde_json::json!({
+            "id": "part-1",
+            "parentId": null,
+            "name": "Bracket",
+            "partNumber": "P-1",
+            "revision": "A",
+            "notes": "",
+            "drawingIds": []
+        })];
+        commit_unit(
+            &db,
+            &kc,
+            &locks,
+            &project_id,
+            "part_tree",
+            1,
+            None,
+            ProjectAction::EditPartTree,
+            serde_json::Value::Array(parts),
+            "Add part-1",
+            &root,
+        )
+        .await
+        .unwrap();
+
+        let parents = HashMap::from([("part-1".to_string(), None)]);
+        crate::part_rbac::add_part_group_member(
+            &db,
+            &kc,
+            &project_id,
+            "part-1",
+            "part",
+            "admin",
+            "user",
+            &part_admin_id,
+            false,
+            &parents,
+        )
+        .unwrap();
+
+        let source_bytes = b"from build123d import *\n";
+        put_blob(
+            &db,
+            &kc,
+            &locks,
+            dir.path(),
+            &project_id,
+            "drafts/drw-draft-1/src/bracket.py",
+            source_bytes,
+            Some("part-1"),
+            &ashton,
+        )
+        .await
+        .unwrap();
+
+        let fetched = get_blob(
+            &db,
+            &kc,
+            &locks,
+            dir.path(),
+            &project_id,
+            "drafts/drw-draft-1/src/bracket.py",
+            &ashton,
+        )
+        .await
+        .unwrap();
+        assert_eq!(fetched, source_bytes);
     }
 }

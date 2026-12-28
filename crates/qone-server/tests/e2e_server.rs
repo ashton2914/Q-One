@@ -232,6 +232,8 @@ async fn e2ee_server_full_lifecycle_rbac_occ_ws_and_encrypted_mode() {
             filename: "d1.pdf".into(),
             archive_path: "drawings/drw-1.pdf".into(),
             page_count: 1,
+            status: qone_core::model::DrawingStatus::Official,
+            draft_workspace: None,
             annotsets: vec![annot_payload.clone()],
             latest_annotset_id: Some("ann-1".into()),
             model3d: None,

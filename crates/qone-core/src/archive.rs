@@ -2,7 +2,7 @@ use crate::crypto::{
     encrypt_qone_stream, expected_encrypted_len, inspect_qone_bytes, validate_qone_enc_header,
     EncryptedSeekableReader, QoneContainerFormat, QoneCryptoError,
 };
-use crate::model::{ProjectData, CURRENT_SCHEMA_VERSION};
+use crate::model::{DrawingStatus, ProjectData, CURRENT_SCHEMA_VERSION};
 use std::collections::HashMap;
 use std::fmt;
 use std::fs::File;
@@ -88,6 +88,21 @@ pub fn validate_model_archive_path(archive_path: &str) -> Result<(), String> {
         || archive_path.len() <= "models/".len()
     {
         return Err(format!("Invalid model archive path: '{}'", archive_path));
+    }
+    Ok(())
+}
+
+pub fn validate_draft_archive_path(archive_path: &str) -> Result<(), String> {
+    if !archive_path.starts_with("drafts/")
+        || archive_path.contains("..")
+        || archive_path.contains('\\')
+        || archive_path.ends_with('/')
+    {
+        return Err(format!("Invalid draft archive path: '{}'", archive_path));
+    }
+    let rest = &archive_path["drafts/".len()..];
+    if rest.is_empty() || rest.split('/').any(|seg| seg.is_empty()) {
+        return Err(format!("Invalid draft archive path: '{}'", archive_path));
     }
     Ok(())
 }
@@ -203,7 +218,12 @@ pub fn write_qone_atomic_with_password(
     }
 
     for drawing in &project.drawings {
-        if drawing.archive_path.trim().is_empty() {
+        if let Some(ws) = &drawing.draft_workspace {
+            for src in &ws.sources {
+                validate_draft_archive_path(&src.archive_path)?;
+            }
+        }
+        if drawing.status == DrawingStatus::Draft && drawing.archive_path.trim().is_empty() {
             continue;
         }
         validate_archive_path(&drawing.archive_path)?;
@@ -382,7 +402,7 @@ fn read_zip_archive<R: Read + Seek>(
 
     let mut drawings_map = HashMap::with_capacity(project.drawings.len());
     for drawing in &project.drawings {
-        if drawing.archive_path.trim().is_empty() {
+        if drawing.status == DrawingStatus::Draft && drawing.archive_path.trim().is_empty() {
             continue;
         }
         validate_archive_path(&drawing.archive_path)?;
@@ -529,7 +549,12 @@ pub fn read_qone_metadata_only(
         }
 
         for drawing in &project.drawings {
-            if !drawing.archive_path.trim().is_empty() {
+            if let Some(ws) = &drawing.draft_workspace {
+                for src in &ws.sources {
+                    validate_draft_archive_path(&src.archive_path)?;
+                }
+            }
+            if !(drawing.status == DrawingStatus::Draft && drawing.archive_path.trim().is_empty()) {
                 validate_archive_path(&drawing.archive_path)?;
                 if archive.index_for_name(&drawing.archive_path).is_none() {
                     return Err(format!(
@@ -772,15 +797,20 @@ pub fn write_qone_atomic_streaming_with_models(
     }
 
     for drawing in &project.drawings {
-        if drawing.archive_path.trim().is_empty() {
+        if let Some(ws) = &drawing.draft_workspace {
+            for src in &ws.sources {
+                validate_draft_archive_path(&src.archive_path)?;
+            }
+        }
+        if let Some(model) = &drawing.model3d {
+            validate_model_archive_path(&model.archive_path)?;
+        }
+        if drawing.status == DrawingStatus::Draft && drawing.archive_path.trim().is_empty() {
             continue;
         }
         validate_archive_path(&drawing.archive_path)?;
         if let Some(bytes) = dirty_drawings.get(&drawing.id) {
             validate_pdf_bytes(bytes)?;
-        }
-        if let Some(model) = &drawing.model3d {
-            validate_model_archive_path(&model.archive_path)?;
         }
     }
 
@@ -1080,7 +1110,7 @@ where
     let project = read_project_json_from_zip(&mut archive)?;
 
     for drawing in &project.drawings {
-        if drawing.archive_path.trim().is_empty() {
+        if drawing.status == DrawingStatus::Draft && drawing.archive_path.trim().is_empty() {
             continue;
         }
         validate_archive_path(&drawing.archive_path)?;
@@ -1201,7 +1231,7 @@ where
         .map_err(|e| format!("Failed to write project.json: {}", e))?;
 
     for drawing in &project.drawings {
-        if drawing.archive_path.trim().is_empty() {
+        if drawing.status == DrawingStatus::Draft && drawing.archive_path.trim().is_empty() {
             continue;
         }
         validate_archive_path(&drawing.archive_path)?;
@@ -1435,6 +1465,8 @@ mod tests {
             filename: "big.pdf".to_string(),
             archive_path: "drawings/drw-big.pdf".to_string(),
             page_count: 1,
+            status: DrawingStatus::Official,
+            draft_workspace: None,
             annotsets: vec![],
             latest_annotset_id: None,
             model3d: None,
@@ -1473,6 +1505,8 @@ mod tests {
             filename: "stream.pdf".to_string(),
             archive_path: "drawings/drw-s.pdf".to_string(),
             page_count: 1,
+            status: DrawingStatus::Official,
+            draft_workspace: None,
             annotsets: vec![],
             latest_annotset_id: None,
             model3d: None,
@@ -1533,6 +1567,8 @@ mod tests {
             filename: "one.pdf".to_string(),
             archive_path: "drawings/drw-1.pdf".to_string(),
             page_count: 1,
+            status: DrawingStatus::Official,
+            draft_workspace: None,
             annotsets: vec![],
             latest_annotset_id: None,
             model3d: None,
@@ -1573,6 +1609,8 @@ mod tests {
             filename: "two.pdf".to_string(),
             archive_path: "drawings/drw-2.pdf".to_string(),
             page_count: 1,
+            status: DrawingStatus::Official,
+            draft_workspace: None,
             annotsets: vec![],
             latest_annotset_id: None,
             model3d: None,
@@ -1640,6 +1678,8 @@ mod tests {
             filename: "bracket.pdf".to_string(),
             archive_path: "drawings/drw-m1.pdf".to_string(),
             page_count: 1,
+            status: DrawingStatus::Official,
+            draft_workspace: None,
             annotsets: vec![],
             latest_annotset_id: None,
             model3d: Some(crate::model::Model3dAttachment {
@@ -1718,6 +1758,8 @@ mod tests {
             filename: String::new(),
             archive_path: String::new(),
             page_count: 0,
+            status: DrawingStatus::Draft,
+            draft_workspace: None,
             annotsets: vec![],
             latest_annotset_id: None,
             model3d: None,
@@ -1739,5 +1781,106 @@ mod tests {
         let (empty_meta, _) = read_qone_metadata_only(&empty_path, None).unwrap();
         assert_eq!(empty_meta.drawings[0].id, "drw-empty");
         assert_eq!(empty_meta.drawings[0].archive_path, "");
+    }
+
+    #[test]
+    fn validate_draft_archive_path_accepts_nested_paths_and_rejects_traversal() {
+        assert!(validate_draft_archive_path("drafts/drw-1/src/part.py").is_ok());
+        assert!(validate_draft_archive_path("drafts/drw-1/2d/bracket.dxf").is_ok());
+
+        for bad in [
+            "",
+            "drafts/",
+            "/drafts/drw-1/part.py",
+            "drawings/drw-1.pdf",
+            "drafts/../secret.py",
+            "drafts/drw-1/../../secret.py",
+            "drafts/drw-1\\part.py",
+            "drafts//part.py",
+            "drafts/drw-1/",
+        ] {
+            assert!(
+                validate_draft_archive_path(bad).is_err(),
+                "expected '{}' to be rejected",
+                bad
+            );
+        }
+    }
+
+    #[test]
+    fn blank_draft_drawing_round_trips_and_official_rejects_empty_archive_path() {
+        let dir = tempdir().unwrap();
+        let draft_path = dir.path().join("blank_draft.qone");
+        let (mut draft_proj, _, _) = sample_project();
+        draft_proj.drawings.push(crate::model::DrawingEntry {
+            id: "drw-draft".to_string(),
+            version: "Draft 1".to_string(),
+            filename: String::new(),
+            archive_path: String::new(),
+            page_count: 0,
+            status: crate::model::DrawingStatus::Draft,
+            draft_workspace: Some(crate::model::DraftWorkspace {
+                adapter_id: Some("mcad_opensource".to_string()),
+                entry_path: Some("src/part.py".to_string()),
+                sources: vec![],
+                build_metadata: None,
+                revisions: vec![],
+                read_only: None,
+            }),
+            annotsets: vec![],
+            latest_annotset_id: None,
+            model3d: None,
+            created_by: None,
+            created_at: None,
+            updated_by: None,
+            updated_at: None,
+        });
+        write_qone_atomic_streaming_with_models(
+            &draft_path,
+            None,
+            &draft_proj,
+            &HashMap::new(),
+            &HashMap::new(),
+            &HashMap::new(),
+            None,
+        )
+        .unwrap();
+        let (loaded, _) = read_qone_metadata_only(&draft_path, None).unwrap();
+        assert_eq!(loaded.drawings[0].status, crate::model::DrawingStatus::Draft);
+        assert_eq!(loaded.drawings[0].archive_path, "");
+
+        let official_path = dir.path().join("invalid_official.qone");
+        let (mut official_proj, _, _) = sample_project();
+        official_proj.drawings.push(crate::model::DrawingEntry {
+            id: "drw-official-empty".to_string(),
+            version: "A".to_string(),
+            filename: String::new(),
+            archive_path: String::new(),
+            page_count: 0,
+            status: crate::model::DrawingStatus::Official,
+            draft_workspace: None,
+            annotsets: vec![],
+            latest_annotset_id: None,
+            model3d: None,
+            created_by: None,
+            created_at: None,
+            updated_by: None,
+            updated_at: None,
+        });
+        let err = write_qone_atomic_streaming_with_models(
+            &official_path,
+            None,
+            &official_proj,
+            &HashMap::new(),
+            &HashMap::new(),
+            &HashMap::new(),
+            None,
+        )
+        .unwrap_err();
+        assert!(
+            err.contains("Invalid drawing archive path"),
+            "unexpected error: {}",
+            err
+        );
     }
 }
