@@ -30,6 +30,7 @@ import {
   type LanguagePreference,
 } from "./i18n";
 import type {
+  DrawingEntry,
   ImportedPdfPayload,
   Model3dAttachment,
   OpenedProjectPayload,
@@ -1061,6 +1062,82 @@ export async function completeMcpRenderRequest(payload: {
 }): Promise<void> {
   try {
     await invoke<void>("complete_mcp_render_request", { payload });
+  } catch {
+    // Ignore outside Tauri runtime
+  }
+}
+
+export interface EditPermissionInput {
+  isMember: boolean;
+  isProjectAdmin: boolean;
+  isPartDrawingAdmin: boolean;
+}
+
+export interface DraftMutationResult {
+  project: ProjectData;
+  drawing: DrawingEntry;
+}
+
+export async function createBlankDraftDrawing(params: {
+  project: ProjectData;
+  partId?: string | null;
+  version?: string | null;
+  filename?: string | null;
+  actor?: string | null;
+  permission?: EditPermissionInput | null;
+}): Promise<DraftMutationResult> {
+  return invoke<DraftMutationResult>("create_blank_draft_drawing", {
+    project: params.project,
+    partId: params.partId ?? null,
+    version: params.version ?? null,
+    filename: params.filename ?? null,
+    actor: params.actor ?? null,
+    permission: params.permission ?? null,
+  });
+}
+
+export async function cloneDrawingToDraft(params: {
+  project: ProjectData;
+  sourceDrawingId: string;
+  version?: string | null;
+  actor?: string | null;
+  permission?: EditPermissionInput | null;
+}): Promise<DraftMutationResult> {
+  return invoke<DraftMutationResult>("clone_drawing_to_draft", {
+    project: params.project,
+    sourceDrawingId: params.sourceDrawingId,
+    version: params.version ?? null,
+    actor: params.actor ?? null,
+    permission: params.permission ?? null,
+  });
+}
+
+export async function promoteDraftToOfficial(params: {
+  project: ProjectData;
+  drawingId: string;
+  version?: string | null;
+  actor?: string | null;
+  permission?: EditPermissionInput | null;
+}): Promise<DraftMutationResult> {
+  return invoke<DraftMutationResult>("promote_draft_to_official", {
+    project: params.project,
+    drawingId: params.drawingId,
+    version: params.version ?? null,
+    actor: params.actor ?? null,
+    permission: params.permission ?? null,
+  });
+}
+
+export async function ackCaptureDraftViewport(payload: {
+  requestId: string;
+  pngBase64?: string;
+  width?: number;
+  height?: number;
+  mode?: string;
+  error?: string;
+}): Promise<void> {
+  try {
+    await invoke<void>("ack_capture_draft_viewport", { payload });
   } catch {
     // Ignore outside Tauri runtime
   }

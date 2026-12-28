@@ -292,11 +292,14 @@ import {
   applyMcpSettings,
   applyUiZoom,
   applyWindowBounds,
+  ackCaptureDraftViewport,
   clearDrawings,
   clearProjectPassword,
+  cloneDrawingToDraft,
   closeAllDetachedWindows,
   closeModuleWindow,
   completeMcpRenderRequest,
+  createBlankDraftDrawing,
   createNewWindow,
   focusHostWindow,
   focusProjectWindowIfOpen,
@@ -317,6 +320,7 @@ import {
   pickOpenProjectFile,
   pickPdfFile,
   pickSaveProjectFile,
+  promoteDraftToOfficial,
   relayWindowMessage,
   releaseProjectLock,
   removeDrawingBytes,
@@ -395,6 +399,15 @@ import {
   resolveDroppedProjectFile,
   type DroppedProjectResolution,
 } from "./lib/projectFileDrop";
+import {
+  applyDraftUpdatedToDrawingList,
+  canPromoteDraftToOfficial,
+  clampPageForUpdatedDrawing,
+  cloneOfficialToDraft as cloneOfficialToDraftLocal,
+  createBlankDraftDrawing as createBlankDraftDrawingLocal,
+  isDraftDrawing,
+  promoteDraftToOfficial as promoteDraftToOfficialLocal,
+} from "./lib/draftDrawings";
 import type {
   ActiveModule,
   AnnotationKind,
@@ -1393,6 +1406,135 @@ export default function App() {
       if (unlisten) unlisten();
     };
   }, []);
+
+  const pdfViewportCaptureRef = useRef<
+    (() => { pngBase64: string; width: number; height: number } | null) | null
+  >(null);
+  const projectRef = useRef(project);
+  projectRef.current = project;
+  const activeDrawingIdRef = useRef(activeDrawingId);
+  activeDrawingIdRef.current = activeDrawingId;
+  const activePartIdRef = useRef(activePartId);
+  activePartIdRef.current = activePartId;
+
+  useEffect(() => {
+    if (isSubWindow) return;
+    let unlistenUpdated: (() => void) | null = null;
+    let unlistenCapture: (() => void) | null = null;
+    let disposed = false;
+
+    try {
+      void getCurrentWindow()
+        .listen<{
+          projectId: string;
+          drawingId: string;
+          updatedKind: string;
+          drawing: DrawingEntry;
+        }>("mcp://draft-updated", (event) => {
+          const payload = event.payload;
+          if (!payload?.drawingId || !payload?.drawing) return;
+          const curProject = projectRef.current;
+          if (!curProject || curProject.projectId !== payload.projectId) return;
+
+          setProject((prev) => {
+            if (!prev || prev.projectId !== payload.projectId) return prev;
+            const nextDrawings = applyDraftUpdatedToDrawingList(
+              prev.drawings,
+              payload.drawing,
+            );
+            const isLinked = prev.parts.some((p) =>
+              p.drawingIds.includes(payload.drawingId),
+            );
+            const nextParts =
+              !isLinked && activePartIdRef.current
+                ? prev.parts.map((p) =>
+                    p.id === activePartIdRef.current
+                      ? {
+                          ...p,
+                          drawingIds: [...p.drawingIds, payload.drawingId],
+                        }
+                      : p,
+                  )
+                : prev.parts;
+            return {
+              ...prev,
+              drawings: nextDrawings,
+              parts: nextParts,
+              updatedAt: payload.drawing.updatedAt ?? new Date().toISOString(),
+            };
+          });
+          markDirty();
+
+          if (payload.drawingId === activeDrawingIdRef.current) {
+            if (payload.updatedKind === "drawing2d") {
+              void getDrawingBytes(payload.drawingId)
+                .then((bytes) => {
+                  if (activeDrawingIdRef.current !== payload.drawingId) return;
+                  drawingLoadSeqRef.current += 1;
+                  setPdfBytes(bytes);
+                  setCurrentPage((p) =>
+                    clampPageForUpdatedDrawing(p, payload.drawing.pageCount),
+                  );
+                })
+                .catch(() => {
+                  // Ignore transient read error
+                });
+            }
+          }
+        })
+        .then((fn) => {
+          if (disposed) fn();
+          else unlistenUpdated = fn;
+        })
+        .catch(() => {
+          // Ignore outside Tauri runtime
+        });
+
+      void getCurrentWindow()
+        .listen<{ requestId: string; drawingId: string; mode: string }>(
+          "mcp://capture-draft-viewport-request",
+          (event) => {
+            const req = event.payload;
+            if (!req?.requestId) return;
+            const mode = req.mode === "2d" ? "2d" : "3d";
+            const capture =
+              mode === "3d"
+                ? geometryViewportRef.current?.capturePngBase64() ?? null
+                : pdfViewportCaptureRef.current?.() ?? null;
+            if (!capture) {
+              void ackCaptureDraftViewport({
+                requestId: req.requestId,
+                mode,
+                error: `Active ${mode.toUpperCase()} viewport is not mounted or has no rendered content.`,
+              });
+              return;
+            }
+            void ackCaptureDraftViewport({
+              requestId: req.requestId,
+              pngBase64: capture.pngBase64,
+              width: capture.width,
+              height: capture.height,
+              mode,
+            });
+          },
+        )
+        .then((fn) => {
+          if (disposed) fn();
+          else unlistenCapture = fn;
+        })
+        .catch(() => {
+          // Ignore outside Tauri runtime
+        });
+    } catch {
+      // Ignore outside Tauri runtime
+    }
+
+    return () => {
+      disposed = true;
+      if (unlistenUpdated) unlistenUpdated();
+      if (unlistenCapture) unlistenCapture();
+    };
+  }, [isSubWindow, markDirty]);
 
   const activePart = useMemo(
     () => project?.parts.find((p) => p.id === activePartId) ?? null,
@@ -3635,6 +3777,233 @@ export default function App() {
       markDirty();
     },
     [project, activePartId, markDirty],
+  );
+
+  const handleCreateBlankDraft = useCallback(async () => {
+    if (!project || !activePartId) return;
+    try {
+      const actor = remoteSession?.user.username ?? null;
+      const permission = remoteSession
+        ? {
+            isMember: true,
+            isProjectAdmin: remoteSession.user.isServerAdmin,
+            isPartDrawingAdmin: canEditDrawings,
+          }
+        : null;
+      let nextProject: ProjectData;
+      let createdDrawing: DrawingEntry;
+      if (isTauriRuntime()) {
+        const res = await createBlankDraftDrawing({
+          project,
+          partId: activePartId,
+          actor,
+          permission,
+        });
+        nextProject = res.project;
+        createdDrawing = res.drawing;
+      } else {
+        const nowIso = new Date().toISOString();
+        const drawingId = `drw-${crypto.randomUUID()}`;
+        createdDrawing = createBlankDraftDrawingLocal({
+          id: drawingId,
+          version: "Draft",
+          createdBy: actor ?? undefined,
+          nowIso,
+        });
+        nextProject = {
+          ...project,
+          drawings: [...project.drawings, createdDrawing],
+          parts: project.parts.map((p) =>
+            p.id === activePartId
+              ? { ...p, drawingIds: [...p.drawingIds, drawingId] }
+              : p,
+          ),
+          updatedAt: nowIso,
+        };
+      }
+
+      setProject(nextProject);
+      setExpandedDrawingIds((prev) =>
+        prev.includes(createdDrawing.id) ? prev : [...prev, createdDrawing.id],
+      );
+      drawingLoadSeqRef.current += 1;
+      setActiveDrawingId(createdDrawing.id);
+      setActiveAnnotsetId(null);
+      setIsViewingDrawingOnly(true);
+      setPdfBytes(null);
+      setCurrentPage(1);
+      setSelectedDimensionId(null);
+      setPlacingDimensionId(null);
+      autoEditVersionTokenRef.current += 1;
+      setAutoEditDrawingVersionRequest({
+        drawingId: createdDrawing.id,
+        token: autoEditVersionTokenRef.current,
+      });
+      markDirty();
+    } catch (err) {
+      showStatus("error", err instanceof Error ? err.message : String(err));
+    }
+  }, [project, activePartId, remoteSession, canEditDrawings, markDirty, showStatus]);
+
+  const handleCloneToDraft = useCallback(
+    async (sourceDrawingId: string) => {
+      if (!project) return;
+      const source = project.drawings.find((d) => d.id === sourceDrawingId);
+      if (!source) return;
+      try {
+        const actor = remoteSession?.user.username ?? null;
+        const permission = remoteSession
+          ? {
+              isMember: true,
+              isProjectAdmin: remoteSession.user.isServerAdmin,
+              isPartDrawingAdmin: canEditDrawings,
+            }
+          : null;
+        let nextProject: ProjectData;
+        let cloned: DrawingEntry;
+        if (isTauriRuntime()) {
+          const res = await cloneDrawingToDraft({
+            project,
+            sourceDrawingId,
+            actor,
+            permission,
+          });
+          nextProject = res.project;
+          cloned = res.drawing;
+        } else {
+          const nowIso = new Date().toISOString();
+          const newId = `drw-${crypto.randomUUID()}`;
+          cloned = cloneOfficialToDraftLocal({
+            source,
+            newId,
+            version: source.version?.trim()
+              ? `${source.version} (Draft)`
+              : "Draft",
+            createdBy: actor ?? undefined,
+            nowIso,
+          });
+          nextProject = {
+            ...project,
+            drawings: [...project.drawings, cloned],
+            parts: project.parts.map((p) =>
+              p.drawingIds.includes(sourceDrawingId)
+                ? { ...p, drawingIds: [...p.drawingIds, newId] }
+                : p,
+            ),
+            updatedAt: nowIso,
+          };
+        }
+
+        setProject(nextProject);
+        setExpandedDrawingIds((prev) =>
+          prev.includes(cloned.id) ? prev : [...prev, cloned.id],
+        );
+        drawingLoadSeqRef.current += 1;
+        setActiveDrawingId(cloned.id);
+        setActiveAnnotsetId(null);
+        setIsViewingDrawingOnly(true);
+        setCurrentPage(1);
+        setSelectedDimensionId(null);
+        setPlacingDimensionId(null);
+        if (cloned.archivePath?.trim()) {
+          try {
+            const bytes = await getDrawingBytes(cloned.id);
+            setPdfBytes(bytes);
+          } catch {
+            setPdfBytes(null);
+          }
+        } else {
+          setPdfBytes(null);
+        }
+        markDirty();
+      } catch (err) {
+        showStatus("error", err instanceof Error ? err.message : String(err));
+      }
+    },
+    [project, remoteSession, canEditDrawings, markDirty, showStatus],
+  );
+
+  const handlePromoteDraft = useCallback(
+    async (drawingId: string) => {
+      if (!project) return;
+      const target = project.drawings.find((d) => d.id === drawingId);
+      if (!target) return;
+      const check = canPromoteDraftToOfficial(target);
+      if (!check.ok) {
+        showStatus("error", check.reason);
+        return;
+      }
+      const confirmed = await confirmAction(
+        t("drawings.promoteConfirmMessage", {
+          version: target.version?.trim() || target.id,
+        }),
+        {
+          title: t("drawings.promoteConfirmTitle"),
+          kind: "warning",
+        },
+      );
+      if (!confirmed) return;
+
+      try {
+        const actor = remoteSession?.user.username ?? null;
+        const permission = remoteSession
+          ? {
+              isMember: true,
+              isProjectAdmin: remoteSession.user.isServerAdmin,
+              isPartDrawingAdmin: canEditDrawings,
+            }
+          : null;
+        let nextProject: ProjectData;
+        let promoted: DrawingEntry;
+        if (isTauriRuntime()) {
+          const res = await promoteDraftToOfficial({
+            project,
+            drawingId,
+            actor,
+            permission,
+          });
+          nextProject = res.project;
+          promoted = res.drawing;
+        } else {
+          const nowIso = new Date().toISOString();
+          promoted = promoteDraftToOfficialLocal({
+            drawing: target,
+            nowIso,
+            updatedBy: actor ?? undefined,
+          });
+          nextProject = {
+            ...project,
+            drawings: project.drawings.map((d) =>
+              d.id === drawingId ? promoted : d,
+            ),
+            parts: project.parts.map((p) =>
+              p.drawingIds.includes(drawingId)
+                ? { ...p, latestDrawingId: drawingId, updatedAt: nowIso }
+                : p,
+            ),
+            updatedAt: nowIso,
+          };
+        }
+
+        setProject(nextProject);
+        if (activeDrawingId === drawingId) {
+          setActiveAnnotsetId(promoted.latestAnnotsetId ?? null);
+          setIsViewingDrawingOnly(false);
+        }
+        markDirty();
+      } catch (err) {
+        showStatus("error", err instanceof Error ? err.message : String(err));
+      }
+    },
+    [
+      project,
+      activeDrawingId,
+      remoteSession,
+      canEditDrawings,
+      markDirty,
+      showStatus,
+      t,
+    ],
   );
 
   const handleAttachPdfToDrawing = useCallback(
@@ -10134,6 +10503,7 @@ export default function App() {
         projectName={displayedProjectName}
         partName={activePart ? activePart.name.trim() || "Untitled Part" : null}
         drawingLabel={menuBarBreadcrumb.drawingLabel}
+        isDrawingDraft={isDraftDrawing(activeDrawing)}
         reviewLabel={menuBarBreadcrumb.reviewLabel}
         isDirty={isDirty}
         isEncrypted={isProjectEncrypted}
@@ -10921,6 +11291,9 @@ export default function App() {
                           }
                           onAttachModel3d={(id) => void handleAttachModel3d(id)}
                           onRemoveModel3d={(id) => void handleRemoveModel3d(id)}
+                          onCreateBlankDraft={() => void handleCreateBlankDraft()}
+                          onCloneToDraft={(id) => void handleCloneToDraft(id)}
+                          onPromoteDraft={(id) => void handlePromoteDraft(id)}
                         />
                       </div>
                     </div>
@@ -10943,6 +11316,7 @@ export default function App() {
                 ref={geometryViewportRef}
                 activeDrawing={activeDrawing}
                 canAttachModel={canEditDrawings}
+                mcpEndpointUrl={mcpStatus?.url ?? null}
                 selectedNodeIds={geometrySelectedNodeIds}
                 hiddenNodeIds={geometryHiddenNodeIds}
                 onAttachModel3d={(id) => void handleAttachModel3d(id)}
@@ -10961,7 +11335,7 @@ export default function App() {
                   })
                 }
               />
-            ) : activeDrawing && pdfBytes ? (
+            ) : activeDrawing && (pdfBytes || isDraftDrawing(activeDrawing)) ? (
               <PdfViewer
                 isActive={
                   !isActiveModuleDetached &&
@@ -10969,6 +11343,12 @@ export default function App() {
                   !isComparing &&
                   !annotationsOverlayOpen
                 }
+                isDraft={isDraftDrawing(activeDrawing)}
+                mcpEndpointUrl={mcpStatus?.url ?? null}
+                onAttachPdf={(id) => void handleAttachPdfToDrawing(id)}
+                onRegisterViewportCapture={(fn) => {
+                  pdfViewportCaptureRef.current = fn;
+                }}
                 pdfBytes={pdfBytes}
                 drawingId={activeDrawing.id}
                 drawingFilename={activeDrawing.filename}

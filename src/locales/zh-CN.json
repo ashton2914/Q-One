@@ -1557,5 +1557,21 @@
   "geometry.bgStyle_dots": "点阵",
   "preferences.display.geometryDisplayTitle": "3D 显示",
   "preferences.display.geometryDisplayDesc": "自定义 3D 视口的深浅色背景与底纹样式。",
-  "geometry.bgStyle_solid": "纯色"
+  "geometry.bgStyle_solid": "纯色",
+  "drawings.draftBadge": "草稿",
+  "drawings.draftAnnotsetDisabledTooltip": "草稿状态 — 升级为正式图纸后才可创建标注集",
+  "drawings.promoteToOfficial": "升级为正式图纸...",
+  "drawings.createDraftCopy": "创建草稿副本",
+  "drawings.newDrawingMenuAria": "新建图纸选项",
+  "drawings.newOfficialDrawing": "新建图纸（正式）",
+  "drawings.newDraftDrawing": "新建草稿图纸",
+  "drawings.draftIdLabel": "草稿 ID",
+  "drawings.copyDraftId": "复制草稿 ID",
+  "drawings.mcpEndpointLabel": "MCP 端点",
+  "drawings.promoteConfirmTitle": "将草稿升级为正式图纸",
+  "drawings.promoteConfirmMessage": "确定将“{version}”升级为正式图纸吗？此操作不可逆，将把草稿源码工作区设为只读并初始化 Annotset 1。",
+  "geometry.draftEmptyTitle": "空白草稿 3D 工作区",
+  "geometry.draftEmptyDescription": "通过 MCP 连接的 AI 客户端可直接向此草稿推送 3D 模型，您也可以手动附加 3D 文件。",
+  "viewer.draftEmptyTitle": "空白草稿 2D 工作区",
+  "viewer.draftEmptyDescription": "通过 MCP 连接的 AI 客户端可直接向此草稿推送 2D PDF 图纸，您也可以手动附加 2D PDF。"
 }

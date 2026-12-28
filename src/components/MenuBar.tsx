@@ -55,6 +55,7 @@ export interface MenuBarProps {
   projectName: string | null;
   partName?: string | null;
   drawingLabel?: string | null;
+  isDrawingDraft?: boolean;
   reviewLabel?: string | null;
   isDirty: boolean;
   isEncrypted?: boolean;
@@ -91,6 +92,7 @@ export function MenuBar({
   projectName,
   partName,
   drawingLabel,
+  isDrawingDraft = false,
   reviewLabel,
   isDirty,
   isEncrypted = false,
@@ -511,17 +513,23 @@ export function MenuBar({
 
         {projectName ? (
           (() => {
-            const rawSegments = [
-              projectName,
-              partName,
-              drawingLabel,
-              reviewLabel,
-            ].filter((s): s is string => Boolean(s && s.trim()));
-            const fullPathTitle = rawSegments.join(" / ");
+            const segments = [
+              { label: projectName, isTechnical: false, isDrawing: false },
+              ...(partName?.trim()
+                ? [{ label: partName, isTechnical: false, isDrawing: false }]
+                : []),
+              ...(drawingLabel?.trim()
+                ? [{ label: drawingLabel, isTechnical: true, isDrawing: true }]
+                : []),
+              ...(reviewLabel?.trim()
+                ? [{ label: reviewLabel, isTechnical: true, isDrawing: false }]
+                : []),
+            ];
+            const fullPathTitle = segments.map((s) => s.label).join(" / ");
             const perSegMax =
-              rawSegments.length >= 4
+              segments.length >= 4
                 ? 16
-                : rawSegments.length === 3
+                : segments.length === 3
                   ? 20
                   : 26;
             return (
@@ -530,12 +538,11 @@ export function MenuBar({
                 className="inline-flex min-w-0 items-center gap-1 rounded-md border border-border-control bg-surface-raised/70 px-2.5 py-0.5 text-[11px]"
               >
                 <span className="inline-flex min-w-0 items-center gap-1 whitespace-nowrap">
-                  {rawSegments.map((seg, idx) => {
-                    const isLast = idx === rawSegments.length - 1;
-                    const isTechnical = idx >= 2;
+                  {segments.map((seg, idx) => {
+                    const isLast = idx === segments.length - 1;
                     return (
                       <span
-                        key={`${idx}-${seg}`}
+                        key={`${idx}-${seg.label}`}
                         className="inline-flex items-center gap-1"
                       >
                         {idx > 0 && (
@@ -543,15 +550,20 @@ export function MenuBar({
                         )}
                         <span
                           className={`${
-                            isTechnical ? "font-mono text-[10.5px]" : ""
+                            seg.isTechnical ? "font-mono text-[10.5px]" : ""
                           } ${
                             isLast
                               ? "font-medium text-ink-primary"
                               : "text-ink-muted"
                           }`}
                         >
-                          {truncateMiddle(seg, perSegMax)}
+                          {truncateMiddle(seg.label, perSegMax)}
                         </span>
+                        {seg.isDrawing && isDrawingDraft && (
+                          <span className="ml-0.5 inline-flex items-center rounded bg-amber-500/15 px-1.5 py-[0.5px] font-mono text-[9px] font-semibold uppercase tracking-wide text-amber-300 ring-1 ring-amber-500/40">
+                            {t("drawings.draftBadge")}
+                          </span>
+                        )}
                       </span>
                     );
                   })}

@@ -1557,5 +1557,21 @@
   "geometry.bgStyle_dots": "ドット",
   "preferences.display.geometryDisplayTitle": "3D 表示",
   "preferences.display.geometryDisplayDesc": "3D ビューポートの背景テーマとパターンを設定します。",
-  "geometry.bgStyle_solid": "単色"
+  "geometry.bgStyle_solid": "単色",
+  "drawings.draftBadge": "DRAFT",
+  "drawings.draftAnnotsetDisabledTooltip": "下書き — 注釈セットを作成するには正式図面に昇格してください",
+  "drawings.promoteToOfficial": "正式図面に昇格...",
+  "drawings.createDraftCopy": "下書きコピーを作成",
+  "drawings.newDrawingMenuAria": "図面追加オプション",
+  "drawings.newOfficialDrawing": "新規図面（正式）",
+  "drawings.newDraftDrawing": "新規下書き図面",
+  "drawings.draftIdLabel": "下書き ID",
+  "drawings.copyDraftId": "下書き ID をコピー",
+  "drawings.mcpEndpointLabel": "MCP エンドポイント",
+  "drawings.promoteConfirmTitle": "下書きを正式図面に昇格",
+  "drawings.promoteConfirmMessage": "「{version}」を正式図面に昇格しますか？この操作は取り消せず、下書きソースワークスペースを読み取り専用にして Annotset 1 を初期化します。",
+  "geometry.draftEmptyTitle": "空の下書き 3D ワークスペース",
+  "geometry.draftEmptyDescription": "MCP 経由で接続された AI クライアントからこの下書きへ 3D モデルを直接送信できます。手動で 3D ファイルを追加することも可能です。",
+  "viewer.draftEmptyTitle": "空の下書き 2D ワークスペース",
+  "viewer.draftEmptyDescription": "MCP 経由で接続された AI クライアントからこの下書きへ 2D PDF 図面を直接送信できます。手動で 2D PDF を追加することも可能です。"
 }

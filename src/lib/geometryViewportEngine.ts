@@ -1813,6 +1813,22 @@ export class GeometryViewportEngine {
     this.resetDragState();
   };
 
+  capturePngBase64(): { pngBase64: string; width: number; height: number } | null {
+    const dom = this.renderer.domElement;
+    if (!dom || dom.width === 0 || dom.height === 0) return null;
+    this.renderer.render(this.scene, this.camera);
+    const dataUrl = dom.toDataURL("image/png");
+    const prefix = "data:image/png;base64,";
+    const pngBase64 = dataUrl.startsWith(prefix)
+      ? dataUrl.slice(prefix.length)
+      : dataUrl;
+    return {
+      pngBase64,
+      width: dom.width,
+      height: dom.height,
+    };
+  }
+
   dispose() {
     this.disposed = true;
     this.animCancel?.();

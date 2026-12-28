@@ -8,7 +8,9 @@ import {
 import { listen } from "@tauri-apps/api/event";
 import {
   Box,
+  Check,
   Compass,
+  Copy,
   Crosshair,
   Expand,
   Filter,
@@ -57,6 +59,7 @@ import {
   loadDrawingModel3dQmesh,
   loadDrawingModel3dRaw,
 } from "../lib/tauriApi";
+import { isDraftDrawing } from "../lib/draftDrawings";
 import { useI18n } from "../contexts/I18nContext";
 import { GeometryNavCube } from "./GeometryNavCube";
 import { Button, EmptyState, FloatingMenu, IconButton, ToolbarGroup } from "./ui";
@@ -71,11 +74,17 @@ export interface GeometryViewportHandle {
     sectionPlane: Model3dSectionPlane | null;
   } | null;
   applySavedView: (view: Model3dSavedView) => void;
+  capturePngBase64: () => {
+    pngBase64: string;
+    width: number;
+    height: number;
+  } | null;
 }
 
 export interface GeometryViewportProps {
   activeDrawing: DrawingEntry | null;
   canAttachModel?: boolean;
+  mcpEndpointUrl?: string | null;
   selectedNodeIds: string[];
   hiddenNodeIds: string[];
   onAttachModel3d: (drawingId: string) => void;
@@ -133,6 +142,7 @@ export const GeometryViewport = forwardRef<
   {
     activeDrawing,
     canAttachModel = true,
+    mcpEndpointUrl = null,
     selectedNodeIds,
     hiddenNodeIds,
     onAttachModel3d,
@@ -221,6 +231,12 @@ export const GeometryViewport = forwardRef<
     };
   }, [hintOpen]);
 
+  const [copiedDraftId, setCopiedDraftId] = useState(false);
+  const prevLoadedRef = useRef<{ drawingId: string | null; hadModel: boolean }>({
+    drawingId: null,
+    hadModel: false,
+  });
+
   useImperativeHandle(ref, () => ({
     focusNode: (nodeId: string) => {
       engineRef.current?.focusNode(nodeId);
@@ -240,6 +256,9 @@ export const GeometryViewport = forwardRef<
       }
       onChangeHiddenNodeIds(view.hiddenNodeIds ?? []);
       engineRef.current?.applySavedView(view);
+    },
+    capturePngBase64: () => {
+      return engineRef.current?.capturePngBase64() ?? null;
     },
   }));
 
@@ -324,11 +343,22 @@ export const GeometryViewport = forwardRef<
     setOrientConstraints([]);
     setPickedEntity(null);
     if (!activeDrawing || !model3d) {
+      prevLoadedRef.current = {
+        drawingId: activeDrawing?.id ?? null,
+        hadModel: false,
+      };
       onModelParsed([]);
       setLoadError(null);
       setLoadingState(null);
       return;
     }
+
+    const isSameDrawingHotReload =
+      prevLoadedRef.current.drawingId === activeDrawing.id &&
+      prevLoadedRef.current.hadModel;
+    const preservedViewState = isSameDrawingHotReload
+      ? engineRef.current?.captureViewState() ?? null
+      : null;
 
     let cancelled = false;
     let worker: Worker | null = null;
@@ -336,8 +366,10 @@ export const GeometryViewport = forwardRef<
     const run = async () => {
       setLoadError(null);
       setLoadingState({ progress: 0.05, message: t("geometry.loadingModel") });
-      setExplodeFactor(0);
-      setSectionPlane((prev) => ({ ...prev, enabled: false, offset: 0 }));
+      if (!isSameDrawingHotReload) {
+        setExplodeFactor(0);
+        setSectionPlane((prev) => ({ ...prev, enabled: false, offset: 0 }));
+      }
 
       try {
         if (ensureRemoteModelBlobCached) {
@@ -399,6 +431,22 @@ export const GeometryViewport = forwardRef<
         setSectionRange(
           engineRef.current?.getSectionOffsetRange() ?? { min: -50, max: 50 },
         );
+        if (preservedViewState) {
+          engineRef.current?.applySavedView({
+            id: "hot-reload",
+            name: "hot-reload",
+            createdAt: "",
+            camera: preservedViewState.camera,
+            hiddenNodeIds: preservedViewState.hiddenNodeIds,
+            explodeFactor: preservedViewState.explodeFactor,
+            partTransforms: preservedViewState.partTransforms,
+            sectionPlane: preservedViewState.sectionPlane,
+          });
+        }
+        prevLoadedRef.current = {
+          drawingId: activeDrawing.id,
+          hadModel: true,
+        };
         onModelParsed(parsed.nodes);
         setLoadingState(null);
       } catch (err) {
@@ -492,12 +540,72 @@ export const GeometryViewport = forwardRef<
       {/* Empty State */}
       {!model3d && (
         <div className="flex flex-1 items-center justify-center p-8">
-          <EmptyState
-            icon={<Box className="h-6 w-6" />}
-            title={t("geometry.emptyTitle")}
-            description={t("geometry.emptyDescription")}
-            actions={
-              activeDrawing && canAttachModel ? (
+          {activeDrawing && isDraftDrawing(activeDrawing) ? (
+            <div className="flex max-w-md flex-col items-center gap-4 rounded-xl border border-border-subtle bg-surface-chrome/90 p-6 text-center shadow-2xl">
+              <div className="flex items-center gap-2">
+                <span className="inline-flex h-9 w-9 items-center justify-center rounded-lg border border-border-control bg-surface-raised text-ink-secondary">
+                  <Box className="h-5 w-5" />
+                </span>
+                <span className="rounded bg-amber-500/15 px-2 py-0.5 font-mono text-[10px] font-semibold uppercase tracking-wide text-amber-300 ring-1 ring-amber-500/40">
+                  {t("drawings.draftBadge")}
+                </span>
+              </div>
+              <div className="space-y-1.5">
+                <h3 className="text-sm font-semibold text-ink-primary">
+                  {t("geometry.draftEmptyTitle")}
+                </h3>
+                <p className="text-xs leading-relaxed text-ink-muted">
+                  {t("geometry.draftEmptyDescription")}
+                </p>
+              </div>
+              <div className="w-full space-y-2 rounded-lg border border-border-subtle bg-surface-canvas/70 p-3 text-left text-[11px]">
+                <div className="flex items-center justify-between gap-2">
+                  <span className="text-ink-muted">
+                    {t("drawings.draftIdLabel")}
+                  </span>
+                  <div className="flex items-center gap-1.5">
+                    <code className="font-mono text-ink-primary">
+                      {activeDrawing.id}
+                    </code>
+                    <button
+                      type="button"
+                      title={t("drawings.copyDraftId")}
+                      onClick={() => {
+                        void navigator.clipboard
+                          ?.writeText(activeDrawing.id)
+                          .then(() => {
+                            setCopiedDraftId(true);
+                            window.setTimeout(
+                              () => setCopiedDraftId(false),
+                              1500,
+                            );
+                          });
+                      }}
+                      className="rounded p-1 text-ink-muted hover:bg-surface-raised hover:text-ink-primary"
+                    >
+                      {copiedDraftId ? (
+                        <Check className="h-3 w-3 text-emerald-400" />
+                      ) : (
+                        <Copy className="h-3 w-3" />
+                      )}
+                    </button>
+                  </div>
+                </div>
+                <div className="flex items-center justify-between gap-2">
+                  <span className="text-ink-muted">
+                    {t("drawings.mcpEndpointLabel")}
+                  </span>
+                  <span className="inline-flex items-center gap-1.5 font-mono text-ink-secondary">
+                    <span
+                      className={`h-1.5 w-1.5 rounded-full ${
+                        mcpEndpointUrl ? "bg-emerald-400" : "bg-neutral-500"
+                      }`}
+                    />
+                    {mcpEndpointUrl ?? "127.0.0.1:47891/mcp"}
+                  </span>
+                </div>
+              </div>
+              {canAttachModel && (
                 <Button
                   variant="primary"
                   onClick={() => onAttachModel3d(activeDrawing.id)}
@@ -505,9 +613,26 @@ export const GeometryViewport = forwardRef<
                   <Upload className="h-4 w-4" />
                   {t("geometry.attachButton")}
                 </Button>
-              ) : undefined
-            }
-          />
+              )}
+            </div>
+          ) : (
+            <EmptyState
+              icon={<Box className="h-6 w-6" />}
+              title={t("geometry.emptyTitle")}
+              description={t("geometry.emptyDescription")}
+              actions={
+                activeDrawing && canAttachModel ? (
+                  <Button
+                    variant="primary"
+                    onClick={() => onAttachModel3d(activeDrawing.id)}
+                  >
+                    <Upload className="h-4 w-4" />
+                    {t("geometry.attachButton")}
+                  </Button>
+                ) : undefined
+              }
+            />
+          )}
         </div>
       )}
 

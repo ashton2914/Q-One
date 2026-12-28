@@ -259,3 +259,89 @@ export function promoteDraftToOfficial(params: {
     ...(updatedBy !== undefined ? { updatedBy } : {}),
   };
 }
+
+export interface DraftSidebarState {
+  isDraft: boolean;
+  showDraftBadge: boolean;
+  canCreateAnnotset: boolean;
+  annotsetDisabledReason: "draft" | "no_2d" | "permission" | null;
+}
+
+/**
+ * Computes Draft badge visibility and annotset creation eligibility for a
+ * drawing item in `DrawingListSidebar`.
+ */
+export function getDraftSidebarState(
+  drawing: Pick<DrawingEntry, "status" | "archivePath"> | null | undefined,
+  canManageAnnotsets: boolean,
+): DraftSidebarState {
+  const isDraft = isDraftDrawing(drawing);
+  if (isDraft) {
+    return {
+      isDraft: true,
+      showDraftBadge: true,
+      canCreateAnnotset: false,
+      annotsetDisabledReason: "draft",
+    };
+  }
+  if (!canManageAnnotsets) {
+    return {
+      isDraft: false,
+      showDraftBadge: false,
+      canCreateAnnotset: false,
+      annotsetDisabledReason: "permission",
+    };
+  }
+  if (!drawing?.archivePath?.trim()) {
+    return {
+      isDraft: false,
+      showDraftBadge: false,
+      canCreateAnnotset: false,
+      annotsetDisabledReason: "no_2d",
+    };
+  }
+  return {
+    isDraft: false,
+    showDraftBadge: false,
+    canCreateAnnotset: true,
+    annotsetDisabledReason: null,
+  };
+}
+
+/**
+ * Computes whether the `MenuBar` breadcrumb should show the `DRAFT` badge.
+ */
+export function getBreadcrumbDraftState(
+  drawing: Pick<DrawingEntry, "status"> | null | undefined,
+): { showDraftBadge: boolean } {
+  return { showDraftBadge: isDraftDrawing(drawing) };
+}
+
+/**
+ * Clamps a 1-indexed page number within the updated drawing's page count.
+ */
+export function clampPageForUpdatedDrawing(
+  currentPage: number,
+  pageCount: number,
+): number {
+  if (!(pageCount >= 1)) return 1;
+  if (!Number.isFinite(currentPage) || currentPage < 1) return 1;
+  return Math.min(Math.floor(currentPage), Math.floor(pageCount));
+}
+
+/**
+ * Applies an incoming `mcp://draft-updated` `DrawingEntry` to an existing
+ * drawings array (updating in-place by `id` or appending if newly created).
+ */
+export function applyDraftUpdatedToDrawingList(
+  drawings: DrawingEntry[],
+  updatedDrawing: DrawingEntry,
+): DrawingEntry[] {
+  const idx = drawings.findIndex((d) => d.id === updatedDrawing.id);
+  if (idx === -1) {
+    return [...drawings, updatedDrawing];
+  }
+  const next = [...drawings];
+  next[idx] = updatedDrawing;
+  return next;
+}

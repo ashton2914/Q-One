@@ -1,10 +1,14 @@
 import { describe, expect, it } from "vitest";
 import type { DrawingEntry } from "../../types/project";
 import {
+  applyDraftUpdatedToDrawingList,
   canCreateAnnotsetOnDrawing,
   canPromoteDraftToOfficial,
+  clampPageForUpdatedDrawing,
   cloneOfficialToDraft,
   createBlankDraftDrawing,
+  getBreadcrumbDraftState,
+  getDraftSidebarState,
   isDraftDrawing,
   promoteDraftToOfficial,
 } from "../draftDrawings";
@@ -306,5 +310,75 @@ describe("draftDrawings", () => {
         nowIso: "2026-12-28T07:15:00Z",
       }),
     ).toThrow();
+  });
+
+  it("draft_drawing_displays_draft_badge_and_disables_annotset_creation", () => {
+    const draftWithPdf: DrawingEntry = {
+      id: "drw-draft-ui",
+      version: "Rev A",
+      filename: "bracket.pdf",
+      archivePath: "drawings/drw-draft-ui.pdf",
+      pageCount: 2,
+      status: "draft",
+      annotsets: [],
+      latestAnnotsetId: null,
+    };
+
+    const sidebarState = getDraftSidebarState(draftWithPdf, true);
+    expect(sidebarState).toEqual({
+      isDraft: true,
+      showDraftBadge: true,
+      canCreateAnnotset: false,
+      annotsetDisabledReason: "draft",
+    });
+
+    const breadcrumbState = getBreadcrumbDraftState(draftWithPdf);
+    expect(breadcrumbState).toEqual({ showDraftBadge: true });
+
+    const officialWithPdf: DrawingEntry = {
+      ...draftWithPdf,
+      status: "official",
+    };
+    expect(getDraftSidebarState(officialWithPdf, true)).toEqual({
+      isDraft: false,
+      showDraftBadge: false,
+      canCreateAnnotset: true,
+      annotsetDisabledReason: null,
+    });
+    expect(getBreadcrumbDraftState(officialWithPdf)).toEqual({
+      showDraftBadge: false,
+    });
+    expect(getBreadcrumbDraftState(null)).toEqual({ showDraftBadge: false });
+  });
+
+  it("draft_updated_event_clamps_current_page_within_new_page_count", () => {
+    expect(clampPageForUpdatedDrawing(5, 3)).toBe(3);
+    expect(clampPageForUpdatedDrawing(2, 3)).toBe(2);
+    expect(clampPageForUpdatedDrawing(0, 3)).toBe(1);
+    expect(clampPageForUpdatedDrawing(4, 0)).toBe(1);
+
+    const existingDraft = createBlankDraftDrawing({
+      id: "drw-1",
+      version: "Rev A",
+      nowIso: "2026-12-28T07:00:00Z",
+    });
+    const updatedDraft: DrawingEntry = {
+      ...existingDraft,
+      filename: "bracket.pdf",
+      archivePath: "drawings/drw-1.pdf",
+      pageCount: 3,
+      updatedAt: "2026-12-28T07:30:00Z",
+    };
+
+    const mergedExisting = applyDraftUpdatedToDrawingList(
+      [existingDraft],
+      updatedDraft,
+    );
+    expect(mergedExisting).toHaveLength(1);
+    expect(mergedExisting[0].pageCount).toBe(3);
+
+    const mergedCreated = applyDraftUpdatedToDrawingList([], updatedDraft);
+    expect(mergedCreated).toHaveLength(1);
+    expect(mergedCreated[0].id).toBe("drw-1");
   });
 });

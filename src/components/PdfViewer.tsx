@@ -21,6 +21,7 @@ import {
   ClipboardPaste,
   Copy,
   Crosshair,
+  FileText,
   Focus,
   GitCompareArrows,
   Grid3X3,
@@ -41,6 +42,7 @@ import {
   Star,
   TextCursor,
   Trash2,
+  Upload,
   X,
   ZoomIn,
   ZoomOut,
@@ -158,6 +160,14 @@ export interface PdfViewerProps {
   isActive?: boolean;
   enableKeyboardShortcuts?: boolean;
   readOnly?: boolean;
+  isDraft?: boolean;
+  mcpEndpointUrl?: string | null;
+  onAttachPdf?: (drawingId: string) => void;
+  onRegisterViewportCapture?: (
+    fn:
+      | (() => { pngBase64: string; width: number; height: number } | null)
+      | null,
+  ) => void;
   pdfBytes: Uint8Array | null;
   drawingId: string | null;
   drawingFilename: string | null;
@@ -1012,6 +1022,10 @@ export const PdfViewer = memo(function PdfViewer({
   isActive = true,
   enableKeyboardShortcuts = true,
   readOnly = false,
+  isDraft = false,
+  mcpEndpointUrl = null,
+  onAttachPdf,
+  onRegisterViewportCapture,
   pdfBytes,
   drawingId,
   drawingFilename: _drawingFilename,
@@ -1085,6 +1099,8 @@ export const PdfViewer = memo(function PdfViewer({
   });
   const tRef = useRef(t);
   tRef.current = t;
+  const [copiedDraftId, setCopiedDraftId] = useState(false);
+
   const containerRef = useRef<HTMLDivElement | null>(null);
   const pageElsRef = useRef<Map<number, HTMLDivElement>>(new Map());
   const appliedFitKeyRef = useRef<number>(0);
@@ -2034,6 +2050,40 @@ export const PdfViewer = memo(function PdfViewer({
     },
     [],
   );
+
+  useEffect(() => {
+    if (!onRegisterViewportCapture) return;
+    onRegisterViewportCapture(() => {
+      if (!pdfDoc) return null;
+      const pageEl =
+        pageElsRef.current.get(currentPage) ??
+        pageElsRef.current.values().next().value;
+      if (!pageEl) return null;
+      const canvases = Array.from(pageEl.querySelectorAll("canvas"));
+      const targetCanvas =
+        canvases.find(
+          (c) =>
+            c.width > 0 &&
+            c.height > 0 &&
+            !c.classList.contains("opacity-0") &&
+            window.getComputedStyle(c).opacity !== "0",
+        ) ?? canvases.find((c) => c.width > 0 && c.height > 0);
+      if (!targetCanvas) return null;
+      const dataUrl = targetCanvas.toDataURL("image/png");
+      const prefix = "data:image/png;base64,";
+      const pngBase64 = dataUrl.startsWith(prefix)
+        ? dataUrl.slice(prefix.length)
+        : dataUrl;
+      return {
+        pngBase64,
+        width: targetCanvas.width,
+        height: targetCanvas.height,
+      };
+    });
+    return () => {
+      onRegisterViewportCapture(null);
+    };
+  }, [onRegisterViewportCapture, pdfDoc, currentPage]);
 
   // Load PDF document and intrinsic sizes for all pages
   useEffect(() => {
@@ -4031,6 +4081,85 @@ export const PdfViewer = memo(function PdfViewer({
           },
         )}`}
       >
+        {isDraft && (!pdfBytes || pageCount === 0) && !pdfDoc && drawingId ? (
+          <div className="flex h-full items-center justify-center p-8">
+            <div className="flex max-w-md flex-col items-center gap-4 rounded-xl border border-border-subtle bg-surface-chrome/90 p-6 text-center shadow-2xl">
+              <div className="flex items-center gap-2">
+                <span className="inline-flex h-9 w-9 items-center justify-center rounded-lg border border-border-control bg-surface-raised text-ink-secondary">
+                  <FileText className="h-5 w-5" />
+                </span>
+                <span className="rounded bg-amber-500/15 px-2 py-0.5 font-mono text-[10px] font-semibold uppercase tracking-wide text-amber-300 ring-1 ring-amber-500/40">
+                  {t("drawings.draftBadge")}
+                </span>
+              </div>
+              <div className="space-y-1.5">
+                <h3 className="text-sm font-semibold text-ink-primary">
+                  {t("viewer.draftEmptyTitle")}
+                </h3>
+                <p className="text-xs leading-relaxed text-ink-muted">
+                  {t("viewer.draftEmptyDescription")}
+                </p>
+              </div>
+              <div className="w-full space-y-2 rounded-lg border border-border-subtle bg-surface-canvas/70 p-3 text-left text-[11px]">
+                <div className="flex items-center justify-between gap-2">
+                  <span className="text-ink-muted">
+                    {t("drawings.draftIdLabel")}
+                  </span>
+                  <div className="flex items-center gap-1.5">
+                    <code className="font-mono text-ink-primary">
+                      {drawingId}
+                    </code>
+                    <button
+                      type="button"
+                      title={t("drawings.copyDraftId")}
+                      onClick={() => {
+                        void navigator.clipboard
+                          ?.writeText(drawingId)
+                          .then(() => {
+                            setCopiedDraftId(true);
+                            window.setTimeout(
+                              () => setCopiedDraftId(false),
+                              1500,
+                            );
+                          });
+                      }}
+                      className="rounded p-1 text-ink-muted hover:bg-surface-raised hover:text-ink-primary"
+                    >
+                      {copiedDraftId ? (
+                        <Check className="h-3 w-3 text-emerald-400" />
+                      ) : (
+                        <Copy className="h-3 w-3" />
+                      )}
+                    </button>
+                  </div>
+                </div>
+                <div className="flex items-center justify-between gap-2">
+                  <span className="text-ink-muted">
+                    {t("drawings.mcpEndpointLabel")}
+                  </span>
+                  <span className="inline-flex items-center gap-1.5 font-mono text-ink-secondary">
+                    <span
+                      className={`h-1.5 w-1.5 rounded-full ${
+                        mcpEndpointUrl ? "bg-emerald-400" : "bg-neutral-500"
+                      }`}
+                    />
+                    {mcpEndpointUrl ?? "127.0.0.1:47891/mcp"}
+                  </span>
+                </div>
+              </div>
+              {onAttachPdf && !readOnly && (
+                <button
+                  type="button"
+                  onClick={() => onAttachPdf(drawingId)}
+                  className="inline-flex items-center gap-2 rounded-md bg-ink-primary px-3.5 py-2 text-xs font-medium text-surface-canvas transition-opacity hover:opacity-90"
+                >
+                  <Upload className="h-3.5 w-3.5" />
+                  {t("drawings.attach2dPdf")}
+                </button>
+              )}
+            </div>
+          </div>
+        ) : (
         <div className="mx-auto flex w-fit flex-col items-center gap-6">
           {pdfDoc &&
             pageSizes.map((size, idx) => (
@@ -4105,6 +4234,7 @@ export const PdfViewer = memo(function PdfViewer({
               />
             ))}
         </div>
+        )}
       </div>
     </div>
   );

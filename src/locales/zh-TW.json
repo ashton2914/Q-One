@@ -1557,5 +1557,21 @@
   "geometry.bgStyle_dots": "點陣",
   "preferences.display.geometryDisplayTitle": "3D 顯示",
   "preferences.display.geometryDisplayDesc": "自訂 3D 視埠的深淺色背景與底紋樣式。",
-  "geometry.bgStyle_solid": "純色"
+  "geometry.bgStyle_solid": "純色",
+  "drawings.draftBadge": "草稿",
+  "drawings.draftAnnotsetDisabledTooltip": "草稿狀態 — 升級為正式圖紙後才可建立標註集",
+  "drawings.promoteToOfficial": "升級為正式圖紙...",
+  "drawings.createDraftCopy": "建立草稿副本",
+  "drawings.newDrawingMenuAria": "新增圖紙選項",
+  "drawings.newOfficialDrawing": "新增圖紙（正式）",
+  "drawings.newDraftDrawing": "新增草稿圖紙",
+  "drawings.draftIdLabel": "草稿 ID",
+  "drawings.copyDraftId": "複製草稿 ID",
+  "drawings.mcpEndpointLabel": "MCP 端點",
+  "drawings.promoteConfirmTitle": "將草稿升級為正式圖紙",
+  "drawings.promoteConfirmMessage": "確定要將「{version}」升級為正式圖紙嗎？此操作不可逆，將把草稿原始碼工作區設為唯讀並初始化 Annotset 1。",
+  "geometry.draftEmptyTitle": "空白草稿 3D 工作區",
+  "geometry.draftEmptyDescription": "透過 MCP 連線的 AI 用戶端可直接向此草稿推送 3D 模型，您也可以手動附加 3D 檔案。",
+  "viewer.draftEmptyTitle": "空白草稿 2D 工作區",
+  "viewer.draftEmptyDescription": "透過 MCP 連線的 AI 用戶端可直接向此草稿推送 2D PDF 圖紙，您也可以手動附加 2D PDF。"
 }

@@ -1557,5 +1557,21 @@
   "geometry.bgStyle_dots": "Dots",
   "preferences.display.geometryDisplayTitle": "3D Display",
   "preferences.display.geometryDisplayDesc": "Configure the 3D viewport background theme and pattern.",
-  "geometry.bgStyle_solid": "Solid"
+  "geometry.bgStyle_solid": "Solid",
+  "drawings.draftBadge": "DRAFT",
+  "drawings.draftAnnotsetDisabledTooltip": "Draft — promote to Official to create Annotsets",
+  "drawings.promoteToOfficial": "Promote to Official...",
+  "drawings.createDraftCopy": "Create Draft Copy",
+  "drawings.newDrawingMenuAria": "Add drawing options",
+  "drawings.newOfficialDrawing": "New Drawing (Official)",
+  "drawings.newDraftDrawing": "New Draft Drawing",
+  "drawings.draftIdLabel": "Draft ID",
+  "drawings.copyDraftId": "Copy Draft ID",
+  "drawings.mcpEndpointLabel": "MCP Endpoint",
+  "drawings.promoteConfirmTitle": "Promote Draft to Official",
+  "drawings.promoteConfirmMessage": "Promote \"{version}\" to Official? This is one-way and will freeze its draft source workspace as read-only and initialize Annotset 1.",
+  "geometry.draftEmptyTitle": "Blank Draft 3D Workspace",
+  "geometry.draftEmptyDescription": "AI clients connected over MCP can push 3D CAD models directly to this Draft, or you can attach a 3D file manually.",
+  "viewer.draftEmptyTitle": "Blank Draft 2D Workspace",
+  "viewer.draftEmptyDescription": "AI clients connected over MCP can push 2D PDF drawings directly to this Draft, or you can attach a 2D PDF manually."
 }

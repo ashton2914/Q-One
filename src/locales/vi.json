@@ -1557,5 +1557,21 @@
   "geometry.bgStyle_dots": "Chấm bi",
   "preferences.display.geometryDisplayTitle": "Hiển thị 3D",
   "preferences.display.geometryDisplayDesc": "Cấu hình chủ đề nền và họa tiết của khung nhìn 3D.",
-  "geometry.bgStyle_solid": "Màu trơn"
+  "geometry.bgStyle_solid": "Màu trơn",
+  "drawings.draftBadge": "NHÁP",
+  "drawings.draftAnnotsetDisabledTooltip": "Bản nháp — chuyển sang chính thức để tạo bộ chú thích",
+  "drawings.promoteToOfficial": "Chuyển sang chính thức...",
+  "drawings.createDraftCopy": "Tạo bản sao nháp",
+  "drawings.newDrawingMenuAria": "Tùy chọn thêm bản vẽ",
+  "drawings.newOfficialDrawing": "Bản vẽ mới (Chính thức)",
+  "drawings.newDraftDrawing": "Bản vẽ nháp mới",
+  "drawings.draftIdLabel": "ID bản nháp",
+  "drawings.copyDraftId": "Sao chép ID bản nháp",
+  "drawings.mcpEndpointLabel": "Điểm cuối MCP",
+  "drawings.promoteConfirmTitle": "Chuyển bản nháp sang chính thức",
+  "drawings.promoteConfirmMessage": "Chuyển \"{version}\" sang chính thức? Thao tác này không thể hoàn tác, sẽ khóa không gian nguồn nháp ở chế độ chỉ đọc và khởi tạo Annotset 1.",
+  "geometry.draftEmptyTitle": "Không gian 3D nháp trống",
+  "geometry.draftEmptyDescription": "Các ứng dụng AI kết nối qua MCP có thể đẩy mô hình 3D trực tiếp vào bản nháp này, hoặc bạn có thể đính kèm tệp 3D thủ công.",
+  "viewer.draftEmptyTitle": "Không gian 2D nháp trống",
+  "viewer.draftEmptyDescription": "Các ứng dụng AI kết nối qua MCP có thể đẩy bản vẽ PDF 2D trực tiếp vào bản nháp này, hoặc bạn có thể đính kèm PDF 2D thủ công."
 }
