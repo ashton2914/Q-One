@@ -99,6 +99,25 @@ jobs:
       - name: Run Rust tests
         run: cargo test --manifest-path src-tauri/Cargo.toml
 
+      - name: Install OpenCASCADE & build cad-engine (macOS)
+        if: matrix.platform == 'macos-arm64'
+        run: |
+          brew install cmake opencascade
+          cmake -S sidecar/qone-cad-engine -B sidecar/qone-cad-engine/build -DCMAKE_BUILD_TYPE=Release
+          cmake --build sidecar/qone-cad-engine/build -j
+          node scripts/bundle-cad-engine.mjs
+
+      - name: Install OpenCASCADE & build cad-engine (Windows)
+        if: matrix.platform == 'windows-x64'
+        shell: pwsh
+        run: |
+          vcpkg install opencascade:x64-windows
+          $occtDir = "C:/vcpkg/installed/x64-windows"
+          cmake -S sidecar/qone-cad-engine -B sidecar/qone-cad-engine/build -DCMAKE_BUILD_TYPE=Release -DOpenCASCADE_DIR="$occtDir/share/opencascade"
+          cmake --build sidecar/qone-cad-engine/build --config Release -j
+          $env:OCCT_BIN_DIR = "$occtDir/bin"
+          node scripts/bundle-cad-engine.mjs
+
       - name: Build Tauri bundle (${{ matrix.target }})
         env:
           TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}

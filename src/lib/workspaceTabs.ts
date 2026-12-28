@@ -260,7 +260,16 @@ export function formatWorkspaceTabTitle(
     const annotset = tab.annotsetId
       ? (drawing.annotsets ?? []).find((a) => a.id === tab.annotsetId)
       : null;
-    const annotsetName = annotset?.name?.trim() || "Annotset 1";
+    if (!annotset) {
+      const versionLabel = drawing.version?.trim()
+        ? `Version: ${drawing.version.trim()}`
+        : drawing.filename?.trim() || fallbackModuleLabel;
+      return {
+        title: versionLabel,
+        tooltip: drawingLabel || versionLabel,
+      };
+    }
+    const annotsetName = annotset.name?.trim() || "Annotset 1";
     return {
       title: annotsetName,
       tooltip: `${drawingLabel} · ${annotsetName} · P${tab.currentPage}`,
@@ -440,6 +449,7 @@ export function restorePersistedTabsState(params: {
             ? "dimensions"
             : "drawings",
         drawingAnnotsetMode:
+          raw.drawingAnnotsetMode === "geometry" ||
           raw.drawingAnnotsetMode === "pages" ||
           raw.drawingAnnotsetMode === "grid" ||
           raw.drawingAnnotsetMode === "annotation" ||

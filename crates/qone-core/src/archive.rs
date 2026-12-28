@@ -81,6 +81,17 @@ pub fn validate_asset_archive_path(archive_path: &str) -> Result<(), String> {
     Ok(())
 }
 
+pub fn validate_model_archive_path(archive_path: &str) -> Result<(), String> {
+    if !archive_path.starts_with("models/")
+        || archive_path.contains("..")
+        || archive_path.contains('\\')
+        || archive_path.len() <= "models/".len()
+    {
+        return Err(format!("Invalid model archive path: '{}'", archive_path));
+    }
+    Ok(())
+}
+
 pub fn asset_extension_for_mime(mime_type: &str, filename: &str) -> Result<&'static str, String> {
     match mime_type.trim().to_ascii_lowercase().as_str() {
         "image/png" => Ok("png"),
@@ -143,6 +154,9 @@ fn write_zip_to_writer<W: Write + Seek>(
         .map_err(|e| format!("Failed to write project.json: {}", e))?;
 
     for drawing in &project.drawings {
+        if drawing.archive_path.trim().is_empty() {
+            continue;
+        }
         let bytes = &drawings_map[&drawing.id];
         zip_writer
             .start_file(
@@ -189,6 +203,9 @@ pub fn write_qone_atomic_with_password(
     }
 
     for drawing in &project.drawings {
+        if drawing.archive_path.trim().is_empty() {
+            continue;
+        }
         validate_archive_path(&drawing.archive_path)?;
         let bytes = drawings_map.get(&drawing.id).ok_or_else(|| {
             format!(
@@ -365,6 +382,9 @@ fn read_zip_archive<R: Read + Seek>(
 
     let mut drawings_map = HashMap::with_capacity(project.drawings.len());
     for drawing in &project.drawings {
+        if drawing.archive_path.trim().is_empty() {
+            continue;
+        }
         validate_archive_path(&drawing.archive_path)?;
         let mut pdf_bytes = Vec::new();
         {
@@ -509,12 +529,23 @@ pub fn read_qone_metadata_only(
         }
 
         for drawing in &project.drawings {
-            validate_archive_path(&drawing.archive_path)?;
-            if archive.index_for_name(&drawing.archive_path).is_none() {
-                return Err(format!(
-                    "Archive is missing drawing '{}'.",
-                    drawing.archive_path
-                ));
+            if !drawing.archive_path.trim().is_empty() {
+                validate_archive_path(&drawing.archive_path)?;
+                if archive.index_for_name(&drawing.archive_path).is_none() {
+                    return Err(format!(
+                        "Archive is missing drawing '{}'.",
+                        drawing.archive_path
+                    ));
+                }
+            }
+            if let Some(model) = &drawing.model3d {
+                validate_model_archive_path(&model.archive_path)?;
+                if archive.index_for_name(&model.archive_path).is_none() {
+                    return Err(format!(
+                        "Archive is missing 3D model '{}'.",
+                        model.archive_path
+                    ));
+                }
             }
         }
 
@@ -553,6 +584,7 @@ fn write_streaming_zip_to_writer<W: Write + Seek>(
     project: &ProjectData,
     dirty_drawings: &HashMap<String, Vec<u8>>,
     dirty_assets: &HashMap<String, Vec<u8>>,
+    dirty_model_paths: &HashMap<String, std::path::PathBuf>,
 ) -> Result<(), String> {
     let mut src_opt = source_archive;
     let mut zip_writer = ZipWriter::new(writer);
@@ -576,6 +608,9 @@ fn write_streaming_zip_to_writer<W: Write + Seek>(
         .large_file(true);
 
     for drawing in &project.drawings {
+        if drawing.archive_path.trim().is_empty() {
+            continue;
+        }
         zip_writer
             .start_file(&drawing.archive_path, stored_opts)
             .map_err(|e| format!("Failed to start drawing PDF entry: {}", e))?;
@@ -625,6 +660,71 @@ fn write_streaming_zip_to_writer<W: Write + Seek>(
         }
     }
 
+    for drawing in &project.drawings {
+        if let Some(model) = &drawing.model3d {
+            validate_model_archive_path(&model.archive_path)?;
+            zip_writer
+                .start_file(&model.archive_path, stored_opts)
+                .map_err(|e| format!("Failed to start 3D model entry: {}", e))?;
+            if let Some(model_path) = dirty_model_paths
+                .get(&model.archive_path)
+                .or_else(|| dirty_model_paths.get(&drawing.id))
+            {
+                let mut f = File::open(model_path).map_err(|e| {
+                    format!(
+                        "Failed to open cached 3D model '{}': {}",
+                        model_path.display(),
+                        e
+                    )
+                })?;
+                io::copy(&mut f, &mut zip_writer)
+                    .map_err(|e| format!("Failed to stream 3D model bytes: {}", e))?;
+            } else if let Some(src) = src_opt.as_deref_mut() {
+                let mut src_entry = src.by_name(&model.archive_path).map_err(|_| {
+                    format!(
+                        "Source archive is missing 3D model '{}' ({}).",
+                        model.filename, drawing.id
+                    )
+                })?;
+                io::copy(&mut src_entry, &mut zip_writer)
+                    .map_err(|e| format!("Failed to stream 3D model bytes: {}", e))?;
+            } else {
+                return Err(format!(
+                    "Missing cached 3D model '{}' ({}).",
+                    model.filename, drawing.id
+                ));
+            }
+
+            if let Some(qmesh_path) = &model.qmesh_archive_path {
+                validate_model_archive_path(qmesh_path)?;
+                if let Some(qmesh_disk_path) = dirty_model_paths.get(qmesh_path) {
+                    if qmesh_disk_path.is_file() {
+                        zip_writer
+                            .start_file(qmesh_path, stored_opts)
+                            .map_err(|e| format!("Failed to start qmesh entry: {}", e))?;
+                        let mut f = File::open(qmesh_disk_path).map_err(|e| {
+                            format!(
+                                "Failed to open cached qmesh '{}': {}",
+                                qmesh_disk_path.display(),
+                                e
+                            )
+                        })?;
+                        io::copy(&mut f, &mut zip_writer)
+                            .map_err(|e| format!("Failed to stream qmesh bytes: {}", e))?;
+                    }
+                } else if let Some(src) = src_opt.as_deref_mut() {
+                    if let Ok(mut src_entry) = src.by_name(qmesh_path) {
+                        zip_writer
+                            .start_file(qmesh_path, stored_opts)
+                            .map_err(|e| format!("Failed to start qmesh entry: {}", e))?;
+                        io::copy(&mut src_entry, &mut zip_writer)
+                            .map_err(|e| format!("Failed to stream qmesh bytes: {}", e))?;
+                    }
+                }
+            }
+        }
+    }
+
     zip_writer
         .finish()
         .map_err(|e| format!("Failed to finalize .qone archive: {}", e))?;
@@ -641,6 +741,29 @@ pub fn write_qone_atomic_streaming(
     dirty_assets: &HashMap<String, Vec<u8>>,
     target_password: Option<&str>,
 ) -> Result<(), String> {
+    let empty_models = HashMap::new();
+    write_qone_atomic_streaming_with_models(
+        target_path,
+        source_archive,
+        project,
+        dirty_drawings,
+        dirty_assets,
+        &empty_models,
+        target_password,
+    )
+}
+
+/// Atomically writes a `.qone` archive while streaming unchanged PDF/asset/3D-model entries
+/// directly from `source_archive` or on-disk model files (using ZIP64 `large_file(true)` + `Stored`).
+pub fn write_qone_atomic_streaming_with_models(
+    target_path: &Path,
+    source_archive: Option<(&Path, Option<&str>)>,
+    project: &ProjectData,
+    dirty_drawings: &HashMap<String, Vec<u8>>,
+    dirty_assets: &HashMap<String, Vec<u8>>,
+    dirty_model_paths: &HashMap<String, std::path::PathBuf>,
+    target_password: Option<&str>,
+) -> Result<(), String> {
     if project.schema_version != CURRENT_SCHEMA_VERSION {
         return Err(format!(
             "Unsupported project schema version: {}",
@@ -649,9 +772,15 @@ pub fn write_qone_atomic_streaming(
     }
 
     for drawing in &project.drawings {
+        if drawing.archive_path.trim().is_empty() {
+            continue;
+        }
         validate_archive_path(&drawing.archive_path)?;
         if let Some(bytes) = dirty_drawings.get(&drawing.id) {
             validate_pdf_bytes(bytes)?;
+        }
+        if let Some(model) = &drawing.model3d {
+            validate_model_archive_path(&model.archive_path)?;
         }
     }
 
@@ -688,6 +817,7 @@ pub fn write_qone_atomic_streaming(
                 project,
                 dirty_drawings,
                 dirty_assets,
+                dirty_model_paths,
             )?;
             zip_temp
                 .as_file_mut()
@@ -716,6 +846,7 @@ pub fn write_qone_atomic_streaming(
                 project,
                 dirty_drawings,
                 dirty_assets,
+                dirty_model_paths,
             )?;
         }
         Ok(())
@@ -949,6 +1080,9 @@ where
     let project = read_project_json_from_zip(&mut archive)?;
 
     for drawing in &project.drawings {
+        if drawing.archive_path.trim().is_empty() {
+            continue;
+        }
         validate_archive_path(&drawing.archive_path)?;
         let mut entry = archive.by_name(&drawing.archive_path).map_err(|_| {
             format!("Archive is missing drawing '{}'.", drawing.archive_path)
@@ -968,6 +1102,25 @@ where
             format!("Archive is missing asset '{}'.", asset.archive_path)
         })?;
         write_blob(&asset.archive_path, &mut entry)?;
+    }
+
+    for drawing in &project.drawings {
+        if let Some(model) = &drawing.model3d {
+            validate_model_archive_path(&model.archive_path)?;
+            {
+                let mut entry = archive.by_name(&model.archive_path).map_err(|_| {
+                    format!("Archive is missing 3D model '{}'.", model.archive_path)
+                })?;
+                write_blob(&model.archive_path, &mut entry)?;
+            }
+
+            if let Some(qmesh_path) = &model.qmesh_archive_path {
+                validate_model_archive_path(qmesh_path)?;
+                if let Ok(mut qmesh_entry) = archive.by_name(qmesh_path) {
+                    write_blob(qmesh_path, &mut qmesh_entry)?;
+                }
+            }
+        }
     }
 
     Ok(project)
@@ -1048,6 +1201,9 @@ where
         .map_err(|e| format!("Failed to write project.json: {}", e))?;
 
     for drawing in &project.drawings {
+        if drawing.archive_path.trim().is_empty() {
+            continue;
+        }
         validate_archive_path(&drawing.archive_path)?;
         let mut reader = open_blob(&drawing.archive_path)?;
         zip_writer
@@ -1071,6 +1227,39 @@ where
             .map_err(|e| format!("Failed to start asset entry: {}", e))?;
         io::copy(&mut reader, &mut zip_writer)
             .map_err(|e| format!("Failed to stream asset bytes: {}", e))?;
+    }
+
+    for drawing in &project.drawings {
+        if let Some(model) = &drawing.model3d {
+            validate_model_archive_path(&model.archive_path)?;
+            let mut reader = open_blob(&model.archive_path)?;
+            zip_writer
+                .start_file(
+                    &model.archive_path,
+                    SimpleFileOptions::default()
+                        .compression_method(CompressionMethod::Stored)
+                        .large_file(true),
+                )
+                .map_err(|e| format!("Failed to start 3D model entry: {}", e))?;
+            io::copy(&mut reader, &mut zip_writer)
+                .map_err(|e| format!("Failed to stream 3D model bytes: {}", e))?;
+
+            if let Some(qmesh_path) = &model.qmesh_archive_path {
+                validate_model_archive_path(qmesh_path)?;
+                if let Ok(mut qmesh_reader) = open_blob(qmesh_path) {
+                    zip_writer
+                        .start_file(
+                            qmesh_path,
+                            SimpleFileOptions::default()
+                                .compression_method(CompressionMethod::Stored)
+                                .large_file(true),
+                        )
+                        .map_err(|e| format!("Failed to start qmesh entry: {}", e))?;
+                    io::copy(&mut qmesh_reader, &mut zip_writer)
+                        .map_err(|e| format!("Failed to stream qmesh bytes: {}", e))?;
+                }
+            }
+        }
     }
 
     zip_writer
@@ -1248,6 +1437,7 @@ mod tests {
             page_count: 1,
             annotsets: vec![],
             latest_annotset_id: None,
+            model3d: None,
             created_by: None,
             created_at: None,
             updated_by: None,
@@ -1285,6 +1475,7 @@ mod tests {
             page_count: 1,
             annotsets: vec![],
             latest_annotset_id: None,
+            model3d: None,
             created_by: None,
             created_at: None,
             updated_by: None,
@@ -1344,6 +1535,7 @@ mod tests {
             page_count: 1,
             annotsets: vec![],
             latest_annotset_id: None,
+            model3d: None,
             created_by: None,
             created_at: None,
             updated_by: None,
@@ -1383,6 +1575,7 @@ mod tests {
             page_count: 1,
             annotsets: vec![],
             latest_annotset_id: None,
+            model3d: None,
             created_by: None,
             created_at: None,
             updated_by: None,
@@ -1414,5 +1607,137 @@ mod tests {
             read_qone_entry(&path, Some("pw-lazy"), "assets/ast-1.png").unwrap(),
             vec![9, 8, 7, 6]
         );
+    }
+
+    #[test]
+    fn archive_round_trip_with_model3d_and_saved_views() {
+        let dir = tempdir().unwrap();
+        let path = dir.path().join("model3d.qone");
+        let step_path = dir.path().join("bracket.step");
+        let step_bytes = b"ISO-10303-21;\nHEADER;\nENDSEC;\nDATA;\nENDSEC;\nEND-ISO-10303-21;\n";
+        std::fs::write(&step_path, step_bytes).unwrap();
+        let qmesh_bytes = b"QMESH1-MOCK-BINARY";
+        let qmesh_disk_path = dir.path().join("bracket.qmesh");
+        std::fs::write(&qmesh_disk_path, qmesh_bytes).unwrap();
+
+        let (mut project, mut drawings, _) = sample_project();
+        let mut pdf1 = b"%PDF-1.7\n".to_vec();
+        pdf1.resize(1024, b'P');
+        drawings.insert("drw-m1".to_string(), pdf1.clone());
+
+        let mut transforms = HashMap::new();
+        transforms.insert(
+            "node-2".to_string(),
+            crate::model::Model3dPartTransform {
+                position: [10.0, 0.0, -5.0],
+                quaternion: [0.0, 0.0, 0.0, 1.0],
+            },
+        );
+
+        project.drawings.push(crate::model::DrawingEntry {
+            id: "drw-m1".to_string(),
+            version: "A".to_string(),
+            filename: "bracket.pdf".to_string(),
+            archive_path: "drawings/drw-m1.pdf".to_string(),
+            page_count: 1,
+            annotsets: vec![],
+            latest_annotset_id: None,
+            model3d: Some(crate::model::Model3dAttachment {
+                filename: "bracket.step".to_string(),
+                archive_path: "models/drw-m1.step".to_string(),
+                format: "step".to_string(),
+                file_size: step_bytes.len() as u64,
+                sha256: Some("abc123".to_string()),
+                qmesh_archive_path: Some("models/drw-m1.qmesh".to_string()),
+                saved_views: vec![crate::model::Model3dSavedView {
+                    id: "view-1".to_string(),
+                    name: "Exploded Front".to_string(),
+                    created_at: "2026-12-28T00:00:00Z".to_string(),
+                    camera: crate::model::Model3dCameraState {
+                        position: [0.0, 0.0, 100.0],
+                        target: [0.0, 0.0, 0.0],
+                        up: [0.0, 1.0, 0.0],
+                        fov: Some(45.0),
+                        zoom: Some(1.0),
+                        projection: Some("orthographic".to_string()),
+                    },
+                    hidden_node_ids: vec!["node-3".to_string()],
+                    explode_factor: 0.65,
+                    part_transforms: transforms,
+                    section_plane: Some(crate::model::Model3dSectionPlane {
+                        enabled: true,
+                        axis: "x".to_string(),
+                        normal: [1.0, 0.0, 0.0],
+                        offset: 2.5,
+                        flipped: false,
+                    }),
+                }],
+            }),
+            created_by: None,
+            created_at: None,
+            updated_by: None,
+            updated_at: None,
+        });
+
+        let mut dirty_models = HashMap::new();
+        dirty_models.insert("drw-m1".to_string(), step_path);
+        dirty_models.insert("models/drw-m1.qmesh".to_string(), qmesh_disk_path);
+
+        write_qone_atomic_streaming_with_models(
+            &path,
+            None,
+            &project,
+            &drawings,
+            &HashMap::new(),
+            &dirty_models,
+            None,
+        )
+        .unwrap();
+
+        let (meta_proj, _) = read_qone_metadata_only(&path, None).unwrap();
+        let m = meta_proj.drawings[0].model3d.as_ref().unwrap();
+        assert_eq!(m.archive_path, "models/drw-m1.step");
+        assert_eq!(m.qmesh_archive_path.as_deref(), Some("models/drw-m1.qmesh"));
+        assert_eq!(m.saved_views.len(), 1);
+        assert_eq!(m.saved_views[0].explode_factor, 0.65);
+        assert_eq!(
+            read_qone_entry(&path, None, "models/drw-m1.step").unwrap(),
+            step_bytes
+        );
+        assert_eq!(
+            read_qone_entry(&path, None, "models/drw-m1.qmesh").unwrap(),
+            qmesh_bytes
+        );
+
+        // Empty drawing version (no 2D PDF, no 3D model) round-trips cleanly
+        let empty_path = dir.path().join("empty_version.qone");
+        let (mut empty_proj, _, _) = sample_project();
+        empty_proj.drawings.push(crate::model::DrawingEntry {
+            id: "drw-empty".to_string(),
+            version: "D".to_string(),
+            filename: String::new(),
+            archive_path: String::new(),
+            page_count: 0,
+            annotsets: vec![],
+            latest_annotset_id: None,
+            model3d: None,
+            created_by: None,
+            created_at: None,
+            updated_by: None,
+            updated_at: None,
+        });
+        write_qone_atomic_streaming_with_models(
+            &empty_path,
+            None,
+            &empty_proj,
+            &HashMap::new(),
+            &HashMap::new(),
+            &HashMap::new(),
+            None,
+        )
+        .unwrap();
+        let (empty_meta, _) = read_qone_metadata_only(&empty_path, None).unwrap();
+        assert_eq!(empty_meta.drawings[0].id, "drw-empty");
+        assert_eq!(empty_meta.drawings[0].archive_path, "");
     }
 }

@@ -2,13 +2,14 @@ import { memo, useEffect, useMemo, useRef, useState } from "react";
 import {
   ArrowDownAZ,
   ArrowUpZA,
+  Box,
   Check,
   ChevronDown,
   ChevronRight,
   ClipboardPaste,
   Copy,
   CopyPlus,
-  FilePlus2,
+  Eye,
   FileText,
   GripVertical,
   Layers,
@@ -46,10 +47,14 @@ export interface DrawingListSidebarProps {
   drawings: DrawingEntry[];
   activeDrawingId: string | null;
   activeAnnotsetId: string | null;
+  isViewingDrawingOnly?: boolean;
   latestDrawingId: string | null;
   dimCountByRevision: Map<string, number>;
   onUploadPdf: () => void;
+  onCreateDrawingVersion?: () => void;
+  onAttachPdfToDrawing?: (drawingId: string) => void;
   onSelectDrawing: (drawingId: string, revisionId?: string | null) => void;
+  onViewDrawing?: (drawingId: string) => void;
   onUpdateDrawingVersion: (drawingId: string, version: string) => void;
   onReorderDrawings: (orderedDrawingIds: string[]) => void;
   onMarkLatest: (drawingId: string) => void;
@@ -88,6 +93,8 @@ export interface DrawingListSidebarProps {
   canCollaborateAnnotset?: (revisionId: string) => boolean;
   canManageAnnotsetLifecycle?: (revisionId: string) => boolean;
   canManageDrawingLifecycle?: (drawingId: string) => boolean;
+  onAttachModel3d?: (drawingId: string) => void;
+  onRemoveModel3d?: (drawingId: string) => void;
 }
 
 export const DrawingListSidebar = memo(function DrawingListSidebar({
@@ -97,10 +104,14 @@ export const DrawingListSidebar = memo(function DrawingListSidebar({
   drawings,
   activeDrawingId,
   activeAnnotsetId,
+  isViewingDrawingOnly = false,
   latestDrawingId,
   dimCountByRevision,
   onUploadPdf,
+  onCreateDrawingVersion,
+  onAttachPdfToDrawing,
   onSelectDrawing,
+  onViewDrawing,
   onUpdateDrawingVersion,
   onReorderDrawings,
   onMarkLatest,
@@ -125,6 +136,8 @@ export const DrawingListSidebar = memo(function DrawingListSidebar({
   canCollaborateAnnotset,
   canManageAnnotsetLifecycle,
   canManageDrawingLifecycle,
+  onAttachModel3d,
+  onRemoveModel3d,
 }: DrawingListSidebarProps) {
   const { t } = useI18n();
   const lastAutoEditTokenRef = useRef<number | null>(null);
@@ -538,11 +551,11 @@ export const DrawingListSidebar = memo(function DrawingListSidebar({
             <button
               type="button"
               disabled={!canManageDrawings}
-              onClick={onUploadPdf}
+              onClick={onCreateDrawingVersion ?? onUploadPdf}
               className="flex w-full items-center justify-center gap-1.5 rounded-md border border-dashed border-neutral-700 bg-neutral-900/70 px-3 py-2 text-xs font-medium text-neutral-200 transition-colors hover:border-neutral-500 hover:bg-neutral-800 hover:text-white disabled:cursor-not-allowed disabled:opacity-40 disabled:hover:border-neutral-700 disabled:hover:bg-neutral-900/70"
             >
-              <FilePlus2 className="h-3.5 w-3.5" />
-              {t("drawings.uploadPdfDrawing")}
+              <Plus className="h-3.5 w-3.5" />
+              {t("drawings.newDrawingVersion")}
             </button>
 
             {drawings.length === 0 ? (
@@ -715,34 +728,44 @@ export const DrawingListSidebar = memo(function DrawingListSidebar({
                               </span>
                             )}
                           </div>
-                          <div
-                            title={drw.filename}
-                            className="mt-0.5 truncate pl-5 font-mono text-[10px] text-neutral-500"
-                          >
-                            {drw.filename}
-                          </div>
-                          <div className="mt-1 flex flex-wrap items-center gap-1.5 pl-5 font-mono text-[10px] text-neutral-400">
-                            <span>
-                              {t("drawings.pageCountShort", {
-                                count: drw.pageCount,
-                              })}
-                            </span>
-                            {revisions.length > 1 && (
-                              <>
-                                <span>·</span>
-                                <span
-                                  title={t("drawings.annotsetCount", {
-                                    count: revisions.length,
-                                  })}
-                                  className="inline-flex items-center gap-0.5 text-neutral-400"
-                                >
-                                  <Layers className="h-2.5 w-2.5 text-neutral-500" />
-                                  {t("drawings.annotsetCount", {
-                                    count: revisions.length,
-                                  })}
-                                </span>
-                              </>
-                            )}
+                          {drw.filename?.trim() && (
+                            <div
+                              title={drw.filename}
+                              className="mt-0.5 truncate pl-5 font-mono text-[10px] text-neutral-500"
+                            >
+                              {drw.filename}
+                            </div>
+                          )}
+                          {(() => {
+                            const has2d = Boolean(drw.archivePath?.trim());
+                            const hasMeta =
+                              has2d || revisions.length > 0 || isLatest;
+                            if (!hasMeta) return null;
+                            return (
+                              <div className="mt-1 flex flex-wrap items-center gap-1.5 pl-5 font-mono text-[10px] text-neutral-400">
+                                {has2d && (
+                                  <span>
+                                    {t("drawings.pageCountShort", {
+                                      count: drw.pageCount || 1,
+                                    })}
+                                  </span>
+                                )}
+                                {revisions.length > 1 && (
+                                  <>
+                                    {has2d && <span>·</span>}
+                                    <span
+                                      title={t("drawings.annotsetCount", {
+                                        count: revisions.length,
+                                      })}
+                                      className="inline-flex items-center gap-0.5 text-neutral-400"
+                                    >
+                                      <Layers className="h-2.5 w-2.5 text-neutral-500" />
+                                      {t("drawings.annotsetCount", {
+                                        count: revisions.length,
+                                      })}
+                                    </span>
+                                  </>
+                                )}
                             {isLatest ? (
                               <span className="ml-0.5 inline-flex items-center gap-0.5 rounded-full bg-amber-500/15 px-1.5 py-[1px] font-sans text-[9px] font-medium text-amber-300 ring-1 ring-amber-500/40">
                                 <Star className="h-2.5 w-2.5 fill-amber-400 text-amber-400" />
@@ -762,7 +785,9 @@ export const DrawingListSidebar = memo(function DrawingListSidebar({
                                 {t("drawings.setLatest")}
                               </button>
                             )}
-                          </div>
+                              </div>
+                            );
+                          })()}
                         </div>
 
                         <div className="flex shrink-0 items-center pr-0.5 text-neutral-500 transition-colors group-hover:text-neutral-200">
@@ -777,10 +802,62 @@ export const DrawingListSidebar = memo(function DrawingListSidebar({
                       {isExpanded && (
                         <div className="mt-1 ml-5 border-l border-neutral-800 pl-2.5 pb-0.5">
                           <ul className="space-y-1">
+                            <li>
+                              <div
+                                role="button"
+                                tabIndex={0}
+                                onClick={() => {
+                                  if (onViewDrawing) onViewDrawing(drw.id);
+                                  else onSelectDrawing(drw.id, null);
+                                }}
+                                onKeyDown={(e) => {
+                                  if (e.target !== e.currentTarget) return;
+                                  if (e.key === "Enter" || e.key === " ") {
+                                    e.preventDefault();
+                                    if (onViewDrawing) onViewDrawing(drw.id);
+                                    else onSelectDrawing(drw.id, null);
+                                  }
+                                }}
+                                className={`group/rev flex cursor-pointer items-center justify-between gap-1.5 rounded border px-2 py-1.5 text-[11px] transition-colors ${
+                                  isCurrent && isViewingDrawingOnly
+                                    ? "border-blue-500/50 bg-neutral-800/80 text-neutral-100"
+                                    : "border-neutral-800/70 bg-neutral-900/40 text-neutral-300 hover:border-neutral-700 hover:bg-neutral-800/50"
+                                }`}
+                              >
+                                <div className="flex min-w-0 items-center gap-1.5">
+                                  <Eye className="h-3 w-3 shrink-0 text-blue-400" />
+                                  <span className="truncate font-medium text-neutral-200">
+                                    {t("drawings.viewDrawing")}
+                                  </span>
+                                </div>
+                                <div className="flex shrink-0 items-center gap-1">
+                                  <span
+                                    className={`inline-flex items-center rounded px-1.5 py-[0.5px] font-mono text-[9px] font-semibold ring-1 ${
+                                      drw.archivePath?.trim()
+                                        ? "bg-emerald-500/15 text-emerald-300 ring-emerald-500/40"
+                                        : "bg-neutral-900/60 text-neutral-600 ring-neutral-800"
+                                    }`}
+                                  >
+                                    2D
+                                  </span>
+                                  <span
+                                    className={`inline-flex items-center rounded px-1.5 py-[0.5px] font-mono text-[9px] font-semibold ring-1 ${
+                                      drw.model3d
+                                        ? "bg-blue-500/15 text-blue-300 ring-blue-500/40"
+                                        : "bg-neutral-900/60 text-neutral-600 ring-neutral-800"
+                                    }`}
+                                  >
+                                    3D
+                                  </span>
+                                  <ChevronRight className="h-3 w-3 text-neutral-500 transition-transform group-hover/rev:translate-x-0.5 group-hover/rev:text-neutral-200" />
+                                </div>
+                              </div>
+                            </li>
                             {revisions.map((rev) => {
                               const isRevLatest = rev.id === latestRevId;
                               const isRevActive =
                                 isCurrent &&
+                                !isViewingDrawingOnly &&
                                 rev.id === activeAnnotsetId;
                               const isRevEditing =
                                 editingRevision?.drawingId === drw.id &&
@@ -1015,34 +1092,50 @@ export const DrawingListSidebar = memo(function DrawingListSidebar({
                           </ul>
 
                           <div className="mt-1.5 flex items-center gap-1.5">
-                            <button
-                              type="button"
-                              disabled={!canManageAnnotsets}
-                              title={t("drawings.newAnnotsetTooltip")}
-                              onClick={() =>
-                                onCreateBlankAnnotationRevision(drw.id)
-                              }
-                              className="flex flex-1 items-center justify-center gap-1 rounded border border-dashed border-neutral-800 bg-neutral-900/50 px-2 py-1 text-[10px] font-medium text-neutral-400 transition-colors hover:border-neutral-600 hover:bg-neutral-800/70 hover:text-neutral-100 disabled:cursor-not-allowed disabled:opacity-40"
-                            >
-                              <Plus className="h-3 w-3" />
-                              {t("drawings.newAnnotset")}
-                            </button>
-                            {copiedAnnotsetName && (
-                              <button
-                                type="button"
-                                disabled={!canManageAnnotsets}
-                                title={t("drawings.pasteAnnotsetTooltip", {
-                                  name: copiedAnnotsetName,
-                                })}
-                                onClick={() =>
-                                  onPasteAnnotationRevision(drw.id)
-                                }
-                                className="flex shrink-0 items-center justify-center gap-1 rounded border border-blue-500/40 bg-blue-500/10 px-2 py-1 text-[10px] font-medium text-blue-300 transition-colors hover:border-blue-400/60 hover:bg-blue-500/20 hover:text-blue-200 disabled:cursor-not-allowed disabled:opacity-40"
-                              >
-                                <ClipboardPaste className="h-3 w-3" />
-                                {t("drawings.paste")}
-                              </button>
-                            )}
+                            {(() => {
+                              const has2d = Boolean(drw.archivePath?.trim());
+                              const canCreateAnnotset = canManageAnnotsets && has2d;
+                              return (
+                                <>
+                                  <button
+                                    type="button"
+                                    disabled={!canCreateAnnotset}
+                                    title={
+                                      has2d
+                                        ? t("drawings.newAnnotsetTooltip")
+                                        : t("drawings.require2dForAnnotset")
+                                    }
+                                    onClick={() =>
+                                      onCreateBlankAnnotationRevision(drw.id)
+                                    }
+                                    className="flex flex-1 items-center justify-center gap-1 rounded border border-dashed border-neutral-800 bg-neutral-900/50 px-2 py-1 text-[10px] font-medium text-neutral-400 transition-colors hover:border-neutral-600 hover:bg-neutral-800/70 hover:text-neutral-100 disabled:cursor-not-allowed disabled:opacity-40"
+                                  >
+                                    <Plus className="h-3 w-3" />
+                                    {t("drawings.newAnnotset")}
+                                  </button>
+                                  {copiedAnnotsetName && (
+                                    <button
+                                      type="button"
+                                      disabled={!canCreateAnnotset}
+                                      title={
+                                        has2d
+                                          ? t("drawings.pasteAnnotsetTooltip", {
+                                              name: copiedAnnotsetName,
+                                            })
+                                          : t("drawings.require2dForAnnotset")
+                                      }
+                                      onClick={() =>
+                                        onPasteAnnotationRevision(drw.id)
+                                      }
+                                      className="flex shrink-0 items-center justify-center gap-1 rounded border border-blue-500/40 bg-blue-500/10 px-2 py-1 text-[10px] font-medium text-blue-300 transition-colors hover:border-blue-400/60 hover:bg-blue-500/20 hover:text-blue-200 disabled:cursor-not-allowed disabled:opacity-40"
+                                    >
+                                      <ClipboardPaste className="h-3 w-3" />
+                                      {t("drawings.paste")}
+                                    </button>
+                                  )}
+                                </>
+                              );
+                            })()}
                           </div>
                         </div>
                       )}
@@ -1209,7 +1302,14 @@ export const DrawingListSidebar = memo(function DrawingListSidebar({
                   <button
                     type="button"
                     role="menuitem"
-                    disabled={!canManageAnnotsets}
+                    disabled={
+                      !canManageAnnotsets || !Boolean(target.archivePath?.trim())
+                    }
+                    title={
+                      target.archivePath?.trim()
+                        ? undefined
+                        : t("drawings.require2dForAnnotset")
+                    }
                     onClick={() => {
                       setContextMenu(null);
                       ensureDrawingExpanded(target.id);
@@ -1255,7 +1355,14 @@ export const DrawingListSidebar = memo(function DrawingListSidebar({
               <button
                 type="button"
                 role="menuitem"
-                disabled={!canManageAnnotsets}
+                disabled={
+                  !canManageAnnotsets || !Boolean(target.archivePath?.trim())
+                }
+                title={
+                  target.archivePath?.trim()
+                    ? undefined
+                    : t("drawings.require2dForAnnotset")
+                }
                 onClick={() => {
                   setContextMenu(null);
                   ensureDrawingExpanded(target.id);
@@ -1266,6 +1373,61 @@ export const DrawingListSidebar = memo(function DrawingListSidebar({
                 <Plus className="h-3.5 w-3.5 text-neutral-400" />
                 {t("drawings.newAnnotset")}
               </button>
+              {onAttachPdfToDrawing && (
+                <>
+                  <div className="my-1 border-t border-neutral-800" />
+                  <button
+                    type="button"
+                    role="menuitem"
+                    disabled={!canDrwLifecycle}
+                    onClick={() => {
+                      setContextMenu(null);
+                      onAttachPdfToDrawing(target.id);
+                    }}
+                    className="flex w-full items-center gap-2 px-3 py-1.5 text-left text-neutral-200 hover:bg-neutral-800 hover:text-white disabled:cursor-not-allowed disabled:opacity-40"
+                  >
+                    <FileText className="h-3.5 w-3.5 text-emerald-400" />
+                    {target.archivePath?.trim()
+                      ? t("drawings.replace2dPdf")
+                      : t("drawings.attach2dPdf")}
+                  </button>
+                </>
+              )}
+              {onAttachModel3d && (
+                <>
+                  <div className="my-1 border-t border-neutral-800" />
+                  <button
+                    type="button"
+                    role="menuitem"
+                    disabled={!canDrwLifecycle}
+                    onClick={() => {
+                      setContextMenu(null);
+                      onAttachModel3d(target.id);
+                    }}
+                    className="flex w-full items-center gap-2 px-3 py-1.5 text-left text-neutral-200 hover:bg-neutral-800 hover:text-white disabled:cursor-not-allowed disabled:opacity-40"
+                  >
+                    <Box className="h-3.5 w-3.5 text-neutral-400" />
+                    {target.model3d
+                      ? t("drawings.replace3dModel")
+                      : t("drawings.attach3dModel")}
+                  </button>
+                  {target.model3d && onRemoveModel3d && (
+                    <button
+                      type="button"
+                      role="menuitem"
+                      disabled={!canDrwLifecycle}
+                      onClick={() => {
+                        setContextMenu(null);
+                        onRemoveModel3d(target.id);
+                      }}
+                      className="flex w-full items-center gap-2 px-3 py-1.5 text-left text-rose-400 hover:bg-rose-950/60 hover:text-rose-300 disabled:cursor-not-allowed disabled:opacity-40"
+                    >
+                      <Trash2 className="h-3.5 w-3.5" />
+                      {t("drawings.remove3dModel")}
+                    </button>
+                  )}
+                </>
+              )}
               <div className="my-1 border-t border-neutral-800" />
               <button
                 type="button"

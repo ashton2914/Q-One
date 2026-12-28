@@ -21,6 +21,7 @@ export interface PagesSidebarProps {
   pageGrids?: PageGridConfig[];
   annotationCount?: number;
   openDiscussionCount?: number;
+  allowedModes?: DrawingAnnotsetMode[];
   onSelectMode: (mode: DrawingAnnotsetMode) => void;
   onJumpToPage: (page: number) => void;
   onBackToDrawings?: () => void;
@@ -38,6 +39,7 @@ export function PagesSidebar({
   pageGrids,
   annotationCount,
   openDiscussionCount,
+  allowedModes,
   onSelectMode,
   onJumpToPage,
   onBackToDrawings,
@@ -157,6 +159,7 @@ export function PagesSidebar({
           <AnnotsetModeMenu
             activeMode="pages"
             onSelectMode={onSelectMode}
+            allowedModes={allowedModes}
             pageCount={pageCount}
             griddedPageCount={pageGrids?.length ?? 0}
             annotationCount={annotationCount}

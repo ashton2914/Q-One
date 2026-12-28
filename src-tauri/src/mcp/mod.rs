@@ -740,6 +740,7 @@ mod tests {
                     discussions: vec![],
                 }],
                 latest_annotset_id: Some("rev-1".to_string()),
+                model3d: None,
                 created_by: None,
                 created_at: None,
                 updated_by: None,
@@ -836,6 +837,7 @@ mod tests {
                 filename: "ack.pdf".to_string(),
                 archive_path: "drawings/drw-1.pdf".to_string(),
                 page_count: 1,
+                model3d: None,
                 annotsets: vec![Annotset {
                     id: "rev-1".to_string(),
                     name: "Annotset 1".to_string(),

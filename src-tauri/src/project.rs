@@ -24,6 +24,7 @@ pub struct OpenArchiveHandle {
 pub struct WindowProjectState {
     pub drawings: Arc<Mutex<HashMap<String, Vec<u8>>>>,
     pub assets: Arc<Mutex<HashMap<String, Vec<u8>>>>,
+    pub dirty_model_paths: Arc<Mutex<HashMap<String, PathBuf>>>,
     pub drawing_cache: Mutex<BoundedByteLru>,
     pub asset_cache: Mutex<BoundedByteLru>,
     pub open_archive: Mutex<Option<OpenArchiveHandle>>,
@@ -37,6 +38,7 @@ impl Default for WindowProjectState {
         Self {
             drawings: Arc::new(Mutex::new(HashMap::new())),
             assets: Arc::new(Mutex::new(HashMap::new())),
+            dirty_model_paths: Arc::new(Mutex::new(HashMap::new())),
             drawing_cache: Mutex::new(BoundedByteLru::new(DEFAULT_DRAWING_RAM_CACHE_BYTES)),
             asset_cache: Mutex::new(BoundedByteLru::new(DEFAULT_ASSET_RAM_CACHE_BYTES)),
             open_archive: Mutex::new(None),
@@ -181,6 +183,7 @@ pub struct OpenedProjectPayload {
 #[tauri::command]
 pub fn import_pdf(
     path: String,
+    drawing_id: Option<String>,
     window: tauri::WebviewWindow,
     state: tauri::State<'_, AppState>,
     registry: tauri::State<'_, crate::windows::WindowRegistry>,
@@ -196,7 +199,12 @@ pub fn import_pdf(
         .and_then(|n| n.to_str())
         .unwrap_or("drawing.pdf")
         .to_string();
-    let drawing_id = Uuid::new_v4().to_string();
+    let drawing_id = drawing_id
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(str::to_string)
+        .unwrap_or_else(|| Uuid::new_v4().to_string());
 
     {
         let mut guard = win_state
@@ -470,6 +478,14 @@ pub fn save_project_inner(
         guard.clone()
     };
 
+    let models_snapshot = {
+        let guard = state
+            .dirty_model_paths
+            .lock()
+            .map_err(|_| "Internal state lock poisoned.".to_string())?;
+        guard.clone()
+    };
+
     let mut lock_guard = state
         .active_lock
         .lock()
@@ -500,7 +516,7 @@ pub fn save_project_inner(
         if let Some(ref existing) = *lock_guard {
             existing.verify_ownership()?;
         }
-        write_qone_atomic_streaming(
+        write_qone_atomic_streaming_with_models(
             target_path,
             source_handle
                 .as_ref()
@@ -508,13 +524,14 @@ pub fn save_project_inner(
             &project,
             &snapshot,
             &assets_snapshot,
+            &models_snapshot,
             active_password.as_deref(),
         )?;
     } else {
         // First Save of a new project or Save As to a different file:
         // acquire lock on target first so we never overwrite a project open elsewhere.
         let new_lock = acquire_project_lock(target_path, false)?;
-        write_qone_atomic_streaming(
+        write_qone_atomic_streaming_with_models(
             target_path,
             source_handle
                 .as_ref()
@@ -522,6 +539,7 @@ pub fn save_project_inner(
             &project,
             &snapshot,
             &assets_snapshot,
+            &models_snapshot,
             active_password.as_deref(),
         )?;
         // Swap to the new lock (dropping and cleaning up the previous project's lock).
@@ -552,6 +570,9 @@ pub fn save_project_inner(
             guard.clear();
         }
         if let Ok(mut guard) = state.assets.lock() {
+            guard.clear();
+        }
+        if let Ok(mut guard) = state.dirty_model_paths.lock() {
             guard.clear();
         }
     }
@@ -650,6 +671,9 @@ pub fn open_project_inner(
         guard.clear();
     }
     if let Ok(mut guard) = state.assets.lock() {
+        guard.clear();
+    }
+    if let Ok(mut guard) = state.dirty_model_paths.lock() {
         guard.clear();
     }
     if let Ok(mut cache) = state.drawing_cache.lock() {
@@ -864,6 +888,7 @@ mod tests {
                     filename: "c_cover_asm.pdf".to_string(),
                     archive_path: "drawings/drw-1.pdf".to_string(),
                     page_count: 10,
+                    model3d: None,
                     annotsets: vec![
                         Annotset {
                             id: "rev-drw-1-1".to_string(),
@@ -949,6 +974,7 @@ mod tests {
                     page_count: 4,
                     annotsets: vec![],
                     latest_annotset_id: None,
+                    model3d: None,
                     created_by: None,
                     created_at: None,
                     updated_by: None,

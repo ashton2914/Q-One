@@ -36,6 +36,6 @@ pub fn build_router(state: Arc<ServerState>) -> Router {
         .route("/api/v1/ws", get(ws_handler))
         .fallback(webui::webui_fallback)
         .layer(cors)
-        .layer(DefaultBodyLimit::max(64 * 1024 * 1024))
+        .layer(DefaultBodyLimit::max(1024 * 1024 * 1024))
         .with_state(state)
 }

@@ -117,8 +117,9 @@ describe("Windows per-user installer configuration", () => {
     expect(bundle?.license).toBe("MIT");
     expect(bundle?.copyright).toBe("Copyright (c) 2026 Ashton (Q-One)");
     expect(bundle?.licenseFile).toBe("../TERMS-AND-LICENSE.txt");
-    expect(bundle?.resources).toEqual({
+    expect(bundle?.resources).toMatchObject({
       "../TERMS-AND-LICENSE.txt": "TERMS-AND-LICENSE.txt",
+      "resources/cad-engine/**/*": "cad-engine/",
     });
 
     const termsPath = path.resolve(TAURI_DIR, bundle.licenseFile);

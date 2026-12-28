@@ -1002,6 +1002,7 @@ mod tests {
                 filename: "housing.pdf".to_string(),
                 archive_path: "drawings/drw-1.pdf".to_string(),
                 page_count: 3,
+                model3d: None,
                 annotsets: vec![Annotset {
                     id: "rev-1".to_string(),
                     name: "Annotset 1".to_string(),

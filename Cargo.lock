@@ -3286,6 +3286,7 @@ dependencies = [
  "reqwest",
  "serde",
  "serde_json",
+ "sha2 0.10.9",
  "tauri",
  "tauri-build",
  "tauri-plugin-dialog",
@@ -3300,7 +3301,7 @@ dependencies = [
 
 [[package]]
 name = "qone-core"
-version = "0.3.2"
+version = "1.0.0"
 dependencies = [
  "argon2",
  "base64 0.22.1",
@@ -3319,7 +3320,7 @@ dependencies = [
 
 [[package]]
 name = "qone-server"
-version = "0.3.2"
+version = "1.0.0"
 dependencies = [
  "argon2",
  "axum",
@@ -4852,6 +4853,7 @@ dependencies = [
  "libc",
  "mio",
  "pin-project-lite",
+ "signal-hook-registry",
  "socket2",
  "tokio-macros",
  "windows-sys 0.61.2",

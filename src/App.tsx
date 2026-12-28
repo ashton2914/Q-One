@@ -1,6 +1,14 @@
 import { resolveMenuBarBreadcrumb } from "./lib/menuBreadcrumb";
 import { installWindowsSmoothWheel } from "./lib/smoothWheel";
 import { resolveWindowTitleLabel } from "./lib/windowTitle";
+import {
+  clearFinishedBackgroundTasks,
+  finishBackgroundTask,
+  restartBackgroundTask,
+  updateBackgroundTaskProgress,
+  upsertBackgroundTask,
+  type BackgroundTask,
+} from "./lib/backgroundTasks";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Util, getDocument, type PDFDocumentProxy } from "pdfjs-dist";
 import { listen } from "@tauri-apps/api/event";
@@ -26,6 +34,11 @@ import {
 import { DimensionSidebar } from "./components/DimensionSidebar";
 import { DiscussionSidebar } from "./components/DiscussionSidebar";
 import { DrawingListSidebar } from "./components/DrawingListSidebar";
+import { GeometrySidebar } from "./components/GeometrySidebar";
+import {
+  GeometryViewport,
+  type GeometryViewportHandle,
+} from "./components/GeometryViewport";
 import { GridSidebar } from "./components/GridSidebar";
 import { MeasurementWorkspace } from "./components/MeasurementWorkspace";
 import { MetrologyWorkspace } from "./components/MetrologyWorkspace";
@@ -78,12 +91,20 @@ import {
   type ServerUnitEnvelope,
 } from "./lib/serverSync";
 import {
+  attachDrawingModel3d,
+  cacheDrawingModel3dBlob,
+  cacheDrawingModel3dQmeshBlob,
+  cancelGeometryTask,
   checkForUpdates,
   clearRemoteCachedBlobs,
   downloadAvailableUpdate,
   getUpdateState,
   installDownloadedUpdate,
+  loadDrawingModel3dQmesh,
+  loadDrawingModel3dRaw,
   loadLocalWorkspaceState,
+  pickModel3dFile,
+  removeDrawingModel3d,
   removeRecentProjectSetting,
   saveLocalWorkspaceState,
   setRemoteBlobResolver,
@@ -91,6 +112,12 @@ import {
   subscribeUpdateState,
   upsertRecentProjectSetting,
 } from "./lib/tauriApi";
+import {
+  DEFAULT_GEOMETRY_DISPLAY_SETTINGS,
+  createSavedViewSnapshot,
+  normalizeGeometryDisplaySettings,
+} from "./lib/geometryState";
+import type { ParsedModelNode } from "./lib/qmeshParser";
 import {
   INITIAL_UPDATE_STATE,
   type UpdateStateSnapshot,
@@ -382,6 +409,7 @@ import type {
   MeasurementType,
   MetrologyDesign,
   MetrologySubModule,
+  Model3dAttachment,
   PageGridConfig,
   Part,
   PointGroup,
@@ -527,6 +555,7 @@ export default function App() {
   }, [drawingSidebarWidth]);
   const [drawingAnnotsetMode, setDrawingAnnotsetMode] =
     useState<DrawingAnnotsetMode>("annotation");
+  const [isViewingDrawingOnly, setIsViewingDrawingOnly] = useState(false);
   const [gridAddAxis, setGridAddAxis] = useState<"x" | "y" | null>(null);
   const [highlightedGridCell, setHighlightedGridCell] = useState<{
     page: number;
@@ -618,6 +647,7 @@ export default function App() {
   const [isPasswordSubmitting, setIsPasswordSubmitting] = useState(false);
   const [appSettings, setAppSettings] = useState<AppSettings>({
     pdfDisplay: { ...DEFAULT_PDF_DISPLAY_SETTINGS },
+    geometryDisplay: { ...DEFAULT_GEOMETRY_DISPLAY_SETTINGS },
     drawingSortMode: "custom",
     autoSaveEnabled: false,
     receivePreReleases: false,
@@ -1494,7 +1524,7 @@ export default function App() {
   const pageCount = activeDrawing?.pageCount ?? 1;
 
   const resolvedActiveRevisionId = useMemo(() => {
-    if (!activeDrawing) return null;
+    if (!activeDrawing || isViewingDrawingOnly) return null;
     const revisions = activeDrawing.annotsets ?? [];
     if (
       activeAnnotsetId &&
@@ -1503,7 +1533,7 @@ export default function App() {
       return activeAnnotsetId;
     }
     return resolveLatestAnnotsetId(activeDrawing);
-  }, [activeDrawing, activeAnnotsetId]);
+  }, [activeDrawing, activeAnnotsetId, isViewingDrawingOnly]);
 
   const activeAnnotset = useMemo(() => {
     if (!activeDrawing || !resolvedActiveRevisionId) return null;
@@ -1974,6 +2004,7 @@ export default function App() {
           : "drawings";
 
       const restoredReviewMode: DrawingAnnotsetMode =
+        ws?.drawingAnnotsetMode === "geometry" ||
         ws?.drawingAnnotsetMode === "pages" ||
         ws?.drawingAnnotsetMode === "grid" ||
         ws?.drawingAnnotsetMode === "annotation" ||
@@ -3557,6 +3588,112 @@ export default function App() {
     [project, selectedPartId, activePartId, activeDrawingId, markDirty],
   );
 
+  const handleCreateEmptyDrawingVersion = useCallback(
+    (partId: string) => {
+      if (!project) return;
+      const drawingId = crypto.randomUUID();
+      const newDrawing: DrawingEntry = {
+        id: drawingId,
+        version: "",
+        filename: "",
+        archivePath: "",
+        pageCount: 0,
+        annotsets: [],
+        latestAnnotsetId: undefined,
+        model3d: null,
+      };
+      setProject((prev) => {
+        if (!prev) return prev;
+        return {
+          ...prev,
+          drawings: [...prev.drawings, newDrawing],
+          parts: prev.parts.map((p) =>
+            p.id === partId
+              ? { ...p, drawingIds: [...p.drawingIds, drawingId] }
+              : p,
+          ),
+        };
+      });
+      setExpandedDrawingIds((prev) =>
+        prev.includes(drawingId) ? prev : [...prev, drawingId],
+      );
+      if (activePartId === partId) {
+        drawingLoadSeqRef.current += 1;
+        setActiveDrawingId(drawingId);
+        setActiveAnnotsetId(null);
+        setIsViewingDrawingOnly(true);
+        setPdfBytes(null);
+        setCurrentPage(1);
+        setSelectedDimensionId(null);
+        setPlacingDimensionId(null);
+        autoEditVersionTokenRef.current += 1;
+        setAutoEditDrawingVersionRequest({
+          drawingId,
+          token: autoEditVersionTokenRef.current,
+        });
+      }
+      markDirty();
+    },
+    [project, activePartId, markDirty],
+  );
+
+  const handleAttachPdfToDrawing = useCallback(
+    async (drawingId: string) => {
+      if (!project) return;
+      try {
+        const path = await pickPdfFile({
+          title: t("dialog.openPdfTitle"),
+          filterName: t("dialog.openPdfFilter"),
+        });
+        if (!path) return;
+        const imported = await importPdf(path, drawingId);
+        const archivePath = `drawings/${drawingId}.pdf`;
+        if (remoteSession) {
+          const putRes = await remoteSession.client.call("project.putBlob", {
+            projectId: remoteSession.projectSummary.id,
+            archivePath,
+            bytesBase64: toBase64(imported.pdfBytes),
+            partId: activePartId ?? undefined,
+          });
+          if (putRes.status !== 200) {
+            throw new Error(
+              putRes.error ?? "Failed to upload drawing PDF to server.",
+            );
+          }
+        }
+        setProject((prev) => {
+          if (!prev) return prev;
+          return {
+            ...prev,
+            drawings: prev.drawings.map((d) =>
+              d.id === drawingId
+                ? {
+                    ...d,
+                    filename: imported.filename,
+                    archivePath,
+                    pageCount: 1,
+                  }
+                : d,
+            ),
+          };
+        });
+        if (activeDrawingId === drawingId) {
+          drawingLoadSeqRef.current += 1;
+          setPdfBytes(imported.pdfBytes);
+          setCurrentPage(1);
+          setSelectedDimensionId(null);
+          setPlacingDimensionId(null);
+          setFitRequestKey((k) => k + 1);
+        }
+        markDirty();
+        showStatus("info", `Attached "${imported.filename}"`);
+      } catch (err) {
+        showStatus("error", err instanceof Error ? err.message : String(err));
+      }
+    },
+    [project, activeDrawingId, activePartId, remoteSession, markDirty, showStatus, t],
+  );
+
   const handleAttachPdf = useCallback(
     async (partId: string, options?: { autoEditVersion?: boolean }) => {
       if (!project) return;
@@ -3567,19 +3704,14 @@ export default function App() {
         });
         if (!path) return;
         const imported = await importPdf(path);
-        const defaultRevId = makeDefaultAnnotsetId(
-          imported.drawingId,
-        );
         const newDrawing = {
           id: imported.drawingId,
           version: "",
           filename: imported.filename,
           archivePath: `drawings/${imported.drawingId}.pdf`,
           pageCount: 1,
-          annotsets: [
-            createAnnotset("Annotset 1", defaultRevId),
-          ],
-          latestAnnotsetId: defaultRevId,
+          annotsets: [],
+          latestAnnotsetId: undefined,
         };
         if (remoteSession) {
           const putRes = await remoteSession.client.call("project.putBlob", {
@@ -3607,7 +3739,8 @@ export default function App() {
         if (activePartId === partId) {
           drawingLoadSeqRef.current += 1;
           setActiveDrawingId(imported.drawingId);
-          setActiveAnnotsetId(defaultRevId);
+          setActiveAnnotsetId(null);
+          setIsViewingDrawingOnly(true);
           setPdfBytes(imported.pdfBytes);
           setCurrentPage(1);
           setSelectedDimensionId(null);
@@ -3752,6 +3885,540 @@ export default function App() {
       setDrawingAnnotsetMode(nextMode);
     },
     [editingDimensionId, placingDimensionId],
+  );
+
+  const geometryViewportRef = useRef<GeometryViewportHandle | null>(null);
+  const [geometryNodes, setGeometryNodes] = useState<ParsedModelNode[]>([]);
+  const [geometrySelectedNodeIds, setGeometrySelectedNodeIds] = useState<
+    string[]
+  >([]);
+  const [geometryHiddenNodeIds, setGeometryHiddenNodeIds] = useState<string[]>(
+    [],
+  );
+  const [backgroundTasks, setBackgroundTasks] = useState<BackgroundTask[]>([]);
+  const taskCancelHandlersRef = useRef<Map<string, () => void>>(new Map());
+  const taskCheckpointsRef = useRef<
+    Map<
+      string,
+      {
+        drawingId: string;
+        filePath: string;
+        basename: string;
+        attachment?: Model3dAttachment;
+        uploadedRaw?: boolean;
+        uploadedQmesh?: boolean;
+      }
+    >
+  >(new Map());
+
+  useEffect(() => {
+    setGeometryNodes([]);
+    setGeometrySelectedNodeIds([]);
+    setGeometryHiddenNodeIds([]);
+  }, [activeDrawingId]);
+
+  useEffect(() => {
+    let unlisten: (() => void) | null = null;
+    void listen<{
+      drawingId: string;
+      taskId?: string | null;
+      stage: string;
+      progress: number;
+      message: string;
+    }>("geometry:parse-progress", (event) => {
+      const { taskId, stage, progress, message } = event.payload;
+      if (!taskId) return;
+      const totalSteps = remoteSession ? 4 : 2;
+      const stepNum =
+        stage === "copying" ? 1 : stage === "ready" ? 2 : 2;
+      const formattedDetail = message
+        ? `[${stepNum}/${totalSteps}] ${message}`
+        : undefined;
+      setBackgroundTasks((prev) =>
+        updateBackgroundTaskProgress(prev, taskId, progress, formattedDetail),
+      );
+    }).then((fn) => {
+      unlisten = fn;
+    });
+    return () => {
+      unlisten?.();
+    };
+  }, [remoteSession]);
+
+  const handleCancelBackgroundTask = useCallback(
+    (taskId: string) => {
+      const cancelFn = taskCancelHandlersRef.current.get(taskId);
+      cancelFn?.();
+      taskCancelHandlersRef.current.delete(taskId);
+      taskCheckpointsRef.current.delete(taskId);
+      setBackgroundTasks((prev) =>
+        finishBackgroundTask(prev, taskId, "cancelled", t("tasks.cancelled")),
+      );
+    },
+    [t],
+  );
+
+  const handleClearFinishedTasks = useCallback(() => {
+    setBackgroundTasks((prev) => {
+      const next = clearFinishedBackgroundTasks(prev);
+      const keepIds = new Set(next.map((task) => task.id));
+      for (const key of taskCheckpointsRef.current.keys()) {
+        if (!keepIds.has(key)) {
+          taskCheckpointsRef.current.delete(key);
+        }
+      }
+      return next;
+    });
+  }, []);
+
+  const runAttachModelTask = useCallback(
+    (
+      taskId: string,
+      checkpoint: {
+        drawingId: string;
+        filePath: string;
+        basename: string;
+        attachment?: Model3dAttachment;
+        uploadedRaw?: boolean;
+        uploadedQmesh?: boolean;
+      },
+    ) => {
+      let cancelled = false;
+      taskCancelHandlersRef.current.set(taskId, () => {
+        cancelled = true;
+        void cancelGeometryTask(taskId).catch(() => {});
+      });
+
+      const totalSteps = remoteSession ? 4 : 2;
+
+      void (async () => {
+        try {
+          let attachment = checkpoint.attachment;
+          if (!attachment) {
+            attachment = await attachDrawingModel3d(
+              checkpoint.drawingId,
+              checkpoint.filePath,
+              taskId,
+            );
+            checkpoint.attachment = attachment;
+          }
+
+          if (cancelled) {
+            await removeDrawingModel3d(checkpoint.drawingId).catch(() => {});
+            return;
+          }
+
+          if (remoteSession) {
+            if (!checkpoint.uploadedRaw) {
+              const mb = (attachment.fileSize / (1024 * 1024)).toFixed(1);
+              setBackgroundTasks((prev) =>
+                updateBackgroundTaskProgress(
+                  prev,
+                  taskId,
+                  0.9,
+                  `[3/${totalSteps}] ${t("tasks.uploadingModel")} (${mb} MB)`,
+                ),
+              );
+              const rawBuf = await loadDrawingModel3dRaw(
+                checkpoint.drawingId,
+                attachment.archivePath,
+                attachment.sha256,
+              );
+              if (cancelled) {
+                await removeDrawingModel3d(checkpoint.drawingId).catch(() => {});
+                return;
+              }
+              const putRes = await remoteSession.client.call(
+                "project.putBlob",
+                {
+                  projectId: remoteSession.projectSummary.id,
+                  archivePath: attachment.archivePath,
+                  bytesBase64: toBase64(new Uint8Array(rawBuf)),
+                  partId: activePartId ?? undefined,
+                },
+              );
+              if (putRes.status !== 200) {
+                throw new Error(
+                  putRes.error ?? "Failed to upload 3D model to server.",
+                );
+              }
+              checkpoint.uploadedRaw = true;
+            }
+
+            if (cancelled) {
+              await removeDrawingModel3d(checkpoint.drawingId).catch(() => {});
+              return;
+            }
+
+            if (attachment.qmeshArchivePath && !checkpoint.uploadedQmesh) {
+              setBackgroundTasks((prev) =>
+                updateBackgroundTaskProgress(
+                  prev,
+                  taskId,
+                  0.95,
+                  `[4/${totalSteps}] ${t("tasks.uploadingCache")}`,
+                ),
+              );
+              const qmeshBuf = await loadDrawingModel3dQmesh(
+                checkpoint.drawingId,
+                attachment.archivePath,
+                attachment.sha256,
+                attachment.qmeshArchivePath,
+              );
+              if (cancelled) {
+                await removeDrawingModel3d(checkpoint.drawingId).catch(() => {});
+                return;
+              }
+              const qPutRes = await remoteSession.client.call(
+                "project.putBlob",
+                {
+                  projectId: remoteSession.projectSummary.id,
+                  archivePath: attachment.qmeshArchivePath,
+                  bytesBase64: toBase64(new Uint8Array(qmeshBuf)),
+                  partId: activePartId ?? undefined,
+                },
+              );
+              if (qPutRes.status !== 200) {
+                throw new Error(
+                  qPutRes.error ?? "Failed to upload 3D qmesh cache to server.",
+                );
+              }
+              checkpoint.uploadedQmesh = true;
+            }
+          }
+
+          if (cancelled) {
+            await removeDrawingModel3d(checkpoint.drawingId).catch(() => {});
+            return;
+          }
+
+          setProject((prev) => {
+            if (!prev) return prev;
+            return {
+              ...prev,
+              drawings: prev.drawings.map((d) =>
+                d.id === checkpoint.drawingId
+                  ? { ...d, model3d: attachment }
+                  : d,
+              ),
+            };
+          });
+          markDirty();
+          taskCheckpointsRef.current.delete(taskId);
+          setBackgroundTasks((prev) =>
+            finishBackgroundTask(
+              prev,
+              taskId,
+              "completed",
+              t("tasks.completed"),
+            ),
+          );
+          showStatus(
+            "info",
+            t("geometry.attachedSuccess", { name: attachment.filename }),
+          );
+        } catch (err) {
+          const msg = err instanceof Error ? err.message : String(err);
+          if (cancelled || msg.includes("Task cancelled")) {
+            taskCheckpointsRef.current.delete(taskId);
+            await removeDrawingModel3d(checkpoint.drawingId).catch(() => {});
+            setBackgroundTasks((prev) =>
+              finishBackgroundTask(
+                prev,
+                taskId,
+                "cancelled",
+                t("tasks.cancelled"),
+              ),
+            );
+          } else {
+            // Preserve checkpoint so the user can retry from the exact failed step
+            setBackgroundTasks((prev) =>
+              finishBackgroundTask(prev, taskId, "failed", msg, Date.now(), true),
+            );
+            showStatus("error", msg);
+          }
+        } finally {
+          taskCancelHandlersRef.current.delete(taskId);
+        }
+      })();
+    },
+    [remoteSession, activePartId, markDirty, showStatus, t],
+  );
+
+  const handleRetryBackgroundTask = useCallback(
+    (taskId: string) => {
+      const checkpoint = taskCheckpointsRef.current.get(taskId);
+      if (!checkpoint) return;
+      const resumeProgress = checkpoint.uploadedRaw
+        ? 0.95
+        : checkpoint.attachment
+          ? 0.88
+          : 0.02;
+      setBackgroundTasks((prev) =>
+        restartBackgroundTask(
+          prev,
+          taskId,
+          resumeProgress,
+          t("tasks.resuming"),
+        ),
+      );
+      runAttachModelTask(taskId, checkpoint);
+    },
+    [runAttachModelTask, t],
+  );
+
+  const handleAttachModel3d = useCallback(
+    async (drawingId: string) => {
+      const filePath = await pickModel3dFile();
+      if (!filePath) return;
+
+      const basename = filePath.split(/[/\\]/).pop() || filePath;
+      const taskId = crypto.randomUUID();
+      const checkpoint = {
+        drawingId,
+        filePath,
+        basename,
+      };
+      taskCheckpointsRef.current.set(taskId, checkpoint);
+
+      const now = Date.now();
+      const totalSteps = remoteSession ? 4 : 2;
+      setBackgroundTasks((prev) =>
+        upsertBackgroundTask(prev, {
+          id: taskId,
+          title: t("tasks.importingModel", { name: basename }),
+          detail: `[1/${totalSteps}] ${t("geometry.loadingModel")}`,
+          progress: 0.02,
+          status: "running",
+          cancellable: true,
+          createdAt: now,
+          updatedAt: now,
+        }),
+      );
+
+      runAttachModelTask(taskId, checkpoint);
+    },
+    [remoteSession, runAttachModelTask, t],
+  );
+
+  const handleRemoveModel3d = useCallback(
+    async (drawingId: string) => {
+      const target = project?.drawings.find((d) => d.id === drawingId);
+      if (!target?.model3d) return;
+      const ok = await confirmAction(
+        t("geometry.removeConfirm", { name: target.model3d.filename }),
+        {
+          title: t("drawings.remove3dModel"),
+          kind: "warning",
+        },
+      );
+      if (!ok) return;
+      await removeDrawingModel3d(drawingId);
+      setProject((prev) => {
+        if (!prev) return prev;
+        return {
+          ...prev,
+          drawings: prev.drawings.map((d) =>
+            d.id === drawingId ? { ...d, model3d: null } : d,
+          ),
+        };
+      });
+      markDirty();
+      showStatus("info", t("geometry.removedSuccess"));
+    },
+    [project?.drawings, markDirty, showStatus, t],
+  );
+
+  const ensureRemoteModelBlobCached = useCallback(
+    async (drawing: DrawingEntry) => {
+      if (!remoteSession || !drawing.model3d) return;
+      const pid = remoteSession.projectSummary.id;
+      try {
+        if (drawing.model3d.qmeshArchivePath) {
+          const qRes = await remoteSession.client.call<{ bytesBase64: string }>(
+            "project.getBlob",
+            {
+              projectId: pid,
+              archivePath: drawing.model3d.qmeshArchivePath,
+            },
+          );
+          if (qRes.status === 200 && qRes.result) {
+            await cacheDrawingModel3dQmeshBlob(
+              drawing.id,
+              drawing.model3d.qmeshArchivePath,
+              drawing.model3d.sha256,
+              fromBase64(qRes.result.bytesBase64),
+            );
+            return;
+          }
+        }
+        const bRes = await remoteSession.client.call<{ bytesBase64: string }>(
+          "project.getBlob",
+          {
+            projectId: pid,
+            archivePath: drawing.model3d.archivePath,
+          },
+        );
+        if (bRes.status === 200 && bRes.result) {
+          await cacheDrawingModel3dBlob(
+            drawing.id,
+            drawing.model3d.archivePath,
+            drawing.model3d.sha256,
+            fromBase64(bRes.result.bytesBase64),
+          );
+        }
+      } catch {
+        // Ignore if already cached locally or not yet pushed to server
+      }
+    },
+    [remoteSession],
+  );
+
+  const handleQmeshBackfilled = useCallback(
+    (drawingId: string, qmeshArchivePath: string, qmeshBuf: ArrayBuffer) => {
+      setProject((prev) => {
+        if (!prev) return prev;
+        return {
+          ...prev,
+          drawings: prev.drawings.map((d) =>
+            d.id === drawingId && d.model3d
+              ? {
+                  ...d,
+                  model3d: {
+                    ...d.model3d,
+                    qmeshArchivePath,
+                  },
+                }
+              : d,
+          ),
+        };
+      });
+      markDirty();
+      if (remoteSession) {
+        void remoteSession.client
+          .call("project.putBlob", {
+            projectId: remoteSession.projectSummary.id,
+            archivePath: qmeshArchivePath,
+            bytesBase64: toBase64(new Uint8Array(qmeshBuf)),
+            partId: activePartId ?? undefined,
+          })
+          .catch(() => {});
+      }
+    },
+    [remoteSession, activePartId, markDirty],
+  );
+
+  const handleSaveNewGeometryView = useCallback(
+    (name: string) => {
+      if (!activeDrawingId) return;
+      const snapshot = geometryViewportRef.current?.captureViewState();
+      if (!snapshot) return;
+      const view = createSavedViewSnapshot(crypto.randomUUID(), name, snapshot);
+      setProject((prev) => {
+        if (!prev) return prev;
+        return {
+          ...prev,
+          drawings: prev.drawings.map((d) =>
+            d.id === activeDrawingId && d.model3d
+              ? {
+                  ...d,
+                  model3d: {
+                    ...d.model3d,
+                    savedViews: [...(d.model3d.savedViews ?? []), view],
+                  },
+                }
+              : d,
+          ),
+        };
+      });
+      markDirty();
+    },
+    [activeDrawingId, markDirty],
+  );
+
+  const handleUpdateGeometryView = useCallback(
+    (viewId: string) => {
+      if (!activeDrawingId) return;
+      const snapshot = geometryViewportRef.current?.captureViewState();
+      if (!snapshot) return;
+      setProject((prev) => {
+        if (!prev) return prev;
+        return {
+          ...prev,
+          drawings: prev.drawings.map((d) =>
+            d.id === activeDrawingId && d.model3d
+              ? {
+                  ...d,
+                  model3d: {
+                    ...d.model3d,
+                    savedViews: (d.model3d.savedViews ?? []).map((v) =>
+                      v.id === viewId
+                        ? createSavedViewSnapshot(v.id, v.name, snapshot, v.createdAt)
+                        : v,
+                    ),
+                  },
+                }
+              : d,
+          ),
+        };
+      });
+      markDirty();
+    },
+    [activeDrawingId, markDirty],
+  );
+
+  const handleRenameGeometryView = useCallback(
+    (viewId: string, name: string) => {
+      if (!activeDrawingId) return;
+      setProject((prev) => {
+        if (!prev) return prev;
+        return {
+          ...prev,
+          drawings: prev.drawings.map((d) =>
+            d.id === activeDrawingId && d.model3d
+              ? {
+                  ...d,
+                  model3d: {
+                    ...d.model3d,
+                    savedViews: (d.model3d.savedViews ?? []).map((v) =>
+                      v.id === viewId ? { ...v, name } : v,
+                    ),
+                  },
+                }
+              : d,
+          ),
+        };
+      });
+      markDirty();
+    },
+    [activeDrawingId, markDirty],
+  );
+
+  const handleDeleteGeometryView = useCallback(
+    (viewId: string) => {
+      if (!activeDrawingId) return;
+      setProject((prev) => {
+        if (!prev) return prev;
+        return {
+          ...prev,
+          drawings: prev.drawings.map((d) =>
+            d.id === activeDrawingId && d.model3d
+              ? {
+                  ...d,
+                  model3d: {
+                    ...d.model3d,
+                    savedViews: (d.model3d.savedViews ?? []).filter(
+                      (v) => v.id !== viewId,
+                    ),
+                  },
+                }
+              : d,
+          ),
+        };
+      });
+      markDirty();
+    },
+    [activeDrawingId, markDirty],
   );
 
   // Esc cancels grid line placement mode
@@ -4271,6 +4938,10 @@ export default function App() {
         showStatus("error", "Target drawing is no longer available");
         return;
       }
+      if (!targetDrawing.archivePath?.trim()) {
+        showStatus("error", t("drawings.require2dForAnnotset"));
+        return;
+      }
 
       const { annotset: newRev, clonedDimensions, clonedPointGroups } =
         materializePastedAnnotset({
@@ -4313,6 +4984,10 @@ export default function App() {
       if (!project) return;
       const drawing = project.drawings.find((d) => d.id === drawingId);
       if (!drawing) return;
+      if (!drawing.archivePath?.trim()) {
+        showStatus("error", t("drawings.require2dForAnnotset"));
+        return;
+      }
       const revisions = drawing.annotsets ?? [];
       const newRev = createAnnotset(
         nextAnnotsetName(revisions),
@@ -4406,6 +5081,10 @@ export default function App() {
       if (!project) return;
       const drawing = project.drawings.find((d) => d.id === drawingId);
       if (!drawing) return;
+      if (!drawing.archivePath?.trim()) {
+        showStatus("error", t("drawings.require2dForAnnotset"));
+        return;
+      }
       const revisions = drawing.annotsets ?? [];
       if (revisions.length <= 1) {
         showStatus("info", t("app.statusCannotDeleteOnlyAnnotset"));
@@ -5220,7 +5899,11 @@ export default function App() {
   );
 
   const handleOpenDrawing = useCallback(
-    async (drawingId: string, revisionId?: string | null) => {
+    async (
+      drawingId: string,
+      revisionId?: string | null,
+      options?: { viewOnly?: boolean },
+    ) => {
       if (!project) return;
       if (editingDimensionId) {
         handleCancelEditing();
@@ -5233,10 +5916,24 @@ export default function App() {
         setSelectedPartId(ownerPart.id);
       }
       const targetDrawing = project.drawings.find((d) => d.id === drawingId);
-      const nextRevId =
-        revisionId ?? resolveLatestAnnotsetId(targetDrawing);
+      const has2d = Boolean(targetDrawing?.archivePath?.trim());
+      const enterViewOnly =
+        !has2d ||
+        Boolean(options?.viewOnly) ||
+        (!revisionId && (targetDrawing?.annotsets?.length ?? 0) === 0);
+      const nextRevId = enterViewOnly
+        ? null
+        : (revisionId ?? resolveLatestAnnotsetId(targetDrawing));
       try {
-        if (drawingId !== activeDrawingId || !pdfBytes) {
+        if (!has2d) {
+          drawingLoadSeqRef.current += 1;
+          setActiveDrawingId(drawingId);
+          setActiveAnnotsetId(null);
+          setPdfBytes(null);
+          setCurrentPage(1);
+          setSelectedDimensionId(null);
+          setPlacingDimensionId(null);
+        } else if (drawingId !== activeDrawingId || !pdfBytes) {
           const seq = ++drawingLoadSeqRef.current;
           const bytes = await getDrawingBytes(drawingId);
           if (drawingLoadSeqRef.current !== seq) return;
@@ -5251,6 +5948,18 @@ export default function App() {
           setActiveAnnotsetId(nextRevId);
           setSelectedDimensionId(null);
           setPlacingDimensionId(null);
+        }
+        setIsViewingDrawingOnly(enterViewOnly);
+        if (enterViewOnly) {
+          setDrawingAnnotsetMode((prev) =>
+            !has2d
+              ? targetDrawing?.model3d
+                ? "geometry"
+                : "pages"
+              : prev === "geometry" || prev === "pages"
+                ? prev
+                : "pages",
+          );
         }
         setDrawingSidebarView("dimensions");
         setActiveModule("drawing");
@@ -7789,9 +8498,14 @@ export default function App() {
     const drwLabel = activeDrawing.version?.trim()
       ? `Version: ${activeDrawing.version.trim()}`
       : activeDrawing.filename;
+    if (isViewingDrawingOnly) {
+      return drwLabel
+        ? `${drwLabel} · ${t("drawings.viewDrawing")}`
+        : t("drawings.viewDrawing");
+    }
     const revLabel = activeAnnotset?.name?.trim();
     return revLabel ? `${drwLabel} · ${revLabel}` : drwLabel;
-  }, [activeDrawing, activeAnnotset]);
+  }, [activeDrawing, activeAnnotset, isViewingDrawingOnly, t]);
   const handleDeletePointGroupCb = useCallback(
     (id: string) => {
       void handleDeletePointGroup(id);
@@ -7815,9 +8529,26 @@ export default function App() {
       void handleAttachPdf(activePart.id, { autoEditVersion: true });
     }
   }, [activePart, handleAttachPdf]);
+  const handleDrawingSidebarCreateVersion = useCallback(() => {
+    if (activePart) {
+      handleCreateEmptyDrawingVersion(activePart.id);
+    }
+  }, [activePart, handleCreateEmptyDrawingVersion]);
+  const handleDrawingSidebarAttachPdfToDrawing = useCallback(
+    (drwId: string) => {
+      void handleAttachPdfToDrawing(drwId);
+    },
+    [handleAttachPdfToDrawing],
+  );
   const handleDrawingSidebarSelectDrawing = useCallback(
     (drwId: string, revId?: string | null) => {
       void handleOpenDrawing(drwId, revId);
+    },
+    [handleOpenDrawing],
+  );
+  const handleDrawingSidebarViewDrawing = useCallback(
+    (drwId: string) => {
+      void handleOpenDrawing(drwId, null, { viewOnly: true });
     },
     [handleOpenDrawing],
   );
@@ -9423,6 +10154,10 @@ export default function App() {
         onOpenAbout={() => setAboutModalMode("about")}
         onCheckUpdates={() => setAboutModalMode("update")}
         updateState={updateState}
+        backgroundTasks={backgroundTasks}
+        onCancelTask={handleCancelBackgroundTask}
+        onRetryTask={handleRetryBackgroundTask}
+        onClearFinishedTasks={handleClearFinishedTasks}
         remoteServer={
           remoteSession
             ? {
@@ -9897,7 +10632,48 @@ export default function App() {
                         }`}
                       >
                         {(() => {
-                          if (drawingAnnotsetMode === "pages") {
+                          if (drawingAnnotsetMode === "geometry") {
+                            return (
+                              <GeometrySidebar
+                                model3d={activeDrawing?.model3d ?? null}
+                                nodes={geometryNodes}
+                                selectedNodeIds={geometrySelectedNodeIds}
+                                hiddenNodeIds={geometryHiddenNodeIds}
+                                allowedModes={
+                                  isViewingDrawingOnly
+                                    ? ["geometry", "pages"]
+                                    : undefined
+                                }
+                                canEdit={canEditDrawings}
+                                pageCount={pageCount}
+                                griddedPageCount={activePageGrids.length}
+                                annotationCount={activeDrawingDimensions.length}
+                                openDiscussionCount={openDiscussionCount}
+                                activeDrawingFilename={reviewHeaderFilename}
+                                onSelectMode={handleSelectAnnotsetMode}
+                                onBackToDrawings={handleBackToDrawings}
+                                onSelectNodes={setGeometrySelectedNodeIds}
+                                onFocusNode={(id) =>
+                                  geometryViewportRef.current?.focusNode(id)
+                                }
+                                onChangeHiddenNodeIds={setGeometryHiddenNodeIds}
+                                onSaveNewView={handleSaveNewGeometryView}
+                                onApplySavedView={(view) =>
+                                  geometryViewportRef.current?.applySavedView(
+                                    view,
+                                  )
+                                }
+                                onUpdateSavedView={handleUpdateGeometryView}
+                                onRenameSavedView={handleRenameGeometryView}
+                                onDeleteSavedView={handleDeleteGeometryView}
+                              />
+                            );
+                          }
+
+                          if (
+                            drawingAnnotsetMode === "pages" ||
+                            isViewingDrawingOnly
+                          ) {
                             return (
                               <PagesSidebar
                                 isActive={
@@ -9910,9 +10686,24 @@ export default function App() {
                                 pageCount={pageCount}
                                 currentPage={currentPage}
                                 activeDrawingFilename={reviewHeaderFilename}
-                                pageGrids={activePageGrids}
-                                annotationCount={activeDrawingDimensions.length}
-                                openDiscussionCount={openDiscussionCount}
+                                pageGrids={
+                                  isViewingDrawingOnly ? [] : activePageGrids
+                                }
+                                annotationCount={
+                                  isViewingDrawingOnly
+                                    ? undefined
+                                    : activeDrawingDimensions.length
+                                }
+                                openDiscussionCount={
+                                  isViewingDrawingOnly
+                                    ? undefined
+                                    : openDiscussionCount
+                                }
+                                allowedModes={
+                                  isViewingDrawingOnly
+                                    ? ["geometry", "pages"]
+                                    : undefined
+                                }
                                 onSelectMode={handleSelectAnnotsetMode}
                                 onJumpToPage={handleJumpToPage}
                                 onBackToDrawings={handleBackToDrawings}
@@ -10060,10 +10851,18 @@ export default function App() {
                           drawings={activePartDrawings}
                           activeDrawingId={activeDrawingId}
                           activeAnnotsetId={resolvedActiveRevisionId}
+                          isViewingDrawingOnly={isViewingDrawingOnly}
                           latestDrawingId={activePartLatestDrawingId}
                           dimCountByRevision={dimCountByRevision}
                           onUploadPdf={handleDrawingSidebarUploadPdf}
+                          onCreateDrawingVersion={
+                            handleDrawingSidebarCreateVersion
+                          }
+                          onAttachPdfToDrawing={
+                            handleDrawingSidebarAttachPdfToDrawing
+                          }
                           onSelectDrawing={handleDrawingSidebarSelectDrawing}
+                          onViewDrawing={handleDrawingSidebarViewDrawing}
                           onUpdateDrawingVersion={handleUpdateDrawingVersion}
                           onReorderDrawings={handleDrawingSidebarReorderDrawings}
                           onMarkLatest={handleDrawingSidebarMarkLatest}
@@ -10120,6 +10919,8 @@ export default function App() {
                           canManageDrawingLifecycle={(drawingId) =>
                             canManageResourceLifecycle("drawing", drawingId)
                           }
+                          onAttachModel3d={(id) => void handleAttachModel3d(id)}
+                          onRemoveModel3d={(id) => void handleRemoveModel3d(id)}
                         />
                       </div>
                     </div>
@@ -10137,7 +10938,30 @@ export default function App() {
                 />
               </aside>
 
-            {activeDrawing && pdfBytes ? (
+            {activeDrawing && drawingAnnotsetMode === "geometry" ? (
+              <GeometryViewport
+                ref={geometryViewportRef}
+                activeDrawing={activeDrawing}
+                canAttachModel={canEditDrawings}
+                selectedNodeIds={geometrySelectedNodeIds}
+                hiddenNodeIds={geometryHiddenNodeIds}
+                onAttachModel3d={(id) => void handleAttachModel3d(id)}
+                onModelParsed={setGeometryNodes}
+                onSelectNodes={setGeometrySelectedNodeIds}
+                onChangeHiddenNodeIds={setGeometryHiddenNodeIds}
+                ensureRemoteModelBlobCached={ensureRemoteModelBlobCached}
+                onQmeshBackfilled={handleQmeshBackfilled}
+                displaySettings={appSettings.geometryDisplay}
+                onChangeDisplaySettings={(patch) =>
+                  handleUpdateAppSettings({
+                    geometryDisplay: normalizeGeometryDisplaySettings({
+                      ...appSettings.geometryDisplay,
+                      ...patch,
+                    }),
+                  })
+                }
+              />
+            ) : activeDrawing && pdfBytes ? (
               <PdfViewer
                 isActive={
                   !isActiveModuleDetached &&
@@ -10155,7 +10979,9 @@ export default function App() {
                 zoom={zoom}
                 fitRequestKey={fitRequestKey}
                 scrollToPageRequest={scrollToPageRequest}
-                dimensions={filteredDrawingDimensions}
+                dimensions={
+                  isViewingDrawingOnly ? [] : filteredDrawingDimensions
+                }
                 selectedDimensionId={selectedDimensionId}
                 selectedDimensionIds={selectedDimensionIds}
                 editingDimensionId={editingDimensionId}
@@ -10221,13 +11047,13 @@ export default function App() {
                 restoreViewportState={pdfRestoreState}
                 onViewportChange={handlePdfViewportChange}
                 onCancelPlacing={handleCancelPlacing}
-                readOnly={isActiveRevisionLocked}
+                readOnly={isActiveRevisionLocked || isViewingDrawingOnly}
                 annotsetMode={
                   drawingSidebarView === "dimensions"
                     ? drawingAnnotsetMode
                     : "annotation"
                 }
-                pageGrids={activePageGrids}
+                pageGrids={isViewingDrawingOnly ? [] : activePageGrids}
                 gridAddAxis={gridAddAxis}
                 onSetGridAddAxis={setGridAddAxis}
                 onCancelGridAddAxis={handleCancelGridAddAxis}
@@ -10245,40 +11071,62 @@ export default function App() {
                   size="sm"
                   icon={<Network className="h-5 w-5" />}
                   title={
-                    activePart
-                      ? t("app.noDrawingAttachedTitle")
-                      : t("app.noDrawingActiveTitle")
+                    activeDrawing
+                      ? t("drawings.no2dAttachedTitle")
+                      : activePart
+                        ? t("app.noDrawingAttachedTitle")
+                        : t("app.noDrawingActiveTitle")
                   }
                   description={
-                    activePart
-                      ? t("app.noDrawingAttachedDesc", {
-                          partName:
-                            activePart.name.trim() || t("app.untitledPart"),
-                        })
-                      : t("app.noDrawingActiveDesc")
+                    activeDrawing
+                      ? t("drawings.no2dAttachedDesc")
+                      : activePart
+                        ? t("app.noDrawingAttachedDesc", {
+                            partName:
+                              activePart.name.trim() || t("app.untitledPart"),
+                          })
+                        : t("app.noDrawingActiveDesc")
                   }
                   actions={
                     <>
-                      {activePart && (
+                      {activeDrawing && canEditDrawings ? (
                         <Button
                           variant="primary"
                           size="md"
-                          onClick={() => void handleAttachPdf(activePart.id)}
+                          onClick={() =>
+                            void handleAttachPdfToDrawing(activeDrawing.id)
+                          }
                           className="px-3.5"
                         >
                           <FilePlus2 className="h-3.5 w-3.5" />
-                          {t("app.attachPdf")}
+                          {t("drawings.attach2dPdf")}
+                        </Button>
+                      ) : (
+                        activePart && (
+                          <Button
+                            variant="primary"
+                            size="md"
+                            onClick={() =>
+                              handleCreateEmptyDrawingVersion(activePart.id)
+                            }
+                            className="px-3.5"
+                          >
+                            <FilePlus2 className="h-3.5 w-3.5" />
+                            {t("drawings.newDrawingVersion")}
+                          </Button>
+                        )
+                      )}
+                      {!activeDrawing && (
+                        <Button
+                          variant={activePart ? "secondary" : "primary"}
+                          size="md"
+                          onClick={() => setActiveModule("project")}
+                          className="px-3.5"
+                        >
+                          <Network className="h-3.5 w-3.5" />
+                          {t("app.goToProject")}
                         </Button>
                       )}
-                      <Button
-                        variant={activePart ? "secondary" : "primary"}
-                        size="md"
-                        onClick={() => setActiveModule("project")}
-                        className="px-3.5"
-                      >
-                        <Network className="h-3.5 w-3.5" />
-                        {t("app.goToProject")}
-                      </Button>
                     </>
                   }
                 />

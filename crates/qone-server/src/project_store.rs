@@ -3116,7 +3116,9 @@ pub async fn put_blob(
 ) -> Result<(), CommitError> {
     if archive_path.is_empty()
         || archive_path.contains("..")
-        || (!archive_path.starts_with("drawings/") && !archive_path.starts_with("assets/"))
+        || (!archive_path.starts_with("drawings/")
+            && !archive_path.starts_with("assets/")
+            && !archive_path.starts_with("models/"))
     {
         return Err(CommitError::Other("Invalid archivePath.".to_string()));
     }
@@ -3126,6 +3128,21 @@ pub async fn put_blob(
 
     let (drawing_id, part_id, action) = if let Some(rest) = archive_path.strip_prefix("drawings/") {
         let drw_id = rest.strip_suffix(".pdf").unwrap_or(rest).to_string();
+        let pid = find_part_id_for_drawing(db, keychain, project_id, &drw_id)
+            .map_err(CommitError::Other)?
+            .or_else(|| {
+                requested_part_id
+                    .map(str::trim)
+                    .filter(|s| !s.is_empty())
+                    .map(str::to_string)
+            });
+        (Some(drw_id), pid, ProjectAction::EditDrawingFiles)
+    } else if let Some(rest) = archive_path.strip_prefix("models/") {
+        let drw_id = rest
+            .rsplit_once('.')
+            .map(|(id, _)| id)
+            .unwrap_or(rest)
+            .to_string();
         let pid = find_part_id_for_drawing(db, keychain, project_id, &drw_id)
             .map_err(CommitError::Other)?
             .or_else(|| {
@@ -3220,7 +3237,9 @@ pub async fn get_blob(
 ) -> Result<Vec<u8>, CommitError> {
     if archive_path.is_empty()
         || archive_path.contains("..")
-        || (!archive_path.starts_with("drawings/") && !archive_path.starts_with("assets/"))
+        || (!archive_path.starts_with("drawings/")
+            && !archive_path.starts_with("assets/")
+            && !archive_path.starts_with("models/"))
     {
         return Err(CommitError::Other("Invalid archivePath.".to_string()));
     }
