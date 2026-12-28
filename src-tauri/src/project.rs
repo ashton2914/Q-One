@@ -375,27 +375,14 @@ pub fn clone_drawing_to_draft_inner(
                 .clone();
 
             if !new_model_archive_path.is_empty() {
-                let staged_src = ws
-                    .dirty_model_paths
-                    .lock()
-                    .map_err(|_| "Internal state lock poisoned.".to_string())?
-                    .get(&src_model.archive_path)
-                    .or_else(|| {
-                        ws.dirty_model_paths
-                            .lock()
-                            .ok()
-                            .and_then(|g| g.get(&source.id).cloned())
-                            .as_ref()
-                            .map(|_| unreachable!())
-                    })
-                    .cloned();
-                let staged_src = if staged_src.is_some() {
-                    staged_src
-                } else {
-                    ws.dirty_model_paths
+                let staged_src = {
+                    let guard = ws
+                        .dirty_model_paths
                         .lock()
-                        .map_err(|_| "Internal state lock poisoned.".to_string())?
-                        .get(&source.id)
+                        .map_err(|_| "Internal state lock poisoned.".to_string())?;
+                    guard
+                        .get(&src_model.archive_path)
+                        .or_else(|| guard.get(&source.id))
                         .cloned()
                 };
                 let dest_name = if ext.is_empty() {
@@ -2801,5 +2788,40 @@ mod tests {
         let saved_src_bytes =
             read_qone_entry(&saved_qone, None, &expected_src_arch).unwrap();
         assert_eq!(saved_src_bytes, b"box = Box(1, 2, 3)");
+
+        // 6. Cloning from a saved drawing with empty dirty_model_paths / draft_sources
+        //    falls back to open_archive without deadlocking.
+        assert!(win_state.dirty_model_paths.lock().unwrap().is_empty());
+        let cloned_from_saved = clone_drawing_to_draft_inner(
+            &mut proj,
+            Some(&win_state),
+            &cloned.id,
+            Some("Rev B Draft"),
+            Some("alice"),
+        )
+        .unwrap();
+        let saved_clone_model = cloned_from_saved.model3d.as_ref().unwrap();
+        assert_eq!(
+            saved_clone_model.archive_path,
+            format!("models/{}.step", cloned_from_saved.id)
+        );
+        assert!(win_state
+            .dirty_model_paths
+            .lock()
+            .unwrap()
+            .contains_key(&saved_clone_model.archive_path));
+        assert!(win_state
+            .dirty_model_paths
+            .lock()
+            .unwrap()
+            .contains_key(saved_clone_model.qmesh_archive_path.as_ref().unwrap()));
+        assert_eq!(
+            win_state
+                .draft_sources
+                .lock()
+                .unwrap()
+                .get(&format!("drafts/{}/src/part.py", cloned_from_saved.id)),
+            Some(&b"box = Box(1, 2, 3)".to_vec())
+        );
     }
 }
