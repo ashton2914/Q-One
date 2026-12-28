@@ -345,3 +345,59 @@ export function applyDraftUpdatedToDrawingList(
   next[idx] = updatedDrawing;
   return next;
 }
+
+export interface RemoteCloneBlobTransfer {
+  kind: "pdf" | "model3d" | "qmesh" | "draftSource";
+  sourcePath: string;
+  targetPath: string;
+}
+
+/**
+ * Lists all archive blob paths (`pdf`, `model3d`, `qmesh`, `draftSource`) that
+ * must be copied on the remote server when cloning `source` into `cloned`.
+ */
+export function collectRemoteCloneBlobTransfers(
+  source: DrawingEntry,
+  cloned: DrawingEntry,
+): RemoteCloneBlobTransfer[] {
+  const transfers: RemoteCloneBlobTransfer[] = [];
+  if (source.archivePath?.trim() && cloned.archivePath?.trim()) {
+    transfers.push({
+      kind: "pdf",
+      sourcePath: source.archivePath,
+      targetPath: cloned.archivePath,
+    });
+  }
+  if (
+    source.model3d?.archivePath?.trim() &&
+    cloned.model3d?.archivePath?.trim()
+  ) {
+    transfers.push({
+      kind: "model3d",
+      sourcePath: source.model3d.archivePath,
+      targetPath: cloned.model3d.archivePath,
+    });
+  }
+  if (
+    source.model3d?.qmeshArchivePath?.trim() &&
+    cloned.model3d?.qmeshArchivePath?.trim()
+  ) {
+    transfers.push({
+      kind: "qmesh",
+      sourcePath: source.model3d.qmeshArchivePath,
+      targetPath: cloned.model3d.qmeshArchivePath,
+    });
+  }
+  const srcFiles = source.draftWorkspace?.sources ?? [];
+  const dstFiles = cloned.draftWorkspace?.sources ?? [];
+  for (let i = 0; i < Math.min(srcFiles.length, dstFiles.length); i += 1) {
+    if (srcFiles[i].archivePath?.trim() && dstFiles[i].archivePath?.trim()) {
+      transfers.push({
+        kind: "draftSource",
+        sourcePath: srcFiles[i].archivePath,
+        targetPath: dstFiles[i].archivePath,
+      });
+    }
+  }
+  return transfers;
+}

@@ -5,6 +5,7 @@ import {
   canCreateAnnotsetOnDrawing,
   canPromoteDraftToOfficial,
   clampPageForUpdatedDrawing,
+  collectRemoteCloneBlobTransfers,
   cloneOfficialToDraft,
   createBlankDraftDrawing,
   getBreadcrumbDraftState,
@@ -380,5 +381,47 @@ describe("draftDrawings", () => {
     const mergedCreated = applyDraftUpdatedToDrawingList([], updatedDraft);
     expect(mergedCreated).toHaveLength(1);
     expect(mergedCreated[0].id).toBe("drw-1");
+  });
+
+  it("collectRemoteCloneBlobTransfers_maps_pdf_model3d_qmesh_and_draft_sources", () => {
+    const source: DrawingEntry = {
+      id: "drw-src",
+      version: "C",
+      filename: "assy.pdf",
+      archivePath: "drawings/drw-src.pdf",
+      pageCount: 3,
+      model3d: {
+        filename: "assy.stp",
+        archivePath: "models/drw-src.stp",
+        format: "stp",
+        fileSize: 1024,
+        sha256: "sha-stp",
+        qmeshArchivePath: "models/drw-src.qmesh",
+      },
+      draftWorkspace: {
+        sources: [
+          {
+            path: "src/assy.py",
+            kind: "python-build123d",
+            archivePath: "drafts/drw-src/src/assy.py",
+            updatedAt: "2026-12-28T00:00:00Z",
+          },
+        ],
+        revisions: [],
+      },
+    };
+    const cloned = cloneOfficialToDraft({
+      source,
+      newId: "drw-clone",
+      version: "C (Draft)",
+      nowIso: "2026-12-28T08:00:00Z",
+    });
+
+    expect(collectRemoteCloneBlobTransfers(source, cloned)).toEqual([
+      { kind: "pdf", sourcePath: "drawings/drw-src.pdf", targetPath: "drawings/drw-clone.pdf" },
+      { kind: "model3d", sourcePath: "models/drw-src.stp", targetPath: "models/drw-clone.stp" },
+      { kind: "qmesh", sourcePath: "models/drw-src.qmesh", targetPath: "models/drw-clone.qmesh" },
+      { kind: "draftSource", sourcePath: "drafts/drw-src/src/assy.py", targetPath: "drafts/drw-clone/src/assy.py" },
+    ]);
   });
 });

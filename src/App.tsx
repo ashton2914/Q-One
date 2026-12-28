@@ -329,6 +329,7 @@ import {
   saveAppSettings,
   saveProject,
   setProjectPassword,
+  setRemoteCachedDrawingBytes,
   setSharedAnnotsetClipboard,
   setWindowTitle,
   syncMcpProjectState,
@@ -403,6 +404,7 @@ import {
   applyDraftUpdatedToDrawingList,
   canPromoteDraftToOfficial,
   clampPageForUpdatedDrawing,
+  collectRemoteCloneBlobTransfers,
   cloneOfficialToDraft as cloneOfficialToDraftLocal,
   createBlankDraftDrawing as createBlankDraftDrawingLocal,
   isDraftDrawing,
@@ -3863,7 +3865,7 @@ export default function App() {
           : null;
         let nextProject: ProjectData;
         let cloned: DrawingEntry;
-        if (isTauriRuntime()) {
+        if (isTauriRuntime() && !remoteSession) {
           const res = await cloneDrawingToDraft({
             project,
             sourceDrawingId,
@@ -3894,6 +3896,64 @@ export default function App() {
             ),
             updatedAt: nowIso,
           };
+          if (remoteSession) {
+            const pid = remoteSession.projectSummary.id;
+            const ownerPartId =
+              project.parts.find((p) => p.drawingIds.includes(sourceDrawingId))
+                ?.id ??
+              activePartId ??
+              undefined;
+            const transfers = collectRemoteCloneBlobTransfers(source, cloned);
+            for (const transfer of transfers) {
+              let bytes: Uint8Array;
+              if (transfer.kind === "pdf") {
+                bytes = await getDrawingBytes(source.id);
+                setRemoteCachedDrawingBytes(cloned.id, bytes);
+              } else {
+                const getRes = await remoteSession.client.call<{
+                  bytesBase64: string;
+                }>("project.getBlob", {
+                  projectId: pid,
+                  archivePath: transfer.sourcePath,
+                });
+                if (getRes.status !== 200 || !getRes.result) {
+                  throw new Error(
+                    getRes.error ??
+                      `Failed to fetch blob '${transfer.sourcePath}' for Draft copy.`,
+                  );
+                }
+                bytes = fromBase64(getRes.result.bytesBase64);
+                if (transfer.kind === "model3d" && cloned.model3d) {
+                  await cacheDrawingModel3dBlob(
+                    cloned.id,
+                    transfer.targetPath,
+                    cloned.model3d.sha256,
+                    bytes,
+                  );
+                } else if (transfer.kind === "qmesh" && cloned.model3d) {
+                  await cacheDrawingModel3dQmeshBlob(
+                    cloned.id,
+                    transfer.targetPath,
+                    cloned.model3d.sha256,
+                    bytes,
+                  );
+                }
+              }
+              const putRes = await remoteSession.client.call("project.putBlob", {
+                projectId: pid,
+                archivePath: transfer.targetPath,
+                bytesBase64: toBase64(bytes),
+                partId: ownerPartId,
+              });
+              if (putRes.status !== 200) {
+                throw new Error(
+                  putRes.error ??
+                    `Failed to upload cloned blob '${transfer.targetPath}' to server.`,
+                );
+              }
+            }
+            remoteProjectRef.current = nextProject;
+          }
         }
 
         setProject(nextProject);
@@ -3922,7 +3982,7 @@ export default function App() {
         showStatus("error", err instanceof Error ? err.message : String(err));
       }
     },
-    [project, remoteSession, canEditDrawings, markDirty, showStatus],
+    [project, activePartId, remoteSession, canEditDrawings, markDirty, showStatus],
   );
 
   const handlePromoteDraft = useCallback(
