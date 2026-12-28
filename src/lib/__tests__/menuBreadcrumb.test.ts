@@ -31,7 +31,7 @@ describe("resolveMenuBarBreadcrumb", () => {
     });
   });
 
-  it("falls back to filename and 'Annotset 1' in drawing module when version or annotset is missing", () => {
+  it("falls back to filename and omits reviewLabel in drawing module when version or annotset is missing", () => {
     expect(
       resolveMenuBarBreadcrumb({
         activeModule: "drawing",
@@ -42,7 +42,20 @@ describe("resolveMenuBarBreadcrumb", () => {
       }),
     ).toEqual({
       drawingLabel: "housing.pdf",
-      reviewLabel: "Annotset 1",
+      reviewLabel: null,
+    });
+
+    expect(
+      resolveMenuBarBreadcrumb({
+        activeModule: "drawing",
+        activeDrawing: { version: "", filename: "   " },
+        activeAnnotset: { name: "   " },
+        activeMetrologyDesign: metrologyDesign,
+        activeMeasurementDataset: measurementDataset,
+      }),
+    ).toEqual({
+      drawingLabel: null,
+      reviewLabel: null,
     });
   });
 

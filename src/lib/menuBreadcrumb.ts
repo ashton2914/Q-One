@@ -32,8 +32,8 @@ export function resolveMenuBarBreadcrumb({
       return {
         drawingLabel: trimmedVersion
           ? `Version ${trimmedVersion}`
-          : activeDrawing.filename,
-        reviewLabel: activeAnnotset?.name ?? "Annotset 1",
+          : activeDrawing.filename.trim() || null,
+        reviewLabel: activeAnnotset?.name?.trim() || null,
       };
     }
     case "metrology":
