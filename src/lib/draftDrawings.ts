@@ -1,0 +1,261 @@
+import type {
+  Annotset,
+  DraftWorkspace,
+  DrawingEntry,
+  Model3dAttachment,
+  Model3dSavedView,
+} from "../types/project";
+import { makeDefaultAnnotsetId } from "./annotsets";
+
+/**
+ * Returns true if the drawing is explicitly marked as `"draft"`.
+ * Missing or `"official"` status is treated as an official drawing.
+ */
+export function isDraftDrawing(
+  drawing: Pick<DrawingEntry, "status"> | null | undefined,
+): boolean {
+  return drawing?.status === "draft";
+}
+
+/**
+ * Annotsets are only allowed on official drawings; draft drawings must be
+ * promoted to official before annotsets can be created.
+ */
+export function canCreateAnnotsetOnDrawing(
+  drawing: Pick<DrawingEntry, "status"> | null | undefined,
+): boolean {
+  if (!drawing) return false;
+  return !isDraftDrawing(drawing);
+}
+
+/**
+ * Validates whether a draft drawing satisfies all preconditions to be promoted
+ * to an official drawing (must currently be `"draft"` and carry a 2D PDF with
+ * at least one page).
+ */
+export function canPromoteDraftToOfficial(
+  drawing: DrawingEntry,
+): { ok: true } | { ok: false; reason: string } {
+  if (!isDraftDrawing(drawing)) {
+    return {
+      ok: false,
+      reason: "Only draft drawings can be promoted to official.",
+    };
+  }
+  if (!drawing.archivePath?.trim() || !(drawing.pageCount >= 1)) {
+    return {
+      ok: false,
+      reason:
+        "A 2D PDF drawing with at least one page is required before promoting a draft to official.",
+    };
+  }
+  return { ok: true };
+}
+
+/**
+ * Creates a blank draft drawing with an empty draft workspace and no 2D PDF,
+ * 3D model, or annotsets.
+ */
+export function createBlankDraftDrawing(params: {
+  id: string;
+  version: string;
+  createdBy?: string;
+  nowIso: string;
+}): DrawingEntry {
+  const { id, version, createdBy, nowIso } = params;
+  return {
+    id,
+    version,
+    filename: "",
+    archivePath: "",
+    pageCount: 0,
+    status: "draft",
+    draftWorkspace: {
+      sources: [],
+      revisions: [],
+      readOnly: false,
+    },
+    annotsets: [],
+    latestAnnotsetId: null,
+    model3d: null,
+    createdAt: nowIso,
+    updatedAt: nowIso,
+    ...(createdBy !== undefined ? { createdBy, updatedBy: createdBy } : {}),
+  };
+}
+
+function cloneSavedView(view: Model3dSavedView): Model3dSavedView {
+  return {
+    ...view,
+    camera: {
+      ...view.camera,
+      position: [...view.camera.position],
+      target: [...view.camera.target],
+      up: [...view.camera.up],
+    },
+    ...(view.hiddenNodeIds ? { hiddenNodeIds: [...view.hiddenNodeIds] } : {}),
+    ...(view.partTransforms
+      ? {
+          partTransforms: Object.fromEntries(
+            Object.entries(view.partTransforms).map(([k, t]) => [
+              k,
+              {
+                position: [...t.position],
+                quaternion: [...t.quaternion],
+              },
+            ]),
+          ),
+        }
+      : {}),
+    ...(view.sectionPlane !== undefined
+      ? {
+          sectionPlane: view.sectionPlane
+            ? {
+                ...view.sectionPlane,
+                normal: [...view.sectionPlane.normal],
+              }
+            : null,
+        }
+      : {}),
+  };
+}
+
+function cloneModel3dForDrawing(
+  model3d: Model3dAttachment | null | undefined,
+  newDrawingId: string,
+): Model3dAttachment | null {
+  if (!model3d) return null;
+  const lastSlash = model3d.archivePath.lastIndexOf("/");
+  const lastDot = model3d.archivePath.lastIndexOf(".");
+  const extFromPath =
+    lastDot > lastSlash ? model3d.archivePath.slice(lastDot + 1) : "";
+  const ext = extFromPath || model3d.format;
+  const archivePath = model3d.archivePath.trim()
+    ? ext
+      ? `models/${newDrawingId}.${ext}`
+      : `models/${newDrawingId}`
+    : "";
+  const qmeshArchivePath = model3d.qmeshArchivePath?.trim()
+    ? `models/${newDrawingId}.qmesh`
+    : model3d.qmeshArchivePath;
+
+  return {
+    ...model3d,
+    archivePath,
+    ...(qmeshArchivePath !== undefined ? { qmeshArchivePath } : {}),
+    ...(model3d.savedViews
+      ? { savedViews: model3d.savedViews.map(cloneSavedView) }
+      : {}),
+  };
+}
+
+function cloneDraftWorkspaceForDraft(
+  ws: DraftWorkspace | null | undefined,
+  newDrawingId: string,
+): DraftWorkspace {
+  if (!ws) {
+    return {
+      sources: [],
+      revisions: [],
+      readOnly: false,
+    };
+  }
+  return {
+    ...(ws.adapterId !== undefined ? { adapterId: ws.adapterId } : {}),
+    ...(ws.entryPath !== undefined ? { entryPath: ws.entryPath } : {}),
+    sources: ws.sources.map((src) => ({
+      ...src,
+      archivePath: `drafts/${newDrawingId}/${src.path.replace(/^\/+/, "")}`,
+    })),
+    ...(ws.buildMetadata ? { buildMetadata: { ...ws.buildMetadata } } : {}),
+    revisions: ws.revisions.map((rev) => ({ ...rev })),
+    readOnly: false,
+  };
+}
+
+/**
+ * Clones an existing drawing into a new editable draft drawing, copying its
+ * 2D PDF metadata, 3D model attachment, and parametric draft sources while
+ * stripping all annotsets and remapping archive paths under `newId`.
+ */
+export function cloneOfficialToDraft(params: {
+  source: DrawingEntry;
+  newId: string;
+  version: string;
+  createdBy?: string;
+  nowIso: string;
+}): DrawingEntry {
+  const { source, newId, version, createdBy, nowIso } = params;
+  const archivePath = source.archivePath.trim()
+    ? `drawings/${newId}.pdf`
+    : "";
+
+  return {
+    id: newId,
+    version,
+    filename: source.filename,
+    archivePath,
+    pageCount: source.pageCount,
+    status: "draft",
+    draftWorkspace: cloneDraftWorkspaceForDraft(source.draftWorkspace, newId),
+    annotsets: [],
+    latestAnnotsetId: null,
+    model3d: cloneModel3dForDrawing(source.model3d, newId),
+    createdAt: nowIso,
+    updatedAt: nowIso,
+    ...(createdBy !== undefined ? { createdBy, updatedBy: createdBy } : {}),
+  };
+}
+
+/**
+ * Promotes a valid draft drawing to `"official"`, freezes its draft workspace
+ * as read-only, and initializes the default `"Annotset 1"`. Throws if the
+ * drawing does not satisfy `canPromoteDraftToOfficial`.
+ */
+export function promoteDraftToOfficial(params: {
+  drawing: DrawingEntry;
+  nowIso: string;
+  updatedBy?: string;
+}): DrawingEntry {
+  const { drawing, nowIso, updatedBy } = params;
+  const check = canPromoteDraftToOfficial(drawing);
+  if (!check.ok) {
+    throw new Error(check.reason);
+  }
+
+  const defaultAnnotsetId = makeDefaultAnnotsetId(drawing.id);
+  const initialAnnotset: Annotset = {
+    id: defaultAnnotsetId,
+    name: "Annotset 1",
+    createdAt: nowIso,
+    updatedAt: nowIso,
+    ...(updatedBy !== undefined ? { createdBy: updatedBy, updatedBy } : {}),
+  };
+
+  const prevWs = drawing.draftWorkspace;
+  const frozenWorkspace: DraftWorkspace = prevWs
+    ? {
+        ...prevWs,
+        sources: prevWs.sources.map((src) => ({ ...src })),
+        ...(prevWs.buildMetadata
+          ? { buildMetadata: { ...prevWs.buildMetadata } }
+          : {}),
+        revisions: prevWs.revisions.map((rev) => ({ ...rev })),
+        readOnly: true,
+      }
+    : {
+        sources: [],
+        revisions: [],
+        readOnly: true,
+      };
+
+  return {
+    ...drawing,
+    status: "official",
+    draftWorkspace: frozenWorkspace,
+    annotsets: [initialAnnotset],
+    latestAnnotsetId: defaultAnnotsetId,
+    updatedAt: nowIso,
+    ...(updatedBy !== undefined ? { updatedBy } : {}),
+  };
+}
