@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import {
+  DESKTOP_WORKFLOW_ORDER,
   GUIDE_LOCALES,
   buildDocEntries,
   extractDocTitle,
@@ -10,6 +11,7 @@ import {
   resolveLocalizedSlug,
   rewriteDocHtml,
 } from "../docs";
+import { GUIDE_AVAILABLE_SLUGS, GUIDE_ENTRIES } from "../guideCatalog";
 
 describe("docs", () => {
   it("normalizes glob paths into guide slugs", () => {
@@ -151,5 +153,22 @@ describe("docs", () => {
     expect(output).toContain(
       'href="https://github.com/ashton2914/Q-One/blob/dev/deploy/qone-server/install.sh" target="_blank" rel="noopener noreferrer"',
     );
+  });
+
+  it("registers desktop/draft-and-plugin.md in the guide catalog in workflow order", () => {
+    expect(DESKTOP_WORKFLOW_ORDER).toContain("desktop/draft-and-plugin.md");
+    expect(GUIDE_AVAILABLE_SLUGS.has("desktop/draft-and-plugin.md")).toBe(true);
+
+    const enSlugs = getEntriesForLocale(GUIDE_ENTRIES, "en").map((e) => e.slug);
+    const drawingIdx = enSlugs.indexOf("desktop/drawing.md");
+    const draftIdx = enSlugs.indexOf("desktop/draft-and-plugin.md");
+    const metrologyIdx = enSlugs.indexOf("desktop/metrology.md");
+
+    expect(drawingIdx).toBeGreaterThan(-1);
+    expect(draftIdx).toBe(drawingIdx + 1);
+    expect(metrologyIdx).toBe(draftIdx + 1);
+
+    const readmeEntry = GUIDE_ENTRIES.find((entry) => entry.slug === "README.md");
+    expect(readmeEntry?.raw).toContain("./desktop/draft-and-plugin.md");
   });
 });
