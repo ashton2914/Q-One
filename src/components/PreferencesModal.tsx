@@ -50,6 +50,13 @@ import {
   hasCustomPdfDisplaySettings,
   updatePdfDisplaySettings,
 } from "../lib/pdfDisplay";
+import {
+  DEFAULT_GEOMETRY_DISPLAY_SETTINGS,
+  hasCustomGeometryDisplaySettings,
+  normalizeGeometryDisplaySettings,
+  type GeometryBackgroundStyle,
+  type GeometryBackgroundTheme,
+} from "../lib/geometryState";
 
 export type PreferenceSectionId =
   | "general"
@@ -510,6 +517,120 @@ export function PreferencesModal({
                     }
                     layout="preferences"
                   />
+                </div>
+
+                <div className="rounded-lg border border-border-subtle bg-surface-canvas/50 p-3.5">
+                  <div className="mb-3 flex items-start justify-between gap-4 border-b border-border-subtle pb-2.5">
+                    <div className="min-w-0">
+                      <div className="text-xs font-medium text-ink-primary">
+                        {t("preferences.display.geometryDisplayTitle")}
+                      </div>
+                      <p className="mt-1 text-[11px] leading-relaxed text-ink-muted">
+                        {t("preferences.display.geometryDisplayDesc")}
+                      </p>
+                    </div>
+                    <Button
+                      variant="ghost"
+                      size="xs"
+                      disabled={
+                        !hasCustomGeometryDisplaySettings(
+                          settings.geometryDisplay,
+                        )
+                      }
+                      onClick={() =>
+                        onUpdateSettings({
+                          geometryDisplay: {
+                            ...DEFAULT_GEOMETRY_DISPLAY_SETTINGS,
+                          },
+                        })
+                      }
+                    >
+                      <RotateCcw className="h-3 w-3" />
+                      {t("viewer.reset")}
+                    </Button>
+                  </div>
+
+                  <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+                    <div>
+                      <div className="mb-1.5 text-[11px] font-medium text-ink-secondary">
+                        {t("geometry.backgroundTheme")}
+                      </div>
+                      <div className="grid grid-cols-2 gap-1.5">
+                        {(["dark", "light"] as GeometryBackgroundTheme[]).map(
+                          (themeOpt) => {
+                            const active =
+                              settings.geometryDisplay.theme === themeOpt;
+                            return (
+                              <button
+                                key={themeOpt}
+                                type="button"
+                                onClick={() =>
+                                  onUpdateSettings({
+                                    geometryDisplay:
+                                      normalizeGeometryDisplaySettings({
+                                        ...settings.geometryDisplay,
+                                        theme: themeOpt,
+                                      }),
+                                  })
+                                }
+                                className={`rounded-md border px-2.5 py-1.5 text-xs transition-colors ${
+                                  active
+                                    ? "border-blue-500/60 bg-blue-500/20 text-blue-300"
+                                    : "border-border-control bg-surface-raised/60 text-ink-secondary hover:bg-surface-raised hover:text-ink-primary"
+                                }`}
+                              >
+                                {themeOpt === "dark"
+                                  ? t("geometry.themeDark")
+                                  : t("geometry.themeLight")}
+                              </button>
+                            );
+                          },
+                        )}
+                      </div>
+                    </div>
+
+                    <div>
+                      <div className="mb-1.5 text-[11px] font-medium text-ink-secondary">
+                        {t("geometry.backgroundStyle")}
+                      </div>
+                      <div className="grid grid-cols-2 gap-1.5 sm:grid-cols-4">
+                        {(
+                          [
+                            "solid",
+                            "gradient",
+                            "grid",
+                            "dots",
+                          ] as GeometryBackgroundStyle[]
+                        ).map((styleOpt) => {
+                          const active =
+                            settings.geometryDisplay.backgroundStyle ===
+                            styleOpt;
+                          return (
+                            <button
+                              key={styleOpt}
+                              type="button"
+                              onClick={() =>
+                                onUpdateSettings({
+                                  geometryDisplay:
+                                    normalizeGeometryDisplaySettings({
+                                      ...settings.geometryDisplay,
+                                      backgroundStyle: styleOpt,
+                                    }),
+                                })
+                              }
+                              className={`rounded-md border px-2 py-1.5 text-xs transition-colors ${
+                                active
+                                  ? "border-blue-500/60 bg-blue-500/20 text-blue-300"
+                                  : "border-border-control bg-surface-raised/60 text-ink-secondary hover:bg-surface-raised hover:text-ink-primary"
+                              }`}
+                            >
+                              {t(`geometry.bgStyle_${styleOpt}`)}
+                            </button>
+                          );
+                        })}
+                      </div>
+                    </div>
+                  </div>
                 </div>
 
                 <div className="rounded-lg border border-border-subtle bg-surface-canvas/50 p-3.5">

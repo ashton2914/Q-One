@@ -2,6 +2,7 @@ use tauri::{Emitter, Manager};
 
 pub mod blob_cache;
 pub mod external_url;
+pub mod geometry;
 pub mod mcp;
 pub mod project;
 pub mod project_lock;
@@ -196,6 +197,13 @@ pub fn run() {
             project::get_drawing_bytes,
             project::remove_drawing_bytes,
             project::clear_drawings,
+            geometry::attach_drawing_model3d,
+            geometry::cancel_geometry_task,
+            geometry::remove_drawing_model3d,
+            geometry::cache_drawing_model3d_blob,
+            geometry::cache_drawing_model3d_qmesh_blob,
+            geometry::load_drawing_model3d_raw,
+            geometry::load_drawing_model3d_qmesh,
             blob_cache::get_cached_blob,
             blob_cache::put_cached_blob,
             project::import_project_asset_bytes,

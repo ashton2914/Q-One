@@ -234,6 +234,7 @@ async fn e2ee_server_full_lifecycle_rbac_occ_ws_and_encrypted_mode() {
             page_count: 1,
             annotsets: vec![annot_payload.clone()],
             latest_annotset_id: Some("ann-1".into()),
+            model3d: None,
             created_by: None,
             created_at: None,
             updated_by: None,

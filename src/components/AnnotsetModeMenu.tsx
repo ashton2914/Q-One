@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import {
+  Box,
   Check,
   ChevronDown,
   Crosshair,
@@ -14,6 +15,8 @@ import { FloatingMenu } from "./ui/FloatingMenu";
 export interface AnnotsetModeMenuProps {
   activeMode: DrawingAnnotsetMode;
   onSelectMode: (mode: DrawingAnnotsetMode) => void;
+  allowedModes?: DrawingAnnotsetMode[];
+  hasModel3d?: boolean;
   pageCount?: number;
   griddedPageCount?: number;
   annotationCount?: number;
@@ -21,6 +24,7 @@ export interface AnnotsetModeMenuProps {
 }
 
 const MODE_ORDER: DrawingAnnotsetMode[] = [
+  "geometry",
   "pages",
   "grid",
   "annotation",
@@ -30,11 +34,17 @@ const MODE_ORDER: DrawingAnnotsetMode[] = [
 export function AnnotsetModeMenu({
   activeMode,
   onSelectMode,
+  allowedModes,
+  hasModel3d,
   pageCount,
   griddedPageCount,
   annotationCount,
   openDiscussionCount,
 }: AnnotsetModeMenuProps) {
+  const visibleModes =
+    allowedModes && allowedModes.length > 0
+      ? MODE_ORDER.filter((m) => allowedModes.includes(m))
+      : MODE_ORDER;
   const { t } = useI18n();
   const [open, setOpen] = useState(false);
   const triggerRef = useRef<HTMLButtonElement | null>(null);
@@ -69,6 +79,12 @@ export function AnnotsetModeMenu({
 
   const getModeMeta = (mode: DrawingAnnotsetMode) => {
     switch (mode) {
+      case "geometry":
+        return {
+          label: t("annotsetModes.geometry"),
+          icon: Box,
+          badge: hasModel3d ? "3D" : null,
+        };
       case "pages":
         return {
           label: t("annotsetModes.pages"),
@@ -145,7 +161,7 @@ export function AnnotsetModeMenu({
           className="min-w-[196px] rounded-lg border border-border-control bg-surface-chrome shadow-2xl"
         >
           <div ref={menuContainerRef} className="py-1" role="menu">
-            {MODE_ORDER.map((mode) => {
+            {visibleModes.map((mode) => {
               const meta = getModeMeta(mode);
               const Icon = meta.icon;
               const isSelected = mode === activeMode;

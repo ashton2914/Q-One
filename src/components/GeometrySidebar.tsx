@@ -1,0 +1,491 @@
+import { memo, useMemo, useState } from "react";
+import {
+  Bookmark,
+  Box,
+  Camera,
+  ChevronDown,
+  ChevronLeft,
+  ChevronRight,
+  Eye,
+  EyeOff,
+  Focus,
+  Layers,
+  Pencil,
+  Plus,
+  RefreshCw,
+  Search,
+  Trash2,
+} from "lucide-react";
+import type {
+  DrawingAnnotsetMode,
+  Model3dAttachment,
+  Model3dSavedView,
+} from "../types/project";
+import {
+  collectDescendantNodeIds,
+  computeIsolatedHiddenNodeIdsMulti,
+  filterModelTreeNodeIds,
+  updateMultiSelection,
+} from "../lib/geometryState";
+import type { ParsedModelNode } from "../lib/qmeshParser";
+import { confirmAction } from "../lib/confirm";
+import { useI18n } from "../contexts/I18nContext";
+import { AnnotsetModeMenu } from "./AnnotsetModeMenu";
+import { Button, EmptyState, IconButton, Input } from "./ui";
+
+export interface GeometrySidebarProps {
+  model3d: Model3dAttachment | null;
+  nodes: ParsedModelNode[];
+  selectedNodeIds: string[];
+  hiddenNodeIds: string[];
+  allowedModes?: DrawingAnnotsetMode[];
+  canEdit?: boolean;
+  pageCount: number;
+  griddedPageCount: number;
+  annotationCount: number;
+  openDiscussionCount: number;
+  activeDrawingFilename?: string | null;
+  onSelectMode: (mode: DrawingAnnotsetMode) => void;
+  onBackToDrawings?: () => void;
+  onSelectNodes: (nodeIds: string[]) => void;
+  onFocusNode: (nodeId: string) => void;
+  onChangeHiddenNodeIds: (nextHidden: string[]) => void;
+  onSaveNewView: (name: string) => void;
+  onApplySavedView: (view: Model3dSavedView) => void;
+  onUpdateSavedView: (viewId: string) => void;
+  onRenameSavedView: (viewId: string, name: string) => void;
+  onDeleteSavedView: (viewId: string) => void;
+}
+
+export const GeometrySidebar = memo(function GeometrySidebar({
+  model3d,
+  nodes,
+  selectedNodeIds,
+  hiddenNodeIds,
+  allowedModes,
+  canEdit = true,
+  pageCount,
+  griddedPageCount,
+  annotationCount,
+  openDiscussionCount,
+  activeDrawingFilename,
+  onSelectMode,
+  onBackToDrawings,
+  onSelectNodes,
+  onFocusNode,
+  onChangeHiddenNodeIds,
+  onSaveNewView,
+  onApplySavedView,
+  onUpdateSavedView,
+  onRenameSavedView,
+  onDeleteSavedView,
+}: GeometrySidebarProps) {
+  const { t } = useI18n();
+  const [searchQuery, setSearchQuery] = useState("");
+  const [collapsedIds, setCollapsedIds] = useState<Set<string>>(() => new Set());
+  const [viewsExpanded, setViewsExpanded] = useState(true);
+  const [editingViewId, setEditingViewId] = useState<string | null>(null);
+  const [draftViewName, setDraftViewName] = useState("");
+
+  const hiddenSet = useMemo(() => new Set(hiddenNodeIds), [hiddenNodeIds]);
+  const safeSelectedNodeIds = useMemo(
+    () => (Array.isArray(selectedNodeIds) ? selectedNodeIds : []),
+    [selectedNodeIds],
+  );
+  const selectedSet = useMemo(
+    () => new Set(safeSelectedNodeIds),
+    [safeSelectedNodeIds],
+  );
+  const filterMatchIds = useMemo(
+    () => filterModelTreeNodeIds(nodes, searchQuery),
+    [nodes, searchQuery],
+  );
+
+  const childrenByParent = useMemo(() => {
+    const map = new Map<string | null, ParsedModelNode[]>();
+    for (const node of nodes) {
+      if (filterMatchIds && !filterMatchIds.has(node.id)) continue;
+      const key = node.parentId ?? null;
+      const list = map.get(key) ?? [];
+      list.push(node);
+      map.set(key, list);
+    }
+    return map;
+  }, [nodes, filterMatchIds]);
+
+  const toggleExpand = (id: string) => {
+    setCollapsedIds((prev) => {
+      const next = new Set(prev);
+      if (next.has(id)) next.delete(id);
+      else next.add(id);
+      return next;
+    });
+  };
+
+  const toggleNodeVisibility = (node: ParsedModelNode) => {
+    const targets = collectDescendantNodeIds(nodes, node.id);
+    const isCurrentlyHidden = hiddenSet.has(node.id);
+    const next = new Set(hiddenSet);
+    for (const id of targets) {
+      if (isCurrentlyHidden) next.delete(id);
+      else next.add(id);
+    }
+    onChangeHiddenNodeIds(Array.from(next));
+  };
+
+  const handleIsolateSelected = () => {
+    if (safeSelectedNodeIds.length === 0) return;
+    onChangeHiddenNodeIds(
+      computeIsolatedHiddenNodeIdsMulti(nodes, safeSelectedNodeIds),
+    );
+  };
+
+  const savedViews = model3d?.savedViews ?? [];
+
+  const handleCreateView = () => {
+    const nextIndex = savedViews.length + 1;
+    onSaveNewView(t("geometry.defaultViewName", { index: nextIndex }));
+  };
+
+  const commitRenameView = (viewId: string) => {
+    const trimmed = draftViewName.trim();
+    if (trimmed) {
+      onRenameSavedView(viewId, trimmed);
+    }
+    setEditingViewId(null);
+  };
+
+  const renderNode = (node: ParsedModelNode, depth: number) => {
+    const children = childrenByParent.get(node.id) ?? [];
+    const hasChildren = children.length > 0;
+    const isCollapsed = collapsedIds.has(node.id) && !searchQuery.trim();
+    const isSelected = selectedSet.has(node.id);
+    const isHidden = hiddenSet.has(node.id);
+
+    return (
+      <div key={node.id}>
+        <div
+          onClick={(e) =>
+            onSelectNodes(
+              updateMultiSelection(
+                safeSelectedNodeIds,
+                node.id,
+                e.metaKey || e.ctrlKey,
+              ),
+            )
+          }
+          onDoubleClick={() => onFocusNode(node.id)}
+          style={{ paddingLeft: `${8 + depth * 14}px` }}
+          className={`group flex items-center justify-between gap-1 rounded px-1.5 py-1 text-xs transition-colors ${
+            isSelected
+              ? "bg-blue-500/15 text-blue-300"
+              : "text-ink-secondary hover:bg-surface-raised hover:text-ink-primary"
+          } ${isHidden ? "opacity-50" : ""}`}
+        >
+          <div className="flex min-w-0 flex-1 items-center gap-1">
+            {hasChildren ? (
+              <button
+                type="button"
+                onClick={(e) => {
+                  e.stopPropagation();
+                  toggleExpand(node.id);
+                }}
+                className="flex h-4 w-4 shrink-0 items-center justify-center rounded text-ink-muted hover:text-ink-primary"
+              >
+                {isCollapsed ? (
+                  <ChevronRight className="h-3 w-3" />
+                ) : (
+                  <ChevronDown className="h-3 w-3" />
+                )}
+              </button>
+            ) : (
+              <span className="h-4 w-4 shrink-0" />
+            )}
+            {node.isAssembly ? (
+              <Layers
+                className={`h-3.5 w-3.5 shrink-0 ${
+                  isSelected ? "text-blue-400" : "text-ink-muted"
+                }`}
+              />
+            ) : (
+              <Box
+                className={`h-3.5 w-3.5 shrink-0 ${
+                  isSelected ? "text-blue-400" : "text-ink-muted"
+                }`}
+              />
+            )}
+            <span className="truncate" title={node.name}>
+              {node.name}
+            </span>
+          </div>
+
+          <button
+            type="button"
+            title={isHidden ? t("geometry.showNode") : t("geometry.hideNode")}
+            onClick={(e) => {
+              e.stopPropagation();
+              toggleNodeVisibility(node);
+            }}
+            className={`shrink-0 rounded p-0.5 transition-opacity ${
+              isHidden
+                ? "text-ink-subtle opacity-100 hover:text-ink-primary"
+                : "text-ink-muted opacity-0 group-hover:opacity-100 hover:text-ink-primary"
+            }`}
+          >
+            {isHidden ? (
+              <EyeOff className="h-3.5 w-3.5" />
+            ) : (
+              <Eye className="h-3.5 w-3.5" />
+            )}
+          </button>
+        </div>
+
+        {hasChildren &&
+          !isCollapsed &&
+          children.map((child) => renderNode(child, depth + 1))}
+      </div>
+    );
+  };
+
+  const rootNodes = childrenByParent.get(null) ?? [];
+
+  return (
+    <div className="flex min-h-0 flex-1 flex-col bg-surface-chrome">
+      {onBackToDrawings && (
+        <div className="flex items-center justify-between gap-2 border-b border-border-subtle bg-surface-canvas/70 px-2.5 py-1.5">
+          <button
+            type="button"
+            onClick={onBackToDrawings}
+            className="inline-flex shrink-0 items-center gap-1 rounded px-1.5 py-0.5 text-[11px] font-medium text-ink-secondary hover:bg-surface-raised hover:text-ink-primary"
+          >
+            <ChevronLeft className="h-3.5 w-3.5" />
+            {t("dimensions.backToDrawings")}
+          </button>
+          {activeDrawingFilename && (
+            <span
+              title={activeDrawingFilename}
+              className="truncate font-mono text-[10px] text-ink-muted"
+            >
+              {activeDrawingFilename}
+            </span>
+          )}
+        </div>
+      )}
+
+      <div className="flex items-center justify-between border-b border-border-subtle px-3 py-2.5">
+        <div className="flex items-center gap-2">
+          <AnnotsetModeMenu
+            activeMode="geometry"
+            onSelectMode={onSelectMode}
+            allowedModes={allowedModes}
+            hasModel3d={Boolean(model3d)}
+            pageCount={pageCount}
+            griddedPageCount={griddedPageCount}
+            annotationCount={annotationCount}
+            openDiscussionCount={openDiscussionCount}
+          />
+          {nodes.length > 0 && (
+            <span className="rounded-full bg-surface-raised px-2 py-0.5 font-mono text-[11px] text-ink-muted">
+              {nodes.filter((n) => !n.isAssembly).length}
+            </span>
+          )}
+        </div>
+        {model3d && (
+          <span
+            title={model3d.filename}
+            className="max-w-[90px] truncate font-mono text-[10px] uppercase text-ink-subtle"
+          >
+            {model3d.format}
+          </span>
+        )}
+      </div>
+
+      {!model3d ? (
+        <div className="flex flex-1 items-center justify-center p-4">
+          <EmptyState
+            size="sm"
+            icon={<Box className="h-4 w-4" />}
+            title={t("geometry.noModelSidebarTitle")}
+            description={t("geometry.noModelSidebarHint")}
+          />
+        </div>
+      ) : (
+        <>
+          {/* Model Tree */}
+          <div className="flex items-center gap-1.5 border-b border-border-subtle px-2.5 py-2">
+            <div className="relative flex-1">
+              <Search className="pointer-events-none absolute top-1/2 left-2 h-3.5 w-3.5 -translate-y-1/2 text-ink-subtle" />
+              <Input
+                value={searchQuery}
+                onChange={(e) => setSearchQuery(e.target.value)}
+                placeholder={t("geometry.searchPartsPlaceholder")}
+                className="h-7 pl-7 text-xs"
+              />
+            </div>
+            <IconButton
+              size="sm"
+              aria-label={t("geometry.isolateSelected")}
+              title={t("geometry.isolateSelected")}
+              disabled={safeSelectedNodeIds.length === 0}
+              onClick={handleIsolateSelected}
+            >
+              <Focus className="h-3.5 w-3.5" />
+            </IconButton>
+            <IconButton
+              size="sm"
+              aria-label={t("geometry.showAllParts")}
+              title={t("geometry.showAllParts")}
+              disabled={hiddenNodeIds.length === 0}
+              onClick={() => onChangeHiddenNodeIds([])}
+            >
+              <Eye className="h-3.5 w-3.5" />
+            </IconButton>
+          </div>
+
+          <div className="min-h-0 flex-1 overflow-y-auto px-1.5 py-1.5">
+            {rootNodes.length === 0 ? (
+              <div className="px-2 py-4 text-center text-xs text-ink-muted">
+                {t("geometry.noMatchingParts")}
+              </div>
+            ) : (
+              rootNodes.map((n) => renderNode(n, 0))
+            )}
+          </div>
+
+          {/* Saved Views */}
+          <div className="border-t border-border-subtle bg-surface-canvas/50">
+            <div className="flex items-center justify-between px-2.5 py-1.5">
+              <button
+                type="button"
+                onClick={() => setViewsExpanded((v) => !v)}
+                className="flex items-center gap-1.5 text-[11px] font-semibold uppercase tracking-wider text-ink-secondary hover:text-ink-primary"
+              >
+                {viewsExpanded ? (
+                  <ChevronDown className="h-3.5 w-3.5 text-ink-muted" />
+                ) : (
+                  <ChevronRight className="h-3.5 w-3.5 text-ink-muted" />
+                )}
+                <Bookmark className="h-3 w-3 text-ink-muted" />
+                <span>{t("geometry.savedViewsTitle")}</span>
+                <span className="rounded-full bg-surface-raised px-1.5 py-0.5 font-mono text-[10px] text-ink-muted">
+                  {savedViews.length}
+                </span>
+              </button>
+              <Button
+                size="sm"
+                variant="ghost"
+                disabled={!canEdit}
+                onClick={handleCreateView}
+                className="h-6 px-1.5 text-[11px]"
+              >
+                <Plus className="h-3 w-3" />
+                {t("geometry.saveView")}
+              </Button>
+            </div>
+
+            {viewsExpanded && (
+              <div className="max-h-48 overflow-y-auto px-2 pb-2">
+                {savedViews.length === 0 ? (
+                  <div className="rounded border border-dashed border-border-subtle px-2 py-2.5 text-center text-[11px] text-ink-muted">
+                    {t("geometry.noSavedViews")}
+                  </div>
+                ) : (
+                  <div className="flex flex-col gap-1">
+                    {savedViews.map((view) => {
+                      const isEditing = editingViewId === view.id;
+                      return (
+                        <div
+                          key={view.id}
+                          onClick={() => {
+                            if (!isEditing) onApplySavedView(view);
+                          }}
+                          className="group flex cursor-pointer items-center justify-between gap-1 rounded border border-border-subtle bg-surface-chrome px-2 py-1.5 text-xs text-ink-secondary hover:border-border-control hover:bg-surface-raised hover:text-ink-primary"
+                        >
+                          <div className="flex min-w-0 flex-1 items-center gap-1.5">
+                            <Camera className="h-3.5 w-3.5 shrink-0 text-ink-muted" />
+                            {isEditing ? (
+                              <input
+                                type="text"
+                                autoFocus
+                                value={draftViewName}
+                                onClick={(e) => e.stopPropagation()}
+                                onChange={(e) => setDraftViewName(e.target.value)}
+                                onBlur={() => commitRenameView(view.id)}
+                                onKeyDown={(e) => {
+                                  if (e.nativeEvent.isComposing) return;
+                                  if (e.key === "Enter") {
+                                    e.preventDefault();
+                                    commitRenameView(view.id);
+                                  } else if (e.key === "Escape") {
+                                    e.preventDefault();
+                                    setEditingViewId(null);
+                                  }
+                                }}
+                                className="min-w-0 flex-1 rounded border border-blue-500/70 bg-surface-canvas px-1 py-0.5 text-xs text-ink-primary focus:outline-none"
+                              />
+                            ) : (
+                              <span className="truncate font-medium">
+                                {view.name}
+                              </span>
+                            )}
+                          </div>
+                          {!isEditing && canEdit && (
+                            <div className="flex shrink-0 items-center gap-0.5 opacity-0 transition-opacity group-hover:opacity-100">
+                              <IconButton
+                                size="sm"
+                                aria-label={t("geometry.updateView")}
+                                title={t("geometry.updateView")}
+                                onClick={(e) => {
+                                  e.stopPropagation();
+                                  onUpdateSavedView(view.id);
+                                }}
+                              >
+                                <RefreshCw className="h-3 w-3" />
+                              </IconButton>
+                              <IconButton
+                                size="sm"
+                                aria-label={t("geometry.renameView")}
+                                title={t("geometry.renameView")}
+                                onClick={(e) => {
+                                  e.stopPropagation();
+                                  setEditingViewId(view.id);
+                                  setDraftViewName(view.name);
+                                }}
+                              >
+                                <Pencil className="h-3 w-3" />
+                              </IconButton>
+                              <IconButton
+                                size="sm"
+                                aria-label={t("geometry.deleteView")}
+                                title={t("geometry.deleteView")}
+                                onClick={async (e) => {
+                                  e.stopPropagation();
+                                  const ok = await confirmAction(
+                                    t("geometry.deleteViewConfirm", {
+                                      name: view.name,
+                                    }),
+                                    {
+                                      title: t("geometry.deleteViewTitle"),
+                                      kind: "warning",
+                                    },
+                                  );
+                                  if (ok) onDeleteSavedView(view.id);
+                                }}
+                              >
+                                <Trash2 className="h-3 w-3 text-rose-400" />
+                              </IconButton>
+                            </div>
+                          )}
+                        </div>
+                      );
+                    })}
+                  </div>
+                )}
+              </div>
+            )}
+          </div>
+        </>
+      )}
+    </div>
+  );
+});

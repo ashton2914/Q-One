@@ -260,6 +260,69 @@ fn is_false(v: &bool) -> bool {
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 #[serde(rename_all = "camelCase")]
+pub struct Model3dCameraState {
+    pub position: [f64; 3],
+    pub target: [f64; 3],
+    pub up: [f64; 3],
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub fov: Option<f64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub zoom: Option<f64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub projection: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct Model3dPartTransform {
+    pub position: [f64; 3],
+    pub quaternion: [f64; 4],
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct Model3dSectionPlane {
+    pub enabled: bool,
+    pub axis: String,
+    pub normal: [f64; 3],
+    pub offset: f64,
+    pub flipped: bool,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct Model3dSavedView {
+    pub id: String,
+    pub name: String,
+    pub created_at: String,
+    pub camera: Model3dCameraState,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub hidden_node_ids: Vec<String>,
+    #[serde(default)]
+    pub explode_factor: f64,
+    #[serde(default, skip_serializing_if = "HashMap::is_empty")]
+    pub part_transforms: HashMap<String, Model3dPartTransform>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub section_plane: Option<Model3dSectionPlane>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct Model3dAttachment {
+    pub filename: String,
+    pub archive_path: String,
+    pub format: String,
+    pub file_size: u64,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub sha256: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub qmesh_archive_path: Option<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub saved_views: Vec<Model3dSavedView>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
 pub struct DrawingEntry {
     pub id: String,
     #[serde(default)]
@@ -271,6 +334,8 @@ pub struct DrawingEntry {
     pub annotsets: Vec<Annotset>,
     #[serde(default, alias = "latestAnnotationRevisionId")]
     pub latest_annotset_id: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub model3d: Option<Model3dAttachment>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub created_by: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]

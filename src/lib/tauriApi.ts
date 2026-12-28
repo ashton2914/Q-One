@@ -9,6 +9,11 @@ import {
   type PdfDisplaySettings,
 } from "./pdfDisplay";
 import {
+  DEFAULT_GEOMETRY_DISPLAY_SETTINGS,
+  normalizeGeometryDisplaySettings,
+  type GeometryDisplaySettings,
+} from "./geometryState";
+import {
   DEFAULT_MCP_SETTINGS,
   buildMcpEndpointUrl,
   isTauriRuntime,
@@ -26,6 +31,7 @@ import {
 } from "./i18n";
 import type {
   ImportedPdfPayload,
+  Model3dAttachment,
   OpenedProjectPayload,
   ProjectAssetEntry,
   ProjectData,
@@ -59,6 +65,7 @@ export interface SavedServerConnection {
 
 export interface AppSettings {
   pdfDisplay: PdfDisplaySettings;
+  geometryDisplay: GeometryDisplaySettings;
   drawingSortMode: DrawingSortMode;
   autoSaveEnabled: boolean;
   receivePreReleases: boolean;
@@ -180,13 +187,117 @@ export async function exportBinaryFile(
   });
 }
 
-export async function importPdf(path: string): Promise<ImportedPdfPayload> {
-  const raw = await invoke<RawImportedPdfPayload>("import_pdf", { path });
+export async function importPdf(
+  path: string,
+  drawingId?: string,
+): Promise<ImportedPdfPayload> {
+  const raw = await invoke<RawImportedPdfPayload>("import_pdf", {
+    path,
+    drawingId: drawingId ?? null,
+  });
   return {
     drawingId: raw.drawingId,
     filename: raw.filename,
     pdfBytes: new Uint8Array(raw.pdfBytes),
   };
+}
+
+export async function pickModel3dFile(): Promise<string | null> {
+  const selected = await open({
+    multiple: false,
+    filters: [
+      {
+        name: "3D CAD & Mesh Models",
+        extensions: [
+          "step",
+          "stp",
+          "iges",
+          "igs",
+          "brep",
+          "glb",
+          "gltf",
+          "obj",
+          "stl",
+          "3mf",
+        ],
+      },
+    ],
+  });
+  return typeof selected === "string" ? selected : null;
+}
+
+export async function attachDrawingModel3d(
+  drawingId: string,
+  filePath: string,
+  taskId?: string,
+): Promise<Model3dAttachment> {
+  return invoke<Model3dAttachment>("attach_drawing_model3d", {
+    drawingId,
+    filePath,
+    taskId: taskId ?? null,
+  });
+}
+
+export async function cancelGeometryTask(taskId: string): Promise<void> {
+  await invoke("cancel_geometry_task", { taskId });
+}
+
+export async function removeDrawingModel3d(drawingId: string): Promise<void> {
+  await invoke("remove_drawing_model3d", { drawingId });
+}
+
+export async function cacheDrawingModel3dBlob(
+  drawingId: string,
+  archivePath: string,
+  sha256: string | undefined,
+  bytes: Uint8Array,
+): Promise<void> {
+  await invoke("cache_drawing_model3d_blob", {
+    drawingId,
+    archivePath,
+    sha256: sha256 ?? null,
+    bytes: Array.from(bytes),
+  });
+}
+
+export async function cacheDrawingModel3dQmeshBlob(
+  drawingId: string,
+  qmeshArchivePath: string,
+  sha256: string | undefined,
+  bytes: Uint8Array,
+): Promise<void> {
+  await invoke("cache_drawing_model3d_qmesh_blob", {
+    drawingId,
+    qmeshArchivePath,
+    sha256: sha256 ?? null,
+    bytes: Array.from(bytes),
+  });
+}
+
+export async function loadDrawingModel3dQmesh(
+  drawingId: string,
+  archivePath: string,
+  sha256?: string,
+  qmeshArchivePath?: string | null,
+): Promise<ArrayBuffer> {
+  return invoke<ArrayBuffer>("load_drawing_model3d_qmesh", {
+    drawingId,
+    archivePath,
+    sha256: sha256 ?? null,
+    qmeshArchivePath: qmeshArchivePath ?? null,
+  });
+}
+
+export async function loadDrawingModel3dRaw(
+  drawingId: string,
+  archivePath: string,
+  sha256?: string,
+): Promise<ArrayBuffer> {
+  return invoke<ArrayBuffer>("load_drawing_model3d_raw", {
+    drawingId,
+    archivePath,
+    sha256: sha256 ?? null,
+  });
 }
 
 const remoteDrawingLru = new ByteLruCache(256 * 1024 * 1024);
@@ -691,6 +802,7 @@ export async function loadAppSettings(): Promise<AppSettings> {
     const raw = await invoke<Partial<AppSettings>>("load_app_settings");
     return {
       pdfDisplay: normalizePdfDisplaySettings(raw?.pdfDisplay),
+      geometryDisplay: normalizeGeometryDisplaySettings(raw?.geometryDisplay),
       drawingSortMode: normalizeDrawingSortMode(raw?.drawingSortMode),
       autoSaveEnabled: Boolean(raw?.autoSaveEnabled),
       receivePreReleases: Boolean(raw?.receivePreReleases),
@@ -712,6 +824,9 @@ export async function loadAppSettings(): Promise<AppSettings> {
         const parsed = JSON.parse(stored) as Partial<AppSettings>;
         return {
           pdfDisplay: normalizePdfDisplaySettings(parsed?.pdfDisplay),
+          geometryDisplay: normalizeGeometryDisplaySettings(
+            parsed?.geometryDisplay,
+          ),
           drawingSortMode: normalizeDrawingSortMode(parsed?.drawingSortMode),
           autoSaveEnabled: Boolean(parsed?.autoSaveEnabled),
           receivePreReleases: Boolean(parsed?.receivePreReleases),
@@ -732,6 +847,7 @@ export async function loadAppSettings(): Promise<AppSettings> {
     }
     return {
       pdfDisplay: { ...DEFAULT_PDF_DISPLAY_SETTINGS },
+      geometryDisplay: { ...DEFAULT_GEOMETRY_DISPLAY_SETTINGS },
       drawingSortMode: "custom",
       autoSaveEnabled: false,
       receivePreReleases: false,
@@ -765,6 +881,9 @@ export async function saveAppSettings(
     pdfDisplay: patch.pdfDisplay
       ? normalizePdfDisplaySettings(patch.pdfDisplay)
       : existing.pdfDisplay,
+    geometryDisplay: patch.geometryDisplay
+      ? normalizeGeometryDisplaySettings(patch.geometryDisplay)
+      : existing.geometryDisplay,
     drawingSortMode:
       patch.drawingSortMode !== undefined
         ? normalizeDrawingSortMode(patch.drawingSortMode)

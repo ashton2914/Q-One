@@ -1,6 +1,10 @@
 import { useEffect, useRef, useState } from "react";
 import {
+  AlertCircle,
   AppWindow,
+  Ban,
+  Bell,
+  CheckCircle2,
   ChevronRight,
   Download,
   FolderOpen,
@@ -8,18 +12,26 @@ import {
   History,
   Info,
   KeyRound,
+  Loader2,
   Lock,
+  RotateCw,
   Save,
   SaveAll,
   Server,
   Settings,
   ShieldCheck,
   User,
+  X,
   XCircle,
 } from "lucide-react";
 import { QOneLogo } from "./QOneLogo";
 import { Badge, FloatingMenu } from "./ui";
 import { useI18n } from "../contexts/I18nContext";
+import {
+  formatTaskElapsed,
+  summarizeRunningTasks,
+  type BackgroundTask,
+} from "../lib/backgroundTasks";
 import {
   getUpdateBadgeTone,
   hasUpdateBadge,
@@ -60,6 +72,10 @@ export interface MenuBarProps {
   onCheckUpdates: () => void;
   updateState?: UpdateStateSnapshot;
   remoteServer?: MenuBarRemoteServerInfo | null;
+  backgroundTasks?: BackgroundTask[];
+  onCancelTask?: (taskId: string) => void;
+  onRetryTask?: (taskId: string) => void;
+  onClearFinishedTasks?: () => void;
 }
 
 function truncateMiddle(text: string, maxLength = 22): string {
@@ -92,17 +108,36 @@ export function MenuBar({
   onCheckUpdates,
   updateState,
   remoteServer = null,
+  backgroundTasks = [],
+  onCancelTask,
+  onRetryTask,
+  onClearFinishedTasks,
 }: MenuBarProps) {
   const { t } = useI18n();
   const badgeTone = getUpdateBadgeTone(updateState);
   const showUpdateBadge = hasUpdateBadge(updateState);
   const [openMenu, setOpenMenu] = useState<"file" | "about" | null>(null);
   const [accountPopover, setAccountPopover] = useState<{ x: number; y: number } | null>(null);
+  const [taskPopover, setTaskPopover] = useState<{ x: number; y: number } | null>(null);
   const menuRef = useRef<HTMLDivElement | null>(null);
   const accountBtnRef = useRef<HTMLButtonElement | null>(null);
+  const taskBtnRef = useRef<HTMLButtonElement | null>(null);
+
+  const taskSummary = summarizeRunningTasks(backgroundTasks);
+  const hasFinishedTasks = backgroundTasks.some((task) => task.status !== "running");
+  const [nowMs, setNowMs] = useState(() => Date.now());
 
   useEffect(() => {
-    if (!openMenu && !accountPopover) return;
+    if (taskSummary.runningCount === 0) return;
+    setNowMs(Date.now());
+    const timer = window.setInterval(() => {
+      setNowMs(Date.now());
+    }, 1000);
+    return () => window.clearInterval(timer);
+  }, [taskSummary.runningCount]);
+
+  useEffect(() => {
+    if (!openMenu && !accountPopover && !taskPopover) return;
     const handlePointerDown = (e: MouseEvent) => {
       if (menuRef.current && !menuRef.current.contains(e.target as Node)) {
         setOpenMenu(null);
@@ -114,11 +149,20 @@ export function MenuBar({
       ) {
         setAccountPopover(null);
       }
+      if (
+        taskPopover &&
+        taskBtnRef.current &&
+        !taskBtnRef.current.contains(e.target as Node)
+      ) {
+        setTaskPopover(null);
+      }
     };
     const handleKeyDown = (e: KeyboardEvent) => {
+      if (e.isComposing) return;
       if (e.key === "Escape") {
         setOpenMenu(null);
         setAccountPopover(null);
+        setTaskPopover(null);
       }
     };
     window.addEventListener("mousedown", handlePointerDown);
@@ -127,7 +171,7 @@ export function MenuBar({
       window.removeEventListener("mousedown", handlePointerDown);
       window.removeEventListener("keydown", handleKeyDown);
     };
-  }, [openMenu, accountPopover]);
+  }, [openMenu, accountPopover, taskPopover]);
 
   const runAction = (action: () => void) => {
     setOpenMenu(null);
@@ -415,6 +459,56 @@ export function MenuBar({
           </div>
         )}
 
+        <button
+          ref={taskBtnRef}
+          type="button"
+          aria-label={t("tasks.centerTitle")}
+          title={t("tasks.centerTitle")}
+          onClick={() => {
+            setAccountPopover(null);
+            if (taskPopover) {
+              setTaskPopover(null);
+              return;
+            }
+            const rect = taskBtnRef.current?.getBoundingClientRect();
+            if (rect) {
+              const clampedX = Math.max(
+                8,
+                Math.min(rect.left, window.innerWidth - 332),
+              );
+              setTaskPopover({ x: clampedX, y: rect.bottom + 4 });
+            }
+          }}
+          className={`relative inline-flex shrink-0 items-center gap-1.5 rounded-md border px-2 py-0.5 text-[11px] transition-colors cursor-pointer ${
+            taskSummary.runningCount > 0
+              ? "border-blue-500/40 bg-blue-500/15 text-blue-300 hover:bg-blue-500/20"
+              : "border-border-control bg-surface-chrome text-ink-secondary hover:bg-surface-raised hover:text-ink-primary"
+          }`}
+        >
+          {taskSummary.runningCount > 0 ? (
+            <>
+              <Loader2 className="h-3 w-3 animate-spin text-blue-400" />
+              <span className="font-mono text-[10.5px]">
+                {Math.round(taskSummary.aggregateProgress * 100)}%
+              </span>
+              {taskSummary.runningCount > 1 && (
+                <span className="font-mono text-[10px] text-blue-200/80">
+                  ({taskSummary.runningCount})
+                </span>
+              )}
+            </>
+          ) : (
+            <>
+              <Bell className="h-3.5 w-3.5" />
+              {taskSummary.hasUnreadError ? (
+                <span className="h-1.5 w-1.5 rounded-full bg-rose-400" />
+              ) : backgroundTasks.some((task) => task.status === "completed") ? (
+                <span className="h-1.5 w-1.5 rounded-full bg-emerald-400" />
+              ) : null}
+            </>
+          )}
+        </button>
+
         {projectName ? (
           (() => {
             const rawSegments = [
@@ -562,6 +656,133 @@ export function MenuBar({
               </div>
             </div>
           )}
+        </FloatingMenu>
+      )}
+
+      {taskPopover && (
+        <FloatingMenu
+          x={taskPopover.x}
+          y={taskPopover.y}
+          onMouseDown={(e) => e.stopPropagation()}
+          className="w-80 rounded-lg border border-border-control bg-surface-chrome p-3 text-xs shadow-2xl"
+        >
+          <div className="mb-2 flex items-center justify-between gap-2">
+            <span className="font-medium text-ink-primary">
+              {t("tasks.centerTitle")}
+            </span>
+            {hasFinishedTasks && onClearFinishedTasks && (
+              <button
+                type="button"
+                onClick={onClearFinishedTasks}
+                className="rounded px-1.5 py-0.5 text-[11px] text-ink-muted hover:bg-surface-raised hover:text-ink-primary cursor-pointer"
+              >
+                {t("tasks.clearFinished")}
+              </button>
+            )}
+          </div>
+
+          <div className="max-h-72 space-y-2 overflow-y-auto">
+            {backgroundTasks.length === 0 ? (
+              <div className="rounded border border-dashed border-border-subtle px-3 py-4 text-center text-[11px] text-ink-muted">
+                {t("tasks.empty")}
+              </div>
+            ) : (
+              backgroundTasks.map((task) => {
+                const pct = Math.round(task.progress * 100);
+                return (
+                  <div
+                    key={task.id}
+                    className="rounded-md border border-border-subtle bg-surface-raised/60 p-2"
+                  >
+                    <div className="flex items-start justify-between gap-2">
+                      <div className="flex min-w-0 items-start gap-1.5">
+                        {task.status === "running" && (
+                          <Loader2 className="mt-0.5 h-3.5 w-3.5 shrink-0 animate-spin text-blue-400" />
+                        )}
+                        {task.status === "completed" && (
+                          <CheckCircle2 className="mt-0.5 h-3.5 w-3.5 shrink-0 text-emerald-400" />
+                        )}
+                        {task.status === "failed" && (
+                          <AlertCircle className="mt-0.5 h-3.5 w-3.5 shrink-0 text-rose-400" />
+                        )}
+                        {task.status === "cancelled" && (
+                          <Ban className="mt-0.5 h-3.5 w-3.5 shrink-0 text-ink-muted" />
+                        )}
+                        <div className="min-w-0">
+                          <div className="truncate font-medium text-ink-primary">
+                            {task.title}
+                          </div>
+                          {(task.error || task.detail) && (
+                            <div
+                              className={`mt-0.5 flex items-start gap-1.5 break-words text-[11px] ${
+                                task.status === "failed"
+                                  ? "text-rose-300"
+                                  : "text-ink-muted"
+                              }`}
+                            >
+                              {task.status === "running" && (
+                                <span className="mt-1.5 h-1.5 w-1.5 shrink-0 animate-pulse rounded-full bg-blue-400" />
+                              )}
+                              <span>{task.error ?? task.detail}</span>
+                            </div>
+                          )}
+                        </div>
+                      </div>
+
+                      <div className="flex shrink-0 items-center gap-1.5">
+                        {task.status === "running" && (
+                          <span className="font-mono text-[10px] text-ink-subtle">
+                            {formatTaskElapsed(nowMs - task.createdAt)}
+                          </span>
+                        )}
+                        {task.status === "running" && (
+                          <span className="font-mono text-[10px] text-blue-300">
+                            {pct}%
+                          </span>
+                        )}
+                        {task.status === "failed" &&
+                          task.retryable &&
+                          onRetryTask && (
+                            <button
+                              type="button"
+                              aria-label={t("tasks.retry")}
+                              title={t("tasks.retry")}
+                              onClick={() => onRetryTask(task.id)}
+                              className="inline-flex items-center gap-1 rounded border border-border-control bg-surface-chrome px-1.5 py-0.5 text-[10px] text-ink-primary hover:bg-surface-raised cursor-pointer"
+                            >
+                              <RotateCw className="h-2.5 w-2.5" />
+                              <span>{t("tasks.retry")}</span>
+                            </button>
+                          )}
+                        {task.status === "running" &&
+                          task.cancellable &&
+                          onCancelTask && (
+                            <button
+                              type="button"
+                              aria-label={t("tasks.cancel")}
+                              title={t("tasks.cancel")}
+                              onClick={() => onCancelTask(task.id)}
+                              className="rounded p-0.5 text-ink-muted hover:bg-rose-500/15 hover:text-rose-300 cursor-pointer"
+                            >
+                              <X className="h-3.5 w-3.5" />
+                            </button>
+                          )}
+                      </div>
+                    </div>
+
+                    {task.status === "running" && (
+                      <div className="mt-1.5 h-1 w-full overflow-hidden rounded-full bg-surface-canvas">
+                        <div
+                          className="h-full rounded-full bg-blue-500 transition-[width] duration-150"
+                          style={{ width: `${Math.max(4, pct)}%` }}
+                        />
+                      </div>
+                    )}
+                  </div>
+                );
+              })
+            )}
+          </div>
         </FloatingMenu>
       )}
     </header>

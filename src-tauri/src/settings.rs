@@ -34,6 +34,22 @@ impl Default for PdfDisplaySettings {
     }
 }
 
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct GeometryDisplaySettings {
+    pub theme: String,
+    pub background_style: String,
+}
+
+impl Default for GeometryDisplaySettings {
+    fn default() -> Self {
+        Self {
+            theme: "dark".to_string(),
+            background_style: "solid".to_string(),
+        }
+    }
+}
+
 fn default_drawing_sort_mode() -> String {
     "custom".to_string()
 }
@@ -153,6 +169,8 @@ impl Default for RecentProjectEntry {
 #[serde(rename_all = "camelCase", default)]
 pub struct AppSettings {
     pub pdf_display: PdfDisplaySettings,
+    #[serde(default)]
+    pub geometry_display: GeometryDisplaySettings,
     #[serde(default = "default_drawing_sort_mode")]
     pub drawing_sort_mode: String,
     #[serde(default)]
@@ -179,6 +197,7 @@ impl Default for AppSettings {
     fn default() -> Self {
         Self {
             pdf_display: PdfDisplaySettings::default(),
+            geometry_display: GeometryDisplaySettings::default(),
             drawing_sort_mode: default_drawing_sort_mode(),
             auto_save_enabled: false,
             receive_pre_releases: false,
@@ -475,6 +494,10 @@ mod tests {
                 custom_line_width: 2.25,
                 high_contrast: true,
                 show_grid: true,
+            },
+            geometry_display: GeometryDisplaySettings {
+                theme: "light".to_string(),
+                background_style: "grid".to_string(),
             },
             drawing_sort_mode: "alpha_desc".to_string(),
             auto_save_enabled: true,

@@ -42,7 +42,7 @@ describe("serverClient & serverSync", () => {
       serverEphPub,
       clientNonce,
       serverNonce,
-      "0.3.0",
+      "1.0.0",
       PROTOCOL_VERSION,
     );
     const signature = ed25519.sign(transcript, serverIdSk);
@@ -57,7 +57,7 @@ describe("serverClient & serverSync", () => {
         serverNonce: toBase64(serverNonce),
         serverIdentityPub: toBase64(serverIdPub),
         signature: toBase64(signature),
-        serverVersion: "0.3.0",
+        serverVersion: "1.0.0",
         protocolVersion: PROTOCOL_VERSION,
         minClientVersion: "0.2.0-beta.2",
         serverLocked: false,
@@ -201,15 +201,15 @@ describe("serverClient & serverSync", () => {
     expect(afterDelete.measurements).toEqual([]);
   });
 
-  it("enforces major.minor equality (0.3.x) during handshake while allowing patch differences", () => {
-    expect(isServerVersionSupported("0.3.0")).toBe(true);
-    expect(isServerVersionSupported("0.3.1")).toBe(true);
-    expect(isServerVersionSupported("0.3.9")).toBe(true);
-    expect(isServerVersionSupported("0.3.2-beta.1")).toBe(true);
+  it("enforces major.minor equality (1.0.x) during handshake while allowing patch differences", () => {
+    expect(isServerVersionSupported("1.0.0")).toBe(true);
+    expect(isServerVersionSupported("1.0.1")).toBe(true);
+    expect(isServerVersionSupported("1.0.9")).toBe(true);
+    expect(isServerVersionSupported("1.0.2-beta.1")).toBe(true);
     expect(isServerVersionSupported("0.1.0")).toBe(false);
     expect(isServerVersionSupported("0.2.0")).toBe(false);
-    expect(isServerVersionSupported("0.4.0")).toBe(false);
-    expect(isServerVersionSupported("1.3.0")).toBe(false);
+    expect(isServerVersionSupported("0.3.0")).toBe(false);
+    expect(isServerVersionSupported("1.1.0")).toBe(false);
     expect(isServerVersionSupported("")).toBe(false);
 
     const serverIdSk = ed25519.utils.randomSecretKey();
@@ -226,18 +226,18 @@ describe("serverClient & serverSync", () => {
       serverEphPub,
       clientNonce,
       serverNonce,
-      "0.3.9",
+      "1.0.9",
       PROTOCOL_VERSION,
     );
     const okSig = ed25519.sign(okTranscript, serverIdSk);
     expect(() =>
       verifyHandshake(clientEphSk, clientEphPub, clientNonce, {
-        sessionId: "s-0.3.9",
+        sessionId: "s-1.0.9",
         serverEphemeralPub: toBase64(serverEphPub),
         serverNonce: toBase64(serverNonce),
         serverIdentityPub: toBase64(serverIdPub),
         signature: toBase64(okSig),
-        serverVersion: "0.3.9",
+        serverVersion: "1.0.9",
         protocolVersion: PROTOCOL_VERSION,
         minClientVersion: "0.2.0-beta.2",
         serverLocked: false,

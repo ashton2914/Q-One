@@ -7,6 +7,8 @@ dist-ssr/
 target/
 src-tauri/target/
 src-tauri/gen/
+src-tauri/resources/
+sidecar/qone-cad-engine/build/
 
 # Logs & OS
 *.log

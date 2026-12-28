@@ -440,6 +440,7 @@ export function restorePersistedTabsState(params: {
             ? "dimensions"
             : "drawings",
         drawingAnnotsetMode:
+          raw.drawingAnnotsetMode === "geometry" ||
           raw.drawingAnnotsetMode === "pages" ||
           raw.drawingAnnotsetMode === "grid" ||
           raw.drawingAnnotsetMode === "annotation" ||

@@ -449,7 +449,12 @@ export interface DimensionReviewEntry {
   flaggedSnapshot?: string;
 }
 
-export type DrawingAnnotsetMode = "pages" | "grid" | "annotation" | "discussion";
+export type DrawingAnnotsetMode =
+  | "geometry"
+  | "pages"
+  | "grid"
+  | "annotation"
+  | "discussion";
 
 export type GridRowDirection = "top_to_bottom" | "bottom_to_top";
 export type GridColDirection = "left_to_right" | "right_to_left";
@@ -530,6 +535,49 @@ export interface Annotset {
   discussions?: DiscussionThread[];
 }
 
+export interface Model3dCameraState {
+  position: [number, number, number];
+  target: [number, number, number];
+  up: [number, number, number];
+  fov?: number;
+  zoom?: number;
+  projection?: "orthographic" | "perspective";
+}
+
+export interface Model3dPartTransform {
+  position: [number, number, number];
+  quaternion: [number, number, number, number];
+}
+
+export interface Model3dSectionPlane {
+  enabled: boolean;
+  axis: "x" | "y" | "z" | "face";
+  normal: [number, number, number];
+  offset: number;
+  flipped: boolean;
+}
+
+export interface Model3dSavedView {
+  id: string;
+  name: string;
+  createdAt: string;
+  camera: Model3dCameraState;
+  hiddenNodeIds?: string[];
+  explodeFactor?: number;
+  partTransforms?: Record<string, Model3dPartTransform>;
+  sectionPlane?: Model3dSectionPlane | null;
+}
+
+export interface Model3dAttachment {
+  filename: string;
+  archivePath: string;
+  format: string;
+  fileSize: number;
+  sha256?: string;
+  qmeshArchivePath?: string | null;
+  savedViews?: Model3dSavedView[];
+}
+
 export interface DrawingEntry {
   id: string;
   version?: string;
@@ -538,6 +586,7 @@ export interface DrawingEntry {
   pageCount: number;
   annotsets?: Annotset[];
   latestAnnotsetId?: string | null;
+  model3d?: Model3dAttachment | null;
   createdBy?: string;
   createdAt?: string;
   updatedBy?: string;
