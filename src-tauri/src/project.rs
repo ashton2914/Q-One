@@ -310,20 +310,13 @@ pub fn create_blank_draft_drawing(
     Ok(DraftMutationResult { project, drawing })
 }
 
-#[tauri::command]
-pub fn clone_drawing_to_draft(
-    mut project: ProjectData,
-    source_drawing_id: String,
-    version: Option<String>,
-    actor: Option<String>,
-    permission: Option<EditPermissionInput>,
-    window: tauri::WebviewWindow,
-    state: tauri::State<'_, AppState>,
-    registry: tauri::State<'_, crate::windows::WindowRegistry>,
-) -> Result<DraftMutationResult, String> {
-    authorize_draft_edit(permission)?;
-    let win_state = state.window_state(&registry.owner_label_for(window.label()));
-
+pub fn clone_drawing_to_draft_inner(
+    project: &mut ProjectData,
+    win_state: Option<&WindowProjectState>,
+    source_drawing_id: &str,
+    version: Option<&str>,
+    actor: Option<&str>,
+) -> Result<DrawingEntry, String> {
     let source = project
         .drawings
         .iter()
@@ -334,26 +327,26 @@ pub fn clone_drawing_to_draft(
     let now = crate::mcp::validation::current_iso_timestamp();
     let draft_id = format!("drw-{}", Uuid::new_v4());
     let clean_version = version
-        .as_deref()
         .map(str::trim)
         .filter(|s| !s.is_empty())
         .map(str::to_string)
         .unwrap_or_else(|| format!("{} (Draft)", source.version));
 
     let (archive_path, page_count) = if !source.archive_path.trim().is_empty() {
-        let bytes = get_drawing_bytes_inner(&source.id, &win_state)?;
-        let mut guard = win_state
-            .drawings
-            .lock()
-            .map_err(|_| "Internal state lock poisoned.".to_string())?;
-        guard.insert(draft_id.clone(), bytes);
+        if let Some(ws) = win_state {
+            let bytes = get_drawing_bytes_inner(&source.id, ws)?;
+            let mut guard = ws
+                .drawings
+                .lock()
+                .map_err(|_| "Internal state lock poisoned.".to_string())?;
+            guard.insert(draft_id.clone(), bytes);
+        }
         (format!("drawings/{draft_id}.pdf"), source.page_count)
     } else {
         (String::new(), 0)
     };
 
     let actor_opt = actor
-        .as_deref()
         .map(str::trim)
         .filter(|s| !s.is_empty())
         .map(str::to_string);
@@ -376,7 +369,7 @@ pub fn clone_drawing_to_draft(
     };
 
     for part in &mut project.parts {
-        if part.drawing_ids.iter().any(|id| id == &source_drawing_id) {
+        if part.drawing_ids.iter().any(|id| id == source_drawing_id) {
             part.drawing_ids.push(draft_id.clone());
             part.updated_at = Some(now.clone());
             // Never update Part.latest_drawing_id for Draft clones
@@ -385,7 +378,30 @@ pub fn clone_drawing_to_draft(
 
     project.drawings.push(entry.clone());
     project.updated_at = now;
-    Ok(DraftMutationResult { project, drawing: entry })
+    Ok(entry)
+}
+
+#[tauri::command]
+pub fn clone_drawing_to_draft(
+    mut project: ProjectData,
+    source_drawing_id: String,
+    version: Option<String>,
+    actor: Option<String>,
+    permission: Option<EditPermissionInput>,
+    window: tauri::WebviewWindow,
+    state: tauri::State<'_, AppState>,
+    registry: tauri::State<'_, crate::windows::WindowRegistry>,
+) -> Result<DraftMutationResult, String> {
+    authorize_draft_edit(permission)?;
+    let win_state = state.window_state(&registry.owner_label_for(window.label()));
+    let drawing = clone_drawing_to_draft_inner(
+        &mut project,
+        Some(&win_state),
+        &source_drawing_id,
+        version.as_deref(),
+        actor.as_deref(),
+    )?;
+    Ok(DraftMutationResult { project, drawing })
 }
 
 pub fn promote_draft_to_official_inner(
@@ -410,13 +426,16 @@ pub fn promote_draft_to_official_inner(
     if drawing.status != DrawingStatus::Draft {
         return Err(format!("Drawing '{drawing_id}' is already Official."));
     }
-    if drawing.archive_path.trim().is_empty() {
+    if drawing.archive_path.trim().is_empty() || drawing.page_count < 1 {
         return Err(format!(
-            "Draft drawing '{drawing_id}' has no 2D PDF attached. Attach a 2D PDF before promoting to Official."
+            "Draft drawing '{drawing_id}' has no 2D PDF attached (page_count < 1). Attach a 2D PDF before promoting to Official."
         ));
     }
 
     drawing.status = DrawingStatus::Official;
+    if let Some(ref mut ws) = drawing.draft_workspace {
+        ws.read_only = Some(true);
+    }
     if let Some(v) = version.map(str::trim).filter(|s| !s.is_empty()) {
         drawing.version = v.to_string();
     }
@@ -2410,5 +2429,87 @@ mod tests {
 
         app_state.release_all_locks();
         assert!(app_state.find_window_by_project_path(&path_a).is_none());
+    }
+
+    #[test]
+    fn draft_lifecycle_create_clone_and_promote_enforces_guardrails() {
+        let (mut proj, pdf_map) = sample_multi_drawing_project();
+        let win_state = WindowProjectState::default();
+        *win_state.drawings.lock().unwrap() = pdf_map;
+
+        // 1. Create blank draft under part-2 (which has latest_drawing_id = None)
+        let blank = create_blank_draft_drawing_inner(
+            &mut proj,
+            Some("part-2"),
+            Some("Draft 1"),
+            Some("concept.pdf"),
+            Some("mcad_opensource"),
+            Some("src/concept.py"),
+            Some("alice"),
+        )
+        .unwrap();
+        assert_eq!(blank.status, DrawingStatus::Draft);
+        assert_eq!(blank.page_count, 0);
+        assert!(proj.parts[1].drawing_ids.contains(&blank.id));
+        assert_eq!(proj.parts[1].latest_drawing_id, None);
+
+        // 2. Promote fails when page_count < 1 or archive_path is empty
+        let err_empty = promote_draft_to_official_inner(&mut proj, &blank.id, Some("Rev B"), None)
+            .unwrap_err();
+        assert!(err_empty.contains("2D PDF"));
+
+        // Even if archive_path is non-empty, page_count == 0 must be rejected
+        proj.drawings
+            .iter_mut()
+            .find(|d| d.id == blank.id)
+            .unwrap()
+            .archive_path = format!("drawings/{}.pdf", blank.id);
+        let err_zero_pages =
+            promote_draft_to_official_inner(&mut proj, &blank.id, Some("Rev B"), None).unwrap_err();
+        assert!(err_zero_pages.contains("page_count < 1"));
+
+        // Set page_count = 2 and promote -> succeeds, sets read_only = Some(true), updates Part.latest_drawing_id
+        proj.drawings
+            .iter_mut()
+            .find(|d| d.id == blank.id)
+            .unwrap()
+            .page_count = 2;
+        let promoted =
+            promote_draft_to_official_inner(&mut proj, &blank.id, Some("Rev B"), Some("bob"))
+                .unwrap();
+        assert_eq!(promoted.status, DrawingStatus::Official);
+        assert_eq!(promoted.version, "Rev B");
+        assert_eq!(
+            promoted.draft_workspace.as_ref().and_then(|w| w.read_only),
+            Some(true)
+        );
+        assert_eq!(
+            proj.parts[1].latest_drawing_id.as_deref(),
+            Some(blank.id.as_str())
+        );
+
+        // 3. Promoting an already-Official drawing fails
+        let err_official =
+            promote_draft_to_official_inner(&mut proj, &blank.id, None, None).unwrap_err();
+        assert!(err_official.contains("already Official"));
+
+        // 4. Cloning an Official drawing creates a Draft copy without changing Part.latest_drawing_id
+        let cloned = clone_drawing_to_draft_inner(
+            &mut proj,
+            Some(&win_state),
+            "drw-2",
+            Some("Rev A Draft"),
+            Some("alice"),
+        )
+        .unwrap();
+        assert_eq!(cloned.status, DrawingStatus::Draft);
+        assert_eq!(cloned.page_count, 4);
+        assert_eq!(cloned.archive_path, format!("drawings/{}.pdf", cloned.id));
+        assert!(win_state.drawings.lock().unwrap().contains_key(&cloned.id));
+        assert!(proj.parts[1].drawing_ids.contains(&cloned.id));
+        assert_eq!(
+            proj.parts[1].latest_drawing_id.as_deref(),
+            Some(blank.id.as_str())
+        );
     }
 }
