@@ -652,6 +652,7 @@ impl McpState {
                 on_capture_draft_viewport: Some(capture_hook),
                 on_ingest_draft_model3d: Some(model3d_hook),
                 on_draft_updated: Some(draft_updated_hook),
+                geometry_cache_root: crate::geometry::app_geometry_cache_root(&app).ok(),
             };
 
             match start_mcp_http_server_with_hooks(

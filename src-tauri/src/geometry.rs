@@ -116,7 +116,7 @@ fn emit_geometry_progress(
     );
 }
 
-fn app_geometry_cache_root(app: &tauri::AppHandle) -> Result<PathBuf, String> {
+pub fn app_geometry_cache_root(app: &tauri::AppHandle) -> Result<PathBuf, String> {
     let base = app
         .path()
         .app_cache_dir()

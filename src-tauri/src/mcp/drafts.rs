@@ -187,6 +187,20 @@ pub fn draft_tool_definitions() -> Vec<Value> {
                 "required": ["drawingId"]
             }
         }),
+        json!({
+            "name": "export_draft_model3d",
+            "description": "Export a drawing's attached 3D model (.step/.stp/.iges/.igs/.brep/.glb/.stl/.obj/.3mf) to a local file path for inspection or modification.",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "projectId": { "type": "string" },
+                    "windowLabel": { "type": "string" },
+                    "drawingId": { "type": "string" },
+                    "outputPath": { "type": "string" }
+                },
+                "required": ["drawingId"]
+            }
+        }),
     ]
 }
 
@@ -481,6 +495,115 @@ fn read_source_bytes(
     ))
 }
 
+pub fn export_draft_model3d_from_project(
+    project: &ProjectData,
+    win_state: Option<&WindowProjectState>,
+    cache_root: Option<&std::path::Path>,
+    drawing_id: &str,
+    output_path: Option<&str>,
+) -> Result<Value, String> {
+    let drawing = project
+        .drawings
+        .iter()
+        .find(|d| d.id == drawing_id)
+        .ok_or_else(|| format!("Drawing '{drawing_id}' not found."))?;
+    let model3d = drawing
+        .model3d
+        .as_ref()
+        .ok_or_else(|| format!("Drawing '{drawing_id}' has no attached 3D model."))?;
+
+    let ext = std::path::Path::new(&model3d.archive_path)
+        .extension()
+        .and_then(|e| e.to_str())
+        .filter(|s| !s.is_empty())
+        .unwrap_or(model3d.format.as_str());
+
+    let mut resolved_bytes: Option<Vec<u8>> = None;
+
+    if let Some(ws) = win_state {
+        let staged = ws
+            .dirty_model_paths
+            .lock()
+            .ok()
+            .and_then(|g| {
+                g.get(&model3d.archive_path)
+                    .or_else(|| g.get(&drawing.id))
+                    .cloned()
+            });
+        if let Some(path) = staged.filter(|p| p.is_file()) {
+            resolved_bytes = Some(
+                std::fs::read(&path)
+                    .map_err(|e| format!("Failed to read staged 3D model '{}': {e}", path.display()))?,
+            );
+        }
+
+        if resolved_bytes.is_none() {
+            let open_handle = ws.open_archive.lock().ok().and_then(|g| g.clone());
+            if let Some(handle) = open_handle {
+                if let Ok(bytes) = crate::project::read_qone_entry(
+                    &handle.path,
+                    handle.password.as_deref(),
+                    &model3d.archive_path,
+                ) {
+                    resolved_bytes = Some(bytes);
+                }
+            }
+        }
+    }
+
+    if resolved_bytes.is_none() {
+        if let Some(root) = cache_root {
+            let models_dir = root.join("models");
+            let mut candidate_keys: Vec<&str> = Vec::new();
+            if let Some(ref sha) = model3d.sha256 {
+                if !sha.trim().is_empty() {
+                    candidate_keys.push(sha.trim());
+                }
+            }
+            candidate_keys.push(drawing.id.as_str());
+            for key in candidate_keys {
+                let candidate = models_dir.join(format!("{key}.{ext}"));
+                if candidate.is_file() {
+                    resolved_bytes = Some(
+                        std::fs::read(&candidate).map_err(|e| {
+                            format!("Failed to read cached 3D model '{}': {e}", candidate.display())
+                        })?,
+                    );
+                    break;
+                }
+            }
+        }
+    }
+
+    let bytes = resolved_bytes.ok_or_else(|| {
+        format!(
+            "3D model '{}' for drawing '{}' is not available locally or in cache.",
+            model3d.archive_path, drawing.id
+        )
+    })?;
+
+    let dest = match output_path.map(str::trim).filter(|s| !s.is_empty()) {
+        Some(raw) => std::path::PathBuf::from(raw),
+        None => std::env::temp_dir().join(format!("qone-export-{}.{ext}", drawing.id)),
+    };
+    if let Some(parent) = dest.parent() {
+        std::fs::create_dir_all(parent)
+            .map_err(|e| format!("Failed to create export directory: {e}"))?;
+    }
+    std::fs::write(&dest, &bytes)
+        .map_err(|e| format!("Failed to write exported 3D model '{}': {e}", dest.display()))?;
+
+    Ok(json!({
+        "ok": true,
+        "drawingId": drawing.id,
+        "filename": model3d.filename,
+        "format": model3d.format,
+        "filePath": dest.to_string_lossy(),
+        "fileSize": bytes.len(),
+        "sha256": model3d.sha256,
+    }))
+}
+
 pub fn execute_draft_tool(
     project: &mut ProjectData,
     win_state: Option<&WindowProjectState>,
@@ -488,6 +611,24 @@ pub fn execute_draft_tool(
     args: Value,
 ) -> Option<Result<Value, String>> {
     match name {
+        "export_draft_model3d" => {
+            let drawing_id = args
+                .get("drawingId")
+                .and_then(|v| v.as_str())
+                .map(str::trim)
+                .unwrap_or("");
+            if drawing_id.is_empty() {
+                return Some(Err("Missing required string 'drawingId'".to_string()));
+            }
+            let output_path = args.get("outputPath").and_then(|v| v.as_str());
+            Some(export_draft_model3d_from_project(
+                project,
+                win_state,
+                None,
+                drawing_id,
+                output_path,
+            ))
+        }
         "list_drafts" => {
             let drafts: Vec<Value> = project
                 .drawings
@@ -1134,5 +1275,49 @@ mod tests {
         assert_eq!(ws.revisions.len(), 50);
         assert_eq!(ws.revisions.first().unwrap().summary, "rev-5");
         assert_eq!(ws.revisions.last().unwrap().summary, "rev-54");
+    }
+
+    #[test]
+    fn export_draft_model3d_writes_staged_or_cached_model_bytes() {
+        let mut proj = sample_draft_project();
+        let win_state = WindowProjectState::default();
+        let dir = tempdir().unwrap();
+
+        let staged_step = dir.path().join("staged.step");
+        let step_bytes = b"ISO-10303-21;\nHEADER;\nENDSEC;\nEND-ISO-10303-21;\n";
+        std::fs::write(&staged_step, step_bytes).unwrap();
+
+        let drw = proj.drawings.iter_mut().find(|d| d.id == "drw-official").unwrap();
+        drw.model3d = Some(Model3dAttachment {
+            filename: "shaft.step".to_string(),
+            archive_path: "models/drw-official.step".to_string(),
+            format: "step".to_string(),
+            file_size: step_bytes.len() as u64,
+            sha256: Some("deadbeef".to_string()),
+            qmesh_archive_path: None,
+            saved_views: vec![],
+        });
+        win_state
+            .dirty_model_paths
+            .lock()
+            .unwrap()
+            .insert("models/drw-official.step".to_string(), staged_step);
+
+        let out_step = dir.path().join("exports").join("shaft_out.step");
+        let res = execute_draft_tool(
+            &mut proj,
+            Some(&win_state),
+            "export_draft_model3d",
+            json!({
+                "drawingId": "drw-official",
+                "outputPath": out_step.to_string_lossy()
+            }),
+        )
+        .expect("export_draft_model3d must be handled")
+        .expect("export_draft_model3d should succeed");
+
+        assert_eq!(res["ok"], true);
+        assert_eq!(res["format"], "step");
+        assert_eq!(std::fs::read(&out_step).unwrap(), step_bytes);
     }
 }

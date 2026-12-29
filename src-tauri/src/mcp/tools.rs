@@ -1694,7 +1694,8 @@ mod tests {
                 "delete_draft_source",
                 "update_draft_model3d",
                 "update_draft_drawing2d",
-                "capture_draft_viewport"
+                "capture_draft_viewport",
+                "export_draft_model3d"
             ]
         );
     }

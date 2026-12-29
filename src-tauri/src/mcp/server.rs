@@ -63,6 +63,7 @@ pub struct DraftServerHooks {
     pub on_capture_draft_viewport: Option<CaptureDraftViewportHook>,
     pub on_ingest_draft_model3d: Option<DraftModel3dHook>,
     pub on_draft_updated: Option<DraftUpdatedHook>,
+    pub geometry_cache_root: Option<std::path::PathBuf>,
 }
 
 pub fn ct_eq(a: &[u8], b: &[u8]) -> bool {
@@ -510,6 +511,77 @@ async fn handle_post_mcp(
                     }
                 };
 
+                let mut resp = (
+                    StatusCode::OK,
+                    axum::Json(json!({
+                        "jsonrpc": "2.0",
+                        "id": id,
+                        "result": result_val
+                    })),
+                )
+                    .into_response();
+                attach_cors_headers(&mut resp, origin.as_deref());
+                return resp;
+            }
+
+            if tool_name == "export_draft_model3d" {
+                let drawing_id = args
+                    .get("drawingId")
+                    .and_then(|v| v.as_str())
+                    .map(str::trim)
+                    .unwrap_or("")
+                    .to_string();
+                let output_path = args
+                    .get("outputPath")
+                    .and_then(|v| v.as_str())
+                    .map(str::to_string);
+                let cache_root = state.draft_hooks.geometry_cache_root.as_deref();
+                let export_res = if drawing_id.is_empty() {
+                    Err("Missing required string 'drawingId'".to_string())
+                } else {
+                    let proj_guard = match state.projects.read() {
+                        Ok(g) => g,
+                        Err(_) => {
+                            let mut resp = (
+                                StatusCode::INTERNAL_SERVER_ERROR,
+                                axum::Json(json!({ "error": "Internal state lock poisoned" })),
+                            )
+                                .into_response();
+                            attach_cors_headers(&mut resp, origin.as_deref());
+                            return resp;
+                        }
+                    };
+                    match resolve_target_window_label(&proj_guard, &args) {
+                        Ok(window_label) => {
+                            let win_state = state
+                                .windows_map
+                                .lock()
+                                .ok()
+                                .and_then(|m| m.get(&window_label).cloned());
+                            match proj_guard.get(&window_label) {
+                                Some(entry) => crate::mcp::drafts::export_draft_model3d_from_project(
+                                    &entry.project,
+                                    win_state.as_deref(),
+                                    cache_root,
+                                    &drawing_id,
+                                    output_path.as_deref(),
+                                ),
+                                None => Err(format!("No open project in window '{window_label}'.")),
+                            }
+                        }
+                        Err(msg) => Err(msg),
+                    }
+                };
+                let result_val = match export_res {
+                    Ok(val) => json!({
+                        "content": [{ "type": "text", "text": serde_json::to_string_pretty(&val).unwrap_or_else(|_| "{}".to_string()) }],
+                        "isError": false
+                    }),
+                    Err(err) => json!({
+                        "content": [{ "type": "text", "text": err }],
+                        "isError": true
+                    }),
+                };
                 let mut resp = (
                     StatusCode::OK,
                     axum::Json(json!({
