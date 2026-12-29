@@ -581,43 +581,71 @@ pub fn promote_draft_to_official_inner(
         .filter(|s| !s.is_empty())
         .map(str::to_string);
 
+    let (current_version, is_draft, has_pdf) = {
+        let drawing = project
+            .drawings
+            .iter()
+            .find(|d| d.id == drawing_id)
+            .ok_or_else(|| format!("Drawing '{drawing_id}' not found."))?;
+        (
+            drawing.version.clone(),
+            drawing.status == DrawingStatus::Draft,
+            !drawing.archive_path.trim().is_empty() && drawing.page_count >= 1,
+        )
+    };
+
+    if !is_draft {
+        return Err(format!("Drawing '{drawing_id}' is already Official."));
+    }
+    if !has_pdf {
+        return Err(format!(
+            "Draft drawing '{drawing_id}' has no 2D PDF attached (page_count < 1). Attach a 2D PDF before promoting to Official."
+        ));
+    }
+
+    let effective_version = version
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(str::to_string)
+        .unwrap_or_else(|| current_version.trim().to_string());
+    if effective_version.is_empty() {
+        return Err(
+            "A valid version number is required before promoting a draft to official.".to_string(),
+        );
+    }
+
+    let owner_part_drawing_ids: Vec<String> = project
+        .parts
+        .iter()
+        .find(|p| p.drawing_ids.iter().any(|id| id == drawing_id))
+        .map(|p| p.drawing_ids.clone())
+        .unwrap_or_default();
+    let needle = effective_version.to_lowercase();
+    let has_duplicate = project.drawings.iter().any(|d| {
+        d.id != drawing_id
+            && (owner_part_drawing_ids.is_empty()
+                || owner_part_drawing_ids.iter().any(|pid| pid == &d.id))
+            && d.version.trim().to_lowercase() == needle
+    });
+    if has_duplicate {
+        return Err(format!(
+            "Version '{effective_version}' already exists in this part."
+        ));
+    }
+
     let drawing = project
         .drawings
         .iter_mut()
         .find(|d| d.id == drawing_id)
         .ok_or_else(|| format!("Drawing '{drawing_id}' not found."))?;
 
-    if drawing.status != DrawingStatus::Draft {
-        return Err(format!("Drawing '{drawing_id}' is already Official."));
-    }
-    if drawing.archive_path.trim().is_empty() || drawing.page_count < 1 {
-        return Err(format!(
-            "Draft drawing '{drawing_id}' has no 2D PDF attached (page_count < 1). Attach a 2D PDF before promoting to Official."
-        ));
-    }
-
     drawing.status = DrawingStatus::Official;
     if let Some(ref mut ws) = drawing.draft_workspace {
         ws.read_only = Some(true);
     }
-    let default_annotset_id = format!("rev-{drawing_id}-1");
-    drawing.annotsets = vec![Annotset {
-        id: default_annotset_id.clone(),
-        name: "Annotset 1".to_string(),
-        created_at: now.clone(),
-        updated_at: Some(now.clone()),
-        created_by: actor_opt.clone(),
-        updated_by: actor_opt.clone(),
-        locked: false,
-        locked_at: None,
-        review_results: HashMap::new(),
-        page_grids: vec![],
-        discussions: vec![],
-    }];
-    drawing.latest_annotset_id = Some(default_annotset_id);
-    if let Some(v) = version.map(str::trim).filter(|s| !s.is_empty()) {
-        drawing.version = v.to_string();
-    }
+    drawing.annotsets = vec![];
+    drawing.latest_annotset_id = None;
+    drawing.version = effective_version;
     if let Some(ref a) = actor_opt {
         drawing.updated_by = Some(a.clone());
     }
@@ -1432,6 +1460,7 @@ mod tests {
                                     created_at: "2026-11-28T00:55:00Z".to_string(),
                                 }],
                             }],
+                            saved_views: vec![],
                         },
                         Annotset {
                             id: "rev-drw-1-2".to_string(),
@@ -1445,6 +1474,7 @@ mod tests {
                             review_results: HashMap::new(),
                             page_grids: vec![],
                             discussions: vec![],
+                            saved_views: vec![],
                         },
                     ],
                     latest_annotset_id: Some("rev-drw-1-1".to_string()),
@@ -2660,12 +2690,60 @@ mod tests {
             promote_draft_to_official_inner(&mut proj, &blank.id, Some("Rev B"), None).unwrap_err();
         assert!(err_zero_pages.contains("page_count < 1"));
 
-        // Set page_count = 2 and promote -> succeeds, sets read_only = Some(true), updates Part.latest_drawing_id
+        // Set page_count = 2; empty version must be rejected, duplicate version rejected, valid version succeeds
         proj.drawings
             .iter_mut()
             .find(|d| d.id == blank.id)
             .unwrap()
             .page_count = 2;
+        proj.drawings
+            .iter_mut()
+            .find(|d| d.id == blank.id)
+            .unwrap()
+            .version = String::new();
+        let err_missing_ver =
+            promote_draft_to_official_inner(&mut proj, &blank.id, Some("   "), None).unwrap_err();
+        assert!(err_missing_ver.contains("valid version"));
+
+        // Duplicate version in same part must be rejected (case-insensitive)
+        let existing_part1_version = proj
+            .parts
+            .iter()
+            .find(|p| p.id == "part-1")
+            .and_then(|p| p.drawing_ids.first())
+            .and_then(|did| proj.drawings.iter().find(|d| d.id == *did))
+            .map(|d| d.version.clone())
+            .unwrap();
+        let dup_draft = create_blank_draft_drawing_inner(
+            &mut proj,
+            Some("part-1"),
+            Some("Draft Dup"),
+            Some("dup.pdf"),
+            None,
+            None,
+            None,
+        )
+        .unwrap();
+        proj.drawings
+            .iter_mut()
+            .find(|d| d.id == dup_draft.id)
+            .unwrap()
+            .archive_path = format!("drawings/{}.pdf", dup_draft.id);
+        proj.drawings
+            .iter_mut()
+            .find(|d| d.id == dup_draft.id)
+            .unwrap()
+            .page_count = 1;
+        let dup_input = format!(" {} ", existing_part1_version.to_lowercase());
+        let err_dup =
+            promote_draft_to_official_inner(&mut proj, &dup_draft.id, Some(&dup_input), None)
+                .unwrap_err();
+        assert!(err_dup.contains("already exists"));
+        proj.drawings.retain(|d| d.id != dup_draft.id);
+        for part in &mut proj.parts {
+            part.drawing_ids.retain(|id| id != &dup_draft.id);
+        }
+
         let promoted =
             promote_draft_to_official_inner(&mut proj, &blank.id, Some("Rev B"), Some("bob"))
                 .unwrap();
@@ -2679,13 +2757,8 @@ mod tests {
             proj.parts[1].latest_drawing_id.as_deref(),
             Some(blank.id.as_str())
         );
-        assert_eq!(promoted.annotsets.len(), 1);
-        assert_eq!(promoted.annotsets[0].id, format!("rev-{}-1", blank.id));
-        assert_eq!(promoted.annotsets[0].name, "Annotset 1");
-        assert_eq!(
-            promoted.latest_annotset_id.as_deref(),
-            Some(promoted.annotsets[0].id.as_str())
-        );
+        assert!(promoted.annotsets.is_empty());
+        assert_eq!(promoted.latest_annotset_id, None);
 
         // 3. Promoting an already-Official drawing fails
         let err_official =

@@ -680,6 +680,7 @@ pub fn build_validated_annotset(
         review_results: HashMap::new(),
         page_grids: vec![],
         discussions,
+        saved_views: vec![],
     };
 
     Ok((
@@ -957,6 +958,16 @@ pub fn build_cloned_annotset_with_discussions(
         });
     }
 
+    let cloned_saved_views = base_rev
+        .saved_views
+        .iter()
+        .map(|v| {
+            let mut cloned = v.clone();
+            cloned.id = format!("view-{}", Uuid::new_v4());
+            cloned
+        })
+        .collect();
+
     let annotset = Annotset {
         id: new_rev_id,
         name: annotset_name,
@@ -969,6 +980,7 @@ pub fn build_cloned_annotset_with_discussions(
         review_results: cloned_review_results,
         page_grids: cloned_page_grids,
         discussions,
+        saved_views: cloned_saved_views,
     };
 
     Ok((
@@ -1029,6 +1041,7 @@ mod tests {
                     review_results: HashMap::new(),
                     page_grids: vec![],
                     discussions: vec![],
+                    saved_views: vec![],
                 }],
                 latest_annotset_id: Some("rev-1".to_string()),
                 created_by: None,
@@ -1060,6 +1073,7 @@ mod tests {
                 review_results: HashMap::new(),
                 page_grids: vec![],
                 discussions: vec![],
+                saved_views: vec![],
             },
             Annotset {
                 id: "r2".to_string(),
@@ -1073,6 +1087,7 @@ mod tests {
                 review_results: HashMap::new(),
                 page_grids: vec![],
                 discussions: vec![],
+                saved_views: vec![],
             },
         ];
 

@@ -1573,5 +1573,18 @@
   "geometry.draftEmptyTitle": "空の下書き 3D ワークスペース",
   "geometry.draftEmptyDescription": "MCP 経由で接続された AI クライアントからこの下書きへ 3D モデルを直接送信できます。手動で 3D ファイルを追加することも可能です。",
   "viewer.draftEmptyTitle": "空の下書き 2D ワークスペース",
-  "viewer.draftEmptyDescription": "MCP 経由で接続された AI クライアントからこの下書きへ 2D PDF 図面を直接送信できます。手動で 2D PDF を追加することも可能です。"
+  "viewer.draftEmptyDescription": "MCP 経由で接続された AI クライアントからこの下書きへ 2D PDF 図面を直接送信できます。手動で 2D PDF を追加することも可能です。",
+  "drawings.official2d3dImmutableTooltip": "正式版図面では 2D/3D ファイルを置換・削除できません。先に下書きコピーを作成してください。",
+  "drawings.promoteModalTitle": "下書きを正式版に昇格",
+  "drawings.promoteModalDescription": "有効な正式バージョン番号を入力してください。昇格後は 2D/3D ファイルがロックされ（今後の変更には下書きコピーが必要）、注釈セットは自動作成されません。",
+  "drawings.promoteVersionLabel": "正式バージョン",
+  "drawings.promoteVersionPlaceholder": "例: Rev C または 1.0",
+  "drawings.promoteVersionRequired": "空でないバージョン番号が必要です。",
+  "drawings.promoteVersionDuplicate": "この部品には同じバージョン番号が既に存在します。",
+  "drawings.promoteConfirmButton": "正式版に昇格",
+  "geometry.modelViewsTitle": "モデルビュー",
+  "geometry.annotsetViewsTitle": "注釈セットビュー",
+  "geometry.noAnnotsetViews": "注釈セットビューはまだありません",
+  "geometry.addFromModelViews": "モデルビューから追加",
+  "geometry.annotsetViewsLockedHint": "この注釈セットと共にロック済み"
 }

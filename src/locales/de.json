@@ -1573,5 +1573,18 @@
   "geometry.draftEmptyTitle": "Leerer 3D-Entwurfsbereich",
   "geometry.draftEmptyDescription": "Über MCP verbundene KI-Clients können 3D-Modelle direkt in diesen Entwurf übertragen, oder Sie können manuell eine 3D-Datei anhängen.",
   "viewer.draftEmptyTitle": "Leerer 2D-Entwurfsbereich",
-  "viewer.draftEmptyDescription": "Über MCP verbundene KI-Clients können 2D-PDF-Zeichnungen direkt in diesen Entwurf übertragen, oder Sie können manuell ein 2D-PDF anhängen."
+  "viewer.draftEmptyDescription": "Über MCP verbundene KI-Clients können 2D-PDF-Zeichnungen direkt in diesen Entwurf übertragen, oder Sie können manuell ein 2D-PDF anhängen.",
+  "drawings.official2d3dImmutableTooltip": "Offizielle Zeichnungsversionen können 2D/3D-Dateien nicht ersetzen oder entfernen. Erstellen Sie zuerst eine Entwurfskopie.",
+  "drawings.promoteModalTitle": "Entwurf zu Offiziell hochstufen",
+  "drawings.promoteModalDescription": "Geben Sie eine gültige offizielle Versionsnummer ein. Dadurch werden 2D- und 3D-Dateien gesperrt (weitere Änderungen erfordern eine Entwurfskopie) und es wird kein Annotset automatisch erstellt.",
+  "drawings.promoteVersionLabel": "Offizielle Version",
+  "drawings.promoteVersionPlaceholder": "z. B. Rev C oder 1.0",
+  "drawings.promoteVersionRequired": "Eine nicht leere Versionsnummer ist erforderlich.",
+  "drawings.promoteVersionDuplicate": "Diese Versionsnummer existiert in diesem Teil bereits.",
+  "drawings.promoteConfirmButton": "Zu Offiziell hochstufen",
+  "geometry.modelViewsTitle": "Modellansichten",
+  "geometry.annotsetViewsTitle": "Annotset-Ansichten",
+  "geometry.noAnnotsetViews": "Noch keine Annotset-Ansichten",
+  "geometry.addFromModelViews": "Aus Modellansichten hinzufügen",
+  "geometry.annotsetViewsLockedHint": "Mit diesem Annotset gesperrt"
 }

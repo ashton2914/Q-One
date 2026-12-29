@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import type { Dimension, DrawingEntry, PointGroup, ProjectData } from "../../types/project";
+import type { Annotset, Dimension, DrawingEntry, PointGroup, ProjectData } from "../../types/project";
 import {
   buildAnnotsetClipboardPayload,
   duplicateAnnotsetData,
@@ -648,7 +648,7 @@ describe("annotsets", () => {
   });
 
   it("builds a self-contained clipboard payload and materializes it into another project", () => {
-    const sourceAnnotset = {
+    const sourceAnnotset: Annotset = {
       id: "rev-src",
       name: "Baseline",
       createdAt: "2026-12-01T00:00:00Z",
@@ -657,6 +657,19 @@ describe("annotsets", () => {
       pageGrids: [
         { page: 1, xLines: [0.2, 0.8], yLines: [0.3, 0.7] },
         { page: 4, xLines: [0.1, 0.9], yLines: [0.2, 0.8] },
+      ],
+      savedViews: [
+        {
+          id: "view-src-1",
+          name: "Iso Front",
+          createdAt: "2026-12-01T00:00:00Z",
+          camera: {
+            position: [1, 2, 3],
+            target: [0, 0, 0],
+            up: [0, 1, 0],
+          },
+          hiddenNodeIds: ["n1"],
+        },
       ],
     };
     const dims: Dimension[] = [
@@ -751,6 +764,10 @@ describe("annotsets", () => {
     expect(materialized.annotset.locked).toBeUndefined();
     expect(materialized.annotset.pageGrids).toHaveLength(1);
     expect(materialized.annotset.pageGrids?.[0].page).toBe(1);
+    expect(materialized.annotset.savedViews).toHaveLength(1);
+    expect(materialized.annotset.savedViews?.[0].id).not.toBe("view-src-1");
+    expect(materialized.annotset.savedViews?.[0].name).toBe("Iso Front");
+    expect(materialized.annotset.savedViews?.[0].hiddenNodeIds).toEqual(["n1"]);
     expect(materialized.clonedDimensions).toHaveLength(2);
     expect(materialized.clonedDimensions[0].drawingId).toBe("drw-dest");
     expect(materialized.clonedDimensions[0].annotsetId).toBe(materialized.annotset.id);

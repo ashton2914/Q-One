@@ -5,10 +5,12 @@ import type {
   DiscussionThread,
   DrawingEntry,
   MeasurementType,
+  Model3dSavedView,
   PageGridConfig,
   PointGroup,
   ProjectData,
 } from "../types/project";
+import { cloneSavedView } from "./draftDrawings";
 
 export function makeDefaultAnnotsetId(drawingId: string): string {
   return `rev-${drawingId}-1`;
@@ -514,6 +516,7 @@ export interface AnnotsetClipboardPayload {
   dimensions: Dimension[];
   pointGroups: PointGroup[];
   pageGrids?: PageGridConfig[];
+  savedViews?: Model3dSavedView[];
 }
 
 export function isAnnotsetClipboardPayload(
@@ -593,6 +596,10 @@ export function buildAnnotsetClipboardPayload(params: {
       calibration: g.calibration ? { ...g.calibration } : g.calibration,
     }));
 
+  const savedViews = params.annotset.savedViews?.length
+    ? params.annotset.savedViews.map((v) => cloneSavedView(v))
+    : undefined;
+
   return {
     version: 1,
     sourceDrawingId: params.drawingId,
@@ -601,6 +608,7 @@ export function buildAnnotsetClipboardPayload(params: {
     dimensions,
     pointGroups,
     pageGrids: clonePageGrids(params.annotset.pageGrids),
+    ...(savedViews ? { savedViews } : {}),
   };
 }
 
@@ -634,9 +642,20 @@ export function materializePastedAnnotset(params: {
     params.payload.pageGrids,
     params.targetDrawingPageCount,
   );
-  const annotset: Annotset = pageGrids
-    ? { ...baseAnnotset, pageGrids }
-    : baseAnnotset;
+  const savedViews = params.payload.savedViews?.length
+    ? params.payload.savedViews.map((v) =>
+        cloneSavedView(
+          v,
+          nextId("view"),
+          params.timestamp ?? baseAnnotset.createdAt,
+        ),
+      )
+    : undefined;
+  const annotset: Annotset = {
+    ...baseAnnotset,
+    ...(pageGrids ? { pageGrids } : {}),
+    ...(savedViews ? { savedViews } : {}),
+  };
 
   const { clonedDimensions, clonedPointGroups } = duplicateAnnotsetData({
     drawingId: params.payload.sourceDrawingId,

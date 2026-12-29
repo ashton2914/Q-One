@@ -1,8 +1,11 @@
 import { describe, expect, it } from "vitest";
 import type { DrawingEntry } from "../../types/project";
 import {
+  addModelViewToAnnotset,
   applyDraftUpdatedToDrawingList,
   canCreateAnnotsetOnDrawing,
+  canModifyDrawing2d3d,
+  canOpenPromoteModal,
   canPromoteDraftToOfficial,
   clampPageForUpdatedDrawing,
   collectRemoteCloneBlobTransfers,
@@ -12,6 +15,7 @@ import {
   getDraftSidebarState,
   isDraftDrawing,
   promoteDraftToOfficial,
+  validateOfficialVersion,
 } from "../draftDrawings";
 
 describe("draftDrawings", () => {
@@ -243,7 +247,80 @@ describe("draftDrawings", () => {
     });
   });
 
-  it("promoteDraftToOfficial_sets_official_freezes_draftWorkspace_and_initializes_annotset_1", () => {
+  it("canModifyDrawing2d3d_allows_only_draft_and_validateOfficialVersion_checks_empty_and_duplicate", () => {
+    expect(canModifyDrawing2d3d(null)).toBe(false);
+    expect(canModifyDrawing2d3d({ status: "official" })).toBe(false);
+    expect(canModifyDrawing2d3d({ status: "draft" })).toBe(true);
+
+    expect(
+      validateOfficialVersion({
+        version: "   ",
+        drawingId: "d1",
+        siblingDrawings: [],
+      }),
+    ).toEqual({ ok: false, reason: "empty" });
+
+    expect(
+      validateOfficialVersion({
+        version: " rev a ",
+        drawingId: "d2",
+        siblingDrawings: [
+          { id: "d1", version: "Rev A" },
+          { id: "d2", version: "Draft" },
+        ],
+      }),
+    ).toEqual({ ok: false, reason: "duplicate" });
+
+    expect(
+      validateOfficialVersion({
+        version: " Rev B ",
+        drawingId: "d2",
+        siblingDrawings: [
+          { id: "d1", version: "Rev A" },
+          { id: "d2", version: "Rev B" },
+        ],
+      }),
+    ).toEqual({ ok: true, normalized: "Rev B" });
+  });
+
+  it("addModelViewToAnnotset_deep_clones_and_deduplicates_name", () => {
+    const existing = [
+      {
+        id: "av-1",
+        name: "Iso Front",
+        createdAt: "2026-12-28T00:00:00Z",
+        camera: {
+          position: [1, 2, 3] as [number, number, number],
+          target: [0, 0, 0] as [number, number, number],
+          up: [0, 1, 0] as [number, number, number],
+        },
+      },
+    ];
+    const modelView = {
+      id: "mv-1",
+      name: "Iso Front",
+      createdAt: "2026-12-27T00:00:00Z",
+      camera: {
+        position: [10, 20, 30] as [number, number, number],
+        target: [0, 0, 0] as [number, number, number],
+        up: [0, 1, 0] as [number, number, number],
+      },
+      hiddenNodeIds: ["n1"],
+    };
+    const next = addModelViewToAnnotset(
+      existing,
+      modelView,
+      "av-2",
+      "2026-12-29T00:00:00Z",
+    );
+    expect(next).toHaveLength(2);
+    expect(next[1].id).toBe("av-2");
+    expect(next[1].name).toBe("Iso Front (2)");
+    expect(next[1].hiddenNodeIds).toEqual(["n1"]);
+    expect(next[1].hiddenNodeIds).not.toBe(modelView.hiddenNodeIds);
+  });
+
+  it("promoteDraftToOfficial_sets_official_freezes_draftWorkspace_and_leaves_annotsets_empty", () => {
     const draft: DrawingEntry = {
       id: "drw-draft-1",
       version: "Rev A",
@@ -273,24 +350,18 @@ describe("draftDrawings", () => {
 
     const promoted = promoteDraftToOfficial({
       drawing: draft,
+      version: " Rev B ",
+      siblingDrawings: [{ id: "drw-old", version: "Rev A" }, draft],
       nowIso: "2026-12-28T07:15:00Z",
       updatedBy: "carol",
     });
 
     expect(promoted.status).toBe("official");
+    expect(promoted.version).toBe("Rev B");
     expect(promoted.draftWorkspace?.readOnly).toBe(true);
     expect(promoted.draftWorkspace?.sources).toEqual(draft.draftWorkspace?.sources);
-    expect(promoted.annotsets).toEqual([
-      {
-        id: "rev-drw-draft-1-1",
-        name: "Annotset 1",
-        createdAt: "2026-12-28T07:15:00Z",
-        updatedAt: "2026-12-28T07:15:00Z",
-        createdBy: "carol",
-        updatedBy: "carol",
-      },
-    ]);
-    expect(promoted.latestAnnotsetId).toBe("rev-drw-draft-1-1");
+    expect(promoted.annotsets).toEqual([]);
+    expect(promoted.latestAnnotsetId).toBeNull();
     expect(promoted.updatedAt).toBe("2026-12-28T07:15:00Z");
     expect(promoted.updatedBy).toBe("carol");
 
@@ -299,12 +370,30 @@ describe("draftDrawings", () => {
     expect(draft.draftWorkspace?.readOnly).toBe(false);
     expect(draft.annotsets).toEqual([]);
 
+    // Rejects empty or duplicate version
+    expect(() =>
+      promoteDraftToOfficial({
+        drawing: draft,
+        version: "   ",
+        nowIso: "2026-12-28T07:16:00Z",
+      }),
+    ).toThrow(/valid version/i);
+    expect(() =>
+      promoteDraftToOfficial({
+        drawing: draft,
+        version: "rev a",
+        siblingDrawings: [{ id: "drw-old", version: "Rev A" }],
+        nowIso: "2026-12-28T07:16:00Z",
+      }),
+    ).toThrow(/already exists/i);
+
     // Rejects invalid draft on promotion
     const blank = createBlankDraftDrawing({
       id: "drw-empty",
       version: "Rev 0",
       nowIso: "2026-12-28T07:00:00Z",
     });
+    expect(canOpenPromoteModal(blank).ok).toBe(false);
     expect(() =>
       promoteDraftToOfficial({
         drawing: blank,

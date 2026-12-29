@@ -252,6 +252,8 @@ pub struct Annotset {
     pub page_grids: Vec<PageGridConfig>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub discussions: Vec<DiscussionThread>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub saved_views: Vec<Model3dSavedView>,
 }
 
 fn is_false(v: &bool) -> bool {

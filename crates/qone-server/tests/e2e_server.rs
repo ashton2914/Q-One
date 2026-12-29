@@ -218,6 +218,7 @@ async fn e2ee_server_full_lifecycle_rbac_occ_ws_and_encrypted_mode() {
         review_results: HashMap::new(),
         page_grids: vec![],
         discussions: vec![],
+        saved_views: vec![],
     };
     let pdata = ProjectData {
         schema_version: CURRENT_SCHEMA_VERSION,

@@ -39,7 +39,7 @@ import {
   type AutoEditDrawingVersionRequest,
 } from "../lib/drawingVersionEdit";
 import {
-  canPromoteDraftToOfficial,
+  canOpenPromoteModal,
   getDraftSidebarState,
   isDraftDrawing,
 } from "../lib/draftDrawings";
@@ -233,10 +233,6 @@ export const DrawingListSidebar = memo(function DrawingListSidebar({
       }
     | null
   >(null);
-  const [addMenuAnchor, setAddMenuAnchor] = useState<{
-    x: number;
-    y: number;
-  } | null>(null);
   const [dragState, setDragState] = useState<{
     sourceId: string;
     pointerId: number;
@@ -351,7 +347,6 @@ export const DrawingListSidebar = memo(function DrawingListSidebar({
     setEditingDrawingId(null);
     setEditingRevision(null);
     setContextMenu(null);
-    setAddMenuAnchor(null);
   }, [activePartId]);
 
   useEffect(() => {
@@ -359,7 +354,6 @@ export const DrawingListSidebar = memo(function DrawingListSidebar({
       setEditingDrawingId(null);
       setEditingRevision(null);
       setContextMenu(null);
-      setAddMenuAnchor(null);
     }
   }, [isVisible]);
 
@@ -373,12 +367,11 @@ export const DrawingListSidebar = memo(function DrawingListSidebar({
     }
   }, [editingDrawingId]);
 
-  // Dismiss right-click context menu and add-drawing menu on outside click, Escape, or blur
+  // Dismiss right-click context menu on outside click, Escape, or blur
   useEffect(() => {
-    if (!contextMenu && !addMenuAnchor) return;
+    if (!contextMenu) return;
     const close = () => {
       setContextMenu(null);
-      setAddMenuAnchor(null);
     };
     const onKeyDown = (e: KeyboardEvent) => {
       if (e.isComposing) return;
@@ -392,7 +385,7 @@ export const DrawingListSidebar = memo(function DrawingListSidebar({
       window.removeEventListener("keydown", onKeyDown);
       window.removeEventListener("blur", close);
     };
-  }, [contextMenu, addMenuAnchor]);
+  }, [contextMenu]);
 
   // Clean up any pending single-click timers on unmount
   useEffect(() => {
@@ -574,27 +567,13 @@ export const DrawingListSidebar = memo(function DrawingListSidebar({
             <button
               type="button"
               disabled={!canManageDrawings}
-              aria-haspopup={onCreateBlankDraft ? "menu" : undefined}
-              aria-expanded={onCreateBlankDraft ? Boolean(addMenuAnchor) : undefined}
-              onClick={(e) => {
-                if (onCreateBlankDraft) {
-                  if (addMenuAnchor) {
-                    setAddMenuAnchor(null);
-                    return;
-                  }
-                  const rect = e.currentTarget.getBoundingClientRect();
-                  setAddMenuAnchor({ x: rect.left, y: rect.bottom + 4 });
-                  return;
-                }
-                (onCreateDrawingVersion ?? onUploadPdf)();
+              onClick={() => {
+                (onCreateBlankDraft ?? onCreateDrawingVersion ?? onUploadPdf)();
               }}
               className="flex w-full items-center justify-center gap-1.5 rounded-md border border-dashed border-neutral-700 bg-neutral-900/70 px-3 py-2 text-xs font-medium text-neutral-200 transition-colors hover:border-neutral-500 hover:bg-neutral-800 hover:text-white disabled:cursor-not-allowed disabled:opacity-40 disabled:hover:border-neutral-700 disabled:hover:bg-neutral-900/70"
             >
               <Plus className="h-3.5 w-3.5" />
               {t("drawings.newDrawingVersion")}
-              {onCreateBlankDraft && (
-                <ChevronDown className="ml-0.5 h-3 w-3 text-neutral-400" />
-              )}
             </button>
 
             {drawings.length === 0 ? (
@@ -1348,8 +1327,9 @@ export const DrawingListSidebar = memo(function DrawingListSidebar({
           const canDrwLifecycle =
             canManageDrawings &&
             (canManageDrawingLifecycle ? canManageDrawingLifecycle(target.id) : true);
+          const canMutate2d3d = canDrwLifecycle && isTargetDraft;
           const promoteCheck = isTargetDraft
-            ? canPromoteDraftToOfficial(target)
+            ? canOpenPromoteModal(target)
             : { ok: false as const, reason: "" };
           const targetDraftSidebarState = getDraftSidebarState(
             target,
@@ -1484,7 +1464,12 @@ export const DrawingListSidebar = memo(function DrawingListSidebar({
                   <button
                     type="button"
                     role="menuitem"
-                    disabled={!canDrwLifecycle}
+                    disabled={!canMutate2d3d}
+                    title={
+                      !isTargetDraft
+                        ? t("drawings.official2d3dImmutableTooltip")
+                        : undefined
+                    }
                     onClick={() => {
                       setContextMenu(null);
                       onAttachPdfToDrawing(target.id);
@@ -1504,7 +1489,12 @@ export const DrawingListSidebar = memo(function DrawingListSidebar({
                   <button
                     type="button"
                     role="menuitem"
-                    disabled={!canDrwLifecycle}
+                    disabled={!canMutate2d3d}
+                    title={
+                      !isTargetDraft
+                        ? t("drawings.official2d3dImmutableTooltip")
+                        : undefined
+                    }
                     onClick={() => {
                       setContextMenu(null);
                       onAttachModel3d(target.id);
@@ -1520,7 +1510,12 @@ export const DrawingListSidebar = memo(function DrawingListSidebar({
                     <button
                       type="button"
                       role="menuitem"
-                      disabled={!canDrwLifecycle}
+                      disabled={!canMutate2d3d}
+                      title={
+                        !isTargetDraft
+                          ? t("drawings.official2d3dImmutableTooltip")
+                          : undefined
+                      }
                       onClick={() => {
                         setContextMenu(null);
                         onRemoveModel3d(target.id);
@@ -1550,42 +1545,6 @@ export const DrawingListSidebar = memo(function DrawingListSidebar({
             </FloatingMenu>
           );
         })()}
-
-      {addMenuAnchor && onCreateBlankDraft && (
-        <FloatingMenu
-          x={addMenuAnchor.x}
-          y={addMenuAnchor.y}
-          role="menu"
-          aria-label={t("drawings.newDrawingMenuAria")}
-          onPointerDown={(e) => e.stopPropagation()}
-          className="w-52 rounded-md border border-neutral-700 bg-neutral-900 py-1 text-xs shadow-2xl"
-        >
-          <button
-            type="button"
-            role="menuitem"
-            onClick={() => {
-              setAddMenuAnchor(null);
-              (onCreateDrawingVersion ?? onUploadPdf)();
-            }}
-            className="flex w-full items-center gap-2 px-3 py-1.5 text-left text-neutral-200 hover:bg-neutral-800 hover:text-white"
-          >
-            <FileText className="h-3.5 w-3.5 text-neutral-400" />
-            {t("drawings.newOfficialDrawing")}
-          </button>
-          <button
-            type="button"
-            role="menuitem"
-            onClick={() => {
-              setAddMenuAnchor(null);
-              onCreateBlankDraft();
-            }}
-            className="flex w-full items-center gap-2 px-3 py-1.5 text-left text-amber-300 hover:bg-amber-500/15 hover:text-amber-200"
-          >
-            <FilePlus2 className="h-3.5 w-3.5 shrink-0" />
-            {t("drawings.newDraftDrawing")}
-          </button>
-        </FloatingMenu>
-      )}
     </div>
   );
 });

@@ -1573,5 +1573,18 @@
   "geometry.draftEmptyTitle": "Espacio 3D borrador vacío",
   "geometry.draftEmptyDescription": "Los clientes de IA conectados mediante MCP pueden enviar modelos 3D directamente a este borrador, o puedes adjuntar un archivo 3D manualmente.",
   "viewer.draftEmptyTitle": "Espacio 2D borrador vacío",
-  "viewer.draftEmptyDescription": "Los clientes de IA conectados mediante MCP pueden enviar planos PDF 2D directamente a este borrador, o puedes adjuntar un PDF 2D manualmente."
+  "viewer.draftEmptyDescription": "Los clientes de IA conectados mediante MCP pueden enviar planos PDF 2D directamente a este borrador, o puedes adjuntar un PDF 2D manualmente.",
+  "drawings.official2d3dImmutableTooltip": "Las versiones oficiales no permiten reemplazar ni eliminar archivos 2D/3D. Cree primero una copia borrador.",
+  "drawings.promoteModalTitle": "Promover borrador a oficial",
+  "drawings.promoteModalDescription": "Introduzca un número de versión oficial válido. Al promover se bloquean los archivos 2D y 3D (cambios futuros requieren una copia borrador) y no se crea ningún Annotset automáticamente.",
+  "drawings.promoteVersionLabel": "Versión oficial",
+  "drawings.promoteVersionPlaceholder": "p. ej. Rev C o 1.0",
+  "drawings.promoteVersionRequired": "Se requiere un número de versión no vacío.",
+  "drawings.promoteVersionDuplicate": "Este número de versión ya existe en esta pieza.",
+  "drawings.promoteConfirmButton": "Promover a oficial",
+  "geometry.modelViewsTitle": "Vistas del modelo",
+  "geometry.annotsetViewsTitle": "Vistas de Annotset",
+  "geometry.noAnnotsetViews": "Aún no hay vistas de Annotset",
+  "geometry.addFromModelViews": "Añadir desde vistas del modelo",
+  "geometry.annotsetViewsLockedHint": "Bloqueado con este Annotset"
 }

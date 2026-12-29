@@ -1573,5 +1573,18 @@
   "geometry.draftEmptyTitle": "空白草稿 3D 工作区",
   "geometry.draftEmptyDescription": "通过 MCP 连接的 AI 客户端可直接向此草稿推送 3D 模型，您也可以手动附加 3D 文件。",
   "viewer.draftEmptyTitle": "空白草稿 2D 工作区",
-  "viewer.draftEmptyDescription": "通过 MCP 连接的 AI 客户端可直接向此草稿推送 2D PDF 图纸，您也可以手动附加 2D PDF。"
+  "viewer.draftEmptyDescription": "通过 MCP 连接的 AI 客户端可直接向此草稿推送 2D PDF 图纸，您也可以手动附加 2D PDF。",
+  "drawings.official2d3dImmutableTooltip": "正式版图纸不允许替换或移除 2D/3D 文件，请先创建草稿副本。",
+  "drawings.promoteModalTitle": "将草稿转为正式版",
+  "drawings.promoteModalDescription": "请输入有效的正式版本号。转正后将锁定 2D 与 3D 文件（后续修改需创建草稿副本），且不会自动创建标注集，您可手动新建或从其他版本粘贴。",
+  "drawings.promoteVersionLabel": "正式版本号",
+  "drawings.promoteVersionPlaceholder": "例如 Rev C 或 1.0",
+  "drawings.promoteVersionRequired": "请输入有效的非空版本号。",
+  "drawings.promoteVersionDuplicate": "当前零件下已存在相同版本号。",
+  "drawings.promoteConfirmButton": "确认转为正式版",
+  "geometry.modelViewsTitle": "模型视图",
+  "geometry.annotsetViewsTitle": "标注集视图",
+  "geometry.noAnnotsetViews": "暂无标注集视图",
+  "geometry.addFromModelViews": "从模型视图添加",
+  "geometry.annotsetViewsLockedHint": "已随当前标注集锁定"
 }
