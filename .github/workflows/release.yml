@@ -121,24 +121,69 @@ jobs:
         shell: pwsh
         env:
           VCPKG_DEFAULT_BINARY_CACHE: ${{ runner.temp }}/vcpkg-bincache
+          OCCT_PREBUILT_URL: https://github.com/ashton2914/qone-deps/releases/download/occt-8.0.1-win64/occt-x64-windows-release.zip
+          OCCT_PREBUILT_SHA256_URL: https://github.com/ashton2914/qone-deps/releases/download/occt-8.0.1-win64/occt-x64-windows-release.zip.sha256
         run: |
           $ErrorActionPreference = "Stop"
           $PSNativeCommandUseErrorActionPreference = $true
-          New-Item -ItemType Directory -Force -Path $env:VCPKG_DEFAULT_BINARY_CACHE | Out-Null
 
-          $vcpkgRoot = if ($env:VCPKG_INSTALLATION_ROOT) { $env:VCPKG_INSTALLATION_ROOT } else { "C:/vcpkg" }
-          $tripletDir = "${{ github.workspace }}/sidecar/qone-cad-engine/triplets"
-          $triplet = "x64-windows-release"
+          $prebuiltDir = "${{ runner.temp }}/occt-prebuilt"
+          $zipPath = "${{ runner.temp }}/occt-x64-windows-release.zip"
+          $shaPath = "$zipPath.sha256"
+          $usePrebuilt = $false
+          $occtDir = ""
 
-          vcpkg install "opencascade:${triplet}" --overlay-triplets="$tripletDir"
-          $occtDir = "$vcpkgRoot/installed/$triplet"
+          try {
+            if (Test-Path $prebuiltDir) { Remove-Item -Recurse -Force $prebuiltDir }
+            if (Test-Path $zipPath) { Remove-Item -Force $zipPath }
+            if (Test-Path $shaPath) { Remove-Item -Force $shaPath }
 
-          cmake -S sidecar/qone-cad-engine -B sidecar/qone-cad-engine/build `
-            -DCMAKE_BUILD_TYPE=Release `
-            -DCMAKE_TOOLCHAIN_FILE="$vcpkgRoot/scripts/buildsystems/vcpkg.cmake" `
-            -DVCPKG_TARGET_TRIPLET="$triplet" `
-            -DVCPKG_OVERLAY_TRIPLETS="$tripletDir" `
-            -DCMAKE_PREFIX_PATH="$occtDir"
+            Write-Host "Attempting to download prebuilt OpenCASCADE from $env:OCCT_PREBUILT_URL"
+            curl.exe -fsSL -L "$env:OCCT_PREBUILT_URL" -o "$zipPath"
+            curl.exe -fsSL -L "$env:OCCT_PREBUILT_SHA256_URL" -o "$shaPath"
+
+            $expectedHash = ((Get-Content -Path $shaPath -Raw).Trim() -split '\s+')[0].ToLower()
+            $actualHash = (Get-FileHash -Path $zipPath -Algorithm SHA256).Hash.ToLower()
+            if (-not $expectedHash -or $actualHash -ne $expectedHash) {
+              throw "SHA-256 mismatch: expected=$expectedHash actual=$actualHash"
+            }
+
+            New-Item -ItemType Directory -Force -Path $prebuiltDir | Out-Null
+            if (Get-Command 7z -ErrorAction SilentlyContinue) {
+              7z x "$zipPath" "-o$prebuiltDir" -y | Out-Null
+            } else {
+              tar.exe -xf "$zipPath" -C "$prebuiltDir"
+            }
+
+            $occtDir = $prebuiltDir
+            $usePrebuilt = $true
+            Write-Host "Using prebuilt OpenCASCADE (SHA-256 verified): $occtDir"
+          } catch {
+            Write-Warning "Prebuilt OpenCASCADE unavailable or verification failed ($($_.Exception.Message)). Falling back to vcpkg."
+          }
+
+          if ($usePrebuilt) {
+            cmake -S sidecar/qone-cad-engine -B sidecar/qone-cad-engine/build `
+              -DCMAKE_BUILD_TYPE=Release `
+              -DCMAKE_PREFIX_PATH="$occtDir"
+          } else {
+            New-Item -ItemType Directory -Force -Path $env:VCPKG_DEFAULT_BINARY_CACHE | Out-Null
+
+            $vcpkgRoot = if ($env:VCPKG_INSTALLATION_ROOT) { $env:VCPKG_INSTALLATION_ROOT } else { "C:/vcpkg" }
+            $tripletDir = "${{ github.workspace }}/sidecar/qone-cad-engine/triplets"
+            $triplet = "x64-windows-release"
+
+            vcpkg install "opencascade:${triplet}" --overlay-triplets="$tripletDir"
+            $occtDir = "$vcpkgRoot/installed/$triplet"
+
+            cmake -S sidecar/qone-cad-engine -B sidecar/qone-cad-engine/build `
+              -DCMAKE_BUILD_TYPE=Release `
+              -DCMAKE_TOOLCHAIN_FILE="$vcpkgRoot/scripts/buildsystems/vcpkg.cmake" `
+              -DVCPKG_TARGET_TRIPLET="$triplet" `
+              -DVCPKG_OVERLAY_TRIPLETS="$tripletDir" `
+              -DCMAKE_PREFIX_PATH="$occtDir"
+          }
+
           cmake --build sidecar/qone-cad-engine/build --config Release -j
 
           $env:OCCT_BIN_DIR = "$occtDir/bin"
