@@ -107,14 +107,40 @@ jobs:
           cmake --build sidecar/qone-cad-engine/build -j
           node scripts/bundle-cad-engine.mjs
 
+      - name: Cache vcpkg binary cache (Windows)
+        if: matrix.platform == 'windows-x64'
+        uses: actions/cache@v4
+        with:
+          path: ${{ runner.temp }}/vcpkg-bincache
+          key: vcpkg-occt-x64-windows-release-${{ hashFiles('sidecar/qone-cad-engine/triplets/x64-windows-release.cmake') }}
+          restore-keys: |
+            vcpkg-occt-x64-windows-release-
+
       - name: Install OpenCASCADE & build cad-engine (Windows)
         if: matrix.platform == 'windows-x64'
         shell: pwsh
+        env:
+          VCPKG_DEFAULT_BINARY_CACHE: ${{ runner.temp }}/vcpkg-bincache
         run: |
-          vcpkg install opencascade:x64-windows
-          $occtDir = "C:/vcpkg/installed/x64-windows"
-          cmake -S sidecar/qone-cad-engine -B sidecar/qone-cad-engine/build -DCMAKE_BUILD_TYPE=Release -DOpenCASCADE_DIR="$occtDir/share/opencascade"
+          $ErrorActionPreference = "Stop"
+          $PSNativeCommandUseErrorActionPreference = $true
+          New-Item -ItemType Directory -Force -Path $env:VCPKG_DEFAULT_BINARY_CACHE | Out-Null
+
+          $vcpkgRoot = if ($env:VCPKG_INSTALLATION_ROOT) { $env:VCPKG_INSTALLATION_ROOT } else { "C:/vcpkg" }
+          $tripletDir = "${{ github.workspace }}/sidecar/qone-cad-engine/triplets"
+          $triplet = "x64-windows-release"
+
+          vcpkg install "opencascade:${triplet}" --overlay-triplets="$tripletDir"
+          $occtDir = "$vcpkgRoot/installed/$triplet"
+
+          cmake -S sidecar/qone-cad-engine -B sidecar/qone-cad-engine/build `
+            -DCMAKE_BUILD_TYPE=Release `
+            -DCMAKE_TOOLCHAIN_FILE="$vcpkgRoot/scripts/buildsystems/vcpkg.cmake" `
+            -DVCPKG_TARGET_TRIPLET="$triplet" `
+            -DVCPKG_OVERLAY_TRIPLETS="$tripletDir" `
+            -DCMAKE_PREFIX_PATH="$occtDir"
           cmake --build sidecar/qone-cad-engine/build --config Release -j
+
           $env:OCCT_BIN_DIR = "$occtDir/bin"
           node scripts/bundle-cad-engine.mjs
 
