@@ -13,6 +13,7 @@ import {
   computeViewFromContentFrame,
   constructMidlineFromLines,
   constructMidlineFromPoints,
+  estimateMetrologyLabelSize,
   findFirstVisibleFigureForCoords,
   fitCircleFromPoints,
   fitEllipseFromPoints,
@@ -20,6 +21,7 @@ import {
   getPlaneCentroid,
   isNormalizedPointVisibleInFigure,
   isValidMetrologyFigureFrame,
+  layoutMetrologyOverlayLabels,
   recomputeAssociatedGeometry,
   resolveNormalizedFigurePan,
   translateFigureSelection,
@@ -753,5 +755,199 @@ describe("metrology CAD geometry engine", () => {
       1,
     );
     expect(translated.planes?.[0].vertices).toContainEqual({ x: 0.6, y: 0.6 });
+  });
+
+  it("places MTD overlay pill labels without overlap across dense clusters and mixed types (#380)", () => {
+    const rectsOverlap = (
+      a: { x: number; y: number; width: number; height: number },
+      b: { x: number; y: number; width: number; height: number },
+      minGap = 3,
+    ) =>
+      a.x < b.x + b.width + minGap - 1e-6 &&
+      a.x + a.width + minGap - 1e-6 > b.x &&
+      a.y < b.y + b.height + minGap - 1e-6 &&
+      a.y + a.height + minGap - 1e-6 > b.y;
+
+    const p1Size = estimateMetrologyLabelSize("P1");
+    expect(p1Size.height).toBe(18);
+    expect(estimateMetrologyLabelSize("P1", true).width).toBeGreaterThan(
+      p1Size.width,
+    );
+
+    // 1. Single label stays at preferred offset with displaced: false
+    const single = layoutMetrologyOverlayLabels([
+      {
+        key: "point:p1",
+        anchorX: 200,
+        anchorY: 150,
+        preferredDx: 8,
+        preferredDy: -8,
+        width: p1Size.width,
+        height: p1Size.height,
+        priority: 0,
+      },
+    ]);
+    expect(single["point:p1"]).toEqual({
+      x: 208,
+      y: 142,
+      width: p1Size.width,
+      height: p1Size.height,
+      displaced: false,
+    });
+
+    // 2. Two points at identical coordinates do not overlap
+    const identical = layoutMetrologyOverlayLabels(
+      [
+        {
+          key: "point:a",
+          anchorX: 100,
+          anchorY: 100,
+          preferredDx: 8,
+          preferredDy: -8,
+          width: 36,
+          height: 18,
+          priority: 0,
+        },
+        {
+          key: "point:b",
+          anchorX: 100,
+          anchorY: 100,
+          preferredDx: 8,
+          preferredDy: -8,
+          width: 36,
+          height: 18,
+          priority: 0,
+        },
+      ],
+      [
+        { x: 100, y: 100 },
+        { x: 100, y: 100 },
+      ],
+    );
+    expect(rectsOverlap(identical["point:a"], identical["point:b"], 3)).toBe(false);
+
+    // 3. Dense cluster of 6 closely spaced points (8px apart)
+    const clusterItems = Array.from({ length: 6 }, (_, i) => ({
+      key: `point:p${i}`,
+      anchorX: 200 + i * 8,
+      anchorY: 200,
+      preferredDx: 8,
+      preferredDy: -8,
+      width: 34,
+      height: 18,
+      priority: 0,
+    }));
+    const clusterAnchors = clusterItems.map((it) => ({
+      x: it.anchorX,
+      y: it.anchorY,
+    }));
+    const clusterLayout = layoutMetrologyOverlayLabels(
+      clusterItems,
+      clusterAnchors,
+    );
+    const placedCluster = clusterItems.map((it) => clusterLayout[it.key]);
+    for (let i = 0; i < placedCluster.length; i++) {
+      // Stays within reasonable radius of anchor
+      const dist = Math.hypot(
+        placedCluster[i].x - clusterItems[i].anchorX,
+        placedCluster[i].y - clusterItems[i].anchorY,
+      );
+      expect(dist).toBeLessThan(120);
+      for (let j = i + 1; j < placedCluster.length; j++) {
+        expect(rectsOverlap(placedCluster[i], placedCluster[j], 3)).toBe(false);
+      }
+    }
+
+    // 4. Mixed element types sharing a center do not overlap
+    const mixed = layoutMetrologyOverlayLabels(
+      [
+        {
+          key: "point:p1",
+          anchorX: 300,
+          anchorY: 300,
+          preferredDx: 8,
+          preferredDy: -8,
+          width: 36,
+          height: 18,
+          priority: 0,
+        },
+        {
+          key: "circle:c1",
+          anchorX: 300,
+          anchorY: 300,
+          preferredDx: 6,
+          preferredDy: 6,
+          width: 36,
+          height: 18,
+          priority: 1,
+        },
+        {
+          key: "line:l1",
+          anchorX: 300,
+          anchorY: 300,
+          preferredDx: -18,
+          preferredDy: -21,
+          width: 36,
+          height: 18,
+          priority: 2,
+        },
+        {
+          key: "plane:pl1",
+          anchorX: 300,
+          anchorY: 300,
+          preferredDx: -20,
+          preferredDy: -9,
+          width: 40,
+          height: 18,
+          priority: 3,
+        },
+      ],
+      [{ x: 300, y: 300 }],
+    );
+    const mixedVals = Object.values(mixed);
+    for (let i = 0; i < mixedVals.length; i++) {
+      for (let j = i + 1; j < mixedVals.length; j++) {
+        expect(rectsOverlap(mixedVals[i], mixedVals[j], 3)).toBe(false);
+      }
+    }
+
+    // 5. Avoids sitting on top of another point's dot
+    const dotAvoid = layoutMetrologyOverlayLabels(
+      [
+        {
+          key: "point:p1",
+          anchorX: 100,
+          anchorY: 100,
+          preferredDx: 8,
+          preferredDy: -8,
+          width: 36,
+          height: 18,
+          priority: 0,
+        },
+      ],
+      [
+        { x: 100, y: 100 },
+        { x: 120, y: 100 }, // right inside preferred box [108..144, 92..110]
+      ],
+    );
+    const p1Box = dotAvoid["point:p1"];
+    const otherDotBox = { x: 114, y: 94, width: 12, height: 12 };
+    expect(rectsOverlap(p1Box, otherDotBox, 0)).toBe(false);
+
+    // 6. Panning all anchors by (dx, dy) shifts all placed labels identically
+    const dx = 47;
+    const dy = -23;
+    const panned = layoutMetrologyOverlayLabels(
+      clusterItems.map((it) => ({
+        ...it,
+        anchorX: it.anchorX + dx,
+        anchorY: it.anchorY + dy,
+      })),
+      clusterAnchors.map((a) => ({ x: a.x + dx, y: a.y + dy })),
+    );
+    for (const it of clusterItems) {
+      expect(panned[it.key].x).toBeCloseTo(clusterLayout[it.key].x + dx, 6);
+      expect(panned[it.key].y).toBeCloseTo(clusterLayout[it.key].y + dy, 6);
+    }
   });
 });

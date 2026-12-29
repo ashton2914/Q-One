@@ -1283,3 +1283,178 @@ export function findFirstVisibleFigureForCoords<T extends MetrologyFigure>(
   }
   return null;
 }
+
+export interface MetrologyLabelLayoutItem {
+  key: string;
+  anchorX: number;
+  anchorY: number;
+  preferredDx: number;
+  preferredDy: number;
+  width: number;
+  height: number;
+  priority?: number;
+}
+
+export interface MetrologyLabelPlacement {
+  x: number;
+  y: number;
+  width: number;
+  height: number;
+  displaced: boolean;
+}
+
+export function estimateMetrologyLabelSize(
+  text: string,
+  hasExtraIcon = false,
+): { width: number; height: number } {
+  return {
+    width: Math.max(24, Math.ceil(text.length * 6.4) + 12 + (hasExtraIcon ? 12 : 0)),
+    height: 18,
+  };
+}
+
+function rectOverlapArea(
+  ax: number,
+  ay: number,
+  aw: number,
+  ah: number,
+  bx: number,
+  by: number,
+  bw: number,
+  bh: number,
+): number {
+  const ox = Math.min(ax + aw, bx + bw) - Math.max(ax, bx);
+  if (ox <= 0) return 0;
+  const oy = Math.min(ay + ah, by + bh) - Math.max(ay, by);
+  if (oy <= 0) return 0;
+  return ox * oy;
+}
+
+function pointToRectDistance(
+  px: number,
+  py: number,
+  rx: number,
+  ry: number,
+  rw: number,
+  rh: number,
+): number {
+  const cx = Math.max(rx, Math.min(px, rx + rw));
+  const cy = Math.max(ry, Math.min(py, ry + rh));
+  return Math.hypot(px - cx, py - cy);
+}
+
+/**
+ * Deterministically places MTD overlay pill labels around their anchors so
+ * closely spaced elements and neighboring point dots do not overlap.
+ */
+export function layoutMetrologyOverlayLabels(
+  items: readonly MetrologyLabelLayoutItem[],
+  pointAnchors: readonly Point2D[] = [],
+): Record<string, MetrologyLabelPlacement> {
+  const result: Record<string, MetrologyLabelPlacement> = {};
+  if (items.length === 0) return result;
+
+  const sorted = [...items].sort((a, b) => {
+    const pa = a.priority ?? 0;
+    const pb = b.priority ?? 0;
+    if (pa !== pb) return pa - pb;
+    if (Math.abs(a.anchorY - b.anchorY) > 1e-6) return a.anchorY - b.anchorY;
+    if (Math.abs(a.anchorX - b.anchorX) > 1e-6) return a.anchorX - b.anchorX;
+    return a.key.localeCompare(b.key);
+  });
+
+  const GAP = 3;
+  const placed: Array<{ x: number; y: number; width: number; height: number }> = [];
+  const radialRings = [24, 42, 62, 84];
+  const angleCount = 12;
+
+  for (const item of sorted) {
+    const prefX = item.anchorX + item.preferredDx;
+    const prefY = item.anchorY + item.preferredDy;
+    const w = item.width;
+    const h = item.height;
+
+    const candidates: Array<{ x: number; y: number }> = [
+      { x: prefX, y: prefY },
+      // Ring 1: 8 cardinal/diagonal slots around anchor with ~8px clearance
+      { x: item.anchorX + 8, y: item.anchorY - h - 4 },
+      { x: item.anchorX + 8, y: item.anchorY + 6 },
+      { x: item.anchorX - w - 8, y: item.anchorY - h - 4 },
+      { x: item.anchorX - w - 8, y: item.anchorY + 6 },
+      { x: item.anchorX - w / 2, y: item.anchorY - h - 10 },
+      { x: item.anchorX - w / 2, y: item.anchorY + 10 },
+      { x: item.anchorX + 10, y: item.anchorY - h / 2 },
+      { x: item.anchorX - w - 10, y: item.anchorY - h / 2 },
+    ];
+
+    for (const r of radialRings) {
+      for (let ai = 0; ai < angleCount; ai++) {
+        const theta = (ai * 2 * Math.PI) / angleCount;
+        const cos = Math.cos(theta);
+        const sin = Math.sin(theta);
+        const cx = item.anchorX + (r + w / 2) * cos;
+        const cy = item.anchorY + (r + h / 2) * sin;
+        candidates.push({ x: cx - w / 2, y: cy - h / 2 });
+      }
+    }
+
+    let bestX = prefX;
+    let bestY = prefY;
+    let bestScore = Infinity;
+
+    for (const cand of candidates) {
+      let labelOverlap = 0;
+      for (const p of placed) {
+        labelOverlap += rectOverlapArea(
+          cand.x,
+          cand.y,
+          w,
+          h,
+          p.x - GAP,
+          p.y - GAP,
+          p.width + GAP * 2,
+          p.height + GAP * 2,
+        );
+      }
+
+      let dotOverlap = 0;
+      for (const dot of pointAnchors) {
+        if (Math.hypot(dot.x - item.anchorX, dot.y - item.anchorY) <= 1) {
+          continue;
+        }
+        dotOverlap += rectOverlapArea(
+          cand.x,
+          cand.y,
+          w,
+          h,
+          dot.x - 6,
+          dot.y - 6,
+          12,
+          12,
+        );
+      }
+
+      const distFromPref = Math.hypot(cand.x - prefX, cand.y - prefY);
+      const score = labelOverlap * 1000 + dotOverlap * 200 + distFromPref * 0.5;
+      if (score < bestScore) {
+        bestScore = score;
+        bestX = cand.x;
+        bestY = cand.y;
+        if (score === 0) break;
+      }
+    }
+
+    placed.push({ x: bestX, y: bestY, width: w, height: h });
+    const displaced =
+      pointToRectDistance(item.anchorX, item.anchorY, bestX, bestY, w, h) > 14;
+    result[item.key] = {
+      x: bestX,
+      y: bestY,
+      width: w,
+      height: h,
+      displaced,
+    };
+  }
+
+  return result;
+}

@@ -17,6 +17,7 @@ import {
 import {
   applyRemoteUnitUpdate,
   assembleProjectFromUnits,
+  classifyRemoteUnitEvent,
   diffDeletedUnits,
   diffDirtyUnits,
   extractUnitsFromProject,
@@ -270,5 +271,47 @@ describe("serverClient & serverSync", () => {
         }),
       ).toThrow(/incompatible/i);
     }
+  });
+
+  it("classifies incoming WS unitUpdated events to prevent self-echo overwrites", () => {
+    expect(
+      classifyRemoteUnitEvent({
+        unitKey: "drawing:drw-1",
+        newVersion: 1,
+        isDelete: false,
+        knownVersion: 1,
+        inFlightCommit: null,
+      }),
+    ).toBe("ignore");
+
+    expect(
+      classifyRemoteUnitEvent({
+        unitKey: "drawing:drw-1",
+        newVersion: 1,
+        isDelete: false,
+        knownVersion: 0,
+        inFlightCommit: { unitKey: "drawing:drw-1", expectedVersion: 1 },
+      }),
+    ).toBe("ack_only");
+
+    expect(
+      classifyRemoteUnitEvent({
+        unitKey: "drawing:drw-1",
+        newVersion: 2,
+        isDelete: false,
+        knownVersion: 1,
+        inFlightCommit: null,
+      }),
+    ).toBe("apply");
+
+    expect(
+      classifyRemoteUnitEvent({
+        unitKey: "drawing:drw-1",
+        newVersion: 1,
+        isDelete: true,
+        knownVersion: 1,
+        inFlightCommit: null,
+      }),
+    ).toBe("apply");
   });
 });
