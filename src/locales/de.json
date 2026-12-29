@@ -1557,5 +1557,21 @@
   "geometry.bgStyle_dots": "Punkte",
   "preferences.display.geometryDisplayTitle": "3D-Anzeige",
   "preferences.display.geometryDisplayDesc": "Hintergrundthema und Muster des 3D-Ansichtsfensters anpassen.",
-  "geometry.bgStyle_solid": "Einfarbig"
+  "geometry.bgStyle_solid": "Einfarbig",
+  "drawings.draftBadge": "ENTWURF",
+  "drawings.draftAnnotsetDisabledTooltip": "Entwurf — zur Erstellung von Annotsets als offiziell freigeben",
+  "drawings.promoteToOfficial": "Als offiziell freigeben...",
+  "drawings.createDraftCopy": "Entwurfskopie erstellen",
+  "drawings.newDrawingMenuAria": "Optionen zum Hinzufügen einer Zeichnung",
+  "drawings.newOfficialDrawing": "Neue Zeichnung (Offiziell)",
+  "drawings.newDraftDrawing": "Neue Entwurfszeichnung",
+  "drawings.draftIdLabel": "Entwurfs-ID",
+  "drawings.copyDraftId": "Entwurfs-ID kopieren",
+  "drawings.mcpEndpointLabel": "MCP-Endpunkt",
+  "drawings.promoteConfirmTitle": "Entwurf als offiziell freigeben",
+  "drawings.promoteConfirmMessage": "\"{version}\" als offiziell freigeben? Dieser Vorgang ist endgültig, setzt den Entwurfs-Quellbereich auf schreibgeschützt und initialisiert Annotset 1.",
+  "geometry.draftEmptyTitle": "Leerer 3D-Entwurfsbereich",
+  "geometry.draftEmptyDescription": "Über MCP verbundene KI-Clients können 3D-Modelle direkt in diesen Entwurf übertragen, oder Sie können manuell eine 3D-Datei anhängen.",
+  "viewer.draftEmptyTitle": "Leerer 2D-Entwurfsbereich",
+  "viewer.draftEmptyDescription": "Über MCP verbundene KI-Clients können 2D-PDF-Zeichnungen direkt in diesen Entwurf übertragen, oder Sie können manuell ein 2D-PDF anhängen."
 }

@@ -3118,9 +3118,14 @@ pub async fn put_blob(
         || archive_path.contains("..")
         || (!archive_path.starts_with("drawings/")
             && !archive_path.starts_with("assets/")
-            && !archive_path.starts_with("models/"))
+            && !archive_path.starts_with("models/")
+            && !archive_path.starts_with("drafts/"))
     {
         return Err(CommitError::Other("Invalid archivePath.".to_string()));
+    }
+    if archive_path.starts_with("drafts/") {
+        qone_core::archive::validate_draft_archive_path(archive_path)
+            .map_err(CommitError::Other)?;
     }
     let _mode_guard = locks.mode_read().await;
     let project_mutex = locks.get(project_id);
@@ -3143,6 +3148,17 @@ pub async fn put_blob(
             .map(|(id, _)| id)
             .unwrap_or(rest)
             .to_string();
+        let pid = find_part_id_for_drawing(db, keychain, project_id, &drw_id)
+            .map_err(CommitError::Other)?
+            .or_else(|| {
+                requested_part_id
+                    .map(str::trim)
+                    .filter(|s| !s.is_empty())
+                    .map(str::to_string)
+            });
+        (Some(drw_id), pid, ProjectAction::EditDrawingFiles)
+    } else if let Some(rest) = archive_path.strip_prefix("drafts/") {
+        let drw_id = rest.split('/').next().unwrap_or(rest).to_string();
         let pid = find_part_id_for_drawing(db, keychain, project_id, &drw_id)
             .map_err(CommitError::Other)?
             .or_else(|| {
@@ -3239,9 +3255,14 @@ pub async fn get_blob(
         || archive_path.contains("..")
         || (!archive_path.starts_with("drawings/")
             && !archive_path.starts_with("assets/")
-            && !archive_path.starts_with("models/"))
+            && !archive_path.starts_with("models/")
+            && !archive_path.starts_with("drafts/"))
     {
         return Err(CommitError::Other("Invalid archivePath.".to_string()));
+    }
+    if archive_path.starts_with("drafts/") {
+        qone_core::archive::validate_draft_archive_path(archive_path)
+            .map_err(CommitError::Other)?;
     }
     let _mode_guard = locks.mode_read().await;
     let has_acls = project_has_part_acls(db, project_id).map_err(CommitError::Other)?;
@@ -3254,43 +3275,82 @@ pub async fn get_blob(
         if !ctx.is_member && !has_any_visible {
             return Err(CommitError::Forbidden("Forbidden: user is not a member of this project.".into()));
         }
-        if has_acls && !ctx.is_project_admin && archive_path.starts_with("drawings/") {
+        if has_acls
+            && !ctx.is_project_admin
+            && (archive_path.starts_with("drawings/") || archive_path.starts_with("drafts/"))
+        {
             let mut allowed_drawing = false;
             let mut drw_map = build_drawing_part_map(&all_parts);
             augment_drawing_part_map_from_units(db, keychain, project_id, &mut drw_map)
                 .map_err(CommitError::Other)?;
-            let rows: Vec<(String, Vec<u8>, bool)> = {
-                let conn = db.conn.lock().map_err(|_| CommitError::Other("DB lock poisoned".into()))?;
-                let mut stmt = conn
-                    .prepare("SELECT unit_key, payload_json, is_smk_encrypted FROM project_units WHERE project_id = ?1 AND unit_key LIKE 'drawing:%'")
-                    .map_err(|e| CommitError::Other(e.to_string()))?;
-                let mapped = stmt
-                    .query_map(params![project_id], |r| {
-                        Ok((r.get::<_, String>(0)?, r.get::<_, Vec<u8>>(1)?, r.get::<_, i64>(2)? != 0))
-                    })
-                    .map_err(|e| CommitError::Other(e.to_string()))?;
-                mapped.collect::<Result<Vec<_>, _>>().map_err(|e| CommitError::Other(e.to_string()))?
-            };
-            for (ukey, blob, is_enc) in rows {
-                if let Ok(val) = decode_unit_payload(keychain, &blob, is_enc) {
-                    if val.get("archivePath").and_then(|v| v.as_str()) == Some(archive_path) {
-                        if let Some(drw_id) = ukey.strip_prefix("drawing:") {
-                            let resolved_pid = drw_map.get(drw_id).cloned().or_else(|| {
-                                val.get("partId")
-                                    .and_then(|v| v.as_str())
-                                    .filter(|s| !s.is_empty())
-                                    .map(str::to_string)
-                            });
-                            if let Some(pid) = resolved_pid {
-                                if caps.get(&pid).is_some_and(|c| {
-                                    c.drawing_role >= ModuleAccessLevel::Access
-                                        || c.annotset_role >= ModuleAccessLevel::Access
-                                }) {
-                                    allowed_drawing = true;
+            if archive_path.starts_with("drawings/") {
+                let rows: Vec<(String, Vec<u8>, bool)> = {
+                    let conn = db.conn.lock().map_err(|_| CommitError::Other("DB lock poisoned".into()))?;
+                    let mut stmt = conn
+                        .prepare("SELECT unit_key, payload_json, is_smk_encrypted FROM project_units WHERE project_id = ?1 AND unit_key LIKE 'drawing:%'")
+                        .map_err(|e| CommitError::Other(e.to_string()))?;
+                    let mapped = stmt
+                        .query_map(params![project_id], |r| {
+                            Ok((r.get::<_, String>(0)?, r.get::<_, Vec<u8>>(1)?, r.get::<_, i64>(2)? != 0))
+                        })
+                        .map_err(|e| CommitError::Other(e.to_string()))?;
+                    mapped.collect::<Result<Vec<_>, _>>().map_err(|e| CommitError::Other(e.to_string()))?
+                };
+                for (ukey, blob, is_enc) in rows {
+                    if let Ok(val) = decode_unit_payload(keychain, &blob, is_enc) {
+                        if val.get("archivePath").and_then(|v| v.as_str()) == Some(archive_path) {
+                            if let Some(drw_id) = ukey.strip_prefix("drawing:") {
+                                let resolved_pid = drw_map.get(drw_id).cloned().or_else(|| {
+                                    val.get("partId")
+                                        .and_then(|v| v.as_str())
+                                        .filter(|s| !s.is_empty())
+                                        .map(str::to_string)
+                                });
+                                if let Some(pid) = resolved_pid {
+                                    if caps.get(&pid).is_some_and(|c| {
+                                        c.drawing_role >= ModuleAccessLevel::Access
+                                            || c.annotset_role >= ModuleAccessLevel::Access
+                                    }) {
+                                        allowed_drawing = true;
+                                    }
                                 }
                             }
+                            break;
                         }
-                        break;
+                    }
+                }
+            } else if let Some(drw_id) = archive_path
+                .strip_prefix("drafts/")
+                .and_then(|rest| rest.split('/').next())
+            {
+                let mut resolved_pid = drw_map.get(drw_id).cloned();
+                if resolved_pid.is_none() {
+                    let unit_key = format!("drawing:{drw_id}");
+                    let row: Option<(Vec<u8>, bool)> = {
+                        let conn = db.conn.lock().map_err(|_| CommitError::Other("DB lock poisoned".into()))?;
+                        conn.query_row(
+                            "SELECT payload_json, is_smk_encrypted FROM project_units WHERE project_id = ?1 AND unit_key = ?2",
+                            params![project_id, unit_key],
+                            |r| Ok((r.get::<_, Vec<u8>>(0)?, r.get::<_, i64>(1)? != 0)),
+                        )
+                        .ok()
+                    };
+                    if let Some((blob, is_enc)) = row {
+                        if let Ok(val) = decode_unit_payload(keychain, &blob, is_enc) {
+                            resolved_pid = val
+                                .get("partId")
+                                .and_then(|v| v.as_str())
+                                .filter(|s| !s.is_empty())
+                                .map(str::to_string);
+                        }
+                    }
+                }
+                if let Some(pid) = resolved_pid {
+                    if caps.get(&pid).is_some_and(|c| {
+                        c.drawing_role >= ModuleAccessLevel::Access
+                            || c.annotset_role >= ModuleAccessLevel::Access
+                    }) {
+                        allowed_drawing = true;
                     }
                 }
             }
@@ -3960,5 +4020,147 @@ mod tests {
         .await
         .unwrap();
         assert_eq!(ann_env.version, 1);
+    }
+
+    #[tokio::test]
+    async fn server_blob_rbac_permits_drafts_prefix_for_part_drawing_admin() {
+        let dir = tempdir().unwrap();
+        let db = Db::open(dir.path()).unwrap();
+        let kc = KeychainState::default();
+        let locks = ProjectLocks::default();
+
+        let root_id = create_admin(&db, &kc, "root", "Root", "pw").unwrap();
+        let part_admin_id = create_user(&db, &kc, "ashton", "Ashton", None, "pw", false).unwrap();
+        let root = AuthenticatedUser {
+            user_id: root_id,
+            username: "root".to_string(),
+            display_name: "Root".to_string(),
+            is_server_admin: true,
+            must_change_password: false,
+        };
+        let ashton = AuthenticatedUser {
+            user_id: part_admin_id.clone(),
+            username: "ashton".to_string(),
+            display_name: "Ashton".to_string(),
+            is_server_admin: false,
+            must_change_password: false,
+        };
+
+        let project_id = create_empty_project(&db, &kc, dir.path(), "Draft Blobs", &root).unwrap();
+        let parts = vec![serde_json::json!({
+            "id": "part-1",
+            "parentId": null,
+            "name": "Bracket",
+            "partNumber": "P-1",
+            "revision": "A",
+            "notes": "",
+            "drawingIds": []
+        })];
+        commit_unit(
+            &db,
+            &kc,
+            &locks,
+            &project_id,
+            "part_tree",
+            1,
+            None,
+            ProjectAction::EditPartTree,
+            serde_json::Value::Array(parts),
+            "Add part-1",
+            &root,
+        )
+        .await
+        .unwrap();
+
+        let parents = HashMap::from([("part-1".to_string(), None)]);
+        crate::part_rbac::add_part_group_member(
+            &db,
+            &kc,
+            &project_id,
+            "part-1",
+            "part",
+            "admin",
+            "user",
+            &part_admin_id,
+            false,
+            &parents,
+        )
+        .unwrap();
+
+        let source_bytes = b"from build123d import *\n";
+        put_blob(
+            &db,
+            &kc,
+            &locks,
+            dir.path(),
+            &project_id,
+            "drafts/drw-draft-1/src/bracket.py",
+            source_bytes,
+            Some("part-1"),
+            &ashton,
+        )
+        .await
+        .unwrap();
+
+        let fetched = get_blob(
+            &db,
+            &kc,
+            &locks,
+            dir.path(),
+            &project_id,
+            "drafts/drw-draft-1/src/bracket.py",
+            &ashton,
+        )
+        .await
+        .unwrap();
+        assert_eq!(fetched, source_bytes);
+
+        // Unauthorized user without part-1 ACL cannot read drafts/ blob
+        let outsider_id = create_user(&db, &kc, "outsider", "Outsider", None, "pw", false).unwrap();
+        let outsider = AuthenticatedUser {
+            user_id: outsider_id,
+            username: "outsider".to_string(),
+            display_name: "Outsider".to_string(),
+            is_server_admin: false,
+            must_change_password: false,
+        };
+        let denied = get_blob(
+            &db,
+            &kc,
+            &locks,
+            dir.path(),
+            &project_id,
+            "drafts/drw-draft-1/src/bracket.py",
+            &outsider,
+        )
+        .await;
+        assert!(matches!(denied, Err(CommitError::Forbidden(_))));
+
+        // Invalid draft archive paths are rejected by put_blob and get_blob
+        let bad_put = put_blob(
+            &db,
+            &kc,
+            &locks,
+            dir.path(),
+            &project_id,
+            "drafts/drw-draft-1//evil.py",
+            source_bytes,
+            Some("part-1"),
+            &ashton,
+        )
+        .await;
+        assert!(matches!(bad_put, Err(CommitError::Other(_))));
+
+        let bad_get = get_blob(
+            &db,
+            &kc,
+            &locks,
+            dir.path(),
+            &project_id,
+            "drafts/drw-draft-1//evil.py",
+            &ashton,
+        )
+        .await;
+        assert!(matches!(bad_get, Err(CommitError::Other(_))));
     }
 }

@@ -2,7 +2,7 @@ use crate::crypto::{
     encrypt_qone_stream, expected_encrypted_len, inspect_qone_bytes, validate_qone_enc_header,
     EncryptedSeekableReader, QoneContainerFormat, QoneCryptoError,
 };
-use crate::model::{ProjectData, CURRENT_SCHEMA_VERSION};
+use crate::model::{DrawingStatus, ProjectData, CURRENT_SCHEMA_VERSION};
 use std::collections::HashMap;
 use std::fmt;
 use std::fs::File;
@@ -92,6 +92,21 @@ pub fn validate_model_archive_path(archive_path: &str) -> Result<(), String> {
     Ok(())
 }
 
+pub fn validate_draft_archive_path(archive_path: &str) -> Result<(), String> {
+    if !archive_path.starts_with("drafts/")
+        || archive_path.contains("..")
+        || archive_path.contains('\\')
+        || archive_path.ends_with('/')
+    {
+        return Err(format!("Invalid draft archive path: '{}'", archive_path));
+    }
+    let rest = &archive_path["drafts/".len()..];
+    if rest.is_empty() || rest.split('/').any(|seg| seg.is_empty()) {
+        return Err(format!("Invalid draft archive path: '{}'", archive_path));
+    }
+    Ok(())
+}
+
 pub fn asset_extension_for_mime(mime_type: &str, filename: &str) -> Result<&'static str, String> {
     match mime_type.trim().to_ascii_lowercase().as_str() {
         "image/png" => Ok("png"),
@@ -138,6 +153,7 @@ fn write_zip_to_writer<W: Write + Seek>(
     project: &ProjectData,
     drawings_map: &HashMap<String, Vec<u8>>,
     assets_map: &HashMap<String, Vec<u8>>,
+    draft_sources_map: &HashMap<String, Vec<u8>>,
 ) -> Result<(), String> {
     let mut zip_writer = ZipWriter::new(writer);
 
@@ -182,6 +198,25 @@ fn write_zip_to_writer<W: Write + Seek>(
             .map_err(|e| format!("Failed to write asset bytes: {}", e))?;
     }
 
+    for drawing in &project.drawings {
+        if let Some(ws) = &drawing.draft_workspace {
+            for src in &ws.sources {
+                if let Some(bytes) = draft_sources_map.get(&src.archive_path) {
+                    zip_writer
+                        .start_file(
+                            &src.archive_path,
+                            SimpleFileOptions::default()
+                                .compression_method(CompressionMethod::Deflated),
+                        )
+                        .map_err(|e| format!("Failed to start draft source entry: {}", e))?;
+                    zip_writer
+                        .write_all(bytes)
+                        .map_err(|e| format!("Failed to write draft source bytes: {}", e))?;
+                }
+            }
+        }
+    }
+
     zip_writer
         .finish()
         .map_err(|e| format!("Failed to finalize .qone archive: {}", e))?;
@@ -195,6 +230,24 @@ pub fn write_qone_atomic_with_password(
     assets_map: &HashMap<String, Vec<u8>>,
     password: Option<&str>,
 ) -> Result<(), String> {
+    write_qone_atomic_with_password_and_drafts(
+        path,
+        project,
+        drawings_map,
+        assets_map,
+        &HashMap::new(),
+        password,
+    )
+}
+
+pub fn write_qone_atomic_with_password_and_drafts(
+    path: &Path,
+    project: &ProjectData,
+    drawings_map: &HashMap<String, Vec<u8>>,
+    assets_map: &HashMap<String, Vec<u8>>,
+    draft_sources_map: &HashMap<String, Vec<u8>>,
+    password: Option<&str>,
+) -> Result<(), String> {
     if project.schema_version != CURRENT_SCHEMA_VERSION {
         return Err(format!(
             "Unsupported project schema version: {}",
@@ -203,7 +256,18 @@ pub fn write_qone_atomic_with_password(
     }
 
     for drawing in &project.drawings {
-        if drawing.archive_path.trim().is_empty() {
+        if let Some(ws) = &drawing.draft_workspace {
+            for src in &ws.sources {
+                validate_draft_archive_path(&src.archive_path)?;
+                if !draft_sources_map.is_empty() && !draft_sources_map.contains_key(&src.archive_path) {
+                    return Err(format!(
+                        "Missing cached draft source '{}' ({}).",
+                        src.archive_path, drawing.id
+                    ));
+                }
+            }
+        }
+        if drawing.status == DrawingStatus::Draft && drawing.archive_path.trim().is_empty() {
             continue;
         }
         validate_archive_path(&drawing.archive_path)?;
@@ -246,7 +310,13 @@ pub fn write_qone_atomic_with_password(
         }
         let mut zip_temp = NamedTempFile::new_in(parent)
             .map_err(|e| format!("Failed to create temporary ZIP buffer: {}", e))?;
-        write_zip_to_writer(zip_temp.as_file_mut(), project, drawings_map, assets_map)?;
+        write_zip_to_writer(
+            zip_temp.as_file_mut(),
+            project,
+            drawings_map,
+            assets_map,
+            draft_sources_map,
+        )?;
         zip_temp
             .as_file_mut()
             .flush()
@@ -268,7 +338,13 @@ pub fn write_qone_atomic_with_password(
         )
         .map_err(|e| e.to_string())?;
     } else {
-        write_zip_to_writer(temp_file.as_file_mut(), project, drawings_map, assets_map)?;
+        write_zip_to_writer(
+            temp_file.as_file_mut(),
+            project,
+            drawings_map,
+            assets_map,
+            draft_sources_map,
+        )?;
     }
 
     temp_file
@@ -382,7 +458,7 @@ fn read_zip_archive<R: Read + Seek>(
 
     let mut drawings_map = HashMap::with_capacity(project.drawings.len());
     for drawing in &project.drawings {
-        if drawing.archive_path.trim().is_empty() {
+        if drawing.status == DrawingStatus::Draft && drawing.archive_path.trim().is_empty() {
             continue;
         }
         validate_archive_path(&drawing.archive_path)?;
@@ -412,6 +488,21 @@ fn read_zip_archive<R: Read + Seek>(
                 .map_err(|e| format!("Failed to read asset '{}': {}", asset.archive_path, e))?;
         }
         assets_map.insert(asset.id.clone(), bytes);
+    }
+
+    for drawing in &project.drawings {
+        if let Some(ws) = &drawing.draft_workspace {
+            for src in &ws.sources {
+                validate_draft_archive_path(&src.archive_path)?;
+                let mut draft_entry = archive.by_name(&src.archive_path).map_err(|_| {
+                    format!("Archive is missing draft source '{}'.", src.archive_path)
+                })?;
+                let mut buf = Vec::new();
+                draft_entry.read_to_end(&mut buf).map_err(|e| {
+                    format!("Failed to read draft source '{}': {}", src.archive_path, e)
+                })?;
+            }
+        }
     }
 
     Ok((project, drawings_map, assets_map, needs_migration))
@@ -529,7 +620,18 @@ pub fn read_qone_metadata_only(
         }
 
         for drawing in &project.drawings {
-            if !drawing.archive_path.trim().is_empty() {
+            if let Some(ws) = &drawing.draft_workspace {
+                for src in &ws.sources {
+                    validate_draft_archive_path(&src.archive_path)?;
+                    if archive.index_for_name(&src.archive_path).is_none() {
+                        return Err(format!(
+                            "Archive is missing draft source '{}'.",
+                            src.archive_path
+                        ));
+                    }
+                }
+            }
+            if !(drawing.status == DrawingStatus::Draft && drawing.archive_path.trim().is_empty()) {
                 validate_archive_path(&drawing.archive_path)?;
                 if archive.index_for_name(&drawing.archive_path).is_none() {
                     return Err(format!(
@@ -585,6 +687,7 @@ fn write_streaming_zip_to_writer<W: Write + Seek>(
     dirty_drawings: &HashMap<String, Vec<u8>>,
     dirty_assets: &HashMap<String, Vec<u8>>,
     dirty_model_paths: &HashMap<String, std::path::PathBuf>,
+    dirty_draft_sources: &HashMap<String, Vec<u8>>,
 ) -> Result<(), String> {
     let mut src_opt = source_archive;
     let mut zip_writer = ZipWriter::new(writer);
@@ -725,6 +828,40 @@ fn write_streaming_zip_to_writer<W: Write + Seek>(
         }
     }
 
+    let deflated_opts = SimpleFileOptions::default()
+        .compression_method(CompressionMethod::Deflated)
+        .large_file(true);
+
+    for drawing in &project.drawings {
+        if let Some(ws) = &drawing.draft_workspace {
+            for src in &ws.sources {
+                validate_draft_archive_path(&src.archive_path)?;
+                zip_writer
+                    .start_file(&src.archive_path, deflated_opts)
+                    .map_err(|e| format!("Failed to start draft source entry: {}", e))?;
+                if let Some(bytes) = dirty_draft_sources.get(&src.archive_path) {
+                    zip_writer
+                        .write_all(bytes)
+                        .map_err(|e| format!("Failed to write draft source bytes: {}", e))?;
+                } else if let Some(src_arch) = src_opt.as_deref_mut() {
+                    let mut src_entry = src_arch.by_name(&src.archive_path).map_err(|_| {
+                        format!(
+                            "Source archive is missing draft source '{}' ({}).",
+                            src.archive_path, drawing.id
+                        )
+                    })?;
+                    io::copy(&mut src_entry, &mut zip_writer)
+                        .map_err(|e| format!("Failed to stream draft source bytes: {}", e))?;
+                } else {
+                    return Err(format!(
+                        "Missing cached draft source '{}' ({}).",
+                        src.archive_path, drawing.id
+                    ));
+                }
+            }
+        }
+    }
+
     zip_writer
         .finish()
         .map_err(|e| format!("Failed to finalize .qone archive: {}", e))?;
@@ -764,6 +901,32 @@ pub fn write_qone_atomic_streaming_with_models(
     dirty_model_paths: &HashMap<String, std::path::PathBuf>,
     target_password: Option<&str>,
 ) -> Result<(), String> {
+    let empty_draft_sources = HashMap::new();
+    write_qone_atomic_streaming_with_models_and_drafts(
+        target_path,
+        source_archive,
+        project,
+        dirty_drawings,
+        dirty_assets,
+        dirty_model_paths,
+        &empty_draft_sources,
+        target_password,
+    )
+}
+
+/// Atomically writes a `.qone` archive while streaming unchanged PDF/asset/3D-model/draft-source
+/// entries directly from `source_archive` or dirty in-memory/on-disk caches.
+#[allow(clippy::too_many_arguments)]
+pub fn write_qone_atomic_streaming_with_models_and_drafts(
+    target_path: &Path,
+    source_archive: Option<(&Path, Option<&str>)>,
+    project: &ProjectData,
+    dirty_drawings: &HashMap<String, Vec<u8>>,
+    dirty_assets: &HashMap<String, Vec<u8>>,
+    dirty_model_paths: &HashMap<String, std::path::PathBuf>,
+    dirty_draft_sources: &HashMap<String, Vec<u8>>,
+    target_password: Option<&str>,
+) -> Result<(), String> {
     if project.schema_version != CURRENT_SCHEMA_VERSION {
         return Err(format!(
             "Unsupported project schema version: {}",
@@ -772,15 +935,20 @@ pub fn write_qone_atomic_streaming_with_models(
     }
 
     for drawing in &project.drawings {
-        if drawing.archive_path.trim().is_empty() {
+        if let Some(ws) = &drawing.draft_workspace {
+            for src in &ws.sources {
+                validate_draft_archive_path(&src.archive_path)?;
+            }
+        }
+        if let Some(model) = &drawing.model3d {
+            validate_model_archive_path(&model.archive_path)?;
+        }
+        if drawing.status == DrawingStatus::Draft && drawing.archive_path.trim().is_empty() {
             continue;
         }
         validate_archive_path(&drawing.archive_path)?;
         if let Some(bytes) = dirty_drawings.get(&drawing.id) {
             validate_pdf_bytes(bytes)?;
-        }
-        if let Some(model) = &drawing.model3d {
-            validate_model_archive_path(&model.archive_path)?;
         }
     }
 
@@ -818,6 +986,7 @@ pub fn write_qone_atomic_streaming_with_models(
                 dirty_drawings,
                 dirty_assets,
                 dirty_model_paths,
+                dirty_draft_sources,
             )?;
             zip_temp
                 .as_file_mut()
@@ -847,6 +1016,7 @@ pub fn write_qone_atomic_streaming_with_models(
                 dirty_drawings,
                 dirty_assets,
                 dirty_model_paths,
+                dirty_draft_sources,
             )?;
         }
         Ok(())
@@ -1080,7 +1250,7 @@ where
     let project = read_project_json_from_zip(&mut archive)?;
 
     for drawing in &project.drawings {
-        if drawing.archive_path.trim().is_empty() {
+        if drawing.status == DrawingStatus::Draft && drawing.archive_path.trim().is_empty() {
             continue;
         }
         validate_archive_path(&drawing.archive_path)?;
@@ -1119,6 +1289,15 @@ where
                 if let Ok(mut qmesh_entry) = archive.by_name(qmesh_path) {
                     write_blob(qmesh_path, &mut qmesh_entry)?;
                 }
+            }
+        }
+        if let Some(ws) = &drawing.draft_workspace {
+            for src in &ws.sources {
+                validate_draft_archive_path(&src.archive_path)?;
+                let mut entry = archive.by_name(&src.archive_path).map_err(|_| {
+                    format!("Archive is missing draft source '{}'.", src.archive_path)
+                })?;
+                write_blob(&src.archive_path, &mut entry)?;
             }
         }
     }
@@ -1201,7 +1380,7 @@ where
         .map_err(|e| format!("Failed to write project.json: {}", e))?;
 
     for drawing in &project.drawings {
-        if drawing.archive_path.trim().is_empty() {
+        if drawing.status == DrawingStatus::Draft && drawing.archive_path.trim().is_empty() {
             continue;
         }
         validate_archive_path(&drawing.archive_path)?;
@@ -1258,6 +1437,22 @@ where
                     io::copy(&mut qmesh_reader, &mut zip_writer)
                         .map_err(|e| format!("Failed to stream qmesh bytes: {}", e))?;
                 }
+            }
+        }
+        if let Some(ws) = &drawing.draft_workspace {
+            for src in &ws.sources {
+                validate_draft_archive_path(&src.archive_path)?;
+                let mut reader = open_blob(&src.archive_path)?;
+                zip_writer
+                    .start_file(
+                        &src.archive_path,
+                        SimpleFileOptions::default()
+                            .compression_method(CompressionMethod::Deflated)
+                            .large_file(true),
+                    )
+                    .map_err(|e| format!("Failed to start draft source entry: {}", e))?;
+                io::copy(&mut reader, &mut zip_writer)
+                    .map_err(|e| format!("Failed to stream draft source bytes: {}", e))?;
             }
         }
     }
@@ -1435,6 +1630,8 @@ mod tests {
             filename: "big.pdf".to_string(),
             archive_path: "drawings/drw-big.pdf".to_string(),
             page_count: 1,
+            status: DrawingStatus::Official,
+            draft_workspace: None,
             annotsets: vec![],
             latest_annotset_id: None,
             model3d: None,
@@ -1473,6 +1670,8 @@ mod tests {
             filename: "stream.pdf".to_string(),
             archive_path: "drawings/drw-s.pdf".to_string(),
             page_count: 1,
+            status: DrawingStatus::Official,
+            draft_workspace: None,
             annotsets: vec![],
             latest_annotset_id: None,
             model3d: None,
@@ -1533,6 +1732,8 @@ mod tests {
             filename: "one.pdf".to_string(),
             archive_path: "drawings/drw-1.pdf".to_string(),
             page_count: 1,
+            status: DrawingStatus::Official,
+            draft_workspace: None,
             annotsets: vec![],
             latest_annotset_id: None,
             model3d: None,
@@ -1573,6 +1774,8 @@ mod tests {
             filename: "two.pdf".to_string(),
             archive_path: "drawings/drw-2.pdf".to_string(),
             page_count: 1,
+            status: DrawingStatus::Official,
+            draft_workspace: None,
             annotsets: vec![],
             latest_annotset_id: None,
             model3d: None,
@@ -1640,6 +1843,8 @@ mod tests {
             filename: "bracket.pdf".to_string(),
             archive_path: "drawings/drw-m1.pdf".to_string(),
             page_count: 1,
+            status: DrawingStatus::Official,
+            draft_workspace: None,
             annotsets: vec![],
             latest_annotset_id: None,
             model3d: Some(crate::model::Model3dAttachment {
@@ -1718,6 +1923,8 @@ mod tests {
             filename: String::new(),
             archive_path: String::new(),
             page_count: 0,
+            status: DrawingStatus::Draft,
+            draft_workspace: None,
             annotsets: vec![],
             latest_annotset_id: None,
             model3d: None,
@@ -1739,5 +1946,210 @@ mod tests {
         let (empty_meta, _) = read_qone_metadata_only(&empty_path, None).unwrap();
         assert_eq!(empty_meta.drawings[0].id, "drw-empty");
         assert_eq!(empty_meta.drawings[0].archive_path, "");
+    }
+
+    #[test]
+    fn validate_draft_archive_path_accepts_nested_paths_and_rejects_traversal() {
+        assert!(validate_draft_archive_path("drafts/drw-1/src/part.py").is_ok());
+        assert!(validate_draft_archive_path("drafts/drw-1/2d/bracket.dxf").is_ok());
+
+        for bad in [
+            "",
+            "drafts/",
+            "/drafts/drw-1/part.py",
+            "drawings/drw-1.pdf",
+            "drafts/../secret.py",
+            "drafts/drw-1/../../secret.py",
+            "drafts/drw-1\\part.py",
+            "drafts//part.py",
+            "drafts/drw-1/",
+        ] {
+            assert!(
+                validate_draft_archive_path(bad).is_err(),
+                "expected '{}' to be rejected",
+                bad
+            );
+        }
+    }
+
+    #[test]
+    fn blank_draft_drawing_round_trips_and_official_rejects_empty_archive_path() {
+        let dir = tempdir().unwrap();
+        let draft_path = dir.path().join("blank_draft.qone");
+        let (mut draft_proj, _, _) = sample_project();
+        draft_proj.drawings.push(crate::model::DrawingEntry {
+            id: "drw-draft".to_string(),
+            version: "Draft 1".to_string(),
+            filename: String::new(),
+            archive_path: String::new(),
+            page_count: 0,
+            status: crate::model::DrawingStatus::Draft,
+            draft_workspace: Some(crate::model::DraftWorkspace {
+                adapter_id: Some("mcad_opensource".to_string()),
+                entry_path: Some("src/part.py".to_string()),
+                sources: vec![],
+                build_metadata: None,
+                revisions: vec![],
+                read_only: None,
+            }),
+            annotsets: vec![],
+            latest_annotset_id: None,
+            model3d: None,
+            created_by: None,
+            created_at: None,
+            updated_by: None,
+            updated_at: None,
+        });
+        write_qone_atomic_streaming_with_models(
+            &draft_path,
+            None,
+            &draft_proj,
+            &HashMap::new(),
+            &HashMap::new(),
+            &HashMap::new(),
+            None,
+        )
+        .unwrap();
+        let (loaded, _) = read_qone_metadata_only(&draft_path, None).unwrap();
+        assert_eq!(loaded.drawings[0].status, crate::model::DrawingStatus::Draft);
+        assert_eq!(loaded.drawings[0].archive_path, "");
+
+        let official_path = dir.path().join("invalid_official.qone");
+        let (mut official_proj, _, _) = sample_project();
+        official_proj.drawings.push(crate::model::DrawingEntry {
+            id: "drw-official-empty".to_string(),
+            version: "A".to_string(),
+            filename: String::new(),
+            archive_path: String::new(),
+            page_count: 0,
+            status: crate::model::DrawingStatus::Official,
+            draft_workspace: None,
+            annotsets: vec![],
+            latest_annotset_id: None,
+            model3d: None,
+            created_by: None,
+            created_at: None,
+            updated_by: None,
+            updated_at: None,
+        });
+        let err = write_qone_atomic_streaming_with_models(
+            &official_path,
+            None,
+            &official_proj,
+            &HashMap::new(),
+            &HashMap::new(),
+            &HashMap::new(),
+            None,
+        )
+        .unwrap_err();
+        assert!(
+            err.contains("Invalid drawing archive path"),
+            "unexpected error: {}",
+            err
+        );
+    }
+
+    #[test]
+    fn draft_sources_round_trip_through_streaming_and_blob_archives() {
+        let dir = tempdir().unwrap();
+        let path_v1 = dir.path().join("draft_sources_v1.qone");
+        let path_v2 = dir.path().join("draft_sources_v2.qone");
+        let path_blobs = dir.path().join("draft_sources_blobs.qone");
+
+        let (mut proj, drawings, _) = sample_project();
+        proj.drawings.push(crate::model::DrawingEntry {
+            id: "drw-draft-src".to_string(),
+            version: "Draft 1".to_string(),
+            filename: String::new(),
+            archive_path: String::new(),
+            page_count: 0,
+            status: crate::model::DrawingStatus::Draft,
+            draft_workspace: Some(crate::model::DraftWorkspace {
+                adapter_id: Some("mcad_opensource".to_string()),
+                entry_path: Some("src/part.py".to_string()),
+                sources: vec![crate::model::DraftSourceFile {
+                    path: "src/part.py".to_string(),
+                    kind: "python".to_string(),
+                    archive_path: "drafts/drw-draft-src/src/part.py".to_string(),
+                    sha256: None,
+                    updated_at: "2026-12-28T00:00:00Z".to_string(),
+                }],
+                build_metadata: None,
+                revisions: vec![],
+                read_only: None,
+            }),
+            annotsets: vec![],
+            latest_annotset_id: None,
+            model3d: None,
+            created_by: None,
+            created_at: None,
+            updated_by: None,
+            updated_at: None,
+        });
+
+        let py_bytes = b"from build123d import *\nbox = Box(10, 20, 5)\n".to_vec();
+        let mut dirty_drafts = HashMap::new();
+        dirty_drafts.insert("drafts/drw-draft-src/src/part.py".to_string(), py_bytes.clone());
+
+        // Initial save with dirty draft source bytes
+        write_qone_atomic_streaming_with_models_and_drafts(
+            &path_v1,
+            None,
+            &proj,
+            &drawings,
+            &HashMap::new(),
+            &HashMap::new(),
+            &dirty_drafts,
+            None,
+        )
+        .unwrap();
+
+        // Subsequent save with empty dirty_drafts copies unchanged drafts/* from source_archive
+        write_qone_atomic_streaming_with_models_and_drafts(
+            &path_v2,
+            Some((&path_v1, None)),
+            &proj,
+            &HashMap::new(),
+            &HashMap::new(),
+            &HashMap::new(),
+            &HashMap::new(),
+            None,
+        )
+        .unwrap();
+
+        let (loaded_meta, _) = read_qone_metadata_only(&path_v2, None).unwrap();
+        assert_eq!(loaded_meta.drawings.len(), 1);
+        let extracted_py =
+            read_qone_entry(&path_v2, None, "drafts/drw-draft-src/src/part.py").unwrap();
+        assert_eq!(extracted_py, py_bytes);
+
+        // Full read_qone_with_password also validates drafts/*
+        let (full_proj, _, _, _) = read_qone_with_password(&path_v2, None).unwrap();
+        assert_eq!(full_proj.drawings.len(), 1);
+
+        // Stream extract & reassemble preserves drafts/*
+        let mut blob_store: HashMap<String, Vec<u8>> = HashMap::new();
+        let extracted_proj = stream_extract_qone_to_blobs(&path_v2, None, |arch_path, reader| {
+            let mut buf = Vec::new();
+            std::io::Read::read_to_end(reader, &mut buf).map_err(|e| e.to_string())?;
+            blob_store.insert(arch_path.to_string(), buf);
+            Ok(())
+        })
+        .unwrap();
+        assert_eq!(
+            blob_store.get("drafts/drw-draft-src/src/part.py"),
+            Some(&py_bytes)
+        );
+        stream_assemble_qone_from_blobs(&path_blobs, &extracted_proj, None, |arch_path| {
+            let bytes = blob_store
+                .get(arch_path)
+                .ok_or_else(|| format!("missing blob {arch_path}"))?
+                .clone();
+            Ok(Box::new(std::io::Cursor::new(bytes)))
+        })
+        .unwrap();
+        let reassembled_py =
+            read_qone_entry(&path_blobs, None, "drafts/drw-draft-src/src/part.py").unwrap();
+        assert_eq!(reassembled_py, py_bytes);
     }
 }

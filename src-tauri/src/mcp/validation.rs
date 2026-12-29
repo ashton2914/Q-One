@@ -213,6 +213,12 @@ pub fn build_validated_annotset(
             )]);
         }
     };
+    if drawing.status == crate::project::DrawingStatus::Draft {
+        return Err(vec![format!(
+            "drawingId: drawing '{}' is a Draft drawing; promote it to Official before creating or modifying Annotsets",
+            drawing.id
+        )]);
+    }
 
     let max_page = drawing.page_count.max(1);
     let revision_id = format!("rev-{}", Uuid::new_v4());
@@ -750,6 +756,12 @@ pub fn build_cloned_annotset_with_discussions(
             )]);
         }
     };
+    if drawing.status == crate::project::DrawingStatus::Draft {
+        return Err(vec![format!(
+            "drawingId: drawing '{}' is a Draft drawing; promote it to Official before creating or modifying Annotsets",
+            drawing.id
+        )]);
+    }
 
     let base_rev = if let Some(ref rid) = input.base_annotset_id {
         drawing.annotsets.iter().find(|r| r.id == *rid)
@@ -1002,6 +1014,8 @@ mod tests {
                 filename: "housing.pdf".to_string(),
                 archive_path: "drawings/drw-1.pdf".to_string(),
                 page_count: 3,
+                status: crate::project::DrawingStatus::Official,
+                draft_workspace: None,
                 model3d: None,
                 annotsets: vec![Annotset {
                     id: "rev-1".to_string(),

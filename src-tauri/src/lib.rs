@@ -194,6 +194,9 @@ pub fn run() {
         })
         .invoke_handler(tauri::generate_handler![
             project::import_pdf,
+            project::create_blank_draft_drawing,
+            project::clone_drawing_to_draft,
+            project::promote_draft_to_official,
             project::get_drawing_bytes,
             project::remove_drawing_bytes,
             project::clear_drawings,
@@ -233,6 +236,8 @@ pub fn run() {
             mcp::get_mcp_status,
             mcp::apply_mcp_settings,
             mcp::complete_mcp_render_request,
+            mcp::ack_capture_draft_viewport,
+            mcp::ack_clone_drawing_to_draft,
             releases::fetch_github_releases,
             updater::get_update_state,
             updater::check_for_updates,

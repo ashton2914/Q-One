@@ -116,7 +116,7 @@ fn emit_geometry_progress(
     );
 }
 
-fn app_geometry_cache_root(app: &tauri::AppHandle) -> Result<PathBuf, String> {
+pub fn app_geometry_cache_root(app: &tauri::AppHandle) -> Result<PathBuf, String> {
     let base = app
         .path()
         .app_cache_dir()
@@ -405,21 +405,31 @@ pub async fn attach_drawing_model3d(
     state: tauri::State<'_, AppState>,
     registry: tauri::State<'_, WindowRegistry>,
 ) -> Result<Model3dAttachment, String> {
+    let win_state = state.window_state(&registry.owner_label_for(window.label()));
+    ingest_model3d_for_drawing(&app, &win_state, &drawing_id, &file_path, task_id.as_deref()).await
+}
+
+pub async fn ingest_model3d_for_drawing(
+    app: &tauri::AppHandle,
+    win_state: &WindowProjectState,
+    drawing_id: &str,
+    file_path: &str,
+    task_id: Option<&str>,
+) -> Result<Model3dAttachment, String> {
     let clean_task_id = task_id
-        .as_deref()
         .map(str::trim)
         .filter(|s| !s.is_empty())
         .map(str::to_string);
     let cancel_rx = clean_task_id.as_deref().map(register_geometry_task);
     let _task_guard = TaskRegistrationGuard(clean_task_id.clone());
 
-    let win_state = state.window_state(&registry.owner_label_for(window.label()));
     let app_clone = app.clone();
-    let drw_id_clone = drawing_id.clone();
+    let drw_id_clone = drawing_id.to_string();
+    let file_path_owned = file_path.to_string();
 
     emit_geometry_progress(
-        &app,
-        &drawing_id,
+        app,
+        drawing_id,
         clean_task_id.as_deref(),
         "copying",
         0.05,
@@ -428,9 +438,9 @@ pub async fn attach_drawing_model3d(
 
     let (filename, ext, archive_path, file_size, sha256, staged_path, qmesh_target) =
         tauri::async_runtime::spawn_blocking(move || {
-            let src = PathBuf::from(&file_path);
+            let src = PathBuf::from(&file_path_owned);
             if !src.is_file() {
-                return Err(format!("Selected file does not exist: {file_path}"));
+                return Err(format!("Selected file does not exist: {file_path_owned}"));
             }
             let ext = normalize_ext(&src)?;
             let filename = src
@@ -482,7 +492,7 @@ pub async fn attach_drawing_model3d(
     {
         if let Ok(mut guard) = win_state.dirty_model_paths.lock() {
             guard.insert(archive_path.clone(), staged_path.clone());
-            guard.insert(drawing_id.clone(), staged_path.clone());
+            guard.insert(drawing_id.to_string(), staged_path.clone());
         }
     }
 
@@ -491,8 +501,8 @@ pub async fn attach_drawing_model3d(
         let _build_guard = build_lock.lock().await;
         if qmesh_disk_path.is_file() {
             emit_geometry_progress(
-                &app,
-                &drawing_id,
+                app,
+                drawing_id,
                 clean_task_id.as_deref(),
                 "tessellating",
                 0.85,
@@ -500,16 +510,16 @@ pub async fn attach_drawing_model3d(
             );
         } else {
             emit_geometry_progress(
-                &app,
-                &drawing_id,
+                app,
+                drawing_id,
                 clean_task_id.as_deref(),
                 "tessellating",
                 0.15,
                 "Converting 3D CAD geometry...",
             );
             if let Err(err) = run_cad_engine_to_qmesh(
-                &app,
-                &drawing_id,
+                app,
+                drawing_id,
                 clean_task_id.as_deref(),
                 &staged_path,
                 &qmesh_disk_path,
@@ -521,7 +531,7 @@ pub async fn attach_drawing_model3d(
             {
                 if let Ok(mut guard) = win_state.dirty_model_paths.lock() {
                     let prefix = format!("models/{drawing_id}.");
-                    guard.retain(|k, _| k != &drawing_id && !k.starts_with(&prefix));
+                    guard.retain(|k, _| k != drawing_id && !k.starts_with(&prefix));
                 }
                 let _ = fs::remove_file(&staged_path);
                 return Err(err);
@@ -536,8 +546,8 @@ pub async fn attach_drawing_model3d(
     };
 
     emit_geometry_progress(
-        &app,
-        &drawing_id,
+        app,
+        drawing_id,
         clean_task_id.as_deref(),
         "ready",
         0.88,

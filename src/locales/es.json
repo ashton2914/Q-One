@@ -1557,5 +1557,21 @@
   "geometry.bgStyle_dots": "Puntos",
   "preferences.display.geometryDisplayTitle": "Visualización 3D",
   "preferences.display.geometryDisplayDesc": "Configura el tema y el patrón de fondo del visor 3D.",
-  "geometry.bgStyle_solid": "Sólido"
+  "geometry.bgStyle_solid": "Sólido",
+  "drawings.draftBadge": "BORRADOR",
+  "drawings.draftAnnotsetDisabledTooltip": "Borrador — promueve a oficial para crear conjuntos de anotaciones",
+  "drawings.promoteToOfficial": "Promover a oficial...",
+  "drawings.createDraftCopy": "Crear copia borrador",
+  "drawings.newDrawingMenuAria": "Opciones para añadir plano",
+  "drawings.newOfficialDrawing": "Nuevo plano (Oficial)",
+  "drawings.newDraftDrawing": "Nuevo plano borrador",
+  "drawings.draftIdLabel": "ID de borrador",
+  "drawings.copyDraftId": "Copiar ID de borrador",
+  "drawings.mcpEndpointLabel": "Punto de enlace MCP",
+  "drawings.promoteConfirmTitle": "Promover borrador a oficial",
+  "drawings.promoteConfirmMessage": "¿Promover \"{version}\" a oficial? Esta acción es irreversible, bloqueará el espacio de fuentes del borrador como solo lectura e inicializará Annotset 1.",
+  "geometry.draftEmptyTitle": "Espacio 3D borrador vacío",
+  "geometry.draftEmptyDescription": "Los clientes de IA conectados mediante MCP pueden enviar modelos 3D directamente a este borrador, o puedes adjuntar un archivo 3D manualmente.",
+  "viewer.draftEmptyTitle": "Espacio 2D borrador vacío",
+  "viewer.draftEmptyDescription": "Los clientes de IA conectados mediante MCP pueden enviar planos PDF 2D directamente a este borrador, o puedes adjuntar un PDF 2D manualmente."
 }

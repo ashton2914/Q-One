@@ -321,6 +321,55 @@ pub struct Model3dAttachment {
     pub saved_views: Vec<Model3dSavedView>,
 }
 
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq, Default)]
+#[serde(rename_all = "lowercase")]
+pub enum DrawingStatus {
+    #[default]
+    Official,
+    Draft,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct DraftSourceFile {
+    pub path: String,
+    pub kind: String,
+    pub archive_path: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub sha256: Option<String>,
+    pub updated_at: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct DraftRevisionSnapshot {
+    pub id: String,
+    pub created_at: String,
+    pub summary: String,
+    pub actor: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub model3d_sha256: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub drawing2d_sha256: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq, Default)]
+#[serde(rename_all = "camelCase")]
+pub struct DraftWorkspace {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub adapter_id: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub entry_path: Option<String>,
+    #[serde(default)]
+    pub sources: Vec<DraftSourceFile>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub build_metadata: Option<std::collections::HashMap<String, String>>,
+    #[serde(default)]
+    pub revisions: Vec<DraftRevisionSnapshot>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub read_only: Option<bool>,
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 #[serde(rename_all = "camelCase")]
 pub struct DrawingEntry {
@@ -330,6 +379,10 @@ pub struct DrawingEntry {
     pub filename: String,
     pub archive_path: String,
     pub page_count: u32,
+    #[serde(default)]
+    pub status: DrawingStatus,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub draft_workspace: Option<DraftWorkspace>,
     #[serde(default, alias = "annotationRevisions")]
     pub annotsets: Vec<Annotset>,
     #[serde(default, alias = "latestAnnotationRevisionId")]
@@ -984,5 +1037,49 @@ mod tests {
         let roundtripped: MetrologyFigure =
             serde_json::from_str(&serde_json::to_string(&fig).unwrap()).unwrap();
         assert_eq!(roundtripped, fig);
+    }
+
+    #[test]
+    fn legacy_drawing_entry_without_status_defaults_to_official() {
+        let legacy_drawing = r#"{"id":"d1","version":"A","filename":"a.pdf","archivePath":"drawings/d1.pdf","pageCount":1,"annotsets":[]}"#;
+        let drawing: DrawingEntry =
+            serde_json::from_str(legacy_drawing).expect("legacy drawing should deserialize");
+        assert_eq!(drawing.status, DrawingStatus::Official);
+        assert_eq!(drawing.draft_workspace, None);
+
+        let draft_json = r#"{
+            "id":"d2",
+            "version":"Draft 1",
+            "filename":"",
+            "archivePath":"",
+            "pageCount":0,
+            "status":"draft",
+            "draftWorkspace":{
+                "adapterId":"mcad_opensource",
+                "entryPath":"src/bracket.py",
+                "sources":[{
+                    "path":"src/bracket.py",
+                    "kind":"python-build123d",
+                    "archivePath":"drafts/d2/src/bracket.py",
+                    "updatedAt":"2026-12-28T00:00:00Z"
+                }],
+                "revisions":[{
+                    "id":"rev-1",
+                    "createdAt":"2026-12-28T00:00:00Z",
+                    "summary":"Initial bracket",
+                    "actor":"ai"
+                }]
+            }
+        }"#;
+        let draft: DrawingEntry =
+            serde_json::from_str(draft_json).expect("draft drawing should deserialize");
+        assert_eq!(draft.status, DrawingStatus::Draft);
+        let ws = draft.draft_workspace.as_ref().unwrap();
+        assert_eq!(ws.adapter_id.as_deref(), Some("mcad_opensource"));
+        assert_eq!(ws.sources.len(), 1);
+        assert_eq!(ws.revisions.len(), 1);
+        let serialized = serde_json::to_string(&draft).unwrap();
+        assert!(serialized.contains("\"status\":\"draft\""));
+        assert!(serialized.contains("\"draftWorkspace\""));
     }
 }

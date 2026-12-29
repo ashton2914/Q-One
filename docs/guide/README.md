@@ -30,6 +30,7 @@ The cross-platform desktop application serving as the primary workstation for en
 
 - **[Project & Part Tree](./desktop/project.md)** — `.qone` archive structure, encryption, single-writer locks, and assembly BOM part-tree creation.
 - **[Drawing & Annotations](./desktop/drawing.md)** — Drawing version lifecycle, annotset authoring, batch spreadsheet editing, discussions, locking, copying, and comparison.
+- **[Draft Drawings & Q-One-Plugin](./desktop/draft-and-plugin.md)** — Draft drawing lifecycle (blank drafts, cloning Official → Draft, promoting Draft → Official), built-in MCP server setup, and installing `Q-One-Plugin` on Claude Code, Antigravity, GitHub Copilot, and OpenAI Codex.
 - **[Metrology Design (MTD)](./desktop/metrology.md)** — Lab & Shop-Floor Gage measurement plans, CAD figures, GRR/ARR verification data entry, and MSA analysis dashboards.
 - **[Measurement & Analysis](./desktop/measurement.md)** — FAI/CPK/General datasets, non-destructive Measurement Scope, statistical analysis charts, and CPK Summary reports.
 

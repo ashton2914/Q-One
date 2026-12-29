@@ -25,6 +25,7 @@ pub struct WindowProjectState {
     pub drawings: Arc<Mutex<HashMap<String, Vec<u8>>>>,
     pub assets: Arc<Mutex<HashMap<String, Vec<u8>>>>,
     pub dirty_model_paths: Arc<Mutex<HashMap<String, PathBuf>>>,
+    pub draft_sources: Arc<Mutex<HashMap<String, Vec<u8>>>>,
     pub drawing_cache: Mutex<BoundedByteLru>,
     pub asset_cache: Mutex<BoundedByteLru>,
     pub open_archive: Mutex<Option<OpenArchiveHandle>>,
@@ -39,6 +40,7 @@ impl Default for WindowProjectState {
             drawings: Arc::new(Mutex::new(HashMap::new())),
             assets: Arc::new(Mutex::new(HashMap::new())),
             dirty_model_paths: Arc::new(Mutex::new(HashMap::new())),
+            draft_sources: Arc::new(Mutex::new(HashMap::new())),
             drawing_cache: Mutex::new(BoundedByteLru::new(DEFAULT_DRAWING_RAM_CACHE_BYTES)),
             asset_cache: Mutex::new(BoundedByteLru::new(DEFAULT_ASSET_RAM_CACHE_BYTES)),
             open_archive: Mutex::new(None),
@@ -179,6 +181,476 @@ pub struct OpenedProjectPayload {
     pub is_encrypted: bool,
 }
 
+
+#[derive(Debug, Clone, serde::Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct EditPermissionInput {
+    pub is_member: bool,
+    pub is_project_admin: bool,
+    pub is_part_drawing_admin: bool,
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct DraftMutationResult {
+    pub project: ProjectData,
+    pub drawing: DrawingEntry,
+}
+
+fn authorize_draft_edit(permission: Option<EditPermissionInput>) -> Result<(), String> {
+    if let Some(perm) = permission {
+        let ctx = qone_core::permissions::PermissionContext {
+            is_member: perm.is_member,
+            is_project_admin: perm.is_project_admin,
+            is_part_drawing_admin: perm.is_part_drawing_admin,
+            resource_role: None,
+            is_locked: false,
+        };
+        qone_core::permissions::authorize(&ctx, qone_core::permissions::ProjectAction::EditDrawingFiles)
+            .map_err(|e| e.to_string())?;
+    }
+    Ok(())
+}
+
+pub fn create_blank_draft_drawing_inner(
+    project: &mut ProjectData,
+    part_id: Option<&str>,
+    version: Option<&str>,
+    filename: Option<&str>,
+    adapter_id: Option<&str>,
+    entry_path: Option<&str>,
+    actor: Option<&str>,
+) -> Result<DrawingEntry, String> {
+    if let Some(pid) = part_id.map(str::trim).filter(|s| !s.is_empty()) {
+        if !project.parts.iter().any(|p| p.id == pid) {
+            return Err(format!("Part '{pid}' not found in the project."));
+        }
+    }
+
+    let now = crate::mcp::validation::current_iso_timestamp();
+    let drawing_id = format!("drw-{}", Uuid::new_v4());
+    let clean_version = version
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .unwrap_or("Draft")
+        .to_string();
+    let clean_filename = filename
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .unwrap_or("Draft Drawing")
+        .to_string();
+
+    let workspace = DraftWorkspace {
+        adapter_id: adapter_id
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .map(str::to_string),
+        entry_path: entry_path
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .map(str::to_string),
+        ..Default::default()
+    };
+
+    let actor_opt = actor
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(str::to_string);
+
+    let entry = DrawingEntry {
+        id: drawing_id.clone(),
+        version: clean_version,
+        filename: clean_filename,
+        archive_path: String::new(),
+        page_count: 0,
+        status: DrawingStatus::Draft,
+        draft_workspace: Some(workspace),
+        annotsets: Vec::new(),
+        latest_annotset_id: None,
+        model3d: None,
+        created_by: actor_opt.clone(),
+        created_at: Some(now.clone()),
+        updated_by: actor_opt,
+        updated_at: Some(now.clone()),
+    };
+
+    if let Some(pid) = part_id.map(str::trim).filter(|s| !s.is_empty()) {
+        if let Some(part) = project.parts.iter_mut().find(|p| p.id == pid) {
+            part.drawing_ids.push(drawing_id);
+            part.updated_at = Some(now.clone());
+            // Never update Part.latest_drawing_id for Draft drawings
+        }
+    }
+
+    project.drawings.push(entry.clone());
+    project.updated_at = now;
+    Ok(entry)
+}
+
+#[tauri::command]
+pub fn create_blank_draft_drawing(
+    mut project: ProjectData,
+    part_id: Option<String>,
+    version: Option<String>,
+    filename: Option<String>,
+    actor: Option<String>,
+    permission: Option<EditPermissionInput>,
+) -> Result<DraftMutationResult, String> {
+    authorize_draft_edit(permission)?;
+    let drawing = create_blank_draft_drawing_inner(
+        &mut project,
+        part_id.as_deref(),
+        version.as_deref(),
+        filename.as_deref(),
+        None,
+        None,
+        actor.as_deref(),
+    )?;
+    Ok(DraftMutationResult { project, drawing })
+}
+
+pub fn clone_drawing_to_draft_inner(
+    project: &mut ProjectData,
+    win_state: Option<&WindowProjectState>,
+    source_drawing_id: &str,
+    version: Option<&str>,
+    actor: Option<&str>,
+) -> Result<DrawingEntry, String> {
+    let source = project
+        .drawings
+        .iter()
+        .find(|d| d.id == source_drawing_id)
+        .cloned()
+        .ok_or_else(|| format!("Source drawing '{source_drawing_id}' not found."))?;
+
+    let now = crate::mcp::validation::current_iso_timestamp();
+    let draft_id = format!("drw-{}", Uuid::new_v4());
+    let clean_version = version
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(str::to_string)
+        .unwrap_or_else(|| format!("{} (Draft)", source.version));
+
+    let (archive_path, page_count) = if !source.archive_path.trim().is_empty() {
+        if let Some(ws) = win_state {
+            let bytes = get_drawing_bytes_inner(&source.id, ws)?;
+            let mut guard = ws
+                .drawings
+                .lock()
+                .map_err(|_| "Internal state lock poisoned.".to_string())?;
+            guard.insert(draft_id.clone(), bytes);
+        }
+        (format!("drawings/{draft_id}.pdf"), source.page_count)
+    } else {
+        (String::new(), 0)
+    };
+
+    let cloned_model3d = if let Some(ref src_model) = source.model3d {
+        let ext = Path::new(&src_model.archive_path)
+            .extension()
+            .and_then(|e| e.to_str())
+            .filter(|s| !s.is_empty())
+            .unwrap_or(src_model.format.as_str());
+        let new_model_archive_path = if !src_model.archive_path.trim().is_empty() {
+            if ext.is_empty() {
+                format!("models/{draft_id}")
+            } else {
+                format!("models/{draft_id}.{ext}")
+            }
+        } else {
+            String::new()
+        };
+        let new_qmesh_archive_path = src_model
+            .qmesh_archive_path
+            .as_ref()
+            .filter(|p| !p.trim().is_empty())
+            .map(|_| format!("models/{draft_id}.qmesh"));
+
+        if let Some(ws) = win_state {
+            let open_handle = ws
+                .open_archive
+                .lock()
+                .map_err(|_| "Internal state lock poisoned.".to_string())?
+                .clone();
+
+            if !new_model_archive_path.is_empty() {
+                let staged_src = {
+                    let guard = ws
+                        .dirty_model_paths
+                        .lock()
+                        .map_err(|_| "Internal state lock poisoned.".to_string())?;
+                    guard
+                        .get(&src_model.archive_path)
+                        .or_else(|| guard.get(&source.id))
+                        .cloned()
+                };
+                let dest_name = if ext.is_empty() {
+                    format!("qone-clone-{draft_id}.bin")
+                } else {
+                    format!("qone-clone-{draft_id}.{ext}")
+                };
+                let dest_path = std::env::temp_dir().join(dest_name);
+                if let Some(src_disk) = staged_src.filter(|p| p.is_file()) {
+                    fs::copy(&src_disk, &dest_path).map_err(|e| {
+                        format!("Failed to copy 3D model for draft clone: {e}")
+                    })?;
+                    let mut guard = ws
+                        .dirty_model_paths
+                        .lock()
+                        .map_err(|_| "Internal state lock poisoned.".to_string())?;
+                    guard.insert(new_model_archive_path.clone(), dest_path.clone());
+                    guard.insert(draft_id.clone(), dest_path);
+                } else if let Some(ref handle) = open_handle {
+                    if let Ok(bytes) = read_qone_entry(
+                        &handle.path,
+                        handle.password.as_deref(),
+                        &src_model.archive_path,
+                    ) {
+                        fs::write(&dest_path, &bytes).map_err(|e| {
+                            format!("Failed to write cloned 3D model: {e}")
+                        })?;
+                        let mut guard = ws
+                            .dirty_model_paths
+                            .lock()
+                            .map_err(|_| "Internal state lock poisoned.".to_string())?;
+                        guard.insert(new_model_archive_path.clone(), dest_path.clone());
+                        guard.insert(draft_id.clone(), dest_path);
+                    }
+                }
+            }
+
+            if let (Some(ref src_qmesh), Some(ref new_qmesh)) =
+                (&src_model.qmesh_archive_path, &new_qmesh_archive_path)
+            {
+                let staged_qmesh = ws
+                    .dirty_model_paths
+                    .lock()
+                    .map_err(|_| "Internal state lock poisoned.".to_string())?
+                    .get(src_qmesh)
+                    .cloned();
+                let dest_qmesh =
+                    std::env::temp_dir().join(format!("qone-clone-{draft_id}.qmesh"));
+                if let Some(src_disk) = staged_qmesh.filter(|p| p.is_file()) {
+                    fs::copy(&src_disk, &dest_qmesh).map_err(|e| {
+                        format!("Failed to copy 3D qmesh for draft clone: {e}")
+                    })?;
+                    let mut guard = ws
+                        .dirty_model_paths
+                        .lock()
+                        .map_err(|_| "Internal state lock poisoned.".to_string())?;
+                    guard.insert(new_qmesh.clone(), dest_qmesh);
+                } else if let Some(ref handle) = open_handle {
+                    if let Ok(bytes) =
+                        read_qone_entry(&handle.path, handle.password.as_deref(), src_qmesh)
+                    {
+                        fs::write(&dest_qmesh, &bytes).map_err(|e| {
+                            format!("Failed to write cloned 3D qmesh: {e}")
+                        })?;
+                        let mut guard = ws
+                            .dirty_model_paths
+                            .lock()
+                            .map_err(|_| "Internal state lock poisoned.".to_string())?;
+                        guard.insert(new_qmesh.clone(), dest_qmesh);
+                    }
+                }
+            }
+        }
+
+        let mut cloned = src_model.clone();
+        cloned.archive_path = new_model_archive_path;
+        cloned.qmesh_archive_path = new_qmesh_archive_path;
+        Some(cloned)
+    } else {
+        None
+    };
+
+    let cloned_workspace = if let Some(ref src_ws) = source.draft_workspace {
+        let mut cloned_ws = src_ws.clone();
+        cloned_ws.read_only = None;
+        let open_handle = if let Some(ws) = win_state {
+            ws.open_archive
+                .lock()
+                .map_err(|_| "Internal state lock poisoned.".to_string())?
+                .clone()
+        } else {
+            None
+        };
+        for src in &mut cloned_ws.sources {
+            let old_archive_path = src.archive_path.clone();
+            let rel = src.path.trim_start_matches('/');
+            let new_archive_path = format!("drafts/{draft_id}/{rel}");
+            validate_draft_archive_path(&new_archive_path)?;
+            if let Some(ws) = win_state {
+                let maybe_bytes = {
+                    let guard = ws
+                        .draft_sources
+                        .lock()
+                        .map_err(|_| "Internal state lock poisoned.".to_string())?;
+                    guard.get(&old_archive_path).cloned()
+                }
+                .or_else(|| {
+                    open_handle.as_ref().and_then(|handle| {
+                        read_qone_entry(&handle.path, handle.password.as_deref(), &old_archive_path)
+                            .ok()
+                    })
+                });
+                if let Some(bytes) = maybe_bytes {
+                    let mut guard = ws
+                        .draft_sources
+                        .lock()
+                        .map_err(|_| "Internal state lock poisoned.".to_string())?;
+                    guard.insert(new_archive_path.clone(), bytes);
+                }
+            }
+            src.archive_path = new_archive_path;
+        }
+        Some(cloned_ws)
+    } else {
+        Some(DraftWorkspace::default())
+    };
+
+    let actor_opt = actor
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(str::to_string);
+
+    let entry = DrawingEntry {
+        id: draft_id.clone(),
+        version: clean_version,
+        filename: source.filename.clone(),
+        archive_path,
+        page_count,
+        status: DrawingStatus::Draft,
+        draft_workspace: cloned_workspace,
+        annotsets: Vec::new(),
+        latest_annotset_id: None,
+        model3d: cloned_model3d,
+        created_by: actor_opt.clone(),
+        created_at: Some(now.clone()),
+        updated_by: actor_opt,
+        updated_at: Some(now.clone()),
+    };
+
+    for part in &mut project.parts {
+        if part.drawing_ids.iter().any(|id| id == source_drawing_id) {
+            part.drawing_ids.push(draft_id.clone());
+            part.updated_at = Some(now.clone());
+            // Never update Part.latest_drawing_id for Draft clones
+        }
+    }
+
+    project.drawings.push(entry.clone());
+    project.updated_at = now;
+    Ok(entry)
+}
+
+#[tauri::command]
+pub fn clone_drawing_to_draft(
+    mut project: ProjectData,
+    source_drawing_id: String,
+    version: Option<String>,
+    actor: Option<String>,
+    permission: Option<EditPermissionInput>,
+    window: tauri::WebviewWindow,
+    state: tauri::State<'_, AppState>,
+    registry: tauri::State<'_, crate::windows::WindowRegistry>,
+) -> Result<DraftMutationResult, String> {
+    authorize_draft_edit(permission)?;
+    let win_state = state.window_state(&registry.owner_label_for(window.label()));
+    let drawing = clone_drawing_to_draft_inner(
+        &mut project,
+        Some(&win_state),
+        &source_drawing_id,
+        version.as_deref(),
+        actor.as_deref(),
+    )?;
+    Ok(DraftMutationResult { project, drawing })
+}
+
+pub fn promote_draft_to_official_inner(
+    project: &mut ProjectData,
+    drawing_id: &str,
+    version: Option<&str>,
+    actor: Option<&str>,
+) -> Result<DrawingEntry, String> {
+    let now = crate::mcp::validation::current_iso_timestamp();
+    let actor_opt = actor
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(str::to_string);
+
+    let drawing = project
+        .drawings
+        .iter_mut()
+        .find(|d| d.id == drawing_id)
+        .ok_or_else(|| format!("Drawing '{drawing_id}' not found."))?;
+
+    if drawing.status != DrawingStatus::Draft {
+        return Err(format!("Drawing '{drawing_id}' is already Official."));
+    }
+    if drawing.archive_path.trim().is_empty() || drawing.page_count < 1 {
+        return Err(format!(
+            "Draft drawing '{drawing_id}' has no 2D PDF attached (page_count < 1). Attach a 2D PDF before promoting to Official."
+        ));
+    }
+
+    drawing.status = DrawingStatus::Official;
+    if let Some(ref mut ws) = drawing.draft_workspace {
+        ws.read_only = Some(true);
+    }
+    let default_annotset_id = format!("rev-{drawing_id}-1");
+    drawing.annotsets = vec![Annotset {
+        id: default_annotset_id.clone(),
+        name: "Annotset 1".to_string(),
+        created_at: now.clone(),
+        updated_at: Some(now.clone()),
+        created_by: actor_opt.clone(),
+        updated_by: actor_opt.clone(),
+        locked: false,
+        locked_at: None,
+        review_results: HashMap::new(),
+        page_grids: vec![],
+        discussions: vec![],
+    }];
+    drawing.latest_annotset_id = Some(default_annotset_id);
+    if let Some(v) = version.map(str::trim).filter(|s| !s.is_empty()) {
+        drawing.version = v.to_string();
+    }
+    if let Some(ref a) = actor_opt {
+        drawing.updated_by = Some(a.clone());
+    }
+    drawing.updated_at = Some(now.clone());
+    let updated_drawing = drawing.clone();
+
+    for part in &mut project.parts {
+        if part.drawing_ids.iter().any(|id| id == drawing_id) {
+            part.latest_drawing_id = Some(drawing_id.to_string());
+            part.updated_at = Some(now.clone());
+        }
+    }
+    project.updated_at = now;
+    Ok(updated_drawing)
+}
+
+#[tauri::command]
+pub fn promote_draft_to_official(
+    mut project: ProjectData,
+    drawing_id: String,
+    version: Option<String>,
+    actor: Option<String>,
+    permission: Option<EditPermissionInput>,
+) -> Result<DraftMutationResult, String> {
+    authorize_draft_edit(permission)?;
+    let drawing = promote_draft_to_official_inner(
+        &mut project,
+        &drawing_id,
+        version.as_deref(),
+        actor.as_deref(),
+    )?;
+    Ok(DraftMutationResult { project, drawing })
+}
 
 #[tauri::command]
 pub fn import_pdf(
@@ -486,6 +958,14 @@ pub fn save_project_inner(
         guard.clone()
     };
 
+    let draft_sources_snapshot = {
+        let guard = state
+            .draft_sources
+            .lock()
+            .map_err(|_| "Internal state lock poisoned.".to_string())?;
+        guard.clone()
+    };
+
     let mut lock_guard = state
         .active_lock
         .lock()
@@ -516,7 +996,7 @@ pub fn save_project_inner(
         if let Some(ref existing) = *lock_guard {
             existing.verify_ownership()?;
         }
-        write_qone_atomic_streaming_with_models(
+        write_qone_atomic_streaming_with_models_and_drafts(
             target_path,
             source_handle
                 .as_ref()
@@ -525,13 +1005,14 @@ pub fn save_project_inner(
             &snapshot,
             &assets_snapshot,
             &models_snapshot,
+            &draft_sources_snapshot,
             active_password.as_deref(),
         )?;
     } else {
         // First Save of a new project or Save As to a different file:
         // acquire lock on target first so we never overwrite a project open elsewhere.
         let new_lock = acquire_project_lock(target_path, false)?;
-        write_qone_atomic_streaming_with_models(
+        write_qone_atomic_streaming_with_models_and_drafts(
             target_path,
             source_handle
                 .as_ref()
@@ -540,6 +1021,7 @@ pub fn save_project_inner(
             &snapshot,
             &assets_snapshot,
             &models_snapshot,
+            &draft_sources_snapshot,
             active_password.as_deref(),
         )?;
         // Swap to the new lock (dropping and cleaning up the previous project's lock).
@@ -573,6 +1055,9 @@ pub fn save_project_inner(
             guard.clear();
         }
         if let Ok(mut guard) = state.dirty_model_paths.lock() {
+            guard.clear();
+        }
+        if let Ok(mut guard) = state.draft_sources.lock() {
             guard.clear();
         }
     }
@@ -888,6 +1373,8 @@ mod tests {
                     filename: "c_cover_asm.pdf".to_string(),
                     archive_path: "drawings/drw-1.pdf".to_string(),
                     page_count: 10,
+                    status: DrawingStatus::Official,
+                    draft_workspace: None,
                     model3d: None,
                     annotsets: vec![
                         Annotset {
@@ -972,6 +1459,8 @@ mod tests {
                     filename: "metal_c_cover.pdf".to_string(),
                     archive_path: "drawings/drw-2.pdf".to_string(),
                     page_count: 4,
+                    status: DrawingStatus::Official,
+                    draft_workspace: None,
                     annotsets: vec![],
                     latest_annotset_id: None,
                     model3d: None,
@@ -2132,5 +2621,207 @@ mod tests {
 
         app_state.release_all_locks();
         assert!(app_state.find_window_by_project_path(&path_a).is_none());
+    }
+
+    #[test]
+    fn draft_lifecycle_create_clone_and_promote_enforces_guardrails() {
+        let (mut proj, pdf_map) = sample_multi_drawing_project();
+        let win_state = WindowProjectState::default();
+        *win_state.drawings.lock().unwrap() = pdf_map;
+
+        // 1. Create blank draft under part-2 (which has latest_drawing_id = None)
+        let blank = create_blank_draft_drawing_inner(
+            &mut proj,
+            Some("part-2"),
+            Some("Draft 1"),
+            Some("concept.pdf"),
+            Some("mcad_opensource"),
+            Some("src/concept.py"),
+            Some("alice"),
+        )
+        .unwrap();
+        assert_eq!(blank.status, DrawingStatus::Draft);
+        assert_eq!(blank.page_count, 0);
+        assert!(proj.parts[1].drawing_ids.contains(&blank.id));
+        assert_eq!(proj.parts[1].latest_drawing_id, None);
+
+        // 2. Promote fails when page_count < 1 or archive_path is empty
+        let err_empty = promote_draft_to_official_inner(&mut proj, &blank.id, Some("Rev B"), None)
+            .unwrap_err();
+        assert!(err_empty.contains("2D PDF"));
+
+        // Even if archive_path is non-empty, page_count == 0 must be rejected
+        proj.drawings
+            .iter_mut()
+            .find(|d| d.id == blank.id)
+            .unwrap()
+            .archive_path = format!("drawings/{}.pdf", blank.id);
+        let err_zero_pages =
+            promote_draft_to_official_inner(&mut proj, &blank.id, Some("Rev B"), None).unwrap_err();
+        assert!(err_zero_pages.contains("page_count < 1"));
+
+        // Set page_count = 2 and promote -> succeeds, sets read_only = Some(true), updates Part.latest_drawing_id
+        proj.drawings
+            .iter_mut()
+            .find(|d| d.id == blank.id)
+            .unwrap()
+            .page_count = 2;
+        let promoted =
+            promote_draft_to_official_inner(&mut proj, &blank.id, Some("Rev B"), Some("bob"))
+                .unwrap();
+        assert_eq!(promoted.status, DrawingStatus::Official);
+        assert_eq!(promoted.version, "Rev B");
+        assert_eq!(
+            promoted.draft_workspace.as_ref().and_then(|w| w.read_only),
+            Some(true)
+        );
+        assert_eq!(
+            proj.parts[1].latest_drawing_id.as_deref(),
+            Some(blank.id.as_str())
+        );
+        assert_eq!(promoted.annotsets.len(), 1);
+        assert_eq!(promoted.annotsets[0].id, format!("rev-{}-1", blank.id));
+        assert_eq!(promoted.annotsets[0].name, "Annotset 1");
+        assert_eq!(
+            promoted.latest_annotset_id.as_deref(),
+            Some(promoted.annotsets[0].id.as_str())
+        );
+
+        // 3. Promoting an already-Official drawing fails
+        let err_official =
+            promote_draft_to_official_inner(&mut proj, &blank.id, None, None).unwrap_err();
+        assert!(err_official.contains("already Official"));
+
+        // 4. Cloning an Official drawing creates a Draft copy without changing Part.latest_drawing_id,
+        //    and remaps/copies model3d + draftWorkspace sources.
+        let dir = tempdir().unwrap();
+        let src_step = dir.path().join("src_drw2.step");
+        let src_qmesh = dir.path().join("src_drw2.qmesh");
+        std::fs::write(&src_step, b"ISO-10303-21;").unwrap();
+        std::fs::write(&src_qmesh, b"QMESH1").unwrap();
+        {
+            let mut mguard = win_state.dirty_model_paths.lock().unwrap();
+            mguard.insert("models/drw-2.step".to_string(), src_step);
+            mguard.insert("models/drw-2.qmesh".to_string(), src_qmesh);
+            let mut dguard = win_state.draft_sources.lock().unwrap();
+            dguard.insert(
+                "drafts/drw-2/src/part.py".to_string(),
+                b"box = Box(1, 2, 3)".to_vec(),
+            );
+        }
+        {
+            let drw2 = proj.drawings.iter_mut().find(|d| d.id == "drw-2").unwrap();
+            drw2.model3d = Some(Model3dAttachment {
+                filename: "drw2.step".to_string(),
+                archive_path: "models/drw-2.step".to_string(),
+                format: "step".to_string(),
+                file_size: 13,
+                sha256: Some("sha-step".to_string()),
+                qmesh_archive_path: Some("models/drw-2.qmesh".to_string()),
+                saved_views: vec![],
+            });
+            drw2.draft_workspace = Some(DraftWorkspace {
+                adapter_id: Some("mcad_opensource".to_string()),
+                entry_path: Some("src/part.py".to_string()),
+                sources: vec![DraftSourceFile {
+                    path: "src/part.py".to_string(),
+                    kind: "python".to_string(),
+                    archive_path: "drafts/drw-2/src/part.py".to_string(),
+                    sha256: None,
+                    updated_at: "2026-12-28T00:00:00Z".to_string(),
+                }],
+                build_metadata: None,
+                revisions: vec![],
+                read_only: Some(true),
+            });
+        }
+
+        let cloned = clone_drawing_to_draft_inner(
+            &mut proj,
+            Some(&win_state),
+            "drw-2",
+            Some("Rev A Draft"),
+            Some("alice"),
+        )
+        .unwrap();
+        assert_eq!(cloned.status, DrawingStatus::Draft);
+        assert_eq!(cloned.page_count, 4);
+        assert_eq!(cloned.archive_path, format!("drawings/{}.pdf", cloned.id));
+        assert!(win_state.drawings.lock().unwrap().contains_key(&cloned.id));
+        assert!(proj.parts[1].drawing_ids.contains(&cloned.id));
+        assert_eq!(
+            proj.parts[1].latest_drawing_id.as_deref(),
+            Some(blank.id.as_str())
+        );
+
+        let cloned_model = cloned.model3d.as_ref().unwrap();
+        assert_eq!(cloned_model.archive_path, format!("models/{}.step", cloned.id));
+        assert_eq!(
+            cloned_model.qmesh_archive_path.as_deref(),
+            Some(format!("models/{}.qmesh", cloned.id).as_str())
+        );
+        {
+            let mguard = win_state.dirty_model_paths.lock().unwrap();
+            assert!(mguard.contains_key(&cloned_model.archive_path));
+            assert!(mguard.contains_key(cloned_model.qmesh_archive_path.as_ref().unwrap()));
+        }
+
+        let cloned_ws = cloned.draft_workspace.as_ref().unwrap();
+        assert_eq!(cloned_ws.read_only, None);
+        assert_eq!(cloned_ws.sources.len(), 1);
+        let expected_src_arch = format!("drafts/{}/src/part.py", cloned.id);
+        assert_eq!(cloned_ws.sources[0].archive_path, expected_src_arch);
+        assert_eq!(
+            win_state.draft_sources.lock().unwrap().get(&expected_src_arch),
+            Some(&b"box = Box(1, 2, 3)".to_vec())
+        );
+
+        // 5. Saving via save_project_inner persists drafts/* and clears draft_sources RAM cache
+        win_state
+            .drawings
+            .lock()
+            .unwrap()
+            .insert(blank.id.clone(), b"%PDF-1.4\n%%EOF\n".to_vec());
+        let saved_qone = dir.path().join("draft_roundtrip.qone");
+        save_project_inner(&saved_qone, proj.clone(), &win_state).unwrap();
+        assert!(win_state.draft_sources.lock().unwrap().is_empty());
+        let saved_src_bytes =
+            read_qone_entry(&saved_qone, None, &expected_src_arch).unwrap();
+        assert_eq!(saved_src_bytes, b"box = Box(1, 2, 3)");
+
+        // 6. Cloning from a saved drawing with empty dirty_model_paths / draft_sources
+        //    falls back to open_archive without deadlocking.
+        assert!(win_state.dirty_model_paths.lock().unwrap().is_empty());
+        let cloned_from_saved = clone_drawing_to_draft_inner(
+            &mut proj,
+            Some(&win_state),
+            &cloned.id,
+            Some("Rev B Draft"),
+            Some("alice"),
+        )
+        .unwrap();
+        let saved_clone_model = cloned_from_saved.model3d.as_ref().unwrap();
+        assert_eq!(
+            saved_clone_model.archive_path,
+            format!("models/{}.step", cloned_from_saved.id)
+        );
+        assert!(win_state
+            .dirty_model_paths
+            .lock()
+            .unwrap()
+            .contains_key(&saved_clone_model.archive_path));
+        assert!(win_state
+            .dirty_model_paths
+            .lock()
+            .unwrap()
+            .contains_key(saved_clone_model.qmesh_archive_path.as_ref().unwrap()));
+        assert_eq!(
+            win_state
+                .draft_sources
+                .lock()
+                .unwrap()
+                .get(&format!("drafts/{}/src/part.py", cloned_from_saved.id)),
+            Some(&b"box = Box(1, 2, 3)".to_vec())
+        );
     }
 }

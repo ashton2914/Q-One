@@ -1557,5 +1557,21 @@
   "geometry.bgStyle_dots": "Points",
   "preferences.display.geometryDisplayTitle": "Affichage 3D",
   "preferences.display.geometryDisplayDesc": "Configurer le thème et le motif d'arrière-plan de la vue 3D.",
-  "geometry.bgStyle_solid": "Uni"
+  "geometry.bgStyle_solid": "Uni",
+  "drawings.draftBadge": "BROUILLON",
+  "drawings.draftAnnotsetDisabledTooltip": "Brouillon — promouvoir en officiel pour créer des jeux d'annotations",
+  "drawings.promoteToOfficial": "Promouvoir en officiel...",
+  "drawings.createDraftCopy": "Créer une copie brouillon",
+  "drawings.newDrawingMenuAria": "Options d'ajout de dessin",
+  "drawings.newOfficialDrawing": "Nouveau dessin (Officiel)",
+  "drawings.newDraftDrawing": "Nouveau dessin brouillon",
+  "drawings.draftIdLabel": "ID brouillon",
+  "drawings.copyDraftId": "Copier l'ID brouillon",
+  "drawings.mcpEndpointLabel": "Point d'accès MCP",
+  "drawings.promoteConfirmTitle": "Promouvoir le brouillon en officiel",
+  "drawings.promoteConfirmMessage": "Promouvoir « {version} » en officiel ? Cette action est irréversible, passera l'espace source du brouillon en lecture seule et initialisera Annotset 1.",
+  "geometry.draftEmptyTitle": "Espace 3D brouillon vide",
+  "geometry.draftEmptyDescription": "Les clients IA connectés via MCP peuvent pousser des modèles 3D directement vers ce brouillon, ou vous pouvez joindre un fichier 3D manuellement.",
+  "viewer.draftEmptyTitle": "Espace 2D brouillon vide",
+  "viewer.draftEmptyDescription": "Les clients IA connectés via MCP peuvent pousser des dessins PDF 2D directement vers ce brouillon, ou vous pouvez joindre un PDF 2D manuellement."
 }

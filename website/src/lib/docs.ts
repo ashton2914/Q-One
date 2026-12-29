@@ -16,9 +16,10 @@ const VALID_GUIDE_LOCALE_SET = new Set<string>(
   GUIDE_LOCALES.map((item) => item.code),
 );
 
-const DESKTOP_WORKFLOW_ORDER = [
+export const DESKTOP_WORKFLOW_ORDER = [
   "desktop/project.md",
   "desktop/drawing.md",
+  "desktop/draft-and-plugin.md",
   "desktop/metrology.md",
   "desktop/measurement.md",
 ];
