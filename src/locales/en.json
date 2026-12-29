@@ -1573,5 +1573,18 @@
   "geometry.draftEmptyTitle": "Blank Draft 3D Workspace",
   "geometry.draftEmptyDescription": "AI clients connected over MCP can push 3D CAD models directly to this Draft, or you can attach a 3D file manually.",
   "viewer.draftEmptyTitle": "Blank Draft 2D Workspace",
-  "viewer.draftEmptyDescription": "AI clients connected over MCP can push 2D PDF drawings directly to this Draft, or you can attach a 2D PDF manually."
+  "viewer.draftEmptyDescription": "AI clients connected over MCP can push 2D PDF drawings directly to this Draft, or you can attach a 2D PDF manually.",
+  "drawings.official2d3dImmutableTooltip": "Official drawing versions cannot replace or remove 2D/3D files. Create a Draft copy first.",
+  "drawings.promoteModalTitle": "Promote Draft to Official",
+  "drawings.promoteModalDescription": "Enter a valid official version number. Promoting locks 2D and 3D files (future edits require a Draft copy) and leaves Annotsets empty so you can create or paste one.",
+  "drawings.promoteVersionLabel": "Official Version",
+  "drawings.promoteVersionPlaceholder": "e.g. Rev C or 1.0",
+  "drawings.promoteVersionRequired": "A non-empty version number is required.",
+  "drawings.promoteVersionDuplicate": "This version number already exists in this part.",
+  "drawings.promoteConfirmButton": "Promote to Official",
+  "geometry.modelViewsTitle": "Model Views",
+  "geometry.annotsetViewsTitle": "Annotset Views",
+  "geometry.noAnnotsetViews": "No annotset views yet",
+  "geometry.addFromModelViews": "Add from Model Views",
+  "geometry.annotsetViewsLockedHint": "Locked with this Annotset"
 }

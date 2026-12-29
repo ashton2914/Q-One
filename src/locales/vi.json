@@ -1573,5 +1573,18 @@
   "geometry.draftEmptyTitle": "Không gian 3D nháp trống",
   "geometry.draftEmptyDescription": "Các ứng dụng AI kết nối qua MCP có thể đẩy mô hình 3D trực tiếp vào bản nháp này, hoặc bạn có thể đính kèm tệp 3D thủ công.",
   "viewer.draftEmptyTitle": "Không gian 2D nháp trống",
-  "viewer.draftEmptyDescription": "Các ứng dụng AI kết nối qua MCP có thể đẩy bản vẽ PDF 2D trực tiếp vào bản nháp này, hoặc bạn có thể đính kèm PDF 2D thủ công."
+  "viewer.draftEmptyDescription": "Các ứng dụng AI kết nối qua MCP có thể đẩy bản vẽ PDF 2D trực tiếp vào bản nháp này, hoặc bạn có thể đính kèm PDF 2D thủ công.",
+  "drawings.official2d3dImmutableTooltip": "Phiên bản chính thức không cho phép thay thế hoặc xóa tệp 2D/3D. Hãy tạo bản sao nháp trước.",
+  "drawings.promoteModalTitle": "Chuyển bản nháp thành chính thức",
+  "drawings.promoteModalDescription": "Nhập số phiên bản chính thức hợp lệ. Sau khi chuyển, tệp 2D và 3D sẽ bị khóa (chỉnh sửa sau cần tạo bản sao nháp) và không tự tạo Annotset.",
+  "drawings.promoteVersionLabel": "Phiên bản chính thức",
+  "drawings.promoteVersionPlaceholder": "vd. Rev C hoặc 1.0",
+  "drawings.promoteVersionRequired": "Cần nhập số phiên bản không được để trống.",
+  "drawings.promoteVersionDuplicate": "Số phiên bản này đã tồn tại trong chi tiết hiện tại.",
+  "drawings.promoteConfirmButton": "Chuyển thành chính thức",
+  "geometry.modelViewsTitle": "Góc nhìn mô hình",
+  "geometry.annotsetViewsTitle": "Góc nhìn Annotset",
+  "geometry.noAnnotsetViews": "Chưa có góc nhìn Annotset nào",
+  "geometry.addFromModelViews": "Thêm từ góc nhìn mô hình",
+  "geometry.annotsetViewsLockedHint": "Đã khóa cùng Annotset này"
 }

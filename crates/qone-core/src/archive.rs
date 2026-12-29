@@ -1845,7 +1845,36 @@ mod tests {
             page_count: 1,
             status: DrawingStatus::Official,
             draft_workspace: None,
-            annotsets: vec![],
+            annotsets: vec![crate::model::Annotset {
+                id: "rev-av-1".to_string(),
+                name: "Annotset AV".to_string(),
+                created_at: "2026-12-29T00:00:00Z".to_string(),
+                updated_at: None,
+                created_by: None,
+                updated_by: None,
+                locked: false,
+                locked_at: None,
+                review_results: HashMap::new(),
+                page_grids: vec![],
+                discussions: vec![],
+                saved_views: vec![crate::model::Model3dSavedView {
+                    id: "aview-1".to_string(),
+                    name: "Inspection Iso".to_string(),
+                    created_at: "2026-12-29T00:00:00Z".to_string(),
+                    camera: crate::model::Model3dCameraState {
+                        position: [10.0, 20.0, 30.0],
+                        target: [0.0, 0.0, 0.0],
+                        up: [0.0, 1.0, 0.0],
+                        fov: Some(40.0),
+                        zoom: Some(1.25),
+                        projection: Some("perspective".to_string()),
+                    },
+                    hidden_node_ids: vec!["node-2".to_string()],
+                    explode_factor: 0.25,
+                    part_transforms: HashMap::new(),
+                    section_plane: None,
+                }],
+            }],
             latest_annotset_id: None,
             model3d: Some(crate::model::Model3dAttachment {
                 filename: "bracket.step".to_string(),
@@ -1905,6 +1934,11 @@ mod tests {
         assert_eq!(m.qmesh_archive_path.as_deref(), Some("models/drw-m1.qmesh"));
         assert_eq!(m.saved_views.len(), 1);
         assert_eq!(m.saved_views[0].explode_factor, 0.65);
+        let av_views = &meta_proj.drawings[0].annotsets[0].saved_views;
+        assert_eq!(av_views.len(), 1);
+        assert_eq!(av_views[0].id, "aview-1");
+        assert_eq!(av_views[0].name, "Inspection Iso");
+        assert_eq!(av_views[0].explode_factor, 0.25);
         assert_eq!(
             read_qone_entry(&path, None, "models/drw-m1.step").unwrap(),
             step_bytes

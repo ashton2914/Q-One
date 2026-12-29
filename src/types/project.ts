@@ -533,6 +533,8 @@ export interface Annotset {
   pageGrids?: PageGridConfig[];
   /** Per-annotset issue discussion threads with @ mentions and comments. */
   discussions?: DiscussionThread[];
+  /** Annotset-managed 3D saved views (locked together with the annotset). */
+  savedViews?: Model3dSavedView[];
 }
 
 export interface Model3dCameraState {

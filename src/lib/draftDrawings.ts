@@ -1,11 +1,9 @@
 import type {
-  Annotset,
   DraftWorkspace,
   DrawingEntry,
   Model3dAttachment,
   Model3dSavedView,
 } from "../types/project";
-import { makeDefaultAnnotsetId } from "./annotsets";
 
 /**
  * Returns true if the drawing is explicitly marked as `"draft"`.
@@ -15,6 +13,41 @@ export function isDraftDrawing(
   drawing: Pick<DrawingEntry, "status"> | null | undefined,
 ): boolean {
   return drawing?.status === "draft";
+}
+
+/**
+ * Returns true when 2D PDF and 3D CAD assets on `drawing` may be attached,
+ * replaced, or removed (only allowed while the drawing is `"draft"`).
+ */
+export function canModifyDrawing2d3d(
+  drawing: Pick<DrawingEntry, "status"> | null | undefined,
+): boolean {
+  return isDraftDrawing(drawing);
+}
+
+/**
+ * Validates an official drawing version string against sibling drawings of
+ * the same Part (non-empty and case-insensitively unique).
+ */
+export function validateOfficialVersion(params: {
+  version: string;
+  drawingId: string;
+  siblingDrawings: readonly Pick<DrawingEntry, "id" | "version">[];
+}): { ok: true; normalized: string } | { ok: false; reason: "empty" | "duplicate" } {
+  const normalized = params.version.trim();
+  if (!normalized) {
+    return { ok: false, reason: "empty" };
+  }
+  const needle = normalized.toLowerCase();
+  const hasDuplicate = params.siblingDrawings.some(
+    (d) =>
+      d.id !== params.drawingId &&
+      (d.version ?? "").trim().toLowerCase() === needle,
+  );
+  if (hasDuplicate) {
+    return { ok: false, reason: "duplicate" };
+  }
+  return { ok: true, normalized };
 }
 
 /**
@@ -29,11 +62,11 @@ export function canCreateAnnotsetOnDrawing(
 }
 
 /**
- * Validates whether a draft drawing satisfies all preconditions to be promoted
- * to an official drawing (must currently be `"draft"` and carry a 2D PDF with
- * at least one page).
+ * Checks whether a draft drawing satisfies structural preconditions to open
+ * the Promote-to-Official modal (must be `"draft"` and have a 2D PDF with at
+ * least one page).
  */
-export function canPromoteDraftToOfficial(
+export function canOpenPromoteModal(
   drawing: DrawingEntry,
 ): { ok: true } | { ok: false; reason: string } {
   if (!isDraftDrawing(drawing)) {
@@ -48,6 +81,44 @@ export function canPromoteDraftToOfficial(
       reason:
         "A 2D PDF drawing with at least one page is required before promoting a draft to official.",
     };
+  }
+  return { ok: true };
+}
+
+/**
+ * Validates whether a draft drawing satisfies all preconditions to be promoted
+ * to an official drawing (must currently be `"draft"`, carry a 2D PDF with
+ * at least one page, and optionally pass version uniqueness validation).
+ */
+export function canPromoteDraftToOfficial(
+  drawing: DrawingEntry,
+  options?: {
+    version?: string;
+    siblingDrawings?: readonly Pick<DrawingEntry, "id" | "version">[];
+  },
+): { ok: true } | { ok: false; reason: string } {
+  const modalCheck = canOpenPromoteModal(drawing);
+  if (!modalCheck.ok) {
+    return modalCheck;
+  }
+  if (
+    options?.version !== undefined ||
+    options?.siblingDrawings !== undefined
+  ) {
+    const verCheck = validateOfficialVersion({
+      version: options?.version ?? drawing.version ?? "",
+      drawingId: drawing.id,
+      siblingDrawings: options?.siblingDrawings ?? [],
+    });
+    if (!verCheck.ok) {
+      return {
+        ok: false,
+        reason:
+          verCheck.reason === "empty"
+            ? "A valid version number is required before promoting a draft to official."
+            : "This version number already exists in the current part.",
+      };
+    }
   }
   return { ok: true };
 }
@@ -84,9 +155,15 @@ export function createBlankDraftDrawing(params: {
   };
 }
 
-function cloneSavedView(view: Model3dSavedView): Model3dSavedView {
+export function cloneSavedView(
+  view: Model3dSavedView,
+  newId?: string,
+  createdAt?: string,
+): Model3dSavedView {
   return {
     ...view,
+    ...(newId !== undefined ? { id: newId } : {}),
+    ...(createdAt !== undefined ? { createdAt } : {}),
     camera: {
       ...view.camera,
       position: [...view.camera.position],
@@ -120,6 +197,30 @@ function cloneSavedView(view: Model3dSavedView): Model3dSavedView {
   };
 }
 
+/**
+ * Deep-clones a Model View into an Annotset's `savedViews` list with a fresh ID
+ * and deduplicated name if needed.
+ */
+export function addModelViewToAnnotset(
+  existingViews: readonly Model3dSavedView[],
+  sourceView: Model3dSavedView,
+  newId: string,
+  nowIso: string,
+): Model3dSavedView[] {
+  const existingNames = new Set(
+    existingViews.map((v) => v.name.trim().toLowerCase()),
+  );
+  const baseName = sourceView.name.trim() || "View";
+  let uniqueName = baseName;
+  let suffix = 2;
+  while (existingNames.has(uniqueName.toLowerCase())) {
+    uniqueName = `${baseName} (${suffix})`;
+    suffix += 1;
+  }
+  const cloned = cloneSavedView(sourceView, newId, nowIso);
+  return [...existingViews, { ...cloned, name: uniqueName }];
+}
+
 function cloneModel3dForDrawing(
   model3d: Model3dAttachment | null | undefined,
   newDrawingId: string,
@@ -144,7 +245,7 @@ function cloneModel3dForDrawing(
     archivePath,
     ...(qmeshArchivePath !== undefined ? { qmeshArchivePath } : {}),
     ...(model3d.savedViews
-      ? { savedViews: model3d.savedViews.map(cloneSavedView) }
+      ? { savedViews: model3d.savedViews.map((v) => cloneSavedView(v)) }
       : {}),
   };
 }
@@ -208,29 +309,26 @@ export function cloneOfficialToDraft(params: {
 }
 
 /**
- * Promotes a valid draft drawing to `"official"`, freezes its draft workspace
- * as read-only, and initializes the default `"Annotset 1"`. Throws if the
- * drawing does not satisfy `canPromoteDraftToOfficial`.
+ * Promotes a valid draft drawing to `"official"`, validates and applies the
+ * official version, freezes its draft workspace as read-only, and leaves
+ * `annotsets` empty so users can manually create or paste annotsets.
  */
 export function promoteDraftToOfficial(params: {
   drawing: DrawingEntry;
+  version?: string;
+  siblingDrawings?: readonly Pick<DrawingEntry, "id" | "version">[];
   nowIso: string;
   updatedBy?: string;
 }): DrawingEntry {
-  const { drawing, nowIso, updatedBy } = params;
-  const check = canPromoteDraftToOfficial(drawing);
+  const { drawing, version, siblingDrawings, nowIso, updatedBy } = params;
+  const effectiveVersion = version ?? drawing.version ?? "";
+  const check = canPromoteDraftToOfficial(drawing, {
+    version: effectiveVersion,
+    siblingDrawings: siblingDrawings ?? [],
+  });
   if (!check.ok) {
     throw new Error(check.reason);
   }
-
-  const defaultAnnotsetId = makeDefaultAnnotsetId(drawing.id);
-  const initialAnnotset: Annotset = {
-    id: defaultAnnotsetId,
-    name: "Annotset 1",
-    createdAt: nowIso,
-    updatedAt: nowIso,
-    ...(updatedBy !== undefined ? { createdBy: updatedBy, updatedBy } : {}),
-  };
 
   const prevWs = drawing.draftWorkspace;
   const frozenWorkspace: DraftWorkspace = prevWs
@@ -251,10 +349,11 @@ export function promoteDraftToOfficial(params: {
 
   return {
     ...drawing,
+    version: effectiveVersion.trim(),
     status: "official",
     draftWorkspace: frozenWorkspace,
-    annotsets: [initialAnnotset],
-    latestAnnotsetId: defaultAnnotsetId,
+    annotsets: [],
+    latestAnnotsetId: null,
     updatedAt: nowIso,
     ...(updatedBy !== undefined ? { updatedBy } : {}),
   };

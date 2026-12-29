@@ -145,7 +145,7 @@ import {
   createRemoteRecentProjectEntry,
   type RecentProjectEntry,
 } from "./lib/recentProjects";
-import { Button, EmptyState } from "./components/ui";
+import { Button, EmptyState, Input, Modal } from "./components/ui";
 import { confirmAction } from "./lib/confirm";
 import {
   DEFAULT_DIMENSION_FILTER,
@@ -402,14 +402,18 @@ import {
   type DroppedProjectResolution,
 } from "./lib/projectFileDrop";
 import {
+  addModelViewToAnnotset,
   applyDraftUpdatedToDrawingList,
-  canPromoteDraftToOfficial,
+  canModifyDrawing2d3d,
+  canOpenPromoteModal,
   clampPageForUpdatedDrawing,
   collectRemoteCloneBlobTransfers,
   cloneOfficialToDraft as cloneOfficialToDraftLocal,
+  cloneSavedView,
   createBlankDraftDrawing as createBlankDraftDrawingLocal,
   isDraftDrawing,
   promoteDraftToOfficial as promoteDraftToOfficialLocal,
+  validateOfficialVersion,
 } from "./lib/draftDrawings";
 import type {
   ActiveModule,
@@ -426,6 +430,7 @@ import type {
   MetrologyDesign,
   MetrologySubModule,
   Model3dAttachment,
+  Model3dSavedView,
   PageGridConfig,
   Part,
   PointGroup,
@@ -619,6 +624,11 @@ export default function App() {
     sourceLabel: string;
   } | null>(null);
   const [reviewRunning, setReviewRunning] = useState<boolean>(false);
+  const [promoteDraftTargetId, setPromoteDraftTargetId] = useState<string | null>(
+    null,
+  );
+  const [promoteDraftVersionInput, setPromoteDraftVersionInput] =
+    useState<string>("");
   const [preferencesOpen, setPreferencesOpen] = useState<boolean>(false);
   const [aboutModalMode, setAboutModalMode] = useState<AboutModalMode | null>(
     null,
@@ -3779,8 +3789,14 @@ export default function App() {
         filename: "",
         archivePath: "",
         pageCount: 0,
+        status: "draft",
+        draftWorkspace: {
+          sources: [],
+          revisions: [],
+          readOnly: false,
+        },
         annotsets: [],
-        latestAnnotsetId: undefined,
+        latestAnnotsetId: null,
         model3d: null,
       };
       setProject((prev) => {
@@ -4041,91 +4057,128 @@ export default function App() {
   );
 
   const handlePromoteDraft = useCallback(
-    async (drawingId: string) => {
+    (drawingId: string) => {
       if (!project) return;
       const target = project.drawings.find((d) => d.id === drawingId);
       if (!target) return;
-      const check = canPromoteDraftToOfficial(target);
+      const check = canOpenPromoteModal(target);
       if (!check.ok) {
         showStatus("error", check.reason);
         return;
       }
-      const confirmed = await confirmAction(
-        t("drawings.promoteConfirmMessage", {
-          version: target.version?.trim() || target.id,
-        }),
-        {
-          title: t("drawings.promoteConfirmTitle"),
-          kind: "warning",
-        },
-      );
-      if (!confirmed) return;
-
-      try {
-        const actor = remoteSession?.user.username ?? null;
-        const permission = remoteSession
-          ? {
-              isMember: true,
-              isProjectAdmin: remoteSession.user.isServerAdmin,
-              isPartDrawingAdmin: canEditDrawings,
-            }
-          : null;
-        let nextProject: ProjectData;
-        let promoted: DrawingEntry;
-        if (isTauriRuntime()) {
-          const res = await promoteDraftToOfficial({
-            project,
-            drawingId,
-            actor,
-            permission,
-          });
-          nextProject = res.project;
-          promoted = res.drawing;
-        } else {
-          const nowIso = new Date().toISOString();
-          promoted = promoteDraftToOfficialLocal({
-            drawing: target,
-            nowIso,
-            updatedBy: actor ?? undefined,
-          });
-          nextProject = {
-            ...project,
-            drawings: project.drawings.map((d) =>
-              d.id === drawingId ? promoted : d,
-            ),
-            parts: project.parts.map((p) =>
-              p.drawingIds.includes(drawingId)
-                ? { ...p, latestDrawingId: drawingId, updatedAt: nowIso }
-                : p,
-            ),
-            updatedAt: nowIso,
-          };
-        }
-
-        setProject(nextProject);
-        if (activeDrawingId === drawingId) {
-          setActiveAnnotsetId(promoted.latestAnnotsetId ?? null);
-          setIsViewingDrawingOnly(false);
-        }
-        markDirty();
-      } catch (err) {
-        showStatus("error", err instanceof Error ? err.message : String(err));
-      }
+      const rawVersion = (target.version ?? "").trim();
+      const prefill =
+        !rawVersion ||
+        rawVersion.toLowerCase() === "draft" ||
+        /\(draft\)$/i.test(rawVersion)
+          ? ""
+          : rawVersion;
+      setPromoteDraftVersionInput(prefill);
+      setPromoteDraftTargetId(drawingId);
     },
-    [
-      project,
-      activeDrawingId,
-      remoteSession,
-      canEditDrawings,
-      markDirty,
-      showStatus,
-      t,
-    ],
+    [project, showStatus],
   );
+
+  const handleConfirmPromoteDraft = useCallback(async () => {
+    if (!project || !promoteDraftTargetId) return;
+    const drawingId = promoteDraftTargetId;
+    const target = project.drawings.find((d) => d.id === drawingId);
+    if (!target) {
+      setPromoteDraftTargetId(null);
+      return;
+    }
+    const ownerPart = project.parts.find((p) => p.drawingIds.includes(drawingId));
+    const siblingDrawings = ownerPart
+      ? project.drawings.filter((d) => ownerPart.drawingIds.includes(d.id))
+      : project.drawings;
+    const verCheck = validateOfficialVersion({
+      version: promoteDraftVersionInput,
+      drawingId,
+      siblingDrawings,
+    });
+    if (!verCheck.ok) {
+      showStatus(
+        "error",
+        verCheck.reason === "empty"
+          ? t("drawings.promoteVersionRequired")
+          : t("drawings.promoteVersionDuplicate"),
+      );
+      return;
+    }
+
+    try {
+      const actor = remoteSession?.user.username ?? null;
+      const permission = remoteSession
+        ? {
+            isMember: true,
+            isProjectAdmin: remoteSession.user.isServerAdmin,
+            isPartDrawingAdmin: canEditDrawings,
+          }
+        : null;
+      let nextProject: ProjectData;
+      if (isTauriRuntime()) {
+        const res = await promoteDraftToOfficial({
+          project,
+          drawingId,
+          version: verCheck.normalized,
+          actor,
+          permission,
+        });
+        nextProject = res.project;
+      } else {
+        const nowIso = new Date().toISOString();
+        const promoted = promoteDraftToOfficialLocal({
+          drawing: target,
+          version: verCheck.normalized,
+          siblingDrawings,
+          nowIso,
+          updatedBy: actor ?? undefined,
+        });
+        nextProject = {
+          ...project,
+          drawings: project.drawings.map((d) =>
+            d.id === drawingId ? promoted : d,
+          ),
+          parts: project.parts.map((p) =>
+            p.drawingIds.includes(drawingId)
+              ? { ...p, latestDrawingId: drawingId, updatedAt: nowIso }
+              : p,
+          ),
+          updatedAt: nowIso,
+        };
+      }
+
+      setProject(nextProject);
+      if (activeDrawingId === drawingId) {
+        setActiveAnnotsetId(null);
+        setIsViewingDrawingOnly(true);
+      }
+      setPromoteDraftTargetId(null);
+      setPromoteDraftVersionInput("");
+      markDirty();
+    } catch (err) {
+      showStatus("error", err instanceof Error ? err.message : String(err));
+    }
+  }, [
+    project,
+    promoteDraftTargetId,
+    promoteDraftVersionInput,
+    activeDrawingId,
+    remoteSession,
+    canEditDrawings,
+    markDirty,
+    showStatus,
+    t,
+  ]);
 
   const handleAttachPdfToDrawing = useCallback(
     async (drawingId: string) => {
       if (!project) return;
+      const target = project.drawings.find((d) => d.id === drawingId);
+      if (!canModifyDrawing2d3d(target)) {
+        showStatus("error", t("drawings.official2d3dImmutableTooltip"));
+        return;
+      }
       try {
         const path = await pickPdfFile({
           title: t("dialog.openPdfTitle"),
@@ -4190,14 +4243,21 @@ export default function App() {
         });
         if (!path) return;
         const imported = await importPdf(path);
-        const newDrawing = {
+        const newDrawing: DrawingEntry = {
           id: imported.drawingId,
           version: "",
           filename: imported.filename,
           archivePath: `drawings/${imported.drawingId}.pdf`,
           pageCount: 1,
+          status: "draft",
+          draftWorkspace: {
+            sources: [],
+            revisions: [],
+            readOnly: false,
+          },
           annotsets: [],
-          latestAnnotsetId: undefined,
+          latestAnnotsetId: null,
+          model3d: null,
         };
         if (remoteSession) {
           const putRes = await remoteSession.client.call("project.putBlob", {
@@ -4330,6 +4390,9 @@ export default function App() {
           : undefined,
         discussions: sourceRev?.discussions
           ? remapDiscussionMentions(sourceRev.discussions, dimIdMap)
+          : undefined,
+        savedViews: sourceRev?.savedViews?.length
+          ? sourceRev.savedViews.map((v) => cloneSavedView(v, crypto.randomUUID()))
           : undefined,
       };
 
@@ -4655,6 +4718,11 @@ export default function App() {
 
   const handleAttachModel3d = useCallback(
     async (drawingId: string) => {
+      const target = project?.drawings.find((d) => d.id === drawingId);
+      if (!canModifyDrawing2d3d(target)) {
+        showStatus("error", t("drawings.official2d3dImmutableTooltip"));
+        return;
+      }
       const filePath = await pickModel3dFile();
       if (!filePath) return;
 
@@ -4684,13 +4752,17 @@ export default function App() {
 
       runAttachModelTask(taskId, checkpoint);
     },
-    [remoteSession, runAttachModelTask, t],
+    [project?.drawings, remoteSession, runAttachModelTask, showStatus, t],
   );
 
   const handleRemoveModel3d = useCallback(
     async (drawingId: string) => {
       const target = project?.drawings.find((d) => d.id === drawingId);
       if (!target?.model3d) return;
+      if (!canModifyDrawing2d3d(target)) {
+        showStatus("error", t("drawings.official2d3dImmutableTooltip"));
+        return;
+      }
       const ok = await confirmAction(
         t("geometry.removeConfirm", { name: target.model3d.filename }),
         {
@@ -4905,6 +4977,186 @@ export default function App() {
       markDirty();
     },
     [activeDrawingId, markDirty],
+  );
+
+  const canMutateActiveAnnotsetViews =
+    !isViewingDrawingOnly &&
+    Boolean(activeDrawing) &&
+    !isDraftDrawing(activeDrawing) &&
+    Boolean(activeAnnotset) &&
+    !activeAnnotset?.locked &&
+    canEditAnnotsets;
+
+  const handleSaveNewAnnotsetGeometryView = useCallback(
+    (name: string) => {
+      if (!activeDrawingId || !resolvedActiveRevisionId || !canMutateActiveAnnotsetViews) {
+        return;
+      }
+      const snapshot = geometryViewportRef.current?.captureViewState();
+      if (!snapshot) return;
+      const view = createSavedViewSnapshot(crypto.randomUUID(), name, snapshot);
+      setProject((prev) => {
+        if (!prev) return prev;
+        return {
+          ...prev,
+          drawings: prev.drawings.map((d) =>
+            d.id === activeDrawingId
+              ? {
+                  ...d,
+                  annotsets: (d.annotsets ?? []).map((rev) =>
+                    rev.id === resolvedActiveRevisionId
+                      ? { ...rev, savedViews: [...(rev.savedViews ?? []), view] }
+                      : rev,
+                  ),
+                }
+              : d,
+          ),
+        };
+      });
+      markDirty();
+    },
+    [activeDrawingId, resolvedActiveRevisionId, canMutateActiveAnnotsetViews, markDirty],
+  );
+
+  const handleAddModelViewToAnnotset = useCallback(
+    (sourceView: Model3dSavedView) => {
+      if (!activeDrawingId || !resolvedActiveRevisionId || !canMutateActiveAnnotsetViews) {
+        return;
+      }
+      const nowIso = new Date().toISOString();
+      const newId = crypto.randomUUID();
+      setProject((prev) => {
+        if (!prev) return prev;
+        return {
+          ...prev,
+          drawings: prev.drawings.map((d) =>
+            d.id === activeDrawingId
+              ? {
+                  ...d,
+                  annotsets: (d.annotsets ?? []).map((rev) =>
+                    rev.id === resolvedActiveRevisionId
+                      ? {
+                          ...rev,
+                          savedViews: addModelViewToAnnotset(
+                            rev.savedViews ?? [],
+                            sourceView,
+                            newId,
+                            nowIso,
+                          ),
+                        }
+                      : rev,
+                  ),
+                }
+              : d,
+          ),
+        };
+      });
+      markDirty();
+    },
+    [activeDrawingId, resolvedActiveRevisionId, canMutateActiveAnnotsetViews, markDirty],
+  );
+
+  const handleUpdateAnnotsetGeometryView = useCallback(
+    (viewId: string) => {
+      if (!activeDrawingId || !resolvedActiveRevisionId || !canMutateActiveAnnotsetViews) {
+        return;
+      }
+      const snapshot = geometryViewportRef.current?.captureViewState();
+      if (!snapshot) return;
+      setProject((prev) => {
+        if (!prev) return prev;
+        return {
+          ...prev,
+          drawings: prev.drawings.map((d) =>
+            d.id === activeDrawingId
+              ? {
+                  ...d,
+                  annotsets: (d.annotsets ?? []).map((rev) =>
+                    rev.id === resolvedActiveRevisionId
+                      ? {
+                          ...rev,
+                          savedViews: (rev.savedViews ?? []).map((v) =>
+                            v.id === viewId
+                              ? createSavedViewSnapshot(v.id, v.name, snapshot, v.createdAt)
+                              : v,
+                          ),
+                        }
+                      : rev,
+                  ),
+                }
+              : d,
+          ),
+        };
+      });
+      markDirty();
+    },
+    [activeDrawingId, resolvedActiveRevisionId, canMutateActiveAnnotsetViews, markDirty],
+  );
+
+  const handleRenameAnnotsetGeometryView = useCallback(
+    (viewId: string, name: string) => {
+      if (!activeDrawingId || !resolvedActiveRevisionId || !canMutateActiveAnnotsetViews) {
+        return;
+      }
+      setProject((prev) => {
+        if (!prev) return prev;
+        return {
+          ...prev,
+          drawings: prev.drawings.map((d) =>
+            d.id === activeDrawingId
+              ? {
+                  ...d,
+                  annotsets: (d.annotsets ?? []).map((rev) =>
+                    rev.id === resolvedActiveRevisionId
+                      ? {
+                          ...rev,
+                          savedViews: (rev.savedViews ?? []).map((v) =>
+                            v.id === viewId ? { ...v, name } : v,
+                          ),
+                        }
+                      : rev,
+                  ),
+                }
+              : d,
+          ),
+        };
+      });
+      markDirty();
+    },
+    [activeDrawingId, resolvedActiveRevisionId, canMutateActiveAnnotsetViews, markDirty],
+  );
+
+  const handleDeleteAnnotsetGeometryView = useCallback(
+    (viewId: string) => {
+      if (!activeDrawingId || !resolvedActiveRevisionId || !canMutateActiveAnnotsetViews) {
+        return;
+      }
+      setProject((prev) => {
+        if (!prev) return prev;
+        return {
+          ...prev,
+          drawings: prev.drawings.map((d) =>
+            d.id === activeDrawingId
+              ? {
+                  ...d,
+                  annotsets: (d.annotsets ?? []).map((rev) =>
+                    rev.id === resolvedActiveRevisionId
+                      ? {
+                          ...rev,
+                          savedViews: (rev.savedViews ?? []).filter(
+                            (v) => v.id !== viewId,
+                          ),
+                        }
+                      : rev,
+                  ),
+                }
+              : d,
+          ),
+        };
+      });
+      markDirty();
+    },
+    [activeDrawingId, resolvedActiveRevisionId, canMutateActiveAnnotsetViews, markDirty],
   );
 
   // Esc cancels grid line placement mode
@@ -11153,6 +11405,20 @@ export default function App() {
                                 onUpdateSavedView={handleUpdateGeometryView}
                                 onRenameSavedView={handleRenameGeometryView}
                                 onDeleteSavedView={handleDeleteGeometryView}
+                                showAnnotsetViews={
+                                  !isViewingDrawingOnly &&
+                                  Boolean(activeAnnotset) &&
+                                  !isDraftDrawing(activeDrawing)
+                                }
+                                annotsetName={activeAnnotset?.name ?? null}
+                                annotsetLocked={Boolean(activeAnnotset?.locked)}
+                                annotsetViews={activeAnnotset?.savedViews ?? []}
+                                canEditAnnotsetViews={canMutateActiveAnnotsetViews}
+                                onSaveNewAnnotsetView={handleSaveNewAnnotsetGeometryView}
+                                onAddModelViewToAnnotset={handleAddModelViewToAnnotset}
+                                onUpdateAnnotsetView={handleUpdateAnnotsetGeometryView}
+                                onRenameAnnotsetView={handleRenameAnnotsetGeometryView}
+                                onDeleteAnnotsetView={handleDeleteAnnotsetGeometryView}
                               />
                             );
                           }
@@ -11432,7 +11698,7 @@ export default function App() {
               <GeometryViewport
                 ref={geometryViewportRef}
                 activeDrawing={activeDrawing}
-                canAttachModel={canEditDrawings}
+                canAttachModel={canEditDrawings && isDraftDrawing(activeDrawing)}
                 mcpEndpointUrl={mcpStatus?.url ?? null}
                 selectedNodeIds={geometrySelectedNodeIds}
                 hiddenNodeIds={geometryHiddenNodeIds}
@@ -11586,7 +11852,9 @@ export default function App() {
                   }
                   actions={
                     <>
-                      {activeDrawing && canEditDrawings ? (
+                      {activeDrawing &&
+                      canEditDrawings &&
+                      isDraftDrawing(activeDrawing) ? (
                         <Button
                           variant="primary"
                           size="md"
@@ -11599,7 +11867,8 @@ export default function App() {
                           {t("drawings.attach2dPdf")}
                         </Button>
                       ) : (
-                        activePart && (
+                        activePart &&
+                        !activeDrawing && (
                           <Button
                             variant="primary"
                             size="md"
@@ -11869,6 +12138,93 @@ export default function App() {
         }
         onClose={() => setRemoteExportOpen(false)}
       />
+
+      {(() => {
+        const promoteTarget = promoteDraftTargetId
+          ? project?.drawings.find((d) => d.id === promoteDraftTargetId) ?? null
+          : null;
+        const ownerPart = promoteTarget
+          ? project?.parts.find((p) => p.drawingIds.includes(promoteTarget.id)) ??
+            null
+          : null;
+        const siblingDrawings =
+          promoteTarget && ownerPart
+            ? (project?.drawings.filter((d) =>
+                ownerPart.drawingIds.includes(d.id),
+              ) ?? [])
+            : (project?.drawings ?? []);
+        const verCheck = promoteTarget
+          ? validateOfficialVersion({
+              version: promoteDraftVersionInput,
+              drawingId: promoteTarget.id,
+              siblingDrawings,
+            })
+          : { ok: false as const, reason: "empty" as const };
+
+        return (
+          <Modal
+            open={Boolean(promoteTarget)}
+            onClose={() => {
+              setPromoteDraftTargetId(null);
+              setPromoteDraftVersionInput("");
+            }}
+            title={t("drawings.promoteModalTitle")}
+            size="sm"
+          >
+            <div className="space-y-4 text-xs text-ink-secondary">
+              <p className="leading-relaxed">
+                {t("drawings.promoteModalDescription")}
+              </p>
+              <div className="space-y-1.5">
+                <label className="block text-[11px] font-medium text-ink-primary">
+                  {t("drawings.promoteVersionLabel")}
+                </label>
+                <Input
+                  autoFocus
+                  value={promoteDraftVersionInput}
+                  placeholder={t("drawings.promoteVersionPlaceholder")}
+                  onChange={(e) => setPromoteDraftVersionInput(e.target.value)}
+                  onKeyDown={(e) => {
+                    if (e.nativeEvent.isComposing) return;
+                    if (e.key === "Enter" && verCheck.ok) {
+                      e.preventDefault();
+                      void handleConfirmPromoteDraft();
+                    }
+                  }}
+                  className="font-mono"
+                />
+                {!verCheck.ok && (
+                  <p className="text-[11px] text-rose-400">
+                    {verCheck.reason === "empty"
+                      ? t("drawings.promoteVersionRequired")
+                      : t("drawings.promoteVersionDuplicate")}
+                  </p>
+                )}
+              </div>
+              <div className="flex items-center justify-end gap-2 border-t border-border-subtle pt-3">
+                <Button
+                  variant="secondary"
+                  size="sm"
+                  onClick={() => {
+                    setPromoteDraftTargetId(null);
+                    setPromoteDraftVersionInput("");
+                  }}
+                >
+                  {t("common.cancel")}
+                </Button>
+                <Button
+                  variant="primary"
+                  size="sm"
+                  disabled={!verCheck.ok}
+                  onClick={() => void handleConfirmPromoteDraft()}
+                >
+                  {t("drawings.promoteConfirmButton")}
+                </Button>
+              </div>
+            </div>
+          </Modal>
+        );
+      })()}
         </div>
       </PdfDisplayProvider>
     </I18nProvider>

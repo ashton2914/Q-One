@@ -1093,6 +1093,42 @@ mod tests {
         assert!(official_res.is_err());
         assert!(official_res.unwrap_err().to_lowercase().contains("draft"));
 
+        // Official drawing must be rejected for update_draft_drawing2d and apply_draft_model3d_attachment
+        let temp_dir = tempdir().unwrap();
+        let temp_pdf = temp_dir.path().join("dummy.pdf");
+        fs::write(&temp_pdf, b"%PDF-1.4\n%%EOF\n").unwrap();
+        let official_2d_res = execute_draft_tool(
+            &mut proj,
+            Some(&win_state),
+            "update_draft_drawing2d",
+            json!({
+                "drawingId": "drw-official",
+                "pdfPath": temp_pdf.to_string_lossy().to_string(),
+                "summary": "should fail"
+            }),
+        )
+        .expect("update_draft_drawing2d must be handled");
+        assert!(official_2d_res.is_err());
+        assert!(official_2d_res.unwrap_err().to_lowercase().contains("draft"));
+
+        let official_3d_err = apply_draft_model3d_attachment(
+            &mut proj,
+            "drw-official",
+            crate::project::Model3dAttachment {
+                filename: "part.step".to_string(),
+                archive_path: "models/drw-official.step".to_string(),
+                format: "step".to_string(),
+                file_size: 4,
+                sha256: Some("abc".to_string()),
+                qmesh_archive_path: None,
+                saved_views: vec![],
+            },
+            None,
+            None,
+        )
+        .unwrap_err();
+        assert!(official_3d_err.to_lowercase().contains("draft"));
+
         // Create a draft drawing, then test path traversal rejection
         let created = execute_draft_tool(
             &mut proj,

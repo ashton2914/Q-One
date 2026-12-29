@@ -1,4 +1,4 @@
-import { memo, useMemo, useState } from "react";
+import { memo, useEffect, useMemo, useState } from "react";
 import {
   Bookmark,
   Box,
@@ -6,10 +6,12 @@ import {
   ChevronDown,
   ChevronLeft,
   ChevronRight,
+  CopyPlus,
   Eye,
   EyeOff,
   Focus,
   Layers,
+  Lock,
   Pencil,
   Plus,
   RefreshCw,
@@ -31,7 +33,7 @@ import type { ParsedModelNode } from "../lib/qmeshParser";
 import { confirmAction } from "../lib/confirm";
 import { useI18n } from "../contexts/I18nContext";
 import { AnnotsetModeMenu } from "./AnnotsetModeMenu";
-import { Button, EmptyState, IconButton, Input } from "./ui";
+import { Button, EmptyState, FloatingMenu, IconButton, Input } from "./ui";
 
 export interface GeometrySidebarProps {
   model3d: Model3dAttachment | null;
@@ -55,6 +57,16 @@ export interface GeometrySidebarProps {
   onUpdateSavedView: (viewId: string) => void;
   onRenameSavedView: (viewId: string, name: string) => void;
   onDeleteSavedView: (viewId: string) => void;
+  showAnnotsetViews?: boolean;
+  annotsetName?: string | null;
+  annotsetLocked?: boolean;
+  annotsetViews?: Model3dSavedView[];
+  canEditAnnotsetViews?: boolean;
+  onSaveNewAnnotsetView?: (name: string) => void;
+  onAddModelViewToAnnotset?: (view: Model3dSavedView) => void;
+  onUpdateAnnotsetView?: (viewId: string) => void;
+  onRenameAnnotsetView?: (viewId: string, name: string) => void;
+  onDeleteAnnotsetView?: (viewId: string) => void;
 }
 
 export const GeometrySidebar = memo(function GeometrySidebar({
@@ -79,6 +91,16 @@ export const GeometrySidebar = memo(function GeometrySidebar({
   onUpdateSavedView,
   onRenameSavedView,
   onDeleteSavedView,
+  showAnnotsetViews = false,
+  annotsetName = null,
+  annotsetLocked = false,
+  annotsetViews = [],
+  canEditAnnotsetViews = false,
+  onSaveNewAnnotsetView,
+  onAddModelViewToAnnotset,
+  onUpdateAnnotsetView,
+  onRenameAnnotsetView,
+  onDeleteAnnotsetView,
 }: GeometrySidebarProps) {
   const { t } = useI18n();
   const [searchQuery, setSearchQuery] = useState("");
@@ -86,6 +108,30 @@ export const GeometrySidebar = memo(function GeometrySidebar({
   const [viewsExpanded, setViewsExpanded] = useState(true);
   const [editingViewId, setEditingViewId] = useState<string | null>(null);
   const [draftViewName, setDraftViewName] = useState("");
+  const [annotsetViewsExpanded, setAnnotsetViewsExpanded] = useState(true);
+  const [editingAnnotsetViewId, setEditingAnnotsetViewId] = useState<string | null>(null);
+  const [draftAnnotsetViewName, setDraftAnnotsetViewName] = useState("");
+  const [modelPickerAnchor, setModelPickerAnchor] = useState<{
+    x: number;
+    y: number;
+  } | null>(null);
+
+  useEffect(() => {
+    if (!modelPickerAnchor) return;
+    const close = () => setModelPickerAnchor(null);
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.isComposing) return;
+      if (e.key === "Escape") close();
+    };
+    window.addEventListener("pointerdown", close);
+    window.addEventListener("keydown", onKeyDown);
+    window.addEventListener("blur", close);
+    return () => {
+      window.removeEventListener("pointerdown", close);
+      window.removeEventListener("keydown", onKeyDown);
+      window.removeEventListener("blur", close);
+    };
+  }, [modelPickerAnchor]);
 
   const hiddenSet = useMemo(() => new Set(hiddenNodeIds), [hiddenNodeIds]);
   const safeSelectedNodeIds = useMemo(
@@ -153,6 +199,20 @@ export const GeometrySidebar = memo(function GeometrySidebar({
       onRenameSavedView(viewId, trimmed);
     }
     setEditingViewId(null);
+  };
+
+  const handleCreateAnnotsetView = () => {
+    if (!onSaveNewAnnotsetView) return;
+    const nextIndex = annotsetViews.length + 1;
+    onSaveNewAnnotsetView(t("geometry.defaultViewName", { index: nextIndex }));
+  };
+
+  const commitRenameAnnotsetView = (viewId: string) => {
+    const trimmed = draftAnnotsetViewName.trim();
+    if (trimmed && onRenameAnnotsetView) {
+      onRenameAnnotsetView(viewId, trimmed);
+    }
+    setEditingAnnotsetViewId(null);
   };
 
   const renderNode = (node: ParsedModelNode, depth: number) => {
@@ -352,7 +412,7 @@ export const GeometrySidebar = memo(function GeometrySidebar({
             )}
           </div>
 
-          {/* Saved Views */}
+          {/* Model Views */}
           <div className="border-t border-border-subtle bg-surface-canvas/50">
             <div className="flex items-center justify-between px-2.5 py-1.5">
               <button
@@ -366,7 +426,7 @@ export const GeometrySidebar = memo(function GeometrySidebar({
                   <ChevronRight className="h-3.5 w-3.5 text-ink-muted" />
                 )}
                 <Bookmark className="h-3 w-3 text-ink-muted" />
-                <span>{t("geometry.savedViewsTitle")}</span>
+                <span>{t("geometry.modelViewsTitle")}</span>
                 <span className="rounded-full bg-surface-raised px-1.5 py-0.5 font-mono text-[10px] text-ink-muted">
                   {savedViews.length}
                 </span>
@@ -484,6 +544,215 @@ export const GeometrySidebar = memo(function GeometrySidebar({
               </div>
             )}
           </div>
+
+          {/* Annotset-Managed Views */}
+          {showAnnotsetViews && (
+            <div className="border-t border-border-subtle bg-surface-canvas/50">
+              <div className="flex items-center justify-between gap-1 px-2.5 py-1.5">
+                <button
+                  type="button"
+                  onClick={() => setAnnotsetViewsExpanded((v) => !v)}
+                  className="flex min-w-0 items-center gap-1.5 text-[11px] font-semibold uppercase tracking-wider text-ink-secondary hover:text-ink-primary"
+                >
+                  {annotsetViewsExpanded ? (
+                    <ChevronDown className="h-3.5 w-3.5 shrink-0 text-ink-muted" />
+                  ) : (
+                    <ChevronRight className="h-3.5 w-3.5 shrink-0 text-ink-muted" />
+                  )}
+                  <Layers className="h-3 w-3 shrink-0 text-blue-400" />
+                  <span className="truncate" title={annotsetName ?? undefined}>
+                    {t("geometry.annotsetViewsTitle")}
+                  </span>
+                  <span className="rounded-full bg-surface-raised px-1.5 py-0.5 font-mono text-[10px] text-ink-muted">
+                    {annotsetViews.length}
+                  </span>
+                  {annotsetLocked && (
+                    <span
+                      title={t("geometry.annotsetViewsLockedHint")}
+                      className="inline-flex items-center text-amber-400"
+                    >
+                      <Lock className="h-3 w-3" />
+                    </span>
+                  )}
+                </button>
+                {canEditAnnotsetViews && !annotsetLocked && (
+                  <div className="flex shrink-0 items-center gap-0.5">
+                    {onAddModelViewToAnnotset && (
+                      <IconButton
+                        size="sm"
+                        disabled={savedViews.length === 0}
+                        aria-label={t("geometry.addFromModelViews")}
+                        title={t("geometry.addFromModelViews")}
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          if (modelPickerAnchor) {
+                            setModelPickerAnchor(null);
+                            return;
+                          }
+                          const rect = e.currentTarget.getBoundingClientRect();
+                          setModelPickerAnchor({
+                            x: rect.left,
+                            y: rect.bottom + 4,
+                          });
+                        }}
+                      >
+                        <CopyPlus className="h-3 w-3" />
+                      </IconButton>
+                    )}
+                    {onSaveNewAnnotsetView && (
+                      <Button
+                        size="sm"
+                        variant="ghost"
+                        onClick={handleCreateAnnotsetView}
+                        className="h-6 px-1.5 text-[11px]"
+                      >
+                        <Plus className="h-3 w-3" />
+                        {t("geometry.saveView")}
+                      </Button>
+                    )}
+                  </div>
+                )}
+              </div>
+
+              {annotsetViewsExpanded && (
+                <div className="max-h-48 overflow-y-auto px-2 pb-2">
+                  {annotsetViews.length === 0 ? (
+                    <div className="rounded border border-dashed border-border-subtle px-2 py-2.5 text-center text-[11px] text-ink-muted">
+                      {t("geometry.noAnnotsetViews")}
+                    </div>
+                  ) : (
+                    <div className="flex flex-col gap-1">
+                      {annotsetViews.map((view) => {
+                        const isEditing = editingAnnotsetViewId === view.id;
+                        const canMutateItem =
+                          canEditAnnotsetViews && !annotsetLocked;
+                        return (
+                          <div
+                            key={view.id}
+                            onClick={() => {
+                              if (!isEditing) onApplySavedView(view);
+                            }}
+                            className="group flex cursor-pointer items-center justify-between gap-1 rounded border border-border-subtle bg-surface-chrome px-2 py-1.5 text-xs text-ink-secondary hover:border-border-control hover:bg-surface-raised hover:text-ink-primary"
+                          >
+                            <div className="flex min-w-0 flex-1 items-center gap-1.5">
+                              <Camera className="h-3.5 w-3.5 shrink-0 text-blue-400" />
+                              {isEditing ? (
+                                <input
+                                  type="text"
+                                  autoFocus
+                                  value={draftAnnotsetViewName}
+                                  onClick={(e) => e.stopPropagation()}
+                                  onChange={(e) =>
+                                    setDraftAnnotsetViewName(e.target.value)
+                                  }
+                                  onBlur={() => commitRenameAnnotsetView(view.id)}
+                                  onKeyDown={(e) => {
+                                    if (e.nativeEvent.isComposing) return;
+                                    if (e.key === "Enter") {
+                                      e.preventDefault();
+                                      commitRenameAnnotsetView(view.id);
+                                    } else if (e.key === "Escape") {
+                                      e.preventDefault();
+                                      setEditingAnnotsetViewId(null);
+                                    }
+                                  }}
+                                  className="min-w-0 flex-1 rounded border border-blue-500/70 bg-surface-canvas px-1 py-0.5 text-xs text-ink-primary focus:outline-none"
+                                />
+                              ) : (
+                                <span className="truncate font-medium">
+                                  {view.name}
+                                </span>
+                              )}
+                            </div>
+                            {!isEditing && canMutateItem && (
+                              <div className="flex shrink-0 items-center gap-0.5 opacity-0 transition-opacity group-hover:opacity-100">
+                                {onUpdateAnnotsetView && (
+                                  <IconButton
+                                    size="sm"
+                                    aria-label={t("geometry.updateView")}
+                                    title={t("geometry.updateView")}
+                                    onClick={(e) => {
+                                      e.stopPropagation();
+                                      onUpdateAnnotsetView(view.id);
+                                    }}
+                                  >
+                                    <RefreshCw className="h-3 w-3" />
+                                  </IconButton>
+                                )}
+                                {onRenameAnnotsetView && (
+                                  <IconButton
+                                    size="sm"
+                                    aria-label={t("geometry.renameView")}
+                                    title={t("geometry.renameView")}
+                                    onClick={(e) => {
+                                      e.stopPropagation();
+                                      setEditingAnnotsetViewId(view.id);
+                                      setDraftAnnotsetViewName(view.name);
+                                    }}
+                                  >
+                                    <Pencil className="h-3 w-3" />
+                                  </IconButton>
+                                )}
+                                {onDeleteAnnotsetView && (
+                                  <IconButton
+                                    size="sm"
+                                    aria-label={t("geometry.deleteView")}
+                                    title={t("geometry.deleteView")}
+                                    onClick={async (e) => {
+                                      e.stopPropagation();
+                                      const ok = await confirmAction(
+                                        t("geometry.deleteViewConfirm", {
+                                          name: view.name,
+                                        }),
+                                        {
+                                          title: t("geometry.deleteViewTitle"),
+                                          kind: "warning",
+                                        },
+                                      );
+                                      if (ok) onDeleteAnnotsetView(view.id);
+                                    }}
+                                  >
+                                    <Trash2 className="h-3 w-3 text-rose-400" />
+                                  </IconButton>
+                                )}
+                              </div>
+                            )}
+                          </div>
+                        );
+                      })}
+                    </div>
+                  )}
+                </div>
+              )}
+            </div>
+          )}
+
+          {modelPickerAnchor && onAddModelViewToAnnotset && (
+            <FloatingMenu
+              x={modelPickerAnchor.x}
+              y={modelPickerAnchor.y}
+              role="menu"
+              aria-label={t("geometry.addFromModelViews")}
+              onPointerDown={(e) => e.stopPropagation()}
+              className="w-52 rounded-md border border-neutral-700 bg-neutral-900 py-1 text-xs shadow-2xl"
+            >
+              {savedViews.map((mv) => (
+                <button
+                  key={mv.id}
+                  type="button"
+                  role="menuitem"
+                  onClick={() => {
+                    setModelPickerAnchor(null);
+                    onAddModelViewToAnnotset(mv);
+                  }}
+                  className="flex w-full items-center gap-2 px-3 py-1.5 text-left text-neutral-200 hover:bg-neutral-800 hover:text-white"
+                >
+                  <Camera className="h-3.5 w-3.5 shrink-0 text-neutral-400" />
+                  <span className="truncate">{mv.name}</span>
+                </button>
+              ))}
+            </FloatingMenu>
+          )}
         </>
       )}
     </div>

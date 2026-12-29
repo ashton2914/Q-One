@@ -1182,6 +1182,7 @@ fn execute_tool_on_project_legacy(
                         "dimensionCount": dim_count,
                         "pointGroupCount": pg_count,
                         "pageGridCount": rev.page_grids.len(),
+                        "savedViewCount": rev.saved_views.len(),
                         "discussionCount": rev.discussions.len(),
                         "openDiscussionCount": open_discussion_count,
                         "countsByKind": counts
@@ -1274,6 +1275,7 @@ fn execute_tool_on_project_legacy(
                 "dimensionLocations": dimension_locations,
                 "pointGroups": groups,
                 "pageGrids": rev.page_grids,
+                "savedViews": rev.saved_views,
                 "discussions": rev.discussions
             }))
         }
@@ -1610,6 +1612,7 @@ mod tests {
                         review_results: HashMap::new(),
                         page_grids: vec![],
                         discussions: vec![],
+                        saved_views: vec![],
                     }],
                     latest_annotset_id: Some("rev-1".to_string()),
                     model3d: None,
@@ -1883,6 +1886,7 @@ mod tests {
             review_results: HashMap::new(),
             page_grids: vec![],
             discussions: vec![],
+            saved_views: vec![],
         });
         project.drawings[0].latest_annotset_id = Some("rev-2".to_string());
         project.dimensions.push(Dimension {

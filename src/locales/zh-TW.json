@@ -1573,5 +1573,18 @@
   "geometry.draftEmptyTitle": "空白草稿 3D 工作區",
   "geometry.draftEmptyDescription": "透過 MCP 連線的 AI 用戶端可直接向此草稿推送 3D 模型，您也可以手動附加 3D 檔案。",
   "viewer.draftEmptyTitle": "空白草稿 2D 工作區",
-  "viewer.draftEmptyDescription": "透過 MCP 連線的 AI 用戶端可直接向此草稿推送 2D PDF 圖紙，您也可以手動附加 2D PDF。"
+  "viewer.draftEmptyDescription": "透過 MCP 連線的 AI 用戶端可直接向此草稿推送 2D PDF 圖紙，您也可以手動附加 2D PDF。",
+  "drawings.official2d3dImmutableTooltip": "正式版圖紙不允許替換或移除 2D/3D 檔案，請先建立草稿副本。",
+  "drawings.promoteModalTitle": "將草稿轉為正式版",
+  "drawings.promoteModalDescription": "請輸入有效的正式版本號。轉正後將鎖定 2D 與 3D 檔案（後續修改需建立草稿副本），且不會自動建立標註集，您可手動新建或從其他版本貼上。",
+  "drawings.promoteVersionLabel": "正式版本號",
+  "drawings.promoteVersionPlaceholder": "例如 Rev C 或 1.0",
+  "drawings.promoteVersionRequired": "請輸入有效的非空版本號。",
+  "drawings.promoteVersionDuplicate": "目前零件下已存在相同版本號。",
+  "drawings.promoteConfirmButton": "確認轉為正式版",
+  "geometry.modelViewsTitle": "模型視圖",
+  "geometry.annotsetViewsTitle": "標註集視圖",
+  "geometry.noAnnotsetViews": "尚無標註集視圖",
+  "geometry.addFromModelViews": "從模型視圖加入",
+  "geometry.annotsetViewsLockedHint": "已隨目前標註集鎖定"
 }

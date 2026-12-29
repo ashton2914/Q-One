@@ -1573,5 +1573,18 @@
   "geometry.draftEmptyTitle": "Espace 3D brouillon vide",
   "geometry.draftEmptyDescription": "Les clients IA connectés via MCP peuvent pousser des modèles 3D directement vers ce brouillon, ou vous pouvez joindre un fichier 3D manuellement.",
   "viewer.draftEmptyTitle": "Espace 2D brouillon vide",
-  "viewer.draftEmptyDescription": "Les clients IA connectés via MCP peuvent pousser des dessins PDF 2D directement vers ce brouillon, ou vous pouvez joindre un PDF 2D manuellement."
+  "viewer.draftEmptyDescription": "Les clients IA connectés via MCP peuvent pousser des dessins PDF 2D directement vers ce brouillon, ou vous pouvez joindre un PDF 2D manuellement.",
+  "drawings.official2d3dImmutableTooltip": "Les versions officielles ne peuvent pas remplacer ni supprimer les fichiers 2D/3D. Créez d’abord une copie brouillon.",
+  "drawings.promoteModalTitle": "Promouvoir le brouillon en officiel",
+  "drawings.promoteModalDescription": "Saisissez un numéro de version officiel valide. La promotion verrouille les fichiers 2D et 3D (les modifications futures nécessitent une copie brouillon) et ne crée pas d’Annotset automatiquement.",
+  "drawings.promoteVersionLabel": "Version officielle",
+  "drawings.promoteVersionPlaceholder": "ex. Rev C ou 1.0",
+  "drawings.promoteVersionRequired": "Un numéro de version non vide est requis.",
+  "drawings.promoteVersionDuplicate": "Ce numéro de version existe déjà dans cette pièce.",
+  "drawings.promoteConfirmButton": "Promouvoir en officiel",
+  "geometry.modelViewsTitle": "Vues du modèle",
+  "geometry.annotsetViewsTitle": "Vues Annotset",
+  "geometry.noAnnotsetViews": "Aucune vue Annotset pour le moment",
+  "geometry.addFromModelViews": "Ajouter depuis les vues du modèle",
+  "geometry.annotsetViewsLockedHint": "Verrouillé avec cet Annotset"
 }
