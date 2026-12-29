@@ -1455,8 +1455,6 @@ export default function App() {
   projectRef.current = project;
   const activeDrawingIdRef = useRef(activeDrawingId);
   activeDrawingIdRef.current = activeDrawingId;
-  const activePartIdRef = useRef(activePartId);
-  activePartIdRef.current = activePartId;
 
   useEffect(() => {
     if (isSubWindow) return;
