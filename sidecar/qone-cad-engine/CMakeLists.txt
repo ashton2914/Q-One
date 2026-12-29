@@ -12,6 +12,10 @@ add_executable(qone-cad-engine
 
 target_include_directories(qone-cad-engine PRIVATE ${OpenCASCADE_INCLUDE_DIR})
 
+if(MSVC)
+  target_compile_definitions(qone-cad-engine PRIVATE NOMINMAX _USE_MATH_DEFINES)
+endif()
+
 set(OCCT_CANDIDATE_LIBS
   TKernel
   TKMath

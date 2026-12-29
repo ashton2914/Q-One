@@ -90,12 +90,14 @@ if (isMac) {
   console.log(`[bundle-cad-engine] Bundled ${binName} + ${visited.size} dylibs into ${OUT_DIR}`);
 } else if (isWin) {
   const occtBinDir = process.env.OCCT_BIN_DIR;
+  let dllCount = 0;
   if (occtBinDir && fs.existsSync(occtBinDir)) {
     for (const entry of fs.readdirSync(occtBinDir)) {
       if (entry.toLowerCase().endsWith(".dll")) {
         fs.copyFileSync(path.join(occtBinDir, entry), path.join(OUT_DIR, entry));
+        dllCount++;
       }
     }
   }
-  console.log(`[bundle-cad-engine] Bundled ${binName} into ${OUT_DIR}`);
+  console.log(`[bundle-cad-engine] Bundled ${binName} + ${dllCount} dlls into ${OUT_DIR}`);
 }
