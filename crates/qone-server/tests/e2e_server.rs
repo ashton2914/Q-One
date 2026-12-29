@@ -1648,6 +1648,134 @@ async fn initial_admin_web_setup_bootstrap_and_lockout() {
     assert_eq!(me_res["result"]["username"], "rootadmin");
 }
 
+#[tokio::test]
+async fn initial_setup_restore_from_backup_and_lockout() {
+    // 1. Server A: create admin, project, and backup
+    let dir_a = tempdir().unwrap();
+    let cfg_a = load_or_init_config(&dir_a.path().join("config.json"), dir_a.path()).unwrap();
+    let (id_key_a, fp_a) = load_or_create_identity_key(dir_a.path()).unwrap();
+    let db_a = Db::open(dir_a.path()).unwrap();
+    let state_a = Arc::new(ServerState::new(cfg_a, id_key_a, db_a));
+    let app_a = build_router(state_a);
+
+    let listener_a = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let addr_a = listener_a.local_addr().unwrap();
+    tokio::spawn(async move {
+        axum::serve(listener_a, app_a).await.unwrap();
+    });
+    let base_url_a = format!("http://{addr_a}");
+
+    let (mut client_a, _) = E2eeTestClient::connect(&base_url_a, Some(&fp_a)).await;
+    let (st, setup_a) = client_a
+        .call(
+            "admin.setup",
+            json!({ "username": "root", "displayName": "Root", "password": "RootPassword123!" }),
+        )
+        .await;
+    assert_eq!(st, 200);
+    client_a.auth_token = Some(setup_a["result"]["token"].as_str().unwrap().to_string());
+
+    let (st, proj_res) = client_a
+        .call("project.create", json!({ "name": "Restored Project" }))
+        .await;
+    assert_eq!(st, 200);
+    let _pid = proj_res["result"]["projectId"].as_str().unwrap();
+
+    let (st, bk_res) = client_a.call("admin.backup.create", json!({})).await;
+    assert_eq!(st, 200);
+    let bk_filename = bk_res["result"]["filename"].as_str().unwrap();
+    let bk_bytes = std::fs::read(dir_a.path().join("backups").join(bk_filename)).unwrap();
+
+    // 2. Server B: fresh server with no admin yet
+    let dir_b = tempdir().unwrap();
+    let cfg_b = load_or_init_config(&dir_b.path().join("config.json"), dir_b.path()).unwrap();
+    let (id_key_b, fp_b) = load_or_create_identity_key(dir_b.path()).unwrap();
+    let db_b = Db::open(dir_b.path()).unwrap();
+    let state_b = Arc::new(ServerState::new(cfg_b, id_key_b, db_b));
+    let app_b = build_router(state_b);
+
+    let listener_b = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let addr_b = listener_b.local_addr().unwrap();
+    tokio::spawn(async move {
+        axum::serve(listener_b, app_b).await.unwrap();
+    });
+    let base_url_b = format!("http://{addr_b}");
+
+    let (mut client_b, _) = E2eeTestClient::connect(&base_url_b, Some(&fp_b)).await;
+    let (st, info_before) = client_b.call("server.info", json!({})).await;
+    assert_eq!(st, 200);
+    assert_eq!(info_before["result"]["hasAdmin"], false);
+
+    // 3. Upload backup in chunks via admin.setup.restoreUpload*
+    let (st, init_res) = client_b.call("admin.setup.restoreUploadInit", json!({})).await;
+    assert_eq!(st, 200);
+    let upload_id = init_res["result"]["uploadId"].as_str().unwrap().to_string();
+
+    for chunk in bk_bytes.chunks(4096) {
+        let (st, ch_res) = client_b
+            .call(
+                "admin.setup.restoreUploadChunk",
+                json!({
+                    "uploadId": upload_id,
+                    "chunkBase64": B64.encode(chunk),
+                }),
+            )
+            .await;
+        assert_eq!(st, 200);
+        assert!(ch_res["result"]["receivedBytes"].as_u64().unwrap() > 0);
+    }
+
+    let (st, fin_res) = client_b
+        .call("admin.setup.restoreUploadFinish", json!({ "uploadId": upload_id }))
+        .await;
+    assert_eq!(st, 200);
+    assert_eq!(fin_res["result"]["ok"], true);
+
+    // 4. Subsequent admin.setup & restoreUploadInit calls are rejected with 403
+    let (st, _) = client_b
+        .call(
+            "admin.setup",
+            json!({ "username": "attacker", "password": "OtherPassword123!" }),
+        )
+        .await;
+    assert_eq!(st, 403);
+    let (st, _) = client_b.call("admin.setup.restoreUploadInit", json!({})).await;
+    assert_eq!(st, 403);
+
+    // 5. server.info now reports hasAdmin: true and serverLocked: true
+    let (st, info_after) = client_b.call("server.info", json!({})).await;
+    assert_eq!(st, 200);
+    assert_eq!(info_after["result"]["hasAdmin"], true);
+    assert_eq!(info_after["result"]["serverLocked"], true);
+
+    // 6. Unlock and login with restored root password, verify Restored Project exists
+    let (st, _) = client_b
+        .call(
+            "admin.unlock",
+            json!({ "username": "root", "password": "RootPassword123!" }),
+        )
+        .await;
+    assert_eq!(st, 200);
+    let (st, login_b) = client_b
+        .call(
+            "auth.login",
+            json!({ "username": "root", "password": "RootPassword123!" }),
+        )
+        .await;
+    assert_eq!(st, 200);
+    client_b.auth_token = Some(login_b["result"]["token"].as_str().unwrap().to_string());
+
+    let (st, plist) = client_b.call("project.list", json!({})).await;
+    assert_eq!(st, 200);
+    let names: Vec<&str> = plist["result"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|p| p["name"].as_str().unwrap())
+        .collect();
+    assert!(names.contains(&"Restored Project"));
+}
+
 
 #[tokio::test]
 async fn resource_collaboration_annotset_mtd_measurement_e2e() {

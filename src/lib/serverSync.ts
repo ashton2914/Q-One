@@ -409,3 +409,41 @@ export function applyRemoteUnitUpdate(
   }
   return project;
 }
+
+export interface InFlightUnitCommit {
+  unitKey: string;
+  expectedVersion: number;
+}
+
+export type RemoteUnitEventAction = "apply" | "ack_only" | "ignore";
+
+/**
+ * Classifies an incoming WebSocket `unitUpdated` event to prevent self-echoes
+ * (from the current client's own commits) from overwriting newer local edits.
+ */
+export function classifyRemoteUnitEvent({
+  unitKey,
+  newVersion,
+  isDelete,
+  knownVersion,
+  inFlightCommit,
+}: {
+  unitKey: string;
+  newVersion: number;
+  isDelete: boolean;
+  knownVersion: number;
+  inFlightCommit: InFlightUnitCommit | null;
+}): RemoteUnitEventAction {
+  if (!isDelete && newVersion <= knownVersion) {
+    return "ignore";
+  }
+  if (
+    !isDelete &&
+    inFlightCommit &&
+    inFlightCommit.unitKey === unitKey &&
+    inFlightCommit.expectedVersion === newVersion
+  ) {
+    return "ack_only";
+  }
+  return "apply";
+}

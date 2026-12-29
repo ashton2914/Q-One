@@ -74,6 +74,11 @@ export async function probeServerConnectionStatus(
   }
 }
 
+export function invalidateServerClientCache(serverId: string): void {
+  clientPool.delete(serverId);
+  sessionCache.delete(serverId);
+}
+
 export async function connectAndResolveRemoteProject(
   conn: SavedServerConnection,
   projectId: string,
@@ -91,7 +96,7 @@ export async function connectAndResolveRemoteProject(
       info = cached.serverInfo;
       loggedUser = meRes.result;
     } else {
-      sessionCache.delete(conn.id);
+      invalidateServerClientCache(conn.id);
     }
   }
 
@@ -1055,55 +1060,83 @@ export function ServerConnectModal({
         )}
       </div>
 
-      <Modal
+      <ServerFingerprintMismatchModal
         open={Boolean(pendingFingerprintMismatch)}
+        expectedFingerprint={pendingFingerprintMismatch?.expectedFingerprint ?? ""}
+        actualFingerprint={pendingFingerprintMismatch?.actualFingerprint ?? ""}
+        busy={busy}
         onClose={() => setPendingFingerprintMismatch(null)}
-        title={t("server.fingerprintChangedTitle")}
-        icon={<ShieldAlert className="h-4 w-4 text-accent-warning" />}
-        size="md"
-      >
-        {pendingFingerprintMismatch && (
-          <div className="space-y-3 p-4">
-            <p className="text-xs text-ink-secondary">
-              {t("server.fingerprintChangedPrompt")}
-            </p>
-            <div className="space-y-1">
-              <div className="text-[11px] font-medium text-ink-muted">
-                {t("server.previousFingerprint")}
-              </div>
-              <div className="rounded-md border border-border-subtle bg-surface-chrome p-2.5 font-mono text-[11px] text-ink-muted break-all">
-                {pendingFingerprintMismatch.expectedFingerprint}
-              </div>
+        onConfirm={() => void handleTrustNewFingerprint()}
+      />
+    </Modal>
+  );
+}
+
+export function ServerFingerprintMismatchModal({
+  open,
+  expectedFingerprint,
+  actualFingerprint,
+  busy = false,
+  onClose,
+  onConfirm,
+}: {
+  open: boolean;
+  expectedFingerprint: string;
+  actualFingerprint: string;
+  busy?: boolean;
+  onClose: () => void;
+  onConfirm: () => void;
+}) {
+  const { t } = useI18n();
+  return (
+    <Modal
+      open={open}
+      onClose={onClose}
+      title={t("server.fingerprintChangedTitle")}
+      icon={<ShieldAlert className="h-4 w-4 text-accent-warning" />}
+      size="md"
+    >
+      {open && (
+        <div className="space-y-3 p-4">
+          <p className="text-xs text-ink-secondary">
+            {t("server.fingerprintChangedPrompt")}
+          </p>
+          <div className="space-y-1">
+            <div className="text-[11px] font-medium text-ink-muted">
+              {t("server.previousFingerprint")}
             </div>
-            <div className="space-y-1">
-              <div className="text-[11px] font-medium text-accent-warning">
-                {t("server.newFingerprint")}
-              </div>
-              <div className="rounded-md border border-accent-warning/30 bg-accent-warning/10 p-2.5 font-mono text-[11px] text-ink-primary break-all">
-                {pendingFingerprintMismatch.actualFingerprint}
-              </div>
-            </div>
-            <div className="flex justify-end gap-2 pt-1">
-              <Button
-                type="button"
-                variant="secondary"
-                onClick={() => setPendingFingerprintMismatch(null)}
-              >
-                {t("common.cancel")}
-              </Button>
-              <Button
-                type="button"
-                variant="primary"
-                disabled={busy}
-                onClick={() => void handleTrustNewFingerprint()}
-              >
-                <Check className="h-3.5 w-3.5" />
-                {t("server.trustNewFingerprint")}
-              </Button>
+            <div className="rounded-md border border-border-subtle bg-surface-chrome p-2.5 font-mono text-[11px] text-ink-muted break-all">
+              {expectedFingerprint}
             </div>
           </div>
-        )}
-      </Modal>
+          <div className="space-y-1">
+            <div className="text-[11px] font-medium text-accent-warning">
+              {t("server.newFingerprint")}
+            </div>
+            <div className="rounded-md border border-accent-warning/30 bg-accent-warning/10 p-2.5 font-mono text-[11px] text-ink-primary break-all">
+              {actualFingerprint}
+            </div>
+          </div>
+          <div className="flex justify-end gap-2 pt-1">
+            <Button
+              type="button"
+              variant="secondary"
+              onClick={onClose}
+            >
+              {t("common.cancel")}
+            </Button>
+            <Button
+              type="button"
+              variant="primary"
+              disabled={busy}
+              onClick={onConfirm}
+            >
+              <Check className="h-3.5 w-3.5" />
+              {t("server.trustNewFingerprint")}
+            </Button>
+          </div>
+        </div>
+      )}
     </Modal>
   );
 }
