@@ -237,6 +237,7 @@ pub fn run() {
             mcp::apply_mcp_settings,
             mcp::complete_mcp_render_request,
             mcp::ack_capture_draft_viewport,
+            mcp::ack_clone_drawing_to_draft,
             releases::fetch_github_releases,
             updater::get_update_state,
             updater::check_for_updates,

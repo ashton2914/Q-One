@@ -1,7 +1,7 @@
 use crate::mcp::drafts::{
     apply_draft_model3d_attachment, draft_updated_kind_for_tool,
     prepare_capture_draft_viewport_request, CaptureDraftViewportRequest,
-    CaptureDraftViewportResult, DraftUpdatedEventPayload,
+    CaptureDraftViewportResult, CloneDrawingToDraftRequest, DraftUpdatedEventPayload,
 };
 use crate::mcp::grid::format_marker_location;
 use crate::mcp::protocol::{handle_jsonrpc_message_multi, JsonRpcOutcome};
@@ -11,7 +11,9 @@ use crate::mcp::tools::{
 };
 use crate::mcp::validation::McpCreatedAnnotsetPayload;
 use crate::mcp::McpWindowProjectEntry;
-use crate::project::{get_drawing_bytes_inner, DrawingStatus, Model3dAttachment, WindowStateMap};
+use crate::project::{
+    get_drawing_bytes_inner, DrawingEntry, DrawingStatus, Model3dAttachment, WindowStateMap,
+};
 use crate::settings::McpSettings;
 use axum::body::Bytes;
 use axum::extract::State;
@@ -58,11 +60,17 @@ pub type DraftModel3dHook =
 
 pub type DraftUpdatedHook = Arc<dyn Fn(String, DraftUpdatedEventPayload) + Send + Sync>;
 
+pub type CloneDraftFuture =
+    Pin<Box<dyn Future<Output = Result<DrawingEntry, String>> + Send>>;
+pub type CloneDraftHook =
+    Arc<dyn Fn(String, CloneDrawingToDraftRequest) -> CloneDraftFuture + Send + Sync>;
+
 #[derive(Clone, Default)]
 pub struct DraftServerHooks {
     pub on_capture_draft_viewport: Option<CaptureDraftViewportHook>,
     pub on_ingest_draft_model3d: Option<DraftModel3dHook>,
     pub on_draft_updated: Option<DraftUpdatedHook>,
+    pub on_clone_drawing_to_draft: Option<CloneDraftHook>,
     pub geometry_cache_root: Option<std::path::PathBuf>,
 }
 
@@ -505,6 +513,126 @@ async fn handle_post_mcp(
                         } else {
                             json!({
                                 "content": [{ "type": "text", "text": "Viewport capture hook is not configured." }],
+                                "isError": true
+                            })
+                        }
+                    }
+                };
+
+                let mut resp = (
+                    StatusCode::OK,
+                    axum::Json(json!({
+                        "jsonrpc": "2.0",
+                        "id": id,
+                        "result": result_val
+                    })),
+                )
+                    .into_response();
+                attach_cors_headers(&mut resp, origin.as_deref());
+                return resp;
+            }
+
+            if tool_name == "clone_drawing_to_draft" {
+                let source_drawing_id = args
+                    .get("sourceDrawingId")
+                    .and_then(|v| v.as_str())
+                    .map(str::trim)
+                    .unwrap_or("")
+                    .to_string();
+                let version = args
+                    .get("version")
+                    .and_then(|v| v.as_str())
+                    .map(str::trim)
+                    .filter(|s| !s.is_empty())
+                    .map(str::to_string);
+
+                let precheck = if source_drawing_id.is_empty() {
+                    Err("Missing required string 'sourceDrawingId'".to_string())
+                } else {
+                    let proj_guard = match state.projects.read() {
+                        Ok(g) => g,
+                        Err(_) => {
+                            let mut resp = (
+                                StatusCode::INTERNAL_SERVER_ERROR,
+                                axum::Json(json!({ "error": "Internal state lock poisoned" })),
+                            )
+                                .into_response();
+                            attach_cors_headers(&mut resp, origin.as_deref());
+                            return resp;
+                        }
+                    };
+                    match resolve_target_window_label(&proj_guard, &args) {
+                        Ok(label) => match proj_guard.get(&label) {
+                            Some(entry) => {
+                                if entry.project.drawings.iter().any(|d| d.id == source_drawing_id) {
+                                    Ok(label)
+                                } else {
+                                    Err(format!(
+                                        "Source drawing '{source_drawing_id}' not found in the currently open project."
+                                    ))
+                                }
+                            }
+                            None => Err("No project is currently open in Q-One.".to_string()),
+                        },
+                        Err(msg) => Err(msg),
+                    }
+                };
+
+                let result_val = match precheck {
+                    Err(msg) => json!({
+                        "content": [{ "type": "text", "text": msg }],
+                        "isError": true
+                    }),
+                    Ok(window_label) => {
+                        if let Some(ref hook) = state.draft_hooks.on_clone_drawing_to_draft {
+                            let req = CloneDrawingToDraftRequest {
+                                request_id: uuid::Uuid::new_v4().to_string(),
+                                source_drawing_id: source_drawing_id.clone(),
+                                version,
+                            };
+                            match hook(window_label.clone(), req).await {
+                                Ok(cloned) => {
+                                    let new_id = cloned.id.clone();
+                                    let cloned_version = cloned.version.clone();
+                                    let has_model3d = cloned.model3d.is_some();
+                                    let page_count = cloned.page_count;
+                                    if let Ok(mut proj_guard) = state.projects.write() {
+                                        if let Some(entry) = proj_guard.get_mut(&window_label) {
+                                            if !entry.project.drawings.iter().any(|d| d.id == new_id) {
+                                                entry.project.drawings.push(cloned);
+                                            }
+                                            for part in &mut entry.project.parts {
+                                                if part.drawing_ids.iter().any(|id| id == &source_drawing_id)
+                                                    && !part.drawing_ids.iter().any(|id| id == &new_id)
+                                                {
+                                                    part.drawing_ids.push(new_id.clone());
+                                                }
+                                            }
+                                        }
+                                    }
+                                    let text = serde_json::to_string_pretty(&json!({
+                                        "ok": true,
+                                        "drawingId": new_id,
+                                        "version": cloned_version,
+                                        "status": "draft",
+                                        "sourceDrawingId": source_drawing_id,
+                                        "hasModel3d": has_model3d,
+                                        "pageCount": page_count,
+                                    }))
+                                    .unwrap_or_else(|_| "{}".to_string());
+                                    json!({
+                                        "content": [{ "type": "text", "text": text }],
+                                        "isError": false
+                                    })
+                                }
+                                Err(err) => json!({
+                                    "content": [{ "type": "text", "text": err }],
+                                    "isError": true
+                                }),
+                            }
+                        } else {
+                            json!({
+                                "content": [{ "type": "text", "text": "Clone draft hook is not configured." }],
                                 "isError": true
                             })
                         }

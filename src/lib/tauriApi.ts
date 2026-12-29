@@ -1143,6 +1143,18 @@ export async function ackCaptureDraftViewport(payload: {
   }
 }
 
+export async function ackCloneDrawingToDraft(payload: {
+  requestId: string;
+  drawing?: DrawingEntry;
+  error?: string;
+}): Promise<void> {
+  try {
+    await invoke<void>("ack_clone_drawing_to_draft", { payload });
+  } catch {
+    // Ignore outside Tauri runtime
+  }
+}
+
 const GITHUB_RELEASES_API =
   "https://api.github.com/repos/ashton2914/Q-One/releases?per_page=25";
 

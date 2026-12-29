@@ -33,6 +33,15 @@ pub struct CaptureDraftViewportResult {
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
+pub struct CloneDrawingToDraftRequest {
+    pub request_id: String,
+    pub source_drawing_id: String,
+    #[serde(default)]
+    pub version: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
 pub struct DraftUpdatedEventPayload {
     pub project_id: String,
     pub drawing_id: String,
@@ -199,6 +208,20 @@ pub fn draft_tool_definitions() -> Vec<Value> {
                     "outputPath": { "type": "string" }
                 },
                 "required": ["drawingId"]
+            }
+        }),
+        json!({
+            "name": "clone_drawing_to_draft",
+            "description": "Clone an existing Official (or Draft) drawing version into a new Draft copy with an optional version label, preserving 2D PDF, 3D model, and draftWorkspace while stripping annotsets.",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "projectId": { "type": "string" },
+                    "windowLabel": { "type": "string" },
+                    "sourceDrawingId": { "type": "string" },
+                    "version": { "type": "string" }
+                },
+                "required": ["sourceDrawingId"]
             }
         }),
     ]
@@ -611,6 +634,41 @@ pub fn execute_draft_tool(
     args: Value,
 ) -> Option<Result<Value, String>> {
     match name {
+        "clone_drawing_to_draft" => {
+            let source_id = args
+                .get("sourceDrawingId")
+                .and_then(|v| v.as_str())
+                .map(str::trim)
+                .unwrap_or("");
+            if source_id.is_empty() {
+                return Some(Err("Missing required string 'sourceDrawingId'".to_string()));
+            }
+            let version = args.get("version").and_then(|v| v.as_str());
+            let actor = args.get("actor").and_then(|v| v.as_str()).or(Some("ai"));
+            Some(
+                crate::project::clone_drawing_to_draft_inner(project, win_state, source_id, version, actor)
+                    .map(|cloned| {
+                        let new_id = cloned.id.clone();
+                        project.drawings.push(cloned.clone());
+                        for part in &mut project.parts {
+                            if part.drawing_ids.iter().any(|id| id == source_id)
+                                && !part.drawing_ids.iter().any(|id| id == &new_id)
+                            {
+                                part.drawing_ids.push(new_id.clone());
+                            }
+                        }
+                        json!({
+                            "ok": true,
+                            "drawingId": new_id,
+                            "version": cloned.version,
+                            "status": "draft",
+                            "sourceDrawingId": source_id,
+                            "hasModel3d": cloned.model3d.is_some(),
+                            "pageCount": cloned.page_count,
+                        })
+                    }),
+            )
+        }
         "export_draft_model3d" => {
             let drawing_id = args
                 .get("drawingId")
@@ -1319,5 +1377,37 @@ mod tests {
         assert_eq!(res["ok"], true);
         assert_eq!(res["format"], "step");
         assert_eq!(std::fs::read(&out_step).unwrap(), step_bytes);
+    }
+
+    #[test]
+    fn clone_drawing_to_draft_creates_draft_with_custom_version_and_strips_annotsets() {
+        let mut proj = sample_draft_project();
+        let win_state = WindowProjectState::default();
+        win_state
+            .drawings
+            .lock()
+            .unwrap()
+            .insert("drw-official".to_string(), b"%PDF-1.4\n%%EOF\n".to_vec());
+
+        let res = execute_draft_tool(
+            &mut proj,
+            Some(&win_state),
+            "clone_drawing_to_draft",
+            json!({
+                "sourceDrawingId": "drw-official",
+                "version": "Rev B-Gear-Draft"
+            }),
+        )
+        .expect("clone_drawing_to_draft must be handled")
+        .expect("clone_drawing_to_draft should succeed");
+
+        assert_eq!(res["ok"], true);
+        assert_eq!(res["version"], "Rev B-Gear-Draft");
+        assert_eq!(res["status"], "draft");
+        let new_id = res["drawingId"].as_str().unwrap();
+        let cloned = proj.drawings.iter().find(|d| d.id == new_id).unwrap();
+        assert_eq!(cloned.status, DrawingStatus::Draft);
+        assert!(cloned.annotsets.is_empty());
+        assert!(proj.parts[0].drawing_ids.contains(&new_id.to_string()));
     }
 }

@@ -8,16 +8,17 @@ pub mod validation;
 
 use crate::geometry::ingest_model3d_for_drawing;
 use crate::mcp::drafts::{
-    CaptureDraftViewportRequest, CaptureDraftViewportResult, DraftUpdatedEventPayload,
+    CaptureDraftViewportRequest, CaptureDraftViewportResult, CloneDrawingToDraftRequest,
+    DraftUpdatedEventPayload,
 };
 use crate::mcp::server::{
     format_endpoint_url, start_mcp_http_server_with_hooks, CaptureDraftViewportHook,
-    DraftModel3dHook, DraftServerHooks, DraftUpdatedHook, McpServerStatus, PageRenderHook,
-    RunningMcpServer,
+    CloneDraftHook, DraftModel3dHook, DraftServerHooks, DraftUpdatedHook, McpServerStatus,
+    PageRenderHook, RunningMcpServer,
 };
 use crate::mcp::tools::{RenderPageRequest, RenderPageResult};
 use crate::mcp::validation::McpCreatedAnnotsetPayload;
-use crate::project::{ProjectData, WindowStateMap};
+use crate::project::{DrawingEntry, ProjectData, WindowStateMap};
 use crate::settings::{load_app_settings, save_app_settings, McpSettings};
 use serde::Deserialize;
 use serde_json::json;
@@ -29,6 +30,7 @@ pub const MCP_ANNOTSET_CREATED_EVENT: &str = "mcp://annotset-created";
 pub const MCP_RENDER_PAGE_REQUEST_EVENT: &str = "mcp://render-page-request";
 pub const MCP_DRAFT_UPDATED_EVENT: &str = "mcp://draft-updated";
 pub const MCP_CAPTURE_DRAFT_VIEWPORT_REQUEST_EVENT: &str = "mcp://capture-draft-viewport-request";
+pub const MCP_CLONE_DRAWING_TO_DRAFT_REQUEST_EVENT: &str = "mcp://clone-drawing-to-draft-request";
 
 #[derive(Debug, Clone)]
 pub struct McpWindowProjectEntry {
@@ -48,6 +50,8 @@ type PendingRenderMap =
 type PendingDraftCaptureMap = Arc<
     Mutex<HashMap<String, tokio::sync::oneshot::Sender<Result<CaptureDraftViewportResult, String>>>>,
 >;
+type PendingDraftCloneMap =
+    Arc<Mutex<HashMap<String, tokio::sync::oneshot::Sender<Result<DrawingEntry, String>>>>>;
 type PendingAnnotsetAckMap =
     Arc<Mutex<HashMap<String, tokio::sync::oneshot::Sender<Result<(), String>>>>>;
 
@@ -58,6 +62,7 @@ pub struct McpState {
     pending_annotset_acks: PendingAnnotsetAckMap,
     pending_renders: PendingRenderMap,
     pending_draft_captures: PendingDraftCaptureMap,
+    pending_draft_clones: PendingDraftCloneMap,
     runtime: Mutex<McpRuntime>,
     reconfigure_lock: tokio::sync::Mutex<()>,
 }
@@ -77,6 +82,7 @@ impl McpState {
             pending_annotset_acks: Arc::new(Mutex::new(HashMap::new())),
             pending_renders: Arc::new(Mutex::new(HashMap::new())),
             pending_draft_captures: Arc::new(Mutex::new(HashMap::new())),
+            pending_draft_clones: Arc::new(Mutex::new(HashMap::new())),
             runtime: Mutex::new(McpRuntime {
                 settings: McpSettings::default(),
                 running: None,
@@ -648,10 +654,49 @@ impl McpState {
                     let _ = updated_app.emit_to(&window_label, MCP_DRAFT_UPDATED_EVENT, payload);
                 });
 
+            let clone_app = app.clone();
+            let pending_clones_ref = self.pending_draft_clones.clone();
+            let clone_hook: CloneDraftHook =
+                Arc::new(move |window_label: String, req: CloneDrawingToDraftRequest| {
+                    let app_for_req = clone_app.clone();
+                    let pending_map = pending_clones_ref.clone();
+                    Box::pin(async move {
+                        let req_id = req.request_id.clone();
+                        let (tx, rx) = tokio::sync::oneshot::channel();
+                        {
+                            let mut guard = pending_map
+                                .lock()
+                                .map_err(|_| "Draft clone queue lock poisoned".to_string())?;
+                            guard.insert(req_id.clone(), tx);
+                        }
+                        if let Err(e) = app_for_req.emit_to(
+                            &window_label,
+                            MCP_CLONE_DRAWING_TO_DRAFT_REQUEST_EVENT,
+                            req,
+                        ) {
+                            if let Ok(mut guard) = pending_map.lock() {
+                                guard.remove(&req_id);
+                            }
+                            return Err(format!("Failed to dispatch draft clone request: {e}"));
+                        }
+                        match tokio::time::timeout(std::time::Duration::from_secs(60), rx).await {
+                            Ok(Ok(result)) => result,
+                            Ok(Err(_)) => Err("Draft clone request was cancelled.".to_string()),
+                            Err(_) => {
+                                if let Ok(mut guard) = pending_map.lock() {
+                                    guard.remove(&req_id);
+                                }
+                                Err("Timed out waiting for Q-One UI to clone draft (60s). Ensure Q-One window is open.".to_string())
+                            }
+                        }
+                    })
+                });
+
             let draft_hooks = DraftServerHooks {
                 on_capture_draft_viewport: Some(capture_hook),
                 on_ingest_draft_model3d: Some(model3d_hook),
                 on_draft_updated: Some(draft_updated_hook),
+                on_clone_drawing_to_draft: Some(clone_hook),
                 geometry_cache_root: crate::geometry::app_geometry_cache_root(&app).ok(),
             };
 
@@ -821,6 +866,39 @@ pub fn ack_capture_draft_viewport(
             })
         } else {
             Err("Frontend viewport capture completed without PNG data.".to_string())
+        };
+        let _ = sender.send(res);
+    }
+    Ok(())
+}
+
+#[derive(Debug, Clone, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct AckCloneDrawingToDraftPayload {
+    pub request_id: String,
+    pub drawing: Option<DrawingEntry>,
+    pub error: Option<String>,
+}
+
+#[tauri::command]
+pub fn ack_clone_drawing_to_draft(
+    payload: AckCloneDrawingToDraftPayload,
+    state: tauri::State<'_, McpState>,
+) -> Result<(), String> {
+    let tx = {
+        let mut guard = state
+            .pending_draft_clones
+            .lock()
+            .map_err(|_| "Draft clone queue lock poisoned.".to_string())?;
+        guard.remove(&payload.request_id)
+    };
+    if let Some(sender) = tx {
+        let res = if let Some(err) = payload.error {
+            Err(err)
+        } else if let Some(drawing) = payload.drawing {
+            Ok(drawing)
+        } else {
+            Err("Frontend draft clone completed without DrawingEntry payload.".to_string())
         };
         let _ = sender.send(res);
     }

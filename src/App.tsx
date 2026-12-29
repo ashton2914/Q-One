@@ -293,6 +293,7 @@ import {
   applyUiZoom,
   applyWindowBounds,
   ackCaptureDraftViewport,
+  ackCloneDrawingToDraft,
   clearDrawings,
   clearProjectPassword,
   cloneDrawingToDraft,
@@ -1423,6 +1424,7 @@ export default function App() {
     if (isSubWindow) return;
     let unlistenUpdated: (() => void) | null = null;
     let unlistenCapture: (() => void) | null = null;
+    let unlistenClone: (() => void) | null = null;
     let disposed = false;
 
     try {
@@ -1529,6 +1531,38 @@ export default function App() {
         .catch(() => {
           // Ignore outside Tauri runtime
         });
+
+      void getCurrentWindow()
+        .listen<{
+          requestId: string;
+          sourceDrawingId: string;
+          version?: string | null;
+        }>("mcp://clone-drawing-to-draft-request", async (event) => {
+          const req = event.payload;
+          if (!req?.requestId || !req?.sourceDrawingId) return;
+          try {
+            const cloned = await cloneToDraftRef.current(
+              req.sourceDrawingId,
+              req.version ?? undefined,
+            );
+            await ackCloneDrawingToDraft({
+              requestId: req.requestId,
+              drawing: cloned,
+            });
+          } catch (err) {
+            await ackCloneDrawingToDraft({
+              requestId: req.requestId,
+              error: err instanceof Error ? err.message : String(err),
+            });
+          }
+        })
+        .then((fn) => {
+          if (disposed) fn();
+          else unlistenClone = fn;
+        })
+        .catch(() => {
+          // Ignore outside Tauri runtime
+        });
     } catch {
       // Ignore outside Tauri runtime
     }
@@ -1537,6 +1571,7 @@ export default function App() {
       disposed = true;
       if (unlistenUpdated) unlistenUpdated();
       if (unlistenCapture) unlistenCapture();
+      if (unlistenClone) unlistenClone();
     };
   }, [isSubWindow, markDirty]);
 
@@ -3849,140 +3884,160 @@ export default function App() {
     }
   }, [project, activePartId, remoteSession, canEditDrawings, markDirty, showStatus]);
 
-  const handleCloneToDraft = useCallback(
-    async (sourceDrawingId: string) => {
-      if (!project) return;
+  const cloneDrawingToDraftWithVersion = useCallback(
+    async (
+      sourceDrawingId: string,
+      customVersion?: string,
+    ): Promise<DrawingEntry> => {
+      if (!project) {
+        throw new Error("No project is currently open.");
+      }
       const source = project.drawings.find((d) => d.id === sourceDrawingId);
-      if (!source) return;
-      try {
-        const actor = remoteSession?.user.username ?? null;
-        const permission = remoteSession
-          ? {
-              isMember: true,
-              isProjectAdmin: remoteSession.user.isServerAdmin,
-              isPartDrawingAdmin: canEditDrawings,
-            }
-          : null;
-        let nextProject: ProjectData;
-        let cloned: DrawingEntry;
-        if (isTauriRuntime() && !remoteSession) {
-          const res = await cloneDrawingToDraft({
-            project,
-            sourceDrawingId,
-            actor,
-            permission,
-          });
-          nextProject = res.project;
-          cloned = res.drawing;
-        } else {
-          const nowIso = new Date().toISOString();
-          const newId = `drw-${crypto.randomUUID()}`;
-          cloned = cloneOfficialToDraftLocal({
-            source,
-            newId,
-            version: source.version?.trim()
-              ? `${source.version} (Draft)`
-              : "Draft",
-            createdBy: actor ?? undefined,
-            nowIso,
-          });
-          nextProject = {
-            ...project,
-            drawings: [...project.drawings, cloned],
-            parts: project.parts.map((p) =>
-              p.drawingIds.includes(sourceDrawingId)
-                ? { ...p, drawingIds: [...p.drawingIds, newId] }
-                : p,
-            ),
-            updatedAt: nowIso,
-          };
-          if (remoteSession) {
-            const pid = remoteSession.projectSummary.id;
-            const ownerPartId =
-              project.parts.find((p) => p.drawingIds.includes(sourceDrawingId))
-                ?.id ??
-              activePartId ??
-              undefined;
-            const transfers = collectRemoteCloneBlobTransfers(source, cloned);
-            for (const transfer of transfers) {
-              let bytes: Uint8Array;
-              if (transfer.kind === "pdf") {
-                bytes = await getDrawingBytes(source.id);
-                setRemoteCachedDrawingBytes(cloned.id, bytes);
-              } else {
-                const getRes = await remoteSession.client.call<{
-                  bytesBase64: string;
-                }>("project.getBlob", {
-                  projectId: pid,
-                  archivePath: transfer.sourcePath,
-                });
-                if (getRes.status !== 200 || !getRes.result) {
-                  throw new Error(
-                    getRes.error ??
-                      `Failed to fetch blob '${transfer.sourcePath}' for Draft copy.`,
-                  );
-                }
-                bytes = fromBase64(getRes.result.bytesBase64);
-                if (transfer.kind === "model3d" && cloned.model3d) {
-                  await cacheDrawingModel3dBlob(
-                    cloned.id,
-                    transfer.targetPath,
-                    cloned.model3d.sha256,
-                    bytes,
-                  );
-                } else if (transfer.kind === "qmesh" && cloned.model3d) {
-                  await cacheDrawingModel3dQmeshBlob(
-                    cloned.id,
-                    transfer.targetPath,
-                    cloned.model3d.sha256,
-                    bytes,
-                  );
-                }
-              }
-              const putRes = await remoteSession.client.call("project.putBlob", {
+      if (!source) {
+        throw new Error(`Source drawing '${sourceDrawingId}' not found.`);
+      }
+      const trimmedVersion = customVersion?.trim() || undefined;
+      const actor = remoteSession?.user.username ?? null;
+      const permission = remoteSession
+        ? {
+            isMember: true,
+            isProjectAdmin: remoteSession.user.isServerAdmin,
+            isPartDrawingAdmin: canEditDrawings,
+          }
+        : null;
+      let nextProject: ProjectData;
+      let cloned: DrawingEntry;
+      if (isTauriRuntime() && !remoteSession) {
+        const res = await cloneDrawingToDraft({
+          project,
+          sourceDrawingId,
+          version: trimmedVersion,
+          actor,
+          permission,
+        });
+        nextProject = res.project;
+        cloned = res.drawing;
+      } else {
+        const nowIso = new Date().toISOString();
+        const newId = `drw-${crypto.randomUUID()}`;
+        cloned = cloneOfficialToDraftLocal({
+          source,
+          newId,
+          version:
+            trimmedVersion ??
+            (source.version?.trim() ? `${source.version} (Draft)` : "Draft"),
+          createdBy: actor ?? undefined,
+          nowIso,
+        });
+        nextProject = {
+          ...project,
+          drawings: [...project.drawings, cloned],
+          parts: project.parts.map((p) =>
+            p.drawingIds.includes(sourceDrawingId)
+              ? { ...p, drawingIds: [...p.drawingIds, newId] }
+              : p,
+          ),
+          updatedAt: nowIso,
+        };
+        if (remoteSession) {
+          const pid = remoteSession.projectSummary.id;
+          const ownerPartId =
+            project.parts.find((p) => p.drawingIds.includes(sourceDrawingId))
+              ?.id ??
+            activePartId ??
+            undefined;
+          const transfers = collectRemoteCloneBlobTransfers(source, cloned);
+          for (const transfer of transfers) {
+            let bytes: Uint8Array;
+            if (transfer.kind === "pdf") {
+              bytes = await getDrawingBytes(source.id);
+              setRemoteCachedDrawingBytes(cloned.id, bytes);
+            } else {
+              const getRes = await remoteSession.client.call<{
+                bytesBase64: string;
+              }>("project.getBlob", {
                 projectId: pid,
-                archivePath: transfer.targetPath,
-                bytesBase64: toBase64(bytes),
-                partId: ownerPartId,
+                archivePath: transfer.sourcePath,
               });
-              if (putRes.status !== 200) {
+              if (getRes.status !== 200 || !getRes.result) {
                 throw new Error(
-                  putRes.error ??
-                    `Failed to upload cloned blob '${transfer.targetPath}' to server.`,
+                  getRes.error ??
+                    `Failed to fetch blob '${transfer.sourcePath}' for Draft copy.`,
+                );
+              }
+              bytes = fromBase64(getRes.result.bytesBase64);
+              if (transfer.kind === "model3d" && cloned.model3d) {
+                await cacheDrawingModel3dBlob(
+                  cloned.id,
+                  transfer.targetPath,
+                  cloned.model3d.sha256,
+                  bytes,
+                );
+              } else if (transfer.kind === "qmesh" && cloned.model3d) {
+                await cacheDrawingModel3dQmeshBlob(
+                  cloned.id,
+                  transfer.targetPath,
+                  cloned.model3d.sha256,
+                  bytes,
                 );
               }
             }
-            remoteProjectRef.current = nextProject;
+            const putRes = await remoteSession.client.call("project.putBlob", {
+              projectId: pid,
+              archivePath: transfer.targetPath,
+              bytesBase64: toBase64(bytes),
+              partId: ownerPartId,
+            });
+            if (putRes.status !== 200) {
+              throw new Error(
+                putRes.error ??
+                  `Failed to upload cloned blob '${transfer.targetPath}' to server.`,
+              );
+            }
           }
+          remoteProjectRef.current = nextProject;
         }
+      }
 
-        setProject(nextProject);
-        setExpandedDrawingIds((prev) =>
-          prev.includes(cloned.id) ? prev : [...prev, cloned.id],
-        );
-        drawingLoadSeqRef.current += 1;
-        setActiveDrawingId(cloned.id);
-        setActiveAnnotsetId(null);
-        setIsViewingDrawingOnly(true);
-        setCurrentPage(1);
-        setSelectedDimensionId(null);
-        setPlacingDimensionId(null);
-        if (cloned.archivePath?.trim()) {
-          try {
-            const bytes = await getDrawingBytes(cloned.id);
-            setPdfBytes(bytes);
-          } catch {
-            setPdfBytes(null);
-          }
-        } else {
+      setProject(nextProject);
+      setExpandedDrawingIds((prev) =>
+        prev.includes(cloned.id) ? prev : [...prev, cloned.id],
+      );
+      drawingLoadSeqRef.current += 1;
+      setActiveDrawingId(cloned.id);
+      setActiveAnnotsetId(null);
+      setIsViewingDrawingOnly(true);
+      setCurrentPage(1);
+      setSelectedDimensionId(null);
+      setPlacingDimensionId(null);
+      if (cloned.archivePath?.trim()) {
+        try {
+          const bytes = await getDrawingBytes(cloned.id);
+          setPdfBytes(bytes);
+        } catch {
           setPdfBytes(null);
         }
-        markDirty();
+      } else {
+        setPdfBytes(null);
+      }
+      markDirty();
+      return cloned;
+    },
+    [project, activePartId, remoteSession, canEditDrawings, markDirty],
+  );
+
+  const cloneToDraftRef = useRef(cloneDrawingToDraftWithVersion);
+  cloneToDraftRef.current = cloneDrawingToDraftWithVersion;
+
+  const handleCloneToDraft = useCallback(
+    async (sourceDrawingId: string) => {
+      try {
+        await cloneDrawingToDraftWithVersion(sourceDrawingId);
       } catch (err) {
         showStatus("error", err instanceof Error ? err.message : String(err));
       }
     },
-    [project, activePartId, remoteSession, canEditDrawings, markDirty, showStatus],
+    [cloneDrawingToDraftWithVersion, showStatus],
   );
 
   const handlePromoteDraft = useCallback(
