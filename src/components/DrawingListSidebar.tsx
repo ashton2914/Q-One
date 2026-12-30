@@ -103,6 +103,7 @@ export interface DrawingListSidebarProps {
   canManageDrawingLifecycle?: (drawingId: string) => boolean;
   onAttachModel3d?: (drawingId: string) => void;
   onRemoveModel3d?: (drawingId: string) => void;
+  onRemovePdfFromDrawing?: (drawingId: string) => void;
   onCreateBlankDraft?: () => void;
   onCloneToDraft?: (drawingId: string) => void;
   onPromoteDraft?: (drawingId: string) => void;
@@ -149,6 +150,7 @@ export const DrawingListSidebar = memo(function DrawingListSidebar({
   canManageDrawingLifecycle,
   onAttachModel3d,
   onRemoveModel3d,
+  onRemovePdfFromDrawing,
   onCreateBlankDraft,
   onCloneToDraft,
   onPromoteDraft,
@@ -1496,6 +1498,26 @@ export const DrawingListSidebar = memo(function DrawingListSidebar({
                       ? t("drawings.replace2dPdf")
                       : t("drawings.attach2dPdf")}
                   </button>
+                  {Boolean(target.archivePath?.trim()) && onRemovePdfFromDrawing && (
+                    <button
+                      type="button"
+                      role="menuitem"
+                      disabled={!canMutate2d3d}
+                      title={
+                        !isTargetDraft
+                          ? t("drawings.official2d3dImmutableTooltip")
+                          : undefined
+                      }
+                      onClick={() => {
+                        setContextMenu(null);
+                        onRemovePdfFromDrawing(target.id);
+                      }}
+                      className="flex w-full items-center gap-2 px-3 py-1.5 text-left text-rose-400 hover:bg-rose-950/60 hover:text-rose-300 disabled:cursor-not-allowed disabled:opacity-40"
+                    >
+                      <Trash2 className="h-3.5 w-3.5" />
+                      {t("drawings.remove2dDrawing")}
+                    </button>
+                  )}
                 </>
               )}
               {onAttachModel3d && (

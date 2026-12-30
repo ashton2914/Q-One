@@ -111,6 +111,10 @@ export type DxfDrawCmd =
       dirX: number;
       dirY: number;
       text: string;
+      align?: "left" | "center" | "right";
+      baseline?: "top" | "middle" | "alphabetic" | "bottom";
+      widthFactor?: number;
+      maxWidth?: number;
     };
 
 export interface DxfViewportClip {
@@ -218,6 +222,9 @@ function decodeDxfBytes(bytes: Uint8Array): string {
 
 export function decodeDxfText(raw: string): string {
   const replaced = raw
+    .replace(/\\U\+([0-9a-fA-F]{4})/g, (_, hex: string) =>
+      String.fromCharCode(Number.parseInt(hex, 16)),
+    )
     .replace(/%%[cC]/g, "Ø")
     .replace(/%%[pP]/g, "±")
     .replace(/%%[dD]/g, "°")
@@ -233,6 +240,22 @@ export function decodeDxfText(raw: string): string {
     }
     if (ch === "\\" && i + 1 < replaced.length) {
       const next = replaced[i + 1];
+      if (next === "S") {
+        i += 2;
+        const end = replaced.indexOf(";", i);
+        const body = end >= 0 ? replaced.slice(i, end) : replaced.slice(i);
+        i = end >= 0 ? end + 1 : replaced.length;
+        if (body.includes("^")) {
+          const [top, bot] = body.split("^");
+          out += `${(top ?? "").trim()} ${(bot ?? "").trim()}`.trim();
+        } else if (body.includes("#")) {
+          const [top, bot] = body.split("#");
+          out += `${(top ?? "").trim()}/${(bot ?? "").trim()}`;
+        } else {
+          out += body;
+        }
+        continue;
+      }
       if ("fFHCWQTASLOlKoOk".includes(next)) {
         if ("LlOoKk".includes(next)) {
           i += 2;
@@ -582,19 +605,68 @@ function collectEntities(
       }
       case "TEXT":
       case "ATTRIB": {
-        const x = firstNum(ent.pairs, 10);
-        const y = firstNum(ent.pairs, 20);
+        const x10 = firstNum(ent.pairs, 10);
+        const y20 = firstNum(ent.pairs, 20);
         const raw = firstStr(ent.pairs, 1);
-        if (x !== undefined && y !== undefined && raw !== undefined) {
-          const h = Math.max(0.1, firstNum(ent.pairs, 40) ?? 2.5);
-          const rotRad = ((firstNum(ent.pairs, 50) ?? 0) * Math.PI) / 180;
-          const [px, py] = affineApply(transform, x, y);
-          const dx = transform.a * Math.cos(rotRad) + transform.c * Math.sin(rotRad);
-          const dy = transform.b * Math.cos(rotRad) + transform.d * Math.sin(rotRad);
-          const sc = Math.max(1e-6, Math.hypot(transform.a, transform.b));
+        if (x10 !== undefined && y20 !== undefined && raw !== undefined) {
           const text = decodeDxfText(raw).trim();
           if (text) {
-            out.push({ kind: "text", color, x: px, y: py, height: h * sc, dirX: dx, dirY: dy, text });
+            const h = Math.max(0.1, firstNum(ent.pairs, 40) ?? 2.5);
+            const hAlign = Math.floor(firstNum(ent.pairs, 72) ?? 0);
+            const vAlign = Math.floor(firstNum(ent.pairs, 73) ?? 0);
+            const widthFactor = Math.max(0.2, Math.min(3.0, firstNum(ent.pairs, 41) ?? 1.0));
+            const x11 = firstNum(ent.pairs, 11);
+            const y21 = firstNum(ent.pairs, 21);
+            const rotRad = ((firstNum(ent.pairs, 50) ?? 0) * Math.PI) / 180;
+            const sc = Math.max(1e-6, Math.hypot(transform.a, transform.b));
+
+            let ax = x10;
+            let ay = y20;
+            let ux = Math.cos(rotRad);
+            let uy = Math.sin(rotRad);
+            let align: "left" | "center" | "right" = "left";
+            let baseline: "top" | "middle" | "alphabetic" | "bottom" = "alphabetic";
+            let maxWidth: number | undefined;
+
+            if ((hAlign === 3 || hAlign === 5) && x11 !== undefined && y21 !== undefined) {
+              const spanX = x11 - x10;
+              const spanY = y21 - y20;
+              const dist = Math.hypot(spanX, spanY);
+              if (dist > 1e-6) {
+                ux = spanX / dist;
+                uy = spanY / dist;
+                maxWidth = dist * sc;
+              }
+            } else if (hAlign !== 0 || vAlign !== 0) {
+              if (x11 !== undefined && y21 !== undefined) {
+                ax = x11;
+                ay = y21;
+              }
+              if (hAlign === 1 || hAlign === 4) align = "center";
+              else if (hAlign === 2) align = "right";
+              if (vAlign === 3) baseline = "top";
+              else if (vAlign === 2) baseline = "middle";
+              else if (vAlign === 1) baseline = "bottom";
+              else if (hAlign === 4) baseline = "middle";
+            }
+
+            const [px, py] = affineApply(transform, ax, ay);
+            const dx = transform.a * ux + transform.c * uy;
+            const dy = transform.b * ux + transform.d * uy;
+            out.push({
+              kind: "text",
+              color,
+              x: px,
+              y: py,
+              height: h * sc,
+              dirX: dx,
+              dirY: dy,
+              text,
+              align,
+              baseline,
+              widthFactor,
+              ...(maxWidth !== undefined ? { maxWidth } : {}),
+            });
           }
         }
         break;
@@ -608,6 +680,13 @@ function collectEntities(
             if (c === 3 || c === 1) raw += v;
           }
           const h = Math.max(0.1, firstNum(ent.pairs, 40) ?? 2.5);
+          const refWidth = firstNum(ent.pairs, 41);
+          const attach = Math.floor(firstNum(ent.pairs, 71) ?? 1);
+          const wMatch = /\\W([0-9]*\.?[0-9]+);/i.exec(raw);
+          const widthFactor = wMatch
+            ? Math.max(0.2, Math.min(3.0, Number.parseFloat(wMatch[1]) || 1.0))
+            : 1.0;
+
           const vx = firstNum(ent.pairs, 11);
           const vy = firstNum(ent.pairs, 21);
           let ux = 1;
@@ -627,11 +706,31 @@ function collectEntities(
           const nx = -dy / norm;
           const ny = dx / norm;
           const [px, py] = affineApply(transform, x, y);
-          const lines = decodeDxfText(raw).split(/\r?\n/);
-          lines.forEach((line, lineIdx) => {
-            const text = line.trim();
-            if (!text) return;
-            const off = lineIdx * h * sc * 1.25;
+
+          const align: "left" | "center" | "right" =
+            attach === 2 || attach === 5 || attach === 8
+              ? "center"
+              : attach === 3 || attach === 6 || attach === 9
+                ? "right"
+                : "left";
+          const vGroup = attach >= 7 ? "bottom" : attach >= 4 ? "middle" : "top";
+          const baseline: "top" | "middle" | "bottom" = vGroup;
+
+          const lines = decodeDxfText(raw)
+            .split(/\r?\n/)
+            .map((l) => l.trim())
+            .filter((l) => l.length > 0);
+          const lineStep = h * sc * 1.25;
+          const nLines = lines.length;
+          lines.forEach((text, lineIdx) => {
+            let off: number;
+            if (vGroup === "top") {
+              off = lineIdx * lineStep;
+            } else if (vGroup === "middle") {
+              off = (lineIdx - (nLines - 1) * 0.5) * lineStep;
+            } else {
+              off = (lineIdx - (nLines - 1)) * lineStep;
+            }
             out.push({
               kind: "text",
               color,
@@ -641,6 +740,10 @@ function collectEntities(
               dirX: dx,
               dirY: dy,
               text,
+              align,
+              baseline,
+              widthFactor,
+              ...(refWidth !== undefined && refWidth > 0 ? { maxWidth: refWidth * sc } : {}),
             });
           });
         }
@@ -1095,6 +1198,10 @@ function transformCommand(cmd: DxfDrawCmd, m: Affine2D): DxfDrawCmd {
     dirX: dx,
     dirY: dy,
     text: cmd.text,
+    ...(cmd.align ? { align: cmd.align } : {}),
+    ...(cmd.baseline ? { baseline: cmd.baseline } : {}),
+    ...(cmd.widthFactor !== undefined ? { widthFactor: cmd.widthFactor } : {}),
+    ...(cmd.maxWidth !== undefined ? { maxWidth: cmd.maxWidth * mag } : {}),
   };
 }
 
@@ -1948,8 +2055,20 @@ function drawDxfCommands(
       ctx.translate(px, py);
       ctx.rotate(angle);
       ctx.fillStyle = rgbCss(cmd.color);
-      ctx.font = `${fontPx}px "Segoe UI", "Microsoft YaHei", sans-serif`;
-      ctx.textBaseline = "alphabetic";
+      ctx.font = `${fontPx}px "Bahnschrift", "Arial Narrow", "Segoe UI", "Microsoft YaHei", sans-serif`;
+      ctx.textAlign = cmd.align ?? "left";
+      ctx.textBaseline = cmd.baseline ?? "alphabetic";
+      let sx = (cmd.widthFactor ?? 1) * 0.85;
+      if (cmd.maxWidth !== undefined && cmd.maxWidth > 0 && typeof ctx.measureText === "function") {
+        const measured = ctx.measureText(cmd.text).width;
+        const maxPx = cmd.maxWidth * docScale * vpScale;
+        if (measured > 0 && measured * sx > maxPx) {
+          sx = maxPx / measured;
+        }
+      }
+      if (Math.abs(sx - 1) > 0.01) {
+        ctx.scale(sx, 1);
+      }
       ctx.fillText(cmd.text, 0, 0);
       ctx.restore();
     }
@@ -2116,16 +2235,32 @@ export function createDxfDocumentHandle(bytes: Uint8Array): PDFDocumentProxy {
           if (cmd.kind === "text") allTextCommands.push(cmd);
         }
         const items = allTextCommands.map((cmd) => {
-          const tx = cmd.x * dxfPage.scale + dxfPage.offsetX;
-          const ty = cmd.y * dxfPage.scale + dxfPage.offsetY;
           const h = Math.max(2, cmd.height * dxfPage.scale);
+          const wf = (cmd.widthFactor ?? 1) * 0.85;
+          const estW = cmd.text.length * h * 0.58 * wf;
           const dlen = Math.max(1e-6, Math.hypot(cmd.dirX, cmd.dirY));
           const cos = cmd.dirX / dlen;
           const sin = cmd.dirY / dlen;
+          let tx = cmd.x * dxfPage.scale + dxfPage.offsetX;
+          let ty = cmd.y * dxfPage.scale + dxfPage.offsetY;
+          if (cmd.align === "center") {
+            tx -= cos * estW * 0.5;
+            ty -= sin * estW * 0.5;
+          } else if (cmd.align === "right") {
+            tx -= cos * estW;
+            ty -= sin * estW;
+          }
+          if (cmd.baseline === "top") {
+            tx += sin * h * 0.85;
+            ty -= cos * h * 0.85;
+          } else if (cmd.baseline === "middle") {
+            tx += sin * h * 0.35;
+            ty -= cos * h * 0.35;
+          }
           return {
             str: cmd.text,
             dir: "ltr",
-            width: cmd.text.length * h * 0.58,
+            width: estW,
             height: h,
             transform: [h * cos, h * sin, -h * sin, h * cos, tx, ty],
             fontName: "dxf-sans",

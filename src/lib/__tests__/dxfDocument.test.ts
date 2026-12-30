@@ -231,6 +231,7 @@ describe("dxfDocument (native 2D DXF parser & renderer)", () => {
       stroke: vi.fn(),
       translate: vi.fn(),
       rotate: vi.fn(),
+      scale: vi.fn(),
       fillText: vi.fn(),
       fillStyle: "",
       strokeStyle: "",
@@ -913,6 +914,7 @@ EOF
       fill: vi.fn(),
       translate: vi.fn(),
       rotate: vi.fn(),
+      scale: vi.fn(),
       fillText: vi.fn(),
       fillStyle: "",
       strokeStyle: "",
@@ -995,5 +997,78 @@ EOF
     expect(parsed.bbox.minY).toBeCloseTo(50, 1);
     expect(parsed.bbox.maxX).toBeCloseTo(200, 1);
     expect(parsed.bbox.maxY).toBeCloseTo(130, 1);
+  });
+
+  it("decodes Unicode/stacked escapes and preserves TEXT alignment and MTEXT attachment points", () => {
+    expect(decodeDxfText("TOL \\U+00B10.15 \\S+0.20^-0.15;")).toBe(
+      "TOL ±0.15 +0.20 -0.15",
+    );
+
+    const dxf = `\
+0
+SECTION
+2
+ENTITIES
+0
+TEXT
+8
+0
+10
+0
+20
+0
+11
+100
+21
+50
+40
+4
+41
+0.75
+72
+1
+73
+2
+1
+CENTERED_TEXT
+0
+MTEXT
+8
+0
+10
+200
+20
+100
+40
+5
+41
+60
+71
+5
+1
+\\W0.8;LINE1\\PLINE2
+0
+ENDSEC
+0
+EOF
+`;
+    const parsed = parseDxfDocument(new TextEncoder().encode(dxf));
+    const texts = parsed.commands.filter((c) => c.kind === "text");
+    const centered = texts.find((t) => t.text === "CENTERED_TEXT")!;
+    expect(centered.x).toBeCloseTo(100, 3);
+    expect(centered.y).toBeCloseTo(50, 3);
+    expect(centered.align).toBe("center");
+    expect(centered.baseline).toBe("middle");
+    expect(centered.widthFactor).toBeCloseTo(0.75, 3);
+
+    const line1 = texts.find((t) => t.text === "LINE1")!;
+    const line2 = texts.find((t) => t.text === "LINE2")!;
+    expect(line1.align).toBe("center");
+    expect(line1.baseline).toBe("middle");
+    expect(line1.widthFactor).toBeCloseTo(0.8, 3);
+    expect(line1.maxWidth).toBeCloseTo(60, 3);
+    // Middle-center 2-line block is centered vertically around y = 100
+    expect((line1.y + line2.y) * 0.5).toBeCloseTo(100, 3);
+    expect(line1.y).toBeGreaterThan(line2.y);
   });
 });

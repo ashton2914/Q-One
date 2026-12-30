@@ -4296,6 +4296,58 @@ export default function App() {
     [project, activeDrawingId, activePartId, remoteSession, markDirty, showStatus, t],
   );
 
+  const handleRemovePdfFromDrawing = useCallback(
+    async (drawingId: string) => {
+      const target = project?.drawings.find((d) => d.id === drawingId);
+      if (!target?.archivePath?.trim()) return;
+      if (!canModifyDrawing2d3d(target)) {
+        showStatus("error", t("drawings.official2d3dImmutableTooltip"));
+        return;
+      }
+      const ok = await confirmAction(
+        t("drawings.remove2dConfirm", {
+          name: target.filename || target.version || drawingId,
+        }),
+        {
+          title: t("drawings.remove2dDrawing"),
+          kind: "warning",
+        },
+      );
+      if (!ok) return;
+      try {
+        await removeDrawingBytes(drawingId);
+        setProject((prev) => {
+          if (!prev) return prev;
+          return {
+            ...prev,
+            drawings: prev.drawings.map((d) =>
+              d.id === drawingId
+                ? {
+                    ...d,
+                    filename: "",
+                    archivePath: "",
+                    pageCount: 0,
+                  }
+                : d,
+            ),
+          };
+        });
+        if (activeDrawingId === drawingId) {
+          drawingLoadSeqRef.current += 1;
+          setPdfBytes(null);
+          setCurrentPage(1);
+          setSelectedDimensionId(null);
+          setPlacingDimensionId(null);
+        }
+        markDirty();
+        showStatus("info", t("drawings.remove2dSuccess"));
+      } catch (err) {
+        showStatus("error", err instanceof Error ? err.message : String(err));
+      }
+    },
+    [project?.drawings, activeDrawingId, markDirty, showStatus, t],
+  );
+
   const handleAttachPdf = useCallback(
     async (partId: string, options?: { autoEditVersion?: boolean }) => {
       if (!project) return;
@@ -11830,6 +11882,7 @@ export default function App() {
                           }
                           onAttachModel3d={(id) => void handleAttachModel3d(id)}
                           onRemoveModel3d={(id) => void handleRemoveModel3d(id)}
+                          onRemovePdfFromDrawing={(id) => void handleRemovePdfFromDrawing(id)}
                           onCreateBlankDraft={() => void handleCreateBlankDraft()}
                           onCloneToDraft={(id) => void handleCloneToDraft(id)}
                           onPromoteDraft={(id) => void handlePromoteDraft(id)}
