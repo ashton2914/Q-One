@@ -60,6 +60,65 @@ interface LayerInfo {
   visible: boolean;
 }
 
+interface StyleInfo {
+  fontName: string;
+  widthFactor: number;
+  isGdt: boolean;
+}
+
+const GDT_SHX_MAP: Record<string, string> = {
+  "`": "±",
+  "~": "°",
+  n: "Ø",
+  q: "℄",
+  j: "⌖",
+  d: "⌓",
+  c: "⏥",
+  u: "⏤",
+  a: "∠",
+  b: "⊥",
+  e: "○",
+  f: "∥",
+  g: "⌭",
+  h: "↗",
+  i: "⌯",
+  k: "⌒",
+  l: "Ⓛ",
+  m: "Ⓜ",
+  o: "□",
+  p: "Ⓟ",
+  r: "◎",
+  s: "Ⓢ",
+  t: "⌰",
+  v: "⌴",
+  w: "⌵",
+  x: "↧",
+  y: "⌳",
+  z: "∠",
+};
+
+function extractTopLevelWidthFactor(raw: string): number | undefined {
+  let depth = 0;
+  for (let i = 0; i < raw.length; i++) {
+    const ch = raw[i];
+    if (ch === "{") {
+      depth++;
+    } else if (ch === "}") {
+      depth = Math.max(0, depth - 1);
+    } else if (depth === 0 && ch === "\\" && i + 1 < raw.length && (raw[i + 1] === "W" || raw[i + 1] === "w")) {
+      const end = raw.indexOf(";", i + 2);
+      if (end > i + 2) {
+        const val = Number.parseFloat(raw.slice(i + 2, end));
+        if (Number.isFinite(val) && val >= 0.2 && val <= 3.0) {
+          return val;
+        }
+        i = end;
+      }
+    }
+  }
+  return undefined;
+}
+
 interface DxfEntity {
   kind: string;
   pairs: Array<[number, string]>;
@@ -220,7 +279,7 @@ function decodeDxfBytes(bytes: Uint8Array): string {
   }
 }
 
-export function decodeDxfText(raw: string): string {
+export function decodeDxfText(raw: string, isGdtStyle = false): string {
   const replaced = raw
     .replace(/\\U\+([0-9a-fA-F]{4})/g, (_, hex: string) =>
       String.fromCharCode(Number.parseInt(hex, 16)),
@@ -232,14 +291,35 @@ export function decodeDxfText(raw: string): string {
     .replace(/\\[pP]/g, "\n");
 
   let out = "";
+  const gdtStack: boolean[] = [];
+  let inGdt = isGdtStyle;
   for (let i = 0; i < replaced.length; ) {
     const ch = replaced[i];
-    if (ch === "{" || ch === "}") {
+    if (ch === "{") {
+      gdtStack.push(inGdt);
+      i++;
+      continue;
+    }
+    if (ch === "}") {
+      inGdt = gdtStack.length > 0 ? (gdtStack.pop() ?? isGdtStyle) : isGdtStyle;
       i++;
       continue;
     }
     if (ch === "\\" && i + 1 < replaced.length) {
       const next = replaced[i + 1];
+      if (next === "f" || next === "F") {
+        i += 2;
+        const end = replaced.indexOf(";", i);
+        const spec = end >= 0 ? replaced.slice(i, end) : replaced.slice(i);
+        i = end >= 0 ? end + 1 : replaced.length;
+        const fontBase = spec
+          .split("|")[0]
+          .trim()
+          .toLowerCase()
+          .replace(/\.shx$/i, "");
+        inGdt = fontBase === "gdt";
+        continue;
+      }
       if (next === "S") {
         i += 2;
         const end = replaced.indexOf(";", i);
@@ -256,7 +336,7 @@ export function decodeDxfText(raw: string): string {
         }
         continue;
       }
-      if ("fFHCWQTASLOlKoOk".includes(next)) {
+      if ("HCWQTASLOlKoOk".includes(next)) {
         if ("LlOoKk".includes(next)) {
           i += 2;
           continue;
@@ -277,10 +357,10 @@ export function decodeDxfText(raw: string): string {
         continue;
       }
     }
-    out += ch;
+    out += inGdt && GDT_SHX_MAP[ch] ? GDT_SHX_MAP[ch] : ch;
     i++;
   }
-  return out;
+  return out.replace(/[ \t]{2,}/g, " ");
 }
 
 function firstNum(pairs: Array<[number, string]>, code: number): number | undefined {
@@ -364,6 +444,7 @@ function collectEntities(
   out: DxfDrawCmd[],
   imageDefs: Map<string, string> = new Map(),
   embeddedImages: Map<string, string> = new Map(),
+  styles: Map<string, StyleInfo> = new Map(),
 ) {
   if (depth > MAX_INSERT_DEPTH) return;
   let idx = 0;
@@ -609,12 +690,17 @@ function collectEntities(
         const y20 = firstNum(ent.pairs, 20);
         const raw = firstStr(ent.pairs, 1);
         if (x10 !== undefined && y20 !== undefined && raw !== undefined) {
-          const text = decodeDxfText(raw).trim();
+          const styleName = (firstStr(ent.pairs, 7) ?? "STANDARD").toUpperCase();
+          const style = styles.get(styleName);
+          const text = decodeDxfText(raw, style?.isGdt ?? false).trim();
           if (text) {
             const h = Math.max(0.1, firstNum(ent.pairs, 40) ?? 2.5);
             const hAlign = Math.floor(firstNum(ent.pairs, 72) ?? 0);
             const vAlign = Math.floor(firstNum(ent.pairs, 73) ?? 0);
-            const widthFactor = Math.max(0.2, Math.min(3.0, firstNum(ent.pairs, 41) ?? 1.0));
+            const widthFactor = Math.max(
+              0.3,
+              Math.min(3.0, firstNum(ent.pairs, 41) ?? style?.widthFactor ?? 1.0),
+            );
             const x11 = firstNum(ent.pairs, 11);
             const y21 = firstNum(ent.pairs, 21);
             const rotRad = ((firstNum(ent.pairs, 50) ?? 0) * Math.PI) / 180;
@@ -679,13 +765,15 @@ function collectEntities(
           for (const [c, v] of ent.pairs) {
             if (c === 3 || c === 1) raw += v;
           }
+          const styleName = (firstStr(ent.pairs, 7) ?? "STANDARD").toUpperCase();
+          const style = styles.get(styleName);
           const h = Math.max(0.1, firstNum(ent.pairs, 40) ?? 2.5);
           const refWidth = firstNum(ent.pairs, 41);
           const attach = Math.floor(firstNum(ent.pairs, 71) ?? 1);
-          const wMatch = /\\W([0-9]*\.?[0-9]+);/i.exec(raw);
-          const widthFactor = wMatch
-            ? Math.max(0.2, Math.min(3.0, Number.parseFloat(wMatch[1]) || 1.0))
-            : 1.0;
+          const widthFactor = Math.max(
+            0.3,
+            Math.min(3.0, extractTopLevelWidthFactor(raw) ?? style?.widthFactor ?? 1.0),
+          );
 
           const vx = firstNum(ent.pairs, 11);
           const vy = firstNum(ent.pairs, 21);
@@ -716,7 +804,7 @@ function collectEntities(
           const vGroup = attach >= 7 ? "bottom" : attach >= 4 ? "middle" : "top";
           const baseline: "top" | "middle" | "bottom" = vGroup;
 
-          const lines = decodeDxfText(raw)
+          const lines = decodeDxfText(raw, style?.isGdt ?? false)
             .split(/\r?\n/)
             .map((l) => l.trim())
             .filter((l) => l.length > 0);
@@ -856,6 +944,7 @@ function collectEntities(
             out,
             imageDefs,
             embeddedImages,
+            styles,
           );
         }
         break;
@@ -1054,6 +1143,7 @@ function collectEntities(
                 out,
                 imageDefs,
                 embeddedImages,
+                styles,
               );
             }
           }
@@ -1064,7 +1154,7 @@ function collectEntities(
         const blockName = firstStr(ent.pairs, 2)?.toUpperCase();
         const block = blockName ? blocks.get(blockName) : undefined;
         if (block) {
-          collectEntities(block.entities, layers, blocks, transform, color, depth + 1, out, imageDefs, embeddedImages);
+          collectEntities(block.entities, layers, blocks, transform, color, depth + 1, out, imageDefs, embeddedImages, styles);
           break;
         }
         const x = firstNum(ent.pairs, 11);
@@ -1561,6 +1651,7 @@ export function parseDxfDocument(bytes: Uint8Array): ParsedDxfDocument {
   const imageDefs = new Map<string, string>();
   const embeddedImages = new Map<string, string>();
   const layers = new Map<string, LayerInfo>();
+  const styles = new Map<string, StyleInfo>();
   const blocks = new Map<string, BlockDef>();
   const modelEntities: DxfEntity[] = [];
   const paperEntities: DxfEntity[] = [];
@@ -1644,6 +1735,28 @@ export function parseDxfDocument(bytes: Uint8Array): ParsedDxfDocument {
               layers.set(name.toUpperCase(), {
                 color: aciToRgb(colorCode),
                 visible: colorCode >= 0 && (flags & 1) === 0,
+              });
+            }
+          } else if (pairs[i][0] === 0 && pairs[i][1].toUpperCase() === "STYLE") {
+            i++;
+            let name = "";
+            let fontName = "";
+            let widthFactor = 1.0;
+            while (i < pairs.length && pairs[i][0] !== 0) {
+              const [c, v] = pairs[i++];
+              if (c === 2) name = v.toUpperCase();
+              else if (c === 3) fontName = v;
+              else if (c === 41) {
+                const n = Number(v);
+                if (Number.isFinite(n) && n > 0) widthFactor = n;
+              }
+            }
+            if (name) {
+              const fontBase = fontName.trim().toLowerCase().replace(/\.shx$/i, "");
+              styles.set(name, {
+                fontName,
+                widthFactor,
+                isGdt: fontBase === "gdt",
               });
             }
           } else if (pairs[i][0] === 0 && pairs[i][1].toUpperCase() === "BLOCK_RECORD") {
@@ -1803,7 +1916,7 @@ export function parseDxfDocument(bytes: Uint8Array): ParsedDxfDocument {
   }
 
   const modelCommands: DxfDrawCmd[] = [];
-  collectEntities(modelEntities, layers, blocks, affineIdentity(), DEFAULT_INK, 0, modelCommands, imageDefs, embeddedImages);
+  collectEntities(modelEntities, layers, blocks, affineIdentity(), DEFAULT_INK, 0, modelCommands, imageDefs, embeddedImages, styles);
 
   const paperLayouts = layouts
     .filter((l) => l.name.toUpperCase() !== "MODEL" && l.tabOrder > 0)
@@ -1869,7 +1982,7 @@ export function parseDxfDocument(bytes: Uint8Array): ParsedDxfDocument {
   for (const { layout, entities: sheetEntities } of sheetCandidates) {
     const nonVpEntities = sheetEntities.filter((e) => e.kind !== "VIEWPORT");
     const sheetCommands: DxfDrawCmd[] = [];
-    collectEntities(nonVpEntities, layers, blocks, affineIdentity(), DEFAULT_INK, 0, sheetCommands, imageDefs, embeddedImages);
+    collectEntities(nonVpEntities, layers, blocks, affineIdentity(), DEFAULT_INK, 0, sheetCommands, imageDefs, embeddedImages, styles);
 
     const viewports: DxfViewportClip[] = [];
     if (modelCommands.length > 0) {
@@ -2049,7 +2162,7 @@ function drawDxfCommands(
     } else {
       const px = mapX(cmd.x);
       const py = mapY(cmd.y);
-      const fontPx = Math.max(4, cmd.height * docScale * vpScale);
+      const fontPx = Math.max(4, (cmd.height * docScale * vpScale) / 0.72);
       const angle = Math.atan2(-cmd.dirY, cmd.dirX);
       ctx.save();
       ctx.translate(px, py);
@@ -2058,7 +2171,7 @@ function drawDxfCommands(
       ctx.font = `${fontPx}px "Bahnschrift", "Arial Narrow", "Segoe UI", "Microsoft YaHei", sans-serif`;
       ctx.textAlign = cmd.align ?? "left";
       ctx.textBaseline = cmd.baseline ?? "alphabetic";
-      let sx = (cmd.widthFactor ?? 1) * 0.85;
+      let sx = (cmd.widthFactor ?? 1) * 0.78;
       if (cmd.maxWidth !== undefined && cmd.maxWidth > 0 && typeof ctx.measureText === "function") {
         const measured = ctx.measureText(cmd.text).width;
         const maxPx = cmd.maxWidth * docScale * vpScale;

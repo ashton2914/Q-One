@@ -1071,4 +1071,87 @@ EOF
     expect((line1.y + line2.y) * 0.5).toBeCloseTo(100, 3);
     expect(line1.y).toBeGreaterThan(line2.y);
   });
+
+  it("decodes gdt.shx symbols via STYLE table and inline \\fgdt; and ignores nested \\W0.0001; spacers", () => {
+    expect(decodeDxfText("`", true)).toBe("±");
+    expect(decodeDxfText("~", true)).toBe("°");
+    expect(decodeDxfText("n", true)).toBe("Ø");
+    expect(decodeDxfText("j", true)).toBe("⌖");
+    expect(decodeDxfText("c", true)).toBe("⏥");
+    expect(decodeDxfText("d", true)).toBe("⌓");
+    expect(decodeDxfText("{\\fgdt;n}\\ftxt;{\\W0.8;11.01}")).toBe("Ø11.01");
+    expect(decodeDxfText("{\\fgdt;q}")).toBe("℄");
+
+    const dxf = `\
+0
+SECTION
+2
+TABLES
+0
+STYLE
+2
+STANDARD
+3
+txt
+41
+0.8
+0
+STYLE
+2
+TEXTSTYLE_7
+3
+gdt
+41
+1.0
+0
+ENDSEC
+0
+SECTION
+2
+ENTITIES
+0
+TEXT
+8
+0
+7
+TEXTSTYLE_7
+10
+10
+20
+10
+40
+4.0
+1
+\`
+0
+MTEXT
+8
+0
+7
+STANDARD
+10
+50
+20
+20
+40
+4.0
+41
+30.8
+71
+3
+1
+2X {\\ftxt;\\W0.0001;\\H0.0001;\\~}{\\ftxt;\\W0.5;\\H4.0; }150.00
+0
+ENDSEC
+0
+EOF
+`;
+    const parsed = parseDxfDocument(new TextEncoder().encode(dxf));
+    const texts = parsed.commands.filter((c) => c.kind === "text");
+    expect(texts.find((t) => t.text === "±")).toBeTruthy();
+    const dim = texts.find((t) => t.text === "2X 150.00")!;
+    expect(dim).toBeTruthy();
+    // Must use STYLE widthFactor (0.8), NOT nested spacer \W0.0001;
+    expect(dim.widthFactor).toBeCloseTo(0.8, 3);
+  });
 });
