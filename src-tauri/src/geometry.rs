@@ -14,6 +14,24 @@ use tauri::{Emitter, Manager};
 use tokio::io::{AsyncBufReadExt, BufReader};
 use tokio::process::Command;
 
+const QMESH_CACHE_VERSION: u32 = 4;
+
+fn qmesh_bytes_match_cache_version(bytes: &[u8], expected_version: u32) -> bool {
+    if bytes.len() < 12 || &bytes[0..4] != b"QMSH" {
+        return false;
+    }
+    let hdr_len = u32::from_le_bytes([bytes[8], bytes[9], bytes[10], bytes[11]]) as usize;
+    if 12 + hdr_len > bytes.len() {
+        return false;
+    }
+    let Ok(hdr) = serde_json::from_slice::<serde_json::Value>(&bytes[12..12 + hdr_len]) else {
+        return false;
+    };
+    hdr.get("cacheVersion")
+        .and_then(|v| v.as_u64())
+        .is_some_and(|v| v >= u64::from(expected_version))
+}
+
 static QMESH_BUILD_LOCKS: OnceLock<Mutex<HashMap<String, Arc<tokio::sync::Mutex<()>>>>> =
     OnceLock::new();
 
@@ -464,7 +482,7 @@ pub async fn ingest_model3d_for_drawing(
                 fs::create_dir_all(&qmesh_dir)
                     .map_err(|e| format!("Failed to create qmesh cache dir: {e}"))?;
                 Some((
-                    qmesh_dir.join(format!("{sha256}.v3.qmesh")),
+                    qmesh_dir.join(format!("{sha256}.v{QMESH_CACHE_VERSION}.qmesh")),
                     format!("models/{drw_id_clone}.qmesh"),
                 ))
             } else {
@@ -631,7 +649,7 @@ pub async fn cache_drawing_model3d_qmesh_blob(
             .map(str::trim)
             .filter(|s| !s.is_empty())
             .unwrap_or(&drawing_id);
-        let qmesh_path = qmesh_dir.join(format!("{key}.v3.qmesh"));
+        let qmesh_path = qmesh_dir.join(format!("{key}.v{QMESH_CACHE_VERSION}.qmesh"));
         let tmp_qmesh = unique_qmesh_temp_path(&qmesh_path);
         fs::write(&tmp_qmesh, &bytes)
             .map_err(|e| format!("Failed to write qmesh cache blob: {e}"))?;
@@ -708,7 +726,7 @@ pub async fn load_drawing_model3d_qmesh(
             .filter(|s| !s.is_empty())
             .unwrap_or(&drw_id_clone)
             .to_string();
-        let qmesh_path = qmesh_dir.join(format!("{key}.v3.qmesh"));
+        let qmesh_path = qmesh_dir.join(format!("{key}.v{QMESH_CACHE_VERSION}.qmesh"));
         Ok::<_, String>((qmesh_path, key))
     })
     .await
@@ -724,7 +742,12 @@ pub async fn load_drawing_model3d_qmesh(
                 .lock()
                 .ok()
                 .and_then(|g| g.get(&qmesh_entry).cloned())
-                .filter(|p| p.is_file());
+                .filter(|p| {
+                    p.is_file()
+                        && fs::read(p)
+                            .ok()
+                            .is_some_and(|bytes| qmesh_bytes_match_cache_version(&bytes, QMESH_CACHE_VERSION))
+                });
 
             if let Some(dirty_path) = dirty_match {
                 let tmp_qmesh = unique_qmesh_temp_path(&qmesh_path);
@@ -742,16 +765,20 @@ pub async fn load_drawing_model3d_qmesh(
                     if let Ok(bytes) =
                         read_qone_entry(&handle.path, handle.password.as_deref(), &qmesh_entry)
                     {
-                        let tmp_qmesh = unique_qmesh_temp_path(&qmesh_path);
-                        fs::write(&tmp_qmesh, &bytes)
-                            .map_err(|e| format!("Failed to write extracted qmesh: {e}"))?;
-                        if qmesh_path.is_file() {
-                            let _ = fs::remove_file(&tmp_qmesh);
+                        if qmesh_bytes_match_cache_version(&bytes, QMESH_CACHE_VERSION) {
+                            let tmp_qmesh = unique_qmesh_temp_path(&qmesh_path);
+                            fs::write(&tmp_qmesh, &bytes)
+                                .map_err(|e| format!("Failed to write extracted qmesh: {e}"))?;
+                            if qmesh_path.is_file() {
+                                let _ = fs::remove_file(&tmp_qmesh);
+                            } else {
+                                fs::rename(&tmp_qmesh, &qmesh_path)
+                                    .map_err(|e| format!("Failed to finalize extracted qmesh: {e}"))?;
+                            }
+                            true
                         } else {
-                            fs::rename(&tmp_qmesh, &qmesh_path)
-                                .map_err(|e| format!("Failed to finalize extracted qmesh: {e}"))?;
+                            false
                         }
-                        true
                     } else {
                         false
                     }
@@ -834,5 +861,32 @@ mod tests {
             .lock()
             .unwrap()
             .contains_key("task-cancel-test"));
+    }
+
+    fn make_qmesh_header_bytes(header_json: &str) -> Vec<u8> {
+        let mut buf = Vec::with_capacity(12 + header_json.len());
+        buf.extend_from_slice(b"QMSH");
+        buf.extend_from_slice(&1u32.to_le_bytes());
+        buf.extend_from_slice(&(header_json.len() as u32).to_le_bytes());
+        buf.extend_from_slice(header_json.as_bytes());
+        buf
+    }
+
+    #[test]
+    fn qmesh_cache_version_check_rejects_legacy_and_corrupt_headers() {
+        let legacy = make_qmesh_header_bytes(r#"{"nodes":[],"meshes":[]}"#);
+        let v3 = make_qmesh_header_bytes(r#"{"cacheVersion":3,"nodes":[],"meshes":[]}"#);
+        let v4 = make_qmesh_header_bytes(r#"{"cacheVersion":4,"nodes":[],"meshes":[]}"#);
+        let v5 = make_qmesh_header_bytes(r#"{"cacheVersion":5,"nodes":[],"meshes":[]}"#);
+
+        assert!(!qmesh_bytes_match_cache_version(&legacy, 4));
+        assert!(!qmesh_bytes_match_cache_version(&v3, 4));
+        assert!(qmesh_bytes_match_cache_version(&v4, 4));
+        assert!(qmesh_bytes_match_cache_version(&v5, 4));
+
+        assert!(!qmesh_bytes_match_cache_version(b"NOPE12345678", 4));
+        let mut truncated = make_qmesh_header_bytes(r#"{"cacheVersion":4}"#);
+        truncated.pop();
+        assert!(!qmesh_bytes_match_cache_version(&truncated, 4));
     }
 }
