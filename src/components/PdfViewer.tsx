@@ -10,9 +10,9 @@ import {
 import {
   GlobalWorkerOptions,
   TextLayer,
-  getDocument,
   type PDFDocumentProxy,
 } from "pdfjs-dist";
+import { loadDrawing2dDocument } from "../lib/drawing2dDocument";
 import pdfWorkerUrl from "pdfjs-dist/build/pdf.worker.min.mjs?url";
 import {
   Check,
@@ -2097,7 +2097,7 @@ export const PdfViewer = memo(function PdfViewer({
     }
 
     let cancelled = false;
-    const loadingTask = getDocument({ data: pdfBytes.slice() });
+    const loadingTask = loadDrawing2dDocument(pdfBytes);
 
     loadingTask.promise
       .then(async (doc) => {

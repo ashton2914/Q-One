@@ -1,9 +1,9 @@
 import {
   GlobalWorkerOptions,
   Util,
-  getDocument,
   type PDFDocumentProxy,
 } from "pdfjs-dist";
+import { loadDrawing2dDocument } from "./drawing2dDocument";
 import pdfWorkerUrl from "pdfjs-dist/build/pdf.worker.min.mjs?url";
 import type { MarkerPosition } from "../types/project";
 import type { PositionedTextItem } from "./annotationRecognize";
@@ -19,7 +19,7 @@ const pdfDocCache = new WeakMap<Uint8Array, Promise<PDFDocumentProxy>>();
 function getCachedPdfDocument(pdfBytes: Uint8Array): Promise<PDFDocumentProxy> {
   const existing = pdfDocCache.get(pdfBytes);
   if (existing) return existing;
-  const loadingTask = getDocument({ data: pdfBytes.slice() });
+  const loadingTask = loadDrawing2dDocument(pdfBytes);
   const promise = loadingTask.promise.catch((err) => {
     pdfDocCache.delete(pdfBytes);
     throw err;

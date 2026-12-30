@@ -747,13 +747,22 @@ export function resolveAdjacentDimensionId(
   return dimensions[nextIdx].id;
 }
 
+export function getDrawing2dArchivePath(
+  drawingId: string,
+  filename: string,
+): string {
+  const isDxf = filename.trim().toLowerCase().endsWith(".dxf");
+  return `drawings/${drawingId}.${isDxf ? "dxf" : "pdf"}`;
+}
+
 export function createProjectFromPdf(
   drawingId: string,
   filename: string,
   pageCount: number,
 ): ProjectData {
   const now = new Date().toISOString();
-  const baseName = filename.replace(/\.pdf$/i, "").trim() || "Untitled Project";
+  const baseName =
+    filename.replace(/\.(pdf|dxf)$/i, "").trim() || "Untitled Project";
   return {
     schemaVersion: CURRENT_SCHEMA_VERSION,
     projectId: generateId(),
@@ -774,7 +783,7 @@ export function createProjectFromPdf(
       {
         id: drawingId,
         filename,
-        archivePath: `drawings/${drawingId}.pdf`,
+        archivePath: getDrawing2dArchivePath(drawingId, filename),
         pageCount,
       },
     ],

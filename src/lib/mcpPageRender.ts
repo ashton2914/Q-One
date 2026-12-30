@@ -1,4 +1,5 @@
-import { GlobalWorkerOptions, getDocument } from "pdfjs-dist";
+import { GlobalWorkerOptions } from "pdfjs-dist";
+import { loadDrawing2dDocument } from "./drawing2dDocument";
 import pdfWorkerUrl from "pdfjs-dist/build/pdf.worker.min.mjs?url";
 import {
   computeRenderedGridLines,
@@ -137,7 +138,7 @@ export async function renderDrawingPageToPng(
   }
 
   const pdfBytes = await getDrawingBytes(request.drawingId);
-  const loadingTask = getDocument({ data: pdfBytes.slice() });
+  const loadingTask = loadDrawing2dDocument(pdfBytes);
   const pdfDoc = await loadingTask.promise;
 
   try {

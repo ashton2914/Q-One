@@ -3,7 +3,7 @@ use crate::mcp::validation::current_iso_timestamp;
 use crate::mcp::McpWindowProjectEntry;
 use crate::project::{
     create_blank_draft_drawing_inner, read_qone_entry, validate_draft_archive_path,
-    validate_pdf_bytes, DraftRevisionSnapshot, DraftSourceFile, DraftWorkspace, DrawingEntry,
+    validate_2d_drawing_bytes, DraftRevisionSnapshot, DraftSourceFile, DraftWorkspace, DrawingEntry,
     DrawingStatus, Model3dAttachment, ProjectData, WindowProjectState,
 };
 use serde::{Deserialize, Serialize};
@@ -901,7 +901,7 @@ pub fn execute_draft_tool(
                     )))
                 }
             };
-            if let Err(e) = validate_pdf_bytes(&pdf_bytes) {
+            if let Err(e) = validate_2d_drawing_bytes(&pdf_bytes, &parsed.pdf_path) {
                 return Some(Err(e));
             }
             let pdf_sha = sha256_hex(&pdf_bytes);
@@ -910,6 +910,12 @@ pub fn execute_draft_tool(
                 .and_then(|n| n.to_str())
                 .unwrap_or("draft.pdf")
                 .to_string();
+            let drawing_ext = Path::new(&parsed.pdf_path)
+                .extension()
+                .and_then(|e| e.to_str())
+                .filter(|s| s.eq_ignore_ascii_case("dxf") || s.eq_ignore_ascii_case("pdf"))
+                .map(|s| s.to_ascii_lowercase())
+                .unwrap_or_else(|| "pdf".to_string());
 
             let dxf_info = if let Some(ref dxf_path) = parsed.dxf_path {
                 let dxf_bytes = match fs::read(dxf_path) {
@@ -935,7 +941,7 @@ pub fn execute_draft_tool(
                 Err(e) => return Some(Err(e)),
             };
             let drawing_id_out = drawing.id.clone();
-            let archive_path = format!("drawings/{drawing_id_out}.pdf");
+            let archive_path = format!("drawings/{drawing_id_out}.{drawing_ext}");
             let page_count = parsed.page_count.unwrap_or(1).max(1);
 
             if let Some(ws) = win_state {

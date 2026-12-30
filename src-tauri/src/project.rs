@@ -341,7 +341,12 @@ pub fn clone_drawing_to_draft_inner(
                 .map_err(|_| "Internal state lock poisoned.".to_string())?;
             guard.insert(draft_id.clone(), bytes);
         }
-        (format!("drawings/{draft_id}.pdf"), source.page_count)
+        let ext = Path::new(&source.archive_path)
+            .extension()
+            .and_then(|e| e.to_str())
+            .filter(|s| !s.is_empty())
+            .unwrap_or("pdf");
+        (format!("drawings/{draft_id}.{ext}"), source.page_count)
     } else {
         (String::new(), 0)
     };
@@ -691,8 +696,8 @@ pub fn import_pdf(
     let win_state = state.window_state(&registry.owner_label_for(window.label()));
     let pdf_path = Path::new(&path);
     let pdf_bytes = fs::read(pdf_path)
-        .map_err(|e| format!("Failed to read PDF '{}': {}", pdf_path.display(), e))?;
-    validate_pdf_bytes(&pdf_bytes)?;
+        .map_err(|e| format!("Failed to read 2D drawing '{}': {}", pdf_path.display(), e))?;
+    validate_2d_drawing_bytes(&pdf_bytes, &path)?;
 
     let filename = pdf_path
         .file_name()

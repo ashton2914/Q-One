@@ -4249,7 +4249,7 @@ export default function App() {
         });
         if (!path) return;
         const imported = await importPdf(path, drawingId);
-        const archivePath = `drawings/${drawingId}.pdf`;
+        const archivePath = `drawings/${drawingId}.${imported.filename.trim().toLowerCase().endsWith(".dxf") ? "dxf" : "pdf"}`;
         if (remoteSession) {
           const putRes = await remoteSession.client.call("project.putBlob", {
             projectId: remoteSession.projectSummary.id,
@@ -4310,7 +4310,7 @@ export default function App() {
           id: imported.drawingId,
           version: "",
           filename: imported.filename,
-          archivePath: `drawings/${imported.drawingId}.pdf`,
+          archivePath: `drawings/${imported.drawingId}.${imported.filename.trim().toLowerCase().endsWith(".dxf") ? "dxf" : "pdf"}`,
           pageCount: 1,
           status: "draft",
           draftWorkspace: {

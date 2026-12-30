@@ -1,0 +1,990 @@
+import type { PDFDocumentProxy } from "pdfjs-dist";
+
+const MAX_INSERT_DEPTH = 16;
+
+interface Rgb {
+  r: number;
+  g: number;
+  b: number;
+}
+
+interface Affine2D {
+  a: number;
+  b: number;
+  c: number;
+  d: number;
+  e: number;
+  f: number;
+}
+
+function affineIdentity(): Affine2D {
+  return { a: 1, b: 0, c: 0, d: 1, e: 0, f: 0 };
+}
+
+function affineApply(m: Affine2D, x: number, y: number): [number, number] {
+  return [m.a * x + m.c * y + m.e, m.b * x + m.d * y + m.f];
+}
+
+function affineMul(m1: Affine2D, m2: Affine2D): Affine2D {
+  return {
+    a: m1.a * m2.a + m1.c * m2.b,
+    b: m1.b * m2.a + m1.d * m2.b,
+    c: m1.a * m2.c + m1.c * m2.d,
+    d: m1.b * m2.c + m1.d * m2.d,
+    e: m1.a * m2.e + m1.c * m2.f + m1.e,
+    f: m1.b * m2.e + m1.d * m2.f + m1.f,
+  };
+}
+
+function affineFromInsert(
+  tx: number,
+  ty: number,
+  sx: number,
+  sy: number,
+  rotDeg: number,
+  bx: number,
+  by: number,
+): Affine2D {
+  const rad = (rotDeg * Math.PI) / 180;
+  const cos = Math.cos(rad);
+  const sin = Math.sin(rad);
+  const tPos: Affine2D = { a: 1, b: 0, c: 0, d: 1, e: tx, f: ty };
+  const rot: Affine2D = { a: cos, b: sin, c: -sin, d: cos, e: 0, f: 0 };
+  const scale: Affine2D = { a: sx, b: 0, c: 0, d: sy, e: 0, f: 0 };
+  const tBase: Affine2D = { a: 1, b: 0, c: 0, d: 1, e: -bx, f: -by };
+  return affineMul(affineMul(affineMul(tPos, rot), scale), tBase);
+}
+
+interface LayerInfo {
+  color: Rgb;
+  visible: boolean;
+}
+
+interface DxfEntity {
+  kind: string;
+  pairs: Array<[number, string]>;
+}
+
+interface BlockDef {
+  baseX: number;
+  baseY: number;
+  entities: DxfEntity[];
+}
+
+export type DxfDrawCmd =
+  | {
+      kind: "polyline";
+      color: Rgb;
+      points: Array<[number, number]>;
+      closed: boolean;
+    }
+  | {
+      kind: "circle";
+      color: Rgb;
+      cx: number;
+      cy: number;
+      r: number;
+    }
+  | {
+      kind: "text";
+      color: Rgb;
+      x: number;
+      y: number;
+      height: number;
+      dirX: number;
+      dirY: number;
+      text: string;
+    };
+
+export interface ParsedDxfDocument {
+  commands: DxfDrawCmd[];
+  bbox: { minX: number; minY: number; maxX: number; maxY: number };
+  pageWidth: number;
+  pageHeight: number;
+  scale: number;
+  offsetX: number;
+  offsetY: number;
+}
+
+const DEFAULT_INK: Rgb = { r: 20, g: 20, b: 20 };
+
+function aciToRgb(aciRaw: number): Rgb {
+  const aci = Math.abs(aciRaw);
+  switch (aci) {
+    case 1:
+      return { r: 217, g: 31, b: 31 };
+    case 2:
+      return { r: 191, g: 148, b: 5 };
+    case 3:
+      return { r: 20, g: 158, b: 46 };
+    case 4:
+      return { r: 10, g: 148, b: 166 };
+    case 5:
+      return { r: 26, g: 77, b: 209 };
+    case 6:
+      return { r: 184, g: 31, b: 173 };
+    case 7:
+      return DEFAULT_INK;
+    case 8:
+      return { r: 115, g: 115, b: 115 };
+    case 9:
+      return { r: 158, g: 158, b: 158 };
+    default:
+      if (aci >= 250 && aci <= 255) return { r: 46, g: 46, b: 46 };
+      return { r: 31, g: 31, b: 31 };
+  }
+}
+
+function truecolorToRgb(val: number): Rgb {
+  const r = (val >> 16) & 0xff;
+  const g = (val >> 8) & 0xff;
+  const b = val & 0xff;
+  if (r > 230 && g > 230 && b > 230) return DEFAULT_INK;
+  return { r, g, b };
+}
+
+function rgbCss(c: Rgb): string {
+  return `rgb(${c.r}, ${c.g}, ${c.b})`;
+}
+
+/**
+ * Detects whether raw bytes represent an ASCII DXF drawing (never a PDF).
+ */
+export function isDxfBytes(bytes: Uint8Array): boolean {
+  if (bytes.byteLength < 12) return false;
+  // Fast reject PDF magic header
+  if (
+    bytes[0] === 0x25 &&
+    bytes[1] === 0x50 &&
+    bytes[2] === 0x44 &&
+    bytes[3] === 0x46 &&
+    bytes[4] === 0x2d
+  ) {
+    return false;
+  }
+  const sampleLen = Math.min(bytes.byteLength, 4096);
+  const sample = new TextDecoder("latin1").decode(bytes.subarray(0, sampleLen));
+  if (sample.startsWith("AutoCAD Binary DXF")) return false;
+  const upper = sample.toUpperCase();
+  return upper.includes("SECTION") && (upper.includes("HEADER") || upper.includes("TABLES") || upper.includes("ENTITIES") || upper.includes("BLOCKS") || upper.includes("CLASSES"));
+}
+
+function decodeDxfBytes(bytes: Uint8Array): string {
+  try {
+    return new TextDecoder("utf-8", { fatal: true }).decode(bytes);
+  } catch {
+    try {
+      return new TextDecoder("gbk").decode(bytes);
+    } catch {
+      return new TextDecoder("windows-1252").decode(bytes);
+    }
+  }
+}
+
+export function decodeDxfText(raw: string): string {
+  const replaced = raw
+    .replace(/%%[cC]/g, "Ø")
+    .replace(/%%[pP]/g, "±")
+    .replace(/%%[dD]/g, "°")
+    .replace(/%%[uU]/g, "")
+    .replace(/\\[pP]/g, "\n");
+
+  let out = "";
+  for (let i = 0; i < replaced.length; ) {
+    const ch = replaced[i];
+    if (ch === "{" || ch === "}") {
+      i++;
+      continue;
+    }
+    if (ch === "\\" && i + 1 < replaced.length) {
+      const next = replaced[i + 1];
+      if ("fFHCWQTASLOlKoOk".includes(next)) {
+        if ("LlOoKk".includes(next)) {
+          i += 2;
+          continue;
+        }
+        i += 2;
+        while (i < replaced.length && replaced[i] !== ";") i++;
+        if (i < replaced.length && replaced[i] === ";") i++;
+        continue;
+      }
+      if (next === "~") {
+        out += " ";
+        i += 2;
+        continue;
+      }
+      if (next === "\\") {
+        out += "\\";
+        i += 2;
+        continue;
+      }
+    }
+    out += ch;
+    i++;
+  }
+  return out;
+}
+
+function firstNum(pairs: Array<[number, string]>, code: number): number | undefined {
+  for (const [c, v] of pairs) {
+    if (c === code) {
+      const n = Number(v);
+      if (Number.isFinite(n)) return n;
+    }
+  }
+  return undefined;
+}
+
+function firstStr(pairs: Array<[number, string]>, code: number): string | undefined {
+  for (const [c, v] of pairs) {
+    if (c === code) return v;
+  }
+  return undefined;
+}
+
+function resolveEntityColor(
+  pairs: Array<[number, string]>,
+  layers: Map<string, LayerInfo>,
+  parentColor: Rgb,
+): Rgb | null {
+  const layerName = (firstStr(pairs, 8) ?? "0").toUpperCase();
+  const layer = layers.get(layerName);
+  if (layer && !layer.visible) return null;
+
+  const tc = firstNum(pairs, 420);
+  if (tc !== undefined) return truecolorToRgb(tc);
+
+  const aci = firstNum(pairs, 62) ?? 256;
+  if (aci < 0) return null;
+  if (aci === 0) return parentColor;
+  if (aci === 256) return layer ? layer.color : DEFAULT_INK;
+  return aciToRgb(aci);
+}
+
+function appendBulgeSegment(
+  out: Array<[number, number]>,
+  p0: [number, number],
+  p1: [number, number],
+  bulge: number,
+) {
+  if (Math.abs(bulge) < 1e-6) {
+    out.push(p1);
+    return;
+  }
+  const dx = p1[0] - p0[0];
+  const dy = p1[1] - p0[1];
+  const chord = Math.hypot(dx, dy);
+  if (chord < 1e-9) {
+    out.push(p1);
+    return;
+  }
+  const theta = 4 * Math.atan(bulge);
+  const r = chord / (2 * Math.abs(Math.sin(theta / 2)));
+  const mx = (p0[0] + p1[0]) * 0.5;
+  const my = (p0[1] + p1[1]) * 0.5;
+  const nx = -dy / chord;
+  const ny = dx / chord;
+  const h = r * Math.cos(theta / 2);
+  const sign = bulge > 0 ? 1 : -1;
+  const cx = mx + sign * h * nx;
+  const cy = my + sign * h * ny;
+  const a0 = Math.atan2(p0[1] - cy, p0[0] - cx);
+  const steps = Math.max(4, Math.min(64, Math.ceil(Math.abs(theta) / (Math.PI / 16))));
+  for (let s = 1; s <= steps; s++) {
+    const a = a0 + theta * (s / steps);
+    out.push([cx + r * Math.cos(a), cy + r * Math.sin(a)]);
+  }
+}
+
+function collectEntities(
+  entities: DxfEntity[],
+  layers: Map<string, LayerInfo>,
+  blocks: Map<string, BlockDef>,
+  transform: Affine2D,
+  parentColor: Rgb,
+  depth: number,
+  out: DxfDrawCmd[],
+) {
+  if (depth > MAX_INSERT_DEPTH) return;
+  let idx = 0;
+  while (idx < entities.length) {
+    const ent = entities[idx++];
+    const color = resolveEntityColor(ent.pairs, layers, parentColor);
+    if (!color) {
+      if (ent.kind === "POLYLINE") {
+        while (idx < entities.length && entities[idx].kind !== "SEQEND") idx++;
+        if (idx < entities.length) idx++;
+      }
+      continue;
+    }
+
+    switch (ent.kind) {
+      case "LINE": {
+        const x1 = firstNum(ent.pairs, 10);
+        const y1 = firstNum(ent.pairs, 20);
+        const x2 = firstNum(ent.pairs, 11);
+        const y2 = firstNum(ent.pairs, 21);
+        if (x1 !== undefined && y1 !== undefined && x2 !== undefined && y2 !== undefined) {
+          out.push({
+            kind: "polyline",
+            color,
+            points: [affineApply(transform, x1, y1), affineApply(transform, x2, y2)],
+            closed: false,
+          });
+        }
+        break;
+      }
+      case "POINT": {
+        const x = firstNum(ent.pairs, 10);
+        const y = firstNum(ent.pairs, 20);
+        if (x !== undefined && y !== undefined) {
+          const [px, py] = affineApply(transform, x, y);
+          const d = 0.5;
+          out.push({ kind: "polyline", color, points: [[px - d, py], [px + d, py]], closed: false });
+          out.push({ kind: "polyline", color, points: [[px, py - d], [px, py + d]], closed: false });
+        }
+        break;
+      }
+      case "CIRCLE": {
+        const cx = firstNum(ent.pairs, 10);
+        const cy = firstNum(ent.pairs, 20);
+        const r = firstNum(ent.pairs, 40);
+        if (cx !== undefined && cy !== undefined && r !== undefined && r > 0) {
+          const [tcx, tcy] = affineApply(transform, cx, cy);
+          const sx = Math.hypot(transform.a, transform.b);
+          const sy = Math.hypot(transform.c, transform.d);
+          if (Math.abs(sx - sy) < 1e-4) {
+            out.push({ kind: "circle", color, cx: tcx, cy: tcy, r: r * sx });
+          } else {
+            const steps = 48;
+            const pts: Array<[number, number]> = [];
+            for (let s = 0; s < steps; s++) {
+              const a = (2 * Math.PI * s) / steps;
+              pts.push(affineApply(transform, cx + r * Math.cos(a), cy + r * Math.sin(a)));
+            }
+            out.push({ kind: "polyline", color, points: pts, closed: true });
+          }
+        }
+        break;
+      }
+      case "ARC": {
+        const cx = firstNum(ent.pairs, 10);
+        const cy = firstNum(ent.pairs, 20);
+        const r = firstNum(ent.pairs, 40);
+        const a0 = firstNum(ent.pairs, 50);
+        const a1 = firstNum(ent.pairs, 51);
+        if (
+          cx !== undefined &&
+          cy !== undefined &&
+          r !== undefined &&
+          a0 !== undefined &&
+          a1 !== undefined
+        ) {
+          let sweep = a1 - a0;
+          while (sweep <= 0) sweep += 360;
+          const steps = Math.max(8, Math.min(96, Math.ceil(sweep / 7.5)));
+          const pts: Array<[number, number]> = [];
+          for (let s = 0; s <= steps; s++) {
+            const rad = ((a0 + sweep * (s / steps)) * Math.PI) / 180;
+            pts.push(affineApply(transform, cx + r * Math.cos(rad), cy + r * Math.sin(rad)));
+          }
+          out.push({ kind: "polyline", color, points: pts, closed: false });
+        }
+        break;
+      }
+      case "ELLIPSE": {
+        const cx = firstNum(ent.pairs, 10);
+        const cy = firstNum(ent.pairs, 20);
+        const mx = firstNum(ent.pairs, 11);
+        const my = firstNum(ent.pairs, 21);
+        const ratio = firstNum(ent.pairs, 40);
+        if (
+          cx !== undefined &&
+          cy !== undefined &&
+          mx !== undefined &&
+          my !== undefined &&
+          ratio !== undefined
+        ) {
+          const t0 = firstNum(ent.pairs, 41) ?? 0;
+          let t1 = firstNum(ent.pairs, 42) ?? 2 * Math.PI;
+          if (t1 <= t0) t1 += 2 * Math.PI;
+          const sweep = t1 - t0;
+          const closed = Math.abs(sweep - 2 * Math.PI) < 1e-4;
+          const steps = Math.max(12, Math.min(96, Math.ceil(sweep / (Math.PI / 24))));
+          const minX = -my * ratio;
+          const minY = mx * ratio;
+          const pts: Array<[number, number]> = [];
+          const end = closed ? steps : steps + 1;
+          for (let s = 0; s < end; s++) {
+            const t = t0 + sweep * (s / steps);
+            pts.push(
+              affineApply(
+                transform,
+                cx + mx * Math.cos(t) + minX * Math.sin(t),
+                cy + my * Math.cos(t) + minY * Math.sin(t),
+              ),
+            );
+          }
+          out.push({ kind: "polyline", color, points: pts, closed });
+        }
+        break;
+      }
+      case "LWPOLYLINE": {
+        const closed = ((firstNum(ent.pairs, 70) ?? 0) & 1) !== 0;
+        const verts: Array<[number, number, number]> = [];
+        let curX: number | undefined;
+        let curY: number | undefined;
+        let curB = 0;
+        for (const [c, v] of ent.pairs) {
+          if (c === 10) {
+            if (curX !== undefined && curY !== undefined) {
+              verts.push([curX, curY, curB]);
+              curB = 0;
+            }
+            const n = Number(v);
+            curX = Number.isFinite(n) ? n : undefined;
+          } else if (c === 20) {
+            const n = Number(v);
+            curY = Number.isFinite(n) ? n : undefined;
+          } else if (c === 42) {
+            const n = Number(v);
+            curB = Number.isFinite(n) ? n : 0;
+          }
+        }
+        if (curX !== undefined && curY !== undefined) verts.push([curX, curY, curB]);
+        if (verts.length >= 2) {
+          const pts: Array<[number, number]> = [affineApply(transform, verts[0][0], verts[0][1])];
+          const segCount = closed ? verts.length : verts.length - 1;
+          for (let s = 0; s < segCount; s++) {
+            const v0 = verts[s];
+            const v1 = verts[(s + 1) % verts.length];
+            appendBulgeSegment(
+              pts,
+              affineApply(transform, v0[0], v0[1]),
+              affineApply(transform, v1[0], v1[1]),
+              v0[2],
+            );
+          }
+          out.push({ kind: "polyline", color, points: pts, closed });
+        }
+        break;
+      }
+      case "POLYLINE": {
+        const closed = ((firstNum(ent.pairs, 70) ?? 0) & 1) !== 0;
+        const verts: Array<[number, number, number]> = [];
+        while (idx < entities.length) {
+          const sub = entities[idx++];
+          if (sub.kind === "SEQEND") break;
+          if (sub.kind === "VERTEX") {
+            const vx = firstNum(sub.pairs, 10);
+            const vy = firstNum(sub.pairs, 20);
+            if (vx !== undefined && vy !== undefined) {
+              verts.push([vx, vy, firstNum(sub.pairs, 42) ?? 0]);
+            }
+          }
+        }
+        if (verts.length >= 2) {
+          const pts: Array<[number, number]> = [affineApply(transform, verts[0][0], verts[0][1])];
+          const segCount = closed ? verts.length : verts.length - 1;
+          for (let s = 0; s < segCount; s++) {
+            const v0 = verts[s];
+            const v1 = verts[(s + 1) % verts.length];
+            appendBulgeSegment(
+              pts,
+              affineApply(transform, v0[0], v0[1]),
+              affineApply(transform, v1[0], v1[1]),
+              v0[2],
+            );
+          }
+          out.push({ kind: "polyline", color, points: pts, closed });
+        }
+        break;
+      }
+      case "SPLINE": {
+        const fitPts: Array<[number, number]> = [];
+        const ctrlPts: Array<[number, number]> = [];
+        let fx: number | undefined;
+        let cx: number | undefined;
+        for (const [c, v] of ent.pairs) {
+          const n = Number(v);
+          if (!Number.isFinite(n)) continue;
+          if (c === 11) fx = n;
+          else if (c === 21 && fx !== undefined) {
+            fitPts.push(affineApply(transform, fx, n));
+            fx = undefined;
+          } else if (c === 10) cx = n;
+          else if (c === 20 && cx !== undefined) {
+            ctrlPts.push(affineApply(transform, cx, n));
+            cx = undefined;
+          }
+        }
+        const pts = fitPts.length >= 2 ? fitPts : ctrlPts;
+        if (pts.length >= 2) {
+          out.push({ kind: "polyline", color, points: pts, closed: false });
+        }
+        break;
+      }
+      case "SOLID":
+      case "TRACE":
+      case "3DFACE": {
+        const pts: Array<[number, number]> = [];
+        for (const [xc, yc] of [
+          [10, 20],
+          [11, 21],
+          [13, 23],
+          [12, 22],
+        ] as const) {
+          const x = firstNum(ent.pairs, xc);
+          const y = firstNum(ent.pairs, yc);
+          if (x !== undefined && y !== undefined) pts.push(affineApply(transform, x, y));
+        }
+        if (pts.length >= 3) {
+          out.push({ kind: "polyline", color, points: pts, closed: true });
+        }
+        break;
+      }
+      case "TEXT":
+      case "ATTRIB": {
+        const x = firstNum(ent.pairs, 10);
+        const y = firstNum(ent.pairs, 20);
+        const raw = firstStr(ent.pairs, 1);
+        if (x !== undefined && y !== undefined && raw !== undefined) {
+          const h = Math.max(0.1, firstNum(ent.pairs, 40) ?? 2.5);
+          const rotRad = ((firstNum(ent.pairs, 50) ?? 0) * Math.PI) / 180;
+          const [px, py] = affineApply(transform, x, y);
+          const dx = transform.a * Math.cos(rotRad) + transform.c * Math.sin(rotRad);
+          const dy = transform.b * Math.cos(rotRad) + transform.d * Math.sin(rotRad);
+          const sc = Math.max(1e-6, Math.hypot(transform.a, transform.b));
+          const text = decodeDxfText(raw).trim();
+          if (text) {
+            out.push({ kind: "text", color, x: px, y: py, height: h * sc, dirX: dx, dirY: dy, text });
+          }
+        }
+        break;
+      }
+      case "MTEXT": {
+        const x = firstNum(ent.pairs, 10);
+        const y = firstNum(ent.pairs, 20);
+        if (x !== undefined && y !== undefined) {
+          let raw = "";
+          for (const [c, v] of ent.pairs) {
+            if (c === 3 || c === 1) raw += v;
+          }
+          const h = Math.max(0.1, firstNum(ent.pairs, 40) ?? 2.5);
+          const vx = firstNum(ent.pairs, 11);
+          const vy = firstNum(ent.pairs, 21);
+          let ux = 1;
+          let uy = 0;
+          if (vx !== undefined && vy !== undefined && vx * vx + vy * vy > 1e-10) {
+            ux = vx;
+            uy = vy;
+          } else {
+            const rotRad = ((firstNum(ent.pairs, 50) ?? 0) * Math.PI) / 180;
+            ux = Math.cos(rotRad);
+            uy = Math.sin(rotRad);
+          }
+          const dx = transform.a * ux + transform.c * uy;
+          const dy = transform.b * ux + transform.d * uy;
+          const sc = Math.max(1e-6, Math.hypot(transform.a, transform.b));
+          const norm = Math.max(1e-6, Math.hypot(dx, dy));
+          const nx = -dy / norm;
+          const ny = dx / norm;
+          const [px, py] = affineApply(transform, x, y);
+          const lines = decodeDxfText(raw).split(/\r?\n/);
+          lines.forEach((line, lineIdx) => {
+            const text = line.trim();
+            if (!text) return;
+            const off = lineIdx * h * sc * 1.25;
+            out.push({
+              kind: "text",
+              color,
+              x: px - nx * off,
+              y: py - ny * off,
+              height: h * sc,
+              dirX: dx,
+              dirY: dy,
+              text,
+            });
+          });
+        }
+        break;
+      }
+      case "INSERT": {
+        const name = firstStr(ent.pairs, 2)?.toUpperCase();
+        const block = name ? blocks.get(name) : undefined;
+        if (block) {
+          const tx = firstNum(ent.pairs, 10) ?? 0;
+          const ty = firstNum(ent.pairs, 20) ?? 0;
+          const sx = firstNum(ent.pairs, 41) ?? 1;
+          const sy = firstNum(ent.pairs, 42) ?? 1;
+          const rot = firstNum(ent.pairs, 50) ?? 0;
+          const cols = Math.max(1, Math.floor(firstNum(ent.pairs, 70) ?? 1));
+          const rows = Math.max(1, Math.floor(firstNum(ent.pairs, 71) ?? 1));
+          const colSp = firstNum(ent.pairs, 44) ?? 0;
+          const rowSp = firstNum(ent.pairs, 45) ?? 0;
+          for (let r = 0; r < rows; r++) {
+            for (let c = 0; c < cols; c++) {
+              const local = affineFromInsert(
+                tx + c * colSp,
+                ty + r * rowSp,
+                sx,
+                sy,
+                rot,
+                block.baseX,
+                block.baseY,
+              );
+              collectEntities(
+                block.entities,
+                layers,
+                blocks,
+                affineMul(transform, local),
+                color,
+                depth + 1,
+                out,
+              );
+            }
+          }
+        }
+        break;
+      }
+      case "DIMENSION": {
+        const blockName = firstStr(ent.pairs, 2)?.toUpperCase();
+        const block = blockName ? blocks.get(blockName) : undefined;
+        if (block) {
+          collectEntities(block.entities, layers, blocks, transform, color, depth + 1, out);
+          break;
+        }
+        const x = firstNum(ent.pairs, 11);
+        const y = firstNum(ent.pairs, 21);
+        const raw = firstStr(ent.pairs, 1);
+        if (x !== undefined && y !== undefined && raw) {
+          const text = decodeDxfText(raw).trim();
+          if (text && text !== "<>") {
+            const [px, py] = affineApply(transform, x, y);
+            out.push({
+              kind: "text",
+              color,
+              x: px,
+              y: py,
+              height: 2.5,
+              dirX: transform.a,
+              dirY: transform.b,
+              text,
+            });
+          }
+        }
+        break;
+      }
+      default:
+        break;
+    }
+  }
+}
+
+export function parseDxfDocument(bytes: Uint8Array): ParsedDxfDocument {
+  const text = decodeDxfBytes(bytes);
+  const rawLines = text.split(/\r?\n/);
+  const pairs: Array<[number, string]> = [];
+  for (let i = 0; i + 1 < rawLines.length; i += 2) {
+    const code = Number.parseInt(rawLines[i].trim(), 10);
+    if (Number.isFinite(code)) {
+      pairs.push([code, rawLines[i + 1].trim()]);
+    }
+  }
+
+  const layers = new Map<string, LayerInfo>();
+  const blocks = new Map<string, BlockDef>();
+  const entities: DxfEntity[] = [];
+
+  for (let i = 0; i < pairs.length; i++) {
+    if (pairs[i][0] === 0 && pairs[i][1].toUpperCase() === "SECTION") {
+      const sectionName =
+        i + 1 < pairs.length && pairs[i + 1][0] === 2 ? pairs[++i][1].toUpperCase() : "";
+      i++;
+      if (sectionName === "TABLES") {
+        while (i < pairs.length && !(pairs[i][0] === 0 && pairs[i][1].toUpperCase() === "ENDSEC")) {
+          if (pairs[i][0] === 0 && pairs[i][1].toUpperCase() === "LAYER") {
+            i++;
+            let name = "";
+            let colorCode = 7;
+            let flags = 0;
+            while (i < pairs.length && pairs[i][0] !== 0) {
+              if (pairs[i][0] === 2) name = pairs[i][1];
+              else if (pairs[i][0] === 62) colorCode = Number.parseInt(pairs[i][1], 10) || 7;
+              else if (pairs[i][0] === 70) flags = Number.parseInt(pairs[i][1], 10) || 0;
+              i++;
+            }
+            if (name) {
+              layers.set(name.toUpperCase(), {
+                color: aciToRgb(colorCode),
+                visible: colorCode >= 0 && (flags & 1) === 0,
+              });
+            }
+          } else {
+            i++;
+          }
+        }
+      } else if (sectionName === "BLOCKS") {
+        while (i < pairs.length && !(pairs[i][0] === 0 && pairs[i][1].toUpperCase() === "ENDSEC")) {
+          if (pairs[i][0] === 0 && pairs[i][1].toUpperCase() === "BLOCK") {
+            i++;
+            let blockName = "";
+            let baseX = 0;
+            let baseY = 0;
+            while (i < pairs.length && pairs[i][0] !== 0) {
+              if (pairs[i][0] === 2) blockName = pairs[i][1];
+              else if (pairs[i][0] === 10) baseX = Number(pairs[i][1]) || 0;
+              else if (pairs[i][0] === 20) baseY = Number(pairs[i][1]) || 0;
+              i++;
+            }
+            const blockEntities: DxfEntity[] = [];
+            while (
+              i < pairs.length &&
+              !(pairs[i][0] === 0 && pairs[i][1].toUpperCase() === "ENDBLK") &&
+              !(pairs[i][0] === 0 && pairs[i][1].toUpperCase() === "ENDSEC")
+            ) {
+              if (pairs[i][0] === 0) {
+                const kind = pairs[i++][1].toUpperCase();
+                const epairs: Array<[number, string]> = [];
+                while (i < pairs.length && pairs[i][0] !== 0) epairs.push(pairs[i++]);
+                blockEntities.push({ kind, pairs: epairs });
+              } else {
+                i++;
+              }
+            }
+            if (blockName) {
+              blocks.set(blockName.toUpperCase(), { baseX, baseY, entities: blockEntities });
+            }
+          } else {
+            i++;
+          }
+        }
+      } else if (sectionName === "ENTITIES") {
+        while (i < pairs.length && !(pairs[i][0] === 0 && pairs[i][1].toUpperCase() === "ENDSEC")) {
+          if (pairs[i][0] === 0) {
+            const kind = pairs[i++][1].toUpperCase();
+            const epairs: Array<[number, string]> = [];
+            while (i < pairs.length && pairs[i][0] !== 0) epairs.push(pairs[i++]);
+            entities.push({ kind, pairs: epairs });
+          } else {
+            i++;
+          }
+        }
+      } else {
+        while (i < pairs.length && !(pairs[i][0] === 0 && pairs[i][1].toUpperCase() === "ENDSEC")) {
+          i++;
+        }
+      }
+    }
+  }
+
+  const commands: DxfDrawCmd[] = [];
+  collectEntities(entities, layers, blocks, affineIdentity(), DEFAULT_INK, 0, commands);
+
+  let minX = Infinity;
+  let minY = Infinity;
+  let maxX = -Infinity;
+  let maxY = -Infinity;
+  const inc = (x: number, y: number) => {
+    if (Number.isFinite(x) && Number.isFinite(y)) {
+      if (x < minX) minX = x;
+      if (y < minY) minY = y;
+      if (x > maxX) maxX = x;
+      if (y > maxY) maxY = y;
+    }
+  };
+  for (const cmd of commands) {
+    if (cmd.kind === "polyline") {
+      for (const [x, y] of cmd.points) inc(x, y);
+    } else if (cmd.kind === "circle") {
+      inc(cmd.cx - cmd.r, cmd.cy - cmd.r);
+      inc(cmd.cx + cmd.r, cmd.cy + cmd.r);
+    } else {
+      inc(cmd.x, cmd.y);
+      inc(cmd.x + cmd.text.length * cmd.height * 0.6, cmd.y + cmd.height);
+    }
+  }
+  if (!Number.isFinite(minX)) {
+    minX = 0;
+    minY = 0;
+    maxX = 100;
+    maxY = 100;
+  }
+
+  const rawW = Math.max(maxX - minX, 1e-3);
+  const rawH = Math.max(maxY - minY, 1e-3);
+  const longEdge = 1190.55;
+  const margin = 24;
+  let pageWidth: number;
+  let pageHeight: number;
+  if (rawW >= rawH) {
+    const cw = longEdge - 2 * margin;
+    const ch = Math.max(180, Math.min(longEdge - 2 * margin, (cw * rawH) / rawW));
+    pageWidth = longEdge;
+    pageHeight = ch + 2 * margin;
+  } else {
+    const ch = longEdge - 2 * margin;
+    const cw = Math.max(180, Math.min(longEdge - 2 * margin, (ch * rawW) / rawH));
+    pageWidth = cw + 2 * margin;
+    pageHeight = longEdge;
+  }
+
+  const scale = Math.min((pageWidth - 2 * margin) / rawW, (pageHeight - 2 * margin) / rawH);
+  const offsetX = margin + (pageWidth - 2 * margin - rawW * scale) * 0.5 - minX * scale;
+  const offsetY = margin + (pageHeight - 2 * margin - rawH * scale) * 0.5 - minY * scale;
+
+  return {
+    commands,
+    bbox: { minX, minY, maxX, maxY },
+    pageWidth,
+    pageHeight,
+    scale,
+    offsetX,
+    offsetY,
+  };
+}
+
+/**
+ * Returns a PDFDocumentProxy-compatible native handle backed directly by parsed DXF geometry
+ * and native Canvas2D vector rendering (no PDF conversion).
+ */
+export function createDxfDocumentHandle(bytes: Uint8Array): PDFDocumentProxy {
+  const doc = parseDxfDocument(bytes);
+
+  const page = {
+    pageNumber: 1,
+    rotate: 0,
+    view: [0, 0, doc.pageWidth, doc.pageHeight],
+    getViewport({ scale = 1, rotation = 0 }: { scale?: number; rotation?: number } = {}) {
+      const w = doc.pageWidth * scale;
+      const h = doc.pageHeight * scale;
+      const vp = {
+        width: w,
+        height: h,
+        scale,
+        rotation,
+        offsetX: 0,
+        offsetY: 0,
+        viewBox: [0, 0, doc.pageWidth, doc.pageHeight],
+        transform: [scale, 0, 0, -scale, 0, h],
+        convertToViewportPoint(x: number, y: number): [number, number] {
+          return [x * scale, (doc.pageHeight - y) * scale];
+        },
+        convertToPdfPoint(x: number, y: number): [number, number] {
+          return [x / scale, doc.pageHeight - y / scale];
+        },
+        clone(params: { scale?: number; rotation?: number } = {}) {
+          return page.getViewport({
+            scale: params.scale ?? scale,
+            rotation: params.rotation ?? rotation,
+          });
+        },
+      };
+      return vp;
+    },
+    render({
+      canvasContext,
+      viewport,
+    }: {
+      canvasContext: CanvasRenderingContext2D;
+      viewport: { width: number; height: number; scale: number };
+    }) {
+      const ctx = canvasContext;
+      const vpScale = viewport.scale || 1;
+      const mapX = (x: number) => (x * doc.scale + doc.offsetX) * vpScale;
+      const mapY = (y: number) => (doc.pageHeight - (y * doc.scale + doc.offsetY)) * vpScale;
+
+      ctx.save();
+      ctx.fillStyle = "#ffffff";
+      ctx.fillRect(0, 0, viewport.width, viewport.height);
+      ctx.lineCap = "round";
+      ctx.lineJoin = "round";
+      ctx.lineWidth = Math.max(0.6, 0.7 * vpScale);
+
+      for (const cmd of doc.commands) {
+        if (cmd.kind === "polyline") {
+          if (cmd.points.length < 2) continue;
+          ctx.strokeStyle = rgbCss(cmd.color);
+          ctx.beginPath();
+          ctx.moveTo(mapX(cmd.points[0][0]), mapY(cmd.points[0][1]));
+          for (let i = 1; i < cmd.points.length; i++) {
+            ctx.lineTo(mapX(cmd.points[i][0]), mapY(cmd.points[i][1]));
+          }
+          if (cmd.closed) ctx.closePath();
+          ctx.stroke();
+        } else if (cmd.kind === "circle") {
+          ctx.strokeStyle = rgbCss(cmd.color);
+          ctx.beginPath();
+          ctx.arc(mapX(cmd.cx), mapY(cmd.cy), Math.max(0.5, cmd.r * doc.scale * vpScale), 0, Math.PI * 2);
+          ctx.stroke();
+        } else {
+          const px = mapX(cmd.x);
+          const py = mapY(cmd.y);
+          const fontPx = Math.max(4, cmd.height * doc.scale * vpScale);
+          const angle = Math.atan2(-cmd.dirY, cmd.dirX);
+          ctx.save();
+          ctx.translate(px, py);
+          ctx.rotate(angle);
+          ctx.fillStyle = rgbCss(cmd.color);
+          ctx.font = `${fontPx}px "Segoe UI", "Microsoft YaHei", sans-serif`;
+          ctx.textBaseline = "alphabetic";
+          ctx.fillText(cmd.text, 0, 0);
+          ctx.restore();
+        }
+      }
+
+      ctx.restore();
+      return {
+        promise: Promise.resolve(),
+        cancel() {},
+      };
+    },
+    async getTextContent() {
+      const items = doc.commands
+        .filter((cmd): cmd is Extract<DxfDrawCmd, { kind: "text" }> => cmd.kind === "text")
+        .map((cmd) => {
+          const tx = cmd.x * doc.scale + doc.offsetX;
+          const ty = cmd.y * doc.scale + doc.offsetY;
+          const h = Math.max(2, cmd.height * doc.scale);
+          const dlen = Math.max(1e-6, Math.hypot(cmd.dirX, cmd.dirY));
+          const cos = cmd.dirX / dlen;
+          const sin = cmd.dirY / dlen;
+          return {
+            str: cmd.text,
+            dir: "ltr",
+            width: cmd.text.length * h * 0.58,
+            height: h,
+            transform: [h * cos, h * sin, -h * sin, h * cos, tx, ty],
+            fontName: "dxf-sans",
+            hasEOL: true,
+          };
+        });
+      return {
+        items,
+        styles: {
+          "dxf-sans": {
+            fontFamily: "sans-serif",
+            ascent: 0.8,
+            descent: -0.2,
+            vertical: false,
+          },
+        },
+        lang: null,
+      };
+    },
+    cleanup() {},
+    destroy() {},
+  };
+
+  return {
+    numPages: 1,
+    getPage: async (pageNumber: number) => {
+      if (pageNumber !== 1) {
+        throw new Error(`DXF drawing has 1 page (requested ${pageNumber}).`);
+      }
+      return page;
+    },
+    destroy: async () => {},
+    cleanup: async () => {},
+  } as unknown as PDFDocumentProxy;
+}

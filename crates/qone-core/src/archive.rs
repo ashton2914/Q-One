@@ -59,6 +59,37 @@ pub fn validate_pdf_bytes(bytes: &[u8]) -> Result<(), String> {
     Ok(())
 }
 
+pub fn validate_dxf_bytes(bytes: &[u8]) -> Result<(), String> {
+    if bytes.is_empty() {
+        return Err("Selected DXF file is empty.".to_string());
+    }
+    if bytes.starts_with(b"AutoCAD Binary DXF") {
+        return Err("Binary DXF is not supported. Please export as ASCII DXF.".to_string());
+    }
+    let sample = String::from_utf8_lossy(bytes);
+    let upper = sample.to_ascii_uppercase();
+    if !upper.contains("SECTION") || (!upper.contains("ENTITIES") && !upper.contains("EOF")) {
+        return Err(
+            "Selected file is not a valid ASCII DXF drawing (missing SECTION/ENTITIES/EOF)."
+                .to_string(),
+        );
+    }
+    Ok(())
+}
+
+pub fn validate_2d_drawing_bytes(bytes: &[u8], filename_or_path: &str) -> Result<(), String> {
+    let lower = filename_or_path.trim().to_ascii_lowercase();
+    if lower.ends_with(".dxf") {
+        validate_dxf_bytes(bytes)
+    } else if lower.ends_with(".pdf") {
+        validate_pdf_bytes(bytes)
+    } else if bytes.starts_with(b"%PDF-") {
+        validate_pdf_bytes(bytes)
+    } else {
+        validate_dxf_bytes(bytes)
+    }
+}
+
 pub fn validate_archive_path(archive_path: &str) -> Result<(), String> {
     if !archive_path.starts_with("drawings/")
         || archive_path.contains("..")
@@ -2185,5 +2216,21 @@ mod tests {
         let reassembled_py =
             read_qone_entry(&path_blobs, None, "drafts/drw-draft-src/src/part.py").unwrap();
         assert_eq!(reassembled_py, py_bytes);
+    }
+
+    #[test]
+    fn validate_dxf_and_2d_drawing_bytes_accepts_ascii_dxf_and_rejects_binary_or_corrupt() {
+        let valid_dxf = b"0\nSECTION\n2\nENTITIES\n0\nLINE\n10\n0\n20\n0\n11\n10\n21\n0\n0\nENDSEC\n0\nEOF\n";
+        assert!(validate_dxf_bytes(valid_dxf).is_ok());
+        assert!(validate_2d_drawing_bytes(valid_dxf, "part.dxf").is_ok());
+        assert!(validate_2d_drawing_bytes(valid_dxf, "unknown_ext").is_ok());
+
+        assert!(validate_dxf_bytes(b"").is_err());
+        assert!(validate_dxf_bytes(b"AutoCAD Binary DXF\r\n").is_err());
+        assert!(validate_dxf_bytes(b"not a dxf file").is_err());
+
+        let valid_pdf = b"%PDF-1.4\n%%EOF\n";
+        assert!(validate_2d_drawing_bytes(valid_pdf, "part.pdf").is_ok());
+        assert!(validate_2d_drawing_bytes(b"bad", "part.pdf").is_err());
     }
 }
