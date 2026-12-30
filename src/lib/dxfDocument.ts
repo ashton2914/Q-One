@@ -1993,9 +1993,16 @@ export function createDxfDocumentHandle(bytes: Uint8Array): PDFDocumentProxy {
           height: h,
           scale,
           rotation,
+          userUnit: 1,
           offsetX: 0,
           offsetY: 0,
           viewBox: [0, 0, dxfPage.pageWidth, dxfPage.pageHeight],
+          rawDims: {
+            pageWidth: dxfPage.pageWidth,
+            pageHeight: dxfPage.pageHeight,
+            pageX: 0,
+            pageY: 0,
+          },
           transform: [scale, 0, 0, -scale, 0, h],
           convertToViewportPoint(x: number, y: number): [number, number] {
             return [x * scale, (dxfPage.pageHeight - y) * scale];

@@ -202,6 +202,13 @@ describe("dxfDocument (native 2D DXF parser & renderer)", () => {
     const vp = page.getViewport({ scale: 1 });
     expect(vp.width).toBeGreaterThan(100);
     expect(vp.height).toBeGreaterThan(100);
+    expect(vp.userUnit).toBe(1);
+    expect(vp.rawDims).toEqual({
+      pageWidth: vp.width,
+      pageHeight: vp.height,
+      pageX: 0,
+      pageY: 0,
+    });
 
     const textContent = await page.getTextContent();
     const strings = textContent.items.map((item) =>
