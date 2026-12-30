@@ -681,6 +681,182 @@ function collectEntities(
   }
 }
 
+interface DxfBounds2D {
+  minX: number;
+  minY: number;
+  maxX: number;
+  maxY: number;
+}
+
+interface DxfHeaderInfo {
+  limMin?: [number, number];
+  limMax?: [number, number];
+  extMin?: [number, number];
+  extMax?: [number, number];
+  insUnits?: number;
+  measurement?: number;
+}
+
+interface DxfLayoutInfo {
+  name: string;
+  limits?: DxfBounds2D;
+  paperWidth?: number;
+  paperHeight?: number;
+  paperUnits?: number;
+}
+
+function isValidBounds(b: DxfBounds2D | undefined): b is DxfBounds2D {
+  return (
+    !!b &&
+    Number.isFinite(b.minX) &&
+    Number.isFinite(b.minY) &&
+    Number.isFinite(b.maxX) &&
+    Number.isFinite(b.maxY) &&
+    b.maxX > b.minX &&
+    b.maxY > b.minY
+  );
+}
+
+function boundsIntersect(a: DxfBounds2D, b: DxfBounds2D, tol = 1e-3): boolean {
+  return (
+    a.maxX >= b.minX - tol &&
+    a.minX <= b.maxX + tol &&
+    a.maxY >= b.minY - tol &&
+    a.minY <= b.maxY + tol
+  );
+}
+
+function isStrictlySmaller(inner: DxfBounds2D, outer: DxfBounds2D, tol = 1e-3): boolean {
+  return (
+    inner.minX > outer.minX + tol ||
+    inner.minY > outer.minY + tol ||
+    inner.maxX < outer.maxX - tol ||
+    inner.maxY < outer.maxY - tol
+  );
+}
+
+function dxfUnitToPt(insUnits?: number, measurement?: number): number | undefined {
+  switch (insUnits) {
+    case 1:
+      return 72; // inches
+    case 2:
+      return 864; // feet
+    case 4:
+      return 72 / 25.4; // mm
+    case 5:
+      return 72 / 2.54; // cm
+    case 6:
+      return 72 / 0.0254; // m
+    default:
+      break;
+  }
+  if (measurement === 1) return 72 / 25.4;
+  if (measurement === 0) return 72;
+  return undefined;
+}
+
+function resolveDxfPrintArea(
+  header: DxfHeaderInfo,
+  layouts: DxfLayoutInfo[],
+  entityBbox: DxfBounds2D,
+): DxfBounds2D | null {
+  // 1. HEADER $LIMMIN / $LIMMAX
+  if (header.limMin && header.limMax) {
+    const lim: DxfBounds2D = {
+      minX: header.limMin[0],
+      minY: header.limMin[1],
+      maxX: header.limMax[0],
+      maxY: header.limMax[1],
+    };
+    if (isValidBounds(lim) && boundsIntersect(lim, entityBbox)) {
+      return lim;
+    }
+  }
+
+  // 2. LAYOUT limits or paper size (prefer "Model" layout if present)
+  const orderedLayouts = [
+    ...layouts.filter((l) => l.name.toUpperCase() === "MODEL"),
+    ...layouts.filter((l) => l.name.toUpperCase() !== "MODEL"),
+  ];
+  for (const layout of orderedLayouts) {
+    if (isValidBounds(layout.limits) && boundsIntersect(layout.limits, entityBbox)) {
+      return layout.limits;
+    }
+    if (
+      layout.paperWidth !== undefined &&
+      layout.paperHeight !== undefined &&
+      layout.paperWidth > 0 &&
+      layout.paperHeight > 0
+    ) {
+      const paper: DxfBounds2D = {
+        minX: 0,
+        minY: 0,
+        maxX: layout.paperWidth,
+        maxY: layout.paperHeight,
+      };
+      if (isValidBounds(paper) && boundsIntersect(paper, entityBbox)) {
+        return paper;
+      }
+    }
+  }
+
+  // 3. HEADER $EXTMIN / $EXTMAX (only when strictly smaller than raw entity bbox)
+  if (header.extMin && header.extMax) {
+    const ext: DxfBounds2D = {
+      minX: header.extMin[0],
+      minY: header.extMin[1],
+      maxX: header.extMax[0],
+      maxY: header.extMax[1],
+    };
+    if (
+      isValidBounds(ext) &&
+      boundsIntersect(ext, entityBbox) &&
+      isStrictlySmaller(ext, entityBbox)
+    ) {
+      return ext;
+    }
+  }
+
+  return null;
+}
+
+function commandIntersectsBounds(cmd: DxfDrawCmd, area: DxfBounds2D, tol = 1e-3): boolean {
+  if (cmd.kind === "polyline") {
+    let minX = Infinity;
+    let minY = Infinity;
+    let maxX = -Infinity;
+    let maxY = -Infinity;
+    for (const [x, y] of cmd.points) {
+      if (x < minX) minX = x;
+      if (y < minY) minY = y;
+      if (x > maxX) maxX = x;
+      if (y > maxY) maxY = y;
+    }
+    return (
+      Number.isFinite(minX) &&
+      boundsIntersect({ minX, minY, maxX, maxY }, area, tol)
+    );
+  }
+  if (cmd.kind === "circle") {
+    return boundsIntersect(
+      {
+        minX: cmd.cx - cmd.r,
+        minY: cmd.cy - cmd.r,
+        maxX: cmd.cx + cmd.r,
+        maxY: cmd.cy + cmd.r,
+      },
+      area,
+      tol,
+    );
+  }
+  return (
+    cmd.x >= area.minX - tol &&
+    cmd.x <= area.maxX + tol &&
+    cmd.y >= area.minY - tol &&
+    cmd.y <= area.maxY + tol
+  );
+}
+
 export function parseDxfDocument(bytes: Uint8Array): ParsedDxfDocument {
   const text = decodeDxfBytes(bytes);
   const rawLines = text.split(/\r?\n/);
@@ -692,6 +868,8 @@ export function parseDxfDocument(bytes: Uint8Array): ParsedDxfDocument {
     }
   }
 
+  const header: DxfHeaderInfo = {};
+  const layouts: DxfLayoutInfo[] = [];
   const layers = new Map<string, LayerInfo>();
   const blocks = new Map<string, BlockDef>();
   const entities: DxfEntity[] = [];
@@ -701,7 +879,40 @@ export function parseDxfDocument(bytes: Uint8Array): ParsedDxfDocument {
       const sectionName =
         i + 1 < pairs.length && pairs[i + 1][0] === 2 ? pairs[++i][1].toUpperCase() : "";
       i++;
-      if (sectionName === "TABLES") {
+      if (sectionName === "HEADER") {
+        let curVar = "";
+        let curX: number | undefined;
+        let curY: number | undefined;
+        const flushHeaderVar = () => {
+          if (!curVar) return;
+          if (curX !== undefined && curY !== undefined && Number.isFinite(curX) && Number.isFinite(curY)) {
+            if (curVar === "$LIMMIN") header.limMin = [curX, curY];
+            else if (curVar === "$LIMMAX") header.limMax = [curX, curY];
+            else if (curVar === "$EXTMIN") header.extMin = [curX, curY];
+            else if (curVar === "$EXTMAX") header.extMax = [curX, curY];
+          }
+          curX = undefined;
+          curY = undefined;
+        };
+        while (i < pairs.length && !(pairs[i][0] === 0 && pairs[i][1].toUpperCase() === "ENDSEC")) {
+          const [c, v] = pairs[i++];
+          if (c === 9) {
+            flushHeaderVar();
+            curVar = v.toUpperCase();
+          } else if (curVar === "$INSUNITS" && c === 70) {
+            const n = Number.parseInt(v, 10);
+            if (Number.isFinite(n)) header.insUnits = n;
+          } else if (curVar === "$MEASUREMENT" && c === 70) {
+            const n = Number.parseInt(v, 10);
+            if (Number.isFinite(n)) header.measurement = n;
+          } else if (c === 10) {
+            curX = Number(v);
+          } else if (c === 20) {
+            curY = Number(v);
+          }
+        }
+        flushHeaderVar();
+      } else if (sectionName === "TABLES") {
         while (i < pairs.length && !(pairs[i][0] === 0 && pairs[i][1].toUpperCase() === "ENDSEC")) {
           if (pairs[i][0] === 0 && pairs[i][1].toUpperCase() === "LAYER") {
             i++;
@@ -770,6 +981,44 @@ export function parseDxfDocument(bytes: Uint8Array): ParsedDxfDocument {
             i++;
           }
         }
+      } else if (sectionName === "OBJECTS") {
+        while (i < pairs.length && !(pairs[i][0] === 0 && pairs[i][1].toUpperCase() === "ENDSEC")) {
+          if (pairs[i][0] === 0 && pairs[i][1].toUpperCase() === "LAYOUT") {
+            i++;
+            let name = "";
+            let paperWidth: number | undefined;
+            let paperHeight: number | undefined;
+            let paperUnits: number | undefined;
+            let limMinX: number | undefined;
+            let limMinY: number | undefined;
+            let limMaxX: number | undefined;
+            let limMaxY: number | undefined;
+            while (i < pairs.length && pairs[i][0] !== 0) {
+              const [c, v] = pairs[i++];
+              if (c === 1 && v) name = v;
+              else if (c === 10) limMinX = Number(v);
+              else if (c === 20) limMinY = Number(v);
+              else if (c === 11) limMaxX = Number(v);
+              else if (c === 21) limMaxY = Number(v);
+              else if (c === 44) paperWidth = Number(v);
+              else if (c === 45) paperHeight = Number(v);
+              else if (c === 72) {
+                const n = Number.parseInt(v, 10);
+                if (Number.isFinite(n)) paperUnits = n;
+              }
+            }
+            const limits: DxfBounds2D | undefined =
+              limMinX !== undefined &&
+              limMinY !== undefined &&
+              limMaxX !== undefined &&
+              limMaxY !== undefined
+                ? { minX: limMinX, minY: limMinY, maxX: limMaxX, maxY: limMaxY }
+                : undefined;
+            layouts.push({ name, limits, paperWidth, paperHeight, paperUnits });
+          } else {
+            i++;
+          }
+        }
       } else {
         while (i < pairs.length && !(pairs[i][0] === 0 && pairs[i][1].toUpperCase() === "ENDSEC")) {
           i++;
@@ -811,31 +1060,74 @@ export function parseDxfDocument(bytes: Uint8Array): ParsedDxfDocument {
     maxY = 100;
   }
 
-  const rawW = Math.max(maxX - minX, 1e-3);
-  const rawH = Math.max(maxY - minY, 1e-3);
-  const longEdge = 1190.55;
-  const margin = 24;
+  const rawEntityBbox: DxfBounds2D = { minX, minY, maxX, maxY };
+  const printArea = resolveDxfPrintArea(header, layouts, rawEntityBbox);
+
+  let finalCommands = commands;
+  let bbox: DxfBounds2D = rawEntityBbox;
   let pageWidth: number;
   let pageHeight: number;
-  if (rawW >= rawH) {
-    const cw = longEdge - 2 * margin;
-    const ch = Math.max(180, Math.min(longEdge - 2 * margin, (cw * rawH) / rawW));
-    pageWidth = longEdge;
-    pageHeight = ch + 2 * margin;
+  let scale: number;
+  let offsetX: number;
+  let offsetY: number;
+
+  if (printArea) {
+    finalCommands = commands.filter((cmd) => commandIntersectsBounds(cmd, printArea));
+    bbox = printArea;
+    const rawW = Math.max(printArea.maxX - printArea.minX, 1e-3);
+    const rawH = Math.max(printArea.maxY - printArea.minY, 1e-3);
+    const unitToPt = dxfUnitToPt(header.insUnits, header.measurement);
+    const physW = unitToPt !== undefined ? rawW * unitToPt : 0;
+    const physH = unitToPt !== undefined ? rawH * unitToPt : 0;
+
+    if (
+      unitToPt !== undefined &&
+      Math.min(physW, physH) >= 100 &&
+      Math.max(physW, physH) <= 14400
+    ) {
+      pageWidth = physW;
+      pageHeight = physH;
+      scale = unitToPt;
+      offsetX = -printArea.minX * scale;
+      offsetY = -printArea.minY * scale;
+    } else {
+      const longEdge = 1190.55;
+      if (rawW >= rawH) {
+        pageWidth = longEdge;
+        pageHeight = (longEdge * rawH) / rawW;
+      } else {
+        pageHeight = longEdge;
+        pageWidth = (longEdge * rawW) / rawH;
+      }
+      scale = Math.min(pageWidth / rawW, pageHeight / rawH);
+      offsetX = (pageWidth - rawW * scale) * 0.5 - printArea.minX * scale;
+      offsetY = (pageHeight - rawH * scale) * 0.5 - printArea.minY * scale;
+    }
   } else {
-    const ch = longEdge - 2 * margin;
-    const cw = Math.max(180, Math.min(longEdge - 2 * margin, (ch * rawW) / rawH));
-    pageWidth = cw + 2 * margin;
-    pageHeight = longEdge;
+    const rawW = Math.max(maxX - minX, 1e-3);
+    const rawH = Math.max(maxY - minY, 1e-3);
+    const longEdge = 1190.55;
+    const margin = 24;
+    if (rawW >= rawH) {
+      const cw = longEdge - 2 * margin;
+      const ch = Math.max(180, Math.min(longEdge - 2 * margin, (cw * rawH) / rawW));
+      pageWidth = longEdge;
+      pageHeight = ch + 2 * margin;
+    } else {
+      const ch = longEdge - 2 * margin;
+      const cw = Math.max(180, Math.min(longEdge - 2 * margin, (ch * rawW) / rawH));
+      pageWidth = cw + 2 * margin;
+      pageHeight = longEdge;
+    }
+
+    scale = Math.min((pageWidth - 2 * margin) / rawW, (pageHeight - 2 * margin) / rawH);
+    offsetX = margin + (pageWidth - 2 * margin - rawW * scale) * 0.5 - minX * scale;
+    offsetY = margin + (pageHeight - 2 * margin - rawH * scale) * 0.5 - minY * scale;
   }
 
-  const scale = Math.min((pageWidth - 2 * margin) / rawW, (pageHeight - 2 * margin) / rawH);
-  const offsetX = margin + (pageWidth - 2 * margin - rawW * scale) * 0.5 - minX * scale;
-  const offsetY = margin + (pageHeight - 2 * margin - rawH * scale) * 0.5 - minY * scale;
-
   return {
-    commands,
-    bbox: { minX, minY, maxX, maxY },
+    commands: finalCommands,
+    bbox,
     pageWidth,
     pageHeight,
     scale,
@@ -897,6 +1189,9 @@ export function createDxfDocumentHandle(bytes: Uint8Array): PDFDocumentProxy {
       ctx.save();
       ctx.fillStyle = "#ffffff";
       ctx.fillRect(0, 0, viewport.width, viewport.height);
+      ctx.beginPath();
+      ctx.rect(0, 0, viewport.width, viewport.height);
+      ctx.clip();
       ctx.lineCap = "round";
       ctx.lineJoin = "round";
       ctx.lineWidth = Math.max(0.6, 0.7 * vpScale);

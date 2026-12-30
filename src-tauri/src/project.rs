@@ -759,7 +759,7 @@ pub fn get_drawing_bytes_inner(
         if let Some(entry_path) = h.drawing_paths.get(drawing_id) {
             let bytes = read_qone_entry(&h.path, h.password.as_deref(), entry_path)
                 .map_err(format_qone_open_error)?;
-            validate_pdf_bytes(&bytes)?;
+            validate_2d_drawing_bytes(&bytes, entry_path)?;
             if let Ok(mut cache) = state.drawing_cache.lock() {
                 cache.insert(drawing_id.to_string(), bytes.clone());
             }

@@ -66,9 +66,16 @@ pub fn validate_dxf_bytes(bytes: &[u8]) -> Result<(), String> {
     if bytes.starts_with(b"AutoCAD Binary DXF") {
         return Err("Binary DXF is not supported. Please export as ASCII DXF.".to_string());
     }
-    let sample = String::from_utf8_lossy(bytes);
-    let upper = sample.to_ascii_uppercase();
-    if !upper.contains("SECTION") || (!upper.contains("ENTITIES") && !upper.contains("EOF")) {
+    let prefix_len = bytes.len().min(4096);
+    let upper = String::from_utf8_lossy(&bytes[..prefix_len]).to_ascii_uppercase();
+    let has_known_section = upper.contains("HEADER")
+        || upper.contains("CLASSES")
+        || upper.contains("TABLES")
+        || upper.contains("BLOCKS")
+        || upper.contains("ENTITIES")
+        || upper.contains("OBJECTS")
+        || upper.contains("EOF");
+    if !upper.contains("SECTION") || !has_known_section {
         return Err(
             "Selected file is not a valid ASCII DXF drawing (missing SECTION/ENTITIES/EOF)."
                 .to_string(),
@@ -304,11 +311,11 @@ pub fn write_qone_atomic_with_password_and_drafts(
         validate_archive_path(&drawing.archive_path)?;
         let bytes = drawings_map.get(&drawing.id).ok_or_else(|| {
             format!(
-                "Missing cached PDF bytes for drawing '{}' ({}).",
+                "Missing cached 2D drawing bytes for drawing '{}' ({}).",
                 drawing.filename, drawing.id
             )
         })?;
-        validate_pdf_bytes(bytes)?;
+        validate_2d_drawing_bytes(bytes, &drawing.archive_path)?;
     }
 
     for asset in &project.assets {
@@ -502,7 +509,7 @@ fn read_zip_archive<R: Read + Seek>(
                 .read_to_end(&mut pdf_bytes)
                 .map_err(|e| format!("Failed to read drawing PDF: {}", e))?;
         }
-        validate_pdf_bytes(&pdf_bytes)?;
+        validate_2d_drawing_bytes(&pdf_bytes, &drawing.archive_path)?;
         drawings_map.insert(drawing.id.clone(), pdf_bytes);
     }
 
@@ -979,7 +986,7 @@ pub fn write_qone_atomic_streaming_with_models_and_drafts(
         }
         validate_archive_path(&drawing.archive_path)?;
         if let Some(bytes) = dirty_drawings.get(&drawing.id) {
-            validate_pdf_bytes(bytes)?;
+            validate_2d_drawing_bytes(bytes, &drawing.archive_path)?;
         }
     }
 
@@ -1288,12 +1295,26 @@ where
         let mut entry = archive.by_name(&drawing.archive_path).map_err(|_| {
             format!("Archive is missing drawing '{}'.", drawing.archive_path)
         })?;
-        let mut magic = [0u8; 5];
-        entry
-            .read_exact(&mut magic)
-            .map_err(|_| format!("Drawing '{}' is truncated or not a valid PDF.", drawing.archive_path))?;
-        validate_pdf_bytes(&magic)?;
-        let mut chained = io::Cursor::new(magic).chain(entry);
+        let mut header = Vec::with_capacity(4096);
+        let mut chunk = [0u8; 1024];
+        while header.len() < 4096 {
+            let max_read = (4096 - header.len()).min(chunk.len());
+            let n = entry
+                .read(&mut chunk[..max_read])
+                .map_err(|e| format!("Failed to read drawing '{}': {}", drawing.archive_path, e))?;
+            if n == 0 {
+                break;
+            }
+            header.extend_from_slice(&chunk[..n]);
+        }
+        if header.is_empty() {
+            return Err(format!(
+                "Drawing '{}' is empty or truncated.",
+                drawing.archive_path
+            ));
+        }
+        validate_2d_drawing_bytes(&header, &drawing.archive_path)?;
+        let mut chained = io::Cursor::new(header).chain(entry);
         write_blob(&drawing.archive_path, &mut chained)?;
     }
 
@@ -2232,5 +2253,65 @@ mod tests {
         let valid_pdf = b"%PDF-1.4\n%%EOF\n";
         assert!(validate_2d_drawing_bytes(valid_pdf, "part.pdf").is_ok());
         assert!(validate_2d_drawing_bytes(b"bad", "part.pdf").is_err());
+    }
+
+    #[test]
+    fn qone_round_trip_supports_native_dxf_drawings() {
+        let dir = tempfile::tempdir().unwrap();
+        let path_v1 = dir.path().join("dxf_v1.qone");
+        let path_v2 = dir.path().join("dxf_v2.qone");
+
+        let (mut proj, mut drawings, _) = sample_project();
+        let dxf_bytes = b"0\nSECTION\n2\nHEADER\n9\n$INSUNITS\n70\n4\n0\nENDSEC\n0\nSECTION\n2\nENTITIES\n0\nLINE\n10\n0\n20\n0\n11\n100\n21\n0\n0\nENDSEC\n0\nEOF\n".to_vec();
+        proj.drawings.push(crate::model::DrawingEntry {
+            id: "drw-dxf-1".to_string(),
+            version: "Rev A".to_string(),
+            filename: "assembly.dxf".to_string(),
+            archive_path: "drawings/drw-dxf-1.dxf".to_string(),
+            page_count: 1,
+            status: crate::model::DrawingStatus::Official,
+            draft_workspace: None,
+            annotsets: vec![],
+            latest_annotset_id: None,
+            model3d: None,
+            created_by: None,
+            created_at: None,
+            updated_by: None,
+            updated_at: None,
+        });
+        drawings.insert("drw-dxf-1".to_string(), dxf_bytes.clone());
+
+        write_qone_atomic(&path_v1, &proj, &drawings).unwrap();
+
+        let (loaded, loaded_drawings, _, _) = read_qone_with_password(&path_v1, None).unwrap();
+        assert_eq!(loaded.drawings.len(), proj.drawings.len());
+        assert_eq!(loaded_drawings.get("drw-dxf-1"), Some(&dxf_bytes));
+
+        let mut blob_store: HashMap<String, Vec<u8>> = HashMap::new();
+        let extracted = stream_extract_qone_to_blobs(&path_v1, None, |arch_path, reader| {
+            let mut buf = Vec::new();
+            std::io::Read::read_to_end(reader, &mut buf).map_err(|e| e.to_string())?;
+            blob_store.insert(arch_path.to_string(), buf);
+            Ok(())
+        })
+        .unwrap();
+        assert_eq!(extracted.drawings.len(), proj.drawings.len());
+        assert_eq!(blob_store.get("drawings/drw-dxf-1.dxf"), Some(&dxf_bytes));
+
+        let mut dirty = HashMap::new();
+        dirty.insert("drw-dxf-1".to_string(), dxf_bytes.clone());
+        write_qone_atomic_streaming_with_models_and_drafts(
+            &path_v2,
+            Some((&path_v1, None)),
+            &proj,
+            &dirty,
+            &HashMap::new(),
+            &HashMap::new(),
+            &HashMap::new(),
+            None,
+        )
+        .unwrap();
+        let read_back = read_qone_entry(&path_v2, None, "drawings/drw-dxf-1.dxf").unwrap();
+        assert_eq!(read_back, dxf_bytes);
     }
 }

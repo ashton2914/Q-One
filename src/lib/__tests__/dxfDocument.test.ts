@@ -214,6 +214,8 @@ describe("dxfDocument (native 2D DXF parser & renderer)", () => {
       save: vi.fn(),
       restore: vi.fn(),
       fillRect: vi.fn(),
+      rect: vi.fn(),
+      clip: vi.fn(),
       beginPath: vi.fn(),
       moveTo: vi.fn(),
       lineTo: vi.fn(),
@@ -238,8 +240,135 @@ describe("dxfDocument (native 2D DXF parser & renderer)", () => {
       viewport: vp,
     });
     await task.promise;
+    expect(mockCtx.clip).toHaveBeenCalled();
     expect(mockCtx.stroke).toHaveBeenCalled();
     expect(mockCtx.fillText).toHaveBeenCalled();
+    await doc.destroy();
+  });
+
+  it("clips geometry and text strictly to HEADER print-area limits and matches PDF physical page size", async () => {
+    const printAreaDxf = `\
+0
+SECTION
+2
+HEADER
+9
+$INSUNITS
+70
+4
+9
+$LIMMIN
+10
+0.0
+20
+0.0
+9
+$LIMMAX
+10
+863.6
+20
+558.8
+0
+ENDSEC
+0
+SECTION
+2
+ENTITIES
+0
+LINE
+8
+0
+10
+100
+20
+100
+11
+500
+21
+300
+0
+LINE
+8
+0
+10
+950
+20
+100
+11
+1100
+21
+300
+0
+TEXT
+8
+0
+10
+200
+20
+200
+40
+5
+1
+IN_SHEET_NOTE
+0
+TEXT
+8
+0
+10
+-100
+20
+200
+40
+5
+1
+OFF_SHEET_LEFT
+0
+TEXT
+8
+0
+10
+950
+20
+200
+40
+5
+1
+OFF_SHEET_RIGHT
+0
+ENDSEC
+0
+EOF
+`;
+    const bytes = new TextEncoder().encode(printAreaDxf);
+    const parsed = parseDxfDocument(bytes);
+
+    expect(parsed.bbox).toEqual({
+      minX: 0,
+      minY: 0,
+      maxX: 863.6,
+      maxY: 558.8,
+    });
+    // ANSI D sheet (863.6 mm x 558.8 mm = 34 in x 22 in = 2448 pt x 1584 pt)
+    expect(parsed.pageWidth).toBeCloseTo(2448, 1);
+    expect(parsed.pageHeight).toBeCloseTo(1584, 1);
+
+    // Off-sheet line (x=950..1100) must be excluded
+    const polylines = parsed.commands.filter((c) => c.kind === "polyline");
+    expect(polylines).toHaveLength(1);
+
+    // Off-sheet text must be excluded from both commands and getTextContent()
+    const texts = parsed.commands
+      .filter((c) => c.kind === "text")
+      .map((c) => c.text);
+    expect(texts).toEqual(["IN_SHEET_NOTE"]);
+
+    const doc = createDxfDocumentHandle(bytes);
+    const page = await doc.getPage(1);
+    const textContent = await page.getTextContent();
+    const strings = textContent.items.map((item) =>
+      "str" in item ? item.str : "",
+    );
+    expect(strings).toEqual(["IN_SHEET_NOTE"]);
     await doc.destroy();
   });
 });
