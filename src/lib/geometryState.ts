@@ -816,8 +816,119 @@ export function computeIsolatedHiddenNodeIdsMulti(
   return nodes.filter((n) => !keep.has(n.id)).map((n) => n.id);
 }
 
-export type GeometryBackgroundTheme = "dark" | "light";
+export function collectDefaultCollapsedNodeIds(
+  nodes: readonly ParsedModelNode[],
+): string[] {
+  const parents = new Set<string>();
+  for (const node of nodes) {
+    if (node.parentId) {
+      parents.add(node.parentId);
+    }
+  }
+  return Array.from(parents);
+}
+
+export function collectAncestorNodeIds(
+  nodes: readonly ParsedModelNode[],
+  targetIds: readonly string[],
+): string[] {
+  const byId = new Map(nodes.map((n) => [n.id, n]));
+  const ancestors = new Set<string>();
+  for (const targetId of targetIds) {
+    let cur = byId.get(targetId);
+    while (cur?.parentId) {
+      ancestors.add(cur.parentId);
+      cur = byId.get(cur.parentId);
+    }
+  }
+  return Array.from(ancestors);
+}
+
+export function expandNodeIdsWithDescendants(
+  nodes: readonly ParsedModelNode[],
+  targetIds: readonly string[],
+): string[] {
+  const expanded = new Set<string>();
+  for (const id of targetIds) {
+    for (const desc of collectDescendantNodeIds(nodes, id)) {
+      expanded.add(desc);
+    }
+  }
+  return Array.from(expanded);
+}
+
+export type GeometryBackgroundTheme =
+  | "dark"
+  | "light"
+  | "slate"
+  | "steel"
+  | "midnight"
+  | "warm";
 export type GeometryBackgroundStyle = "gradient" | "solid" | "grid" | "dots";
+
+export interface GeometryBackgroundPreset {
+  id: GeometryBackgroundTheme;
+  swatch: string;
+  solidColor: string;
+  gradientImage: string;
+  isLight: boolean;
+}
+
+export const GEOMETRY_BACKGROUND_PRESETS: readonly GeometryBackgroundPreset[] = [
+  {
+    id: "dark",
+    swatch: "#0d0f12",
+    solidColor: "#0d0f12",
+    gradientImage:
+      "linear-gradient(180deg, #171b22 0%, #0d0f12 62%, #090b0e 100%)",
+    isLight: false,
+  },
+  {
+    id: "slate",
+    swatch: "#1e293b",
+    solidColor: "#1e293b",
+    gradientImage:
+      "linear-gradient(180deg, #334155 0%, #1e293b 58%, #0f172a 100%)",
+    isLight: false,
+  },
+  {
+    id: "steel",
+    swatch: "#475569",
+    solidColor: "#475569",
+    gradientImage:
+      "linear-gradient(180deg, #64748b 0%, #475569 55%, #334155 100%)",
+    isLight: false,
+  },
+  {
+    id: "midnight",
+    swatch: "#0f172a",
+    solidColor: "#0f172a",
+    gradientImage:
+      "linear-gradient(180deg, #1e3a5f 0%, #0f172a 60%, #020617 100%)",
+    isLight: false,
+  },
+  {
+    id: "light",
+    swatch: "#f1f5f9",
+    solidColor: "#f1f5f9",
+    gradientImage:
+      "linear-gradient(180deg, #dde4ee 0%, #f1f5f9 55%, #e2e8f0 100%)",
+    isLight: true,
+  },
+  {
+    id: "warm",
+    swatch: "#ebe6dc",
+    solidColor: "#ebe6dc",
+    gradientImage:
+      "linear-gradient(180deg, #f5f2eb 0%, #ebe6dc 58%, #dcd4c6 100%)",
+    isLight: true,
+  },
+];
+
+const BACKGROUND_PRESET_MAP = new Map<
+  GeometryBackgroundTheme,
+  GeometryBackgroundPreset
+>(GEOMETRY_BACKGROUND_PRESETS.map((p) => [p.id, p]));
 
 export interface GeometryDisplaySettings {
   theme: GeometryBackgroundTheme;
@@ -833,7 +944,7 @@ export function normalizeGeometryDisplaySettings(
   raw?: Partial<GeometryDisplaySettings> | null,
 ): GeometryDisplaySettings {
   const theme: GeometryBackgroundTheme =
-    raw?.theme === "light" ? "light" : "dark";
+    raw?.theme && BACKGROUND_PRESET_MAP.has(raw.theme) ? raw.theme : "dark";
   const backgroundStyle: GeometryBackgroundStyle =
     raw?.backgroundStyle === "gradient" ||
     raw?.backgroundStyle === "grid" ||
@@ -861,62 +972,45 @@ export function buildGeometryBackdropStyle(
   backgroundSize?: string;
 } {
   const normalized = normalizeGeometryDisplaySettings(settings);
-  if (normalized.theme === "light") {
-    if (normalized.backgroundStyle === "grid") {
-      return {
-        backgroundColor: "#f4f6f9",
-        backgroundImage:
-          "linear-gradient(to right, rgba(15, 23, 42, 0.11) 1px, transparent 1px), linear-gradient(to bottom, rgba(15, 23, 42, 0.11) 1px, transparent 1px), linear-gradient(to right, rgba(15, 23, 42, 0.055) 1px, transparent 1px), linear-gradient(to bottom, rgba(15, 23, 42, 0.055) 1px, transparent 1px)",
-        backgroundSize: "120px 120px, 120px 120px, 24px 24px, 24px 24px",
-      };
-    }
-    if (normalized.backgroundStyle === "dots") {
-      return {
-        backgroundColor: "#f4f6f9",
-        backgroundImage:
-          "radial-gradient(circle, rgba(15, 23, 42, 0.18) 1px, transparent 1px)",
-        backgroundSize: "22px 22px",
-      };
-    }
-    if (normalized.backgroundStyle === "solid") {
-      return {
-        backgroundColor: "#f1f5f9",
-        backgroundImage: "none",
-      };
-    }
-    return {
-      backgroundColor: "#eef2f7",
-      backgroundImage:
-        "linear-gradient(180deg, #dde4ee 0%, #f1f5f9 55%, #e2e8f0 100%)",
-    };
-  }
+  const preset =
+    BACKGROUND_PRESET_MAP.get(normalized.theme) ??
+    GEOMETRY_BACKGROUND_PRESETS[0];
 
   if (normalized.backgroundStyle === "solid") {
     return {
-      backgroundColor: "#0d0f12",
+      backgroundColor: preset.solidColor,
       backgroundImage: "none",
     };
   }
 
+  if (normalized.backgroundStyle === "gradient") {
+    return {
+      backgroundColor: preset.solidColor,
+      backgroundImage: preset.gradientImage,
+    };
+  }
+
+  const majorLine = preset.isLight
+    ? "rgba(15, 23, 42, 0.11)"
+    : "rgba(255, 255, 255, 0.085)";
+  const minorLine = preset.isLight
+    ? "rgba(15, 23, 42, 0.055)"
+    : "rgba(255, 255, 255, 0.038)";
+  const dotColor = preset.isLight
+    ? "rgba(15, 23, 42, 0.18)"
+    : "rgba(255, 255, 255, 0.15)";
+
   if (normalized.backgroundStyle === "grid") {
     return {
-      backgroundColor: "#0d0f12",
-      backgroundImage:
-        "linear-gradient(to right, rgba(255, 255, 255, 0.075) 1px, transparent 1px), linear-gradient(to bottom, rgba(255, 255, 255, 0.075) 1px, transparent 1px), linear-gradient(to right, rgba(255, 255, 255, 0.035) 1px, transparent 1px), linear-gradient(to bottom, rgba(255, 255, 255, 0.035) 1px, transparent 1px)",
+      backgroundColor: preset.solidColor,
+      backgroundImage: `linear-gradient(to right, ${majorLine} 1px, transparent 1px), linear-gradient(to bottom, ${majorLine} 1px, transparent 1px), linear-gradient(to right, ${minorLine} 1px, transparent 1px), linear-gradient(to bottom, ${minorLine} 1px, transparent 1px)`,
       backgroundSize: "120px 120px, 120px 120px, 24px 24px, 24px 24px",
     };
   }
-  if (normalized.backgroundStyle === "dots") {
-    return {
-      backgroundColor: "#0d0f12",
-      backgroundImage:
-        "radial-gradient(circle, rgba(255, 255, 255, 0.14) 1px, transparent 1px)",
-      backgroundSize: "22px 22px",
-    };
-  }
+
   return {
-    backgroundColor: "#0d0f12",
-    backgroundImage:
-      "linear-gradient(180deg, #171b22 0%, #0d0f12 62%, #090b0e 100%)",
+    backgroundColor: preset.solidColor,
+    backgroundImage: `radial-gradient(circle, ${dotColor} 1px, transparent 1px)`,
+    backgroundSize: "22px 22px",
   };
 }

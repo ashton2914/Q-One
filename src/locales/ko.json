@@ -1592,5 +1592,13 @@
   "geometry.updateViewConfirm": "현재 카메라, 표시 상태, 단면 및 렌더링 모드로 \"{name}\" 보기를 덮어쓰시겠습니까?",
   "geometry.setPartColor": "부품 색상 설정",
   "geometry.clearPartColor": "초기화",
-  "geometry.stepViewBadge": "STEP"
+  "geometry.stepViewBadge": "STEP",
+  "geometry.collapseAll": "모두 접기",
+  "geometry.isolateNode": "단독 표시",
+  "geometry.theme_dark": "다크",
+  "geometry.theme_slate": "슬레이트",
+  "geometry.theme_steel": "스틸",
+  "geometry.theme_midnight": "미드나잇",
+  "geometry.theme_light": "라이트",
+  "geometry.theme_warm": "웜 샌드"
 }

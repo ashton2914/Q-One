@@ -35,13 +35,14 @@ import type {
   Model3dSectionPlane,
 } from "../types/project";
 import {
+  GEOMETRY_BACKGROUND_PRESETS,
   buildGeometryBackdropStyle,
   classifyModel3dFormat,
+  expandNodeIdsWithDescendants,
   normalizeGeometryDisplaySettings,
   orientDirectionAxis,
   upsertOrientConstraint,
   type GeometryBackgroundStyle,
-  type GeometryBackgroundTheme,
   type GeometryDisplayMode,
   type GeometryDisplaySettings,
   type GeometryPickedEntity,
@@ -164,6 +165,7 @@ export const GeometryViewport = forwardRef<
   const { t } = useI18n();
   const containerRef = useRef<HTMLDivElement | null>(null);
   const engineRef = useRef<GeometryViewportEngine | null>(null);
+  const parsedNodesRef = useRef<ParsedModelNode[]>([]);
   const [engineInstance, setEngineInstance] =
     useState<GeometryViewportEngine | null>(null);
 
@@ -314,7 +316,11 @@ export const GeometryViewport = forwardRef<
     const safeSelectedNodeIds = Array.isArray(selectedNodeIds)
       ? selectedNodeIds
       : [];
-    engineRef.current?.selectNodes(safeSelectedNodeIds, undefined, false);
+    const expandedIds = expandNodeIdsWithDescendants(
+      parsedNodesRef.current,
+      safeSelectedNodeIds,
+    );
+    engineRef.current?.selectNodes(expandedIds, undefined, false);
   }, [selectedNodeIds, engineInstance]);
 
   useEffect(() => {
@@ -464,6 +470,7 @@ export const GeometryViewport = forwardRef<
           drawingId: activeDrawing.id,
           hadModel: true,
         };
+        parsedNodesRef.current = parsed.nodes;
         onModelParsed(parsed.nodes);
         setLoadingState(null);
       } catch (err) {
@@ -1177,30 +1184,32 @@ export const GeometryViewport = forwardRef<
                     {t("geometry.backgroundTheme")}
                   </div>
                   <div className="grid grid-cols-2 gap-1">
-                    {(["dark", "light"] as GeometryBackgroundTheme[]).map(
-                      (themeOpt) => {
-                        const active =
-                          effectiveDisplaySettings.theme === themeOpt;
-                        return (
-                          <button
-                            key={themeOpt}
-                            type="button"
-                            onClick={() =>
-                              onChangeDisplaySettings({ theme: themeOpt })
-                            }
-                            className={`rounded border px-2 py-1 text-[11px] transition-colors ${
-                              active
-                                ? "border-blue-500/60 bg-blue-500/20 text-blue-300"
-                                : "border-border-control bg-surface-raised/60 text-ink-secondary hover:bg-surface-raised hover:text-ink-primary"
-                            }`}
-                          >
-                            {themeOpt === "dark"
-                              ? t("geometry.themeDark")
-                              : t("geometry.themeLight")}
-                          </button>
-                        );
-                      },
-                    )}
+                    {GEOMETRY_BACKGROUND_PRESETS.map((preset) => {
+                      const active =
+                        effectiveDisplaySettings.theme === preset.id;
+                      return (
+                        <button
+                          key={preset.id}
+                          type="button"
+                          onClick={() =>
+                            onChangeDisplaySettings({ theme: preset.id })
+                          }
+                          className={`flex items-center gap-1.5 rounded border px-2 py-1 text-[11px] transition-colors ${
+                            active
+                              ? "border-blue-500/60 bg-blue-500/20 text-blue-300"
+                              : "border-border-control bg-surface-raised/60 text-ink-secondary hover:bg-surface-raised hover:text-ink-primary"
+                          }`}
+                        >
+                          <span
+                            className="h-2.5 w-2.5 shrink-0 rounded-full border border-white/25"
+                            style={{ backgroundColor: preset.swatch }}
+                          />
+                          <span className="truncate">
+                            {t(`geometry.theme_${preset.id}`)}
+                          </span>
+                        </button>
+                      );
+                    })}
                   </div>
                 </div>
 

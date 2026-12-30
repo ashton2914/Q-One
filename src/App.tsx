@@ -4957,26 +4957,24 @@ export default function App() {
   );
 
   const handleSetGeometryPartColor = useCallback(
-    (nodeId: string, hex: string) => {
-      if (!activeDrawingId) return;
+    (nodeIds: string[], hex: string) => {
+      if (!activeDrawingId || nodeIds.length === 0) return;
       setProject((prev) => {
         if (!prev) return prev;
         return {
           ...prev,
-          drawings: prev.drawings.map((d) =>
-            d.id === activeDrawingId && d.model3d
-              ? {
-                  ...d,
-                  model3d: {
-                    ...d.model3d,
-                    partColors: {
-                      ...(d.model3d.partColors ?? {}),
-                      [nodeId]: hex,
-                    },
-                  },
-                }
-              : d,
-          ),
+          drawings: prev.drawings.map((d) => {
+            if (d.id !== activeDrawingId || !d.model3d) return d;
+            const nextColors = { ...(d.model3d.partColors ?? {}) };
+            for (const id of nodeIds) nextColors[id] = hex;
+            return {
+              ...d,
+              model3d: {
+                ...d.model3d,
+                partColors: nextColors,
+              },
+            };
+          }),
         };
       });
       markDirty();
@@ -4985,8 +4983,8 @@ export default function App() {
   );
 
   const handleClearGeometryPartColor = useCallback(
-    (nodeId: string) => {
-      if (!activeDrawingId) return;
+    (nodeIds: string[]) => {
+      if (!activeDrawingId || nodeIds.length === 0) return;
       setProject((prev) => {
         if (!prev) return prev;
         return {
@@ -4994,12 +4992,13 @@ export default function App() {
           drawings: prev.drawings.map((d) => {
             if (d.id !== activeDrawingId || !d.model3d?.partColors) return d;
             const nextColors = { ...d.model3d.partColors };
-            delete nextColors[nodeId];
+            for (const id of nodeIds) delete nextColors[id];
             return {
               ...d,
               model3d: {
                 ...d.model3d,
-                partColors: Object.keys(nextColors).length > 0 ? nextColors : undefined,
+                partColors:
+                  Object.keys(nextColors).length > 0 ? nextColors : undefined,
               },
             };
           }),

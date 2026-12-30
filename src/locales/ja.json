@@ -1592,5 +1592,13 @@
   "geometry.updateViewConfirm": "現在のカメラ、表示状態、断面、描画モードで保存ビュー「{name}」を上書きしますか？",
   "geometry.setPartColor": "パーツの色を設定",
   "geometry.clearPartColor": "クリア",
-  "geometry.stepViewBadge": "STEP"
+  "geometry.stepViewBadge": "STEP",
+  "geometry.collapseAll": "すべて折りたたむ",
+  "geometry.isolateNode": "単独表示",
+  "geometry.theme_dark": "ダーク",
+  "geometry.theme_slate": "スレート",
+  "geometry.theme_steel": "スチール",
+  "geometry.theme_midnight": "ミッドナイト",
+  "geometry.theme_light": "ライト",
+  "geometry.theme_warm": "ウォーム"
 }

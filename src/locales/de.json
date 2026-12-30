@@ -1592,5 +1592,13 @@
   "geometry.updateViewConfirm": "Gespeicherte Ansicht „{name}“ mit der aktuellen Kamera, Sichtbarkeit, Schnittansicht und Darstellung überschreiben?",
   "geometry.setPartColor": "Teilfarbe festlegen",
   "geometry.clearPartColor": "Zurücksetzen",
-  "geometry.stepViewBadge": "STEP"
+  "geometry.stepViewBadge": "STEP",
+  "geometry.collapseAll": "Alle einklappen",
+  "geometry.isolateNode": "Isolieren",
+  "geometry.theme_dark": "Obsidian",
+  "geometry.theme_slate": "Schiefer",
+  "geometry.theme_steel": "Stahl",
+  "geometry.theme_midnight": "Mitternacht",
+  "geometry.theme_light": "Frost",
+  "geometry.theme_warm": "Sand"
 }

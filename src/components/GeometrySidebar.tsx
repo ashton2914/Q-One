@@ -1,4 +1,4 @@
-import { memo, useEffect, useMemo, useState } from "react";
+import { memo, useEffect, useMemo, useRef, useState } from "react";
 import {
   Bookmark,
   Box,
@@ -6,6 +6,7 @@ import {
   ChevronDown,
   ChevronLeft,
   ChevronRight,
+  ChevronsDownUp,
   CopyPlus,
   Eye,
   EyeOff,
@@ -24,8 +25,10 @@ import type {
   Model3dSavedView,
 } from "../types/project";
 import {
-  collectDescendantNodeIds,
+  collectAncestorNodeIds,
+  collectDefaultCollapsedNodeIds,
   computeIsolatedHiddenNodeIdsMulti,
+  expandNodeIdsWithDescendants,
   filterModelTreeNodeIds,
   updateMultiSelection,
 } from "../lib/geometryState";
@@ -44,8 +47,8 @@ export interface GeometrySidebarProps {
   embeddedViews?: Model3dSavedView[];
   allowedModes?: DrawingAnnotsetMode[];
   canEdit?: boolean;
-  onSetPartColor?: (nodeId: string, hex: string) => void;
-  onClearPartColor?: (nodeId: string) => void;
+  onSetPartColor?: (nodeIds: string[], hex: string) => void;
+  onClearPartColor?: (nodeIds: string[]) => void;
   pageCount: number;
   griddedPageCount: number;
   annotationCount: number;
@@ -112,7 +115,11 @@ export const GeometrySidebar = memo(function GeometrySidebar({
 }: GeometrySidebarProps) {
   const { t } = useI18n();
   const [searchQuery, setSearchQuery] = useState("");
-  const [collapsedIds, setCollapsedIds] = useState<Set<string>>(() => new Set());
+  const [collapsedIds, setCollapsedIds] = useState<Set<string>>(
+    () => new Set(collectDefaultCollapsedNodeIds(nodes)),
+  );
+  const nodeRowRefs = useRef<Map<string, HTMLDivElement>>(new Map());
+  const prevNodesRef = useRef<readonly ParsedModelNode[]>(nodes);
   const [viewsExpanded, setViewsExpanded] = useState(true);
   const [editingViewId, setEditingViewId] = useState<string | null>(null);
   const [draftViewName, setDraftViewName] = useState("");
@@ -123,8 +130,8 @@ export const GeometrySidebar = memo(function GeometrySidebar({
     x: number;
     y: number;
   } | null>(null);
-  const [colorPickerTarget, setColorPickerTarget] = useState<{
-    nodeId: string;
+  const [nodeContextMenu, setNodeContextMenu] = useState<{
+    targetIds: string[];
     x: number;
     y: number;
   } | null>(null);
@@ -139,6 +146,54 @@ export const GeometrySidebar = memo(function GeometrySidebar({
     "#3b82f6",
     "#a855f7",
   ];
+
+  // Default all assembly groups to collapsed when a new model loads (#406)
+  useEffect(() => {
+    if (prevNodesRef.current !== nodes) {
+      prevNodesRef.current = nodes;
+      setCollapsedIds(new Set(collectDefaultCollapsedNodeIds(nodes)));
+    }
+  }, [nodes]);
+
+  // Auto-expand ancestors and scroll to the selected node when picked in 3D or tree (#406)
+  useEffect(() => {
+    if (!Array.isArray(selectedNodeIds) || selectedNodeIds.length === 0) return;
+    const ancestors = collectAncestorNodeIds(nodes, selectedNodeIds);
+    if (ancestors.length > 0) {
+      setCollapsedIds((prev) => {
+        let changed = false;
+        const next = new Set(prev);
+        for (const id of ancestors) {
+          if (next.delete(id)) changed = true;
+        }
+        return changed ? next : prev;
+      });
+    }
+    const primaryId = selectedNodeIds[selectedNodeIds.length - 1];
+    const raf = window.requestAnimationFrame(() => {
+      nodeRowRefs.current
+        .get(primaryId)
+        ?.scrollIntoView({ block: "nearest", behavior: "smooth" });
+    });
+    return () => window.cancelAnimationFrame(raf);
+  }, [selectedNodeIds, nodes]);
+
+  useEffect(() => {
+    if (!nodeContextMenu) return;
+    const close = () => setNodeContextMenu(null);
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.isComposing) return;
+      if (e.key === "Escape") close();
+    };
+    window.addEventListener("pointerdown", close);
+    window.addEventListener("keydown", onKeyDown);
+    window.addEventListener("blur", close);
+    return () => {
+      window.removeEventListener("pointerdown", close);
+      window.removeEventListener("keydown", onKeyDown);
+      window.removeEventListener("blur", close);
+    };
+  }, [nodeContextMenu]);
 
   useEffect(() => {
     if (!modelPickerAnchor) return;
@@ -192,22 +247,30 @@ export const GeometrySidebar = memo(function GeometrySidebar({
     });
   };
 
-  const toggleNodeVisibility = (node: ParsedModelNode) => {
-    const targets = collectDescendantNodeIds(nodes, node.id);
-    const isCurrentlyHidden = hiddenSet.has(node.id);
+  const nodeById = useMemo(() => new Map(nodes.map((n) => [n.id, n])), [nodes]);
+
+  const toggleTargetsVisibility = (targetIds: readonly string[]) => {
+    const expanded = expandNodeIdsWithDescendants(nodes, targetIds);
+    const shouldShow = targetIds.every((id) => hiddenSet.has(id));
     const next = new Set(hiddenSet);
-    for (const id of targets) {
-      if (isCurrentlyHidden) next.delete(id);
+    for (const id of expanded) {
+      if (shouldShow) next.delete(id);
       else next.add(id);
     }
     onChangeHiddenNodeIds(Array.from(next));
   };
 
+  const handleCollapseAll = () => {
+    setCollapsedIds(new Set(collectDefaultCollapsedNodeIds(nodes)));
+  };
+
+  const handleIsolateTargets = (targetIds: readonly string[]) => {
+    if (targetIds.length === 0) return;
+    onChangeHiddenNodeIds(computeIsolatedHiddenNodeIdsMulti(nodes, targetIds));
+  };
+
   const handleIsolateSelected = () => {
-    if (safeSelectedNodeIds.length === 0) return;
-    onChangeHiddenNodeIds(
-      computeIsolatedHiddenNodeIdsMulti(nodes, safeSelectedNodeIds),
-    );
+    handleIsolateTargets(safeSelectedNodeIds);
   };
 
   const savedViews = model3d?.savedViews ?? [];
@@ -249,6 +312,10 @@ export const GeometrySidebar = memo(function GeometrySidebar({
     return (
       <div key={node.id}>
         <div
+          ref={(el) => {
+            if (el) nodeRowRefs.current.set(node.id, el);
+            else nodeRowRefs.current.delete(node.id);
+          }}
           onClick={(e) =>
             onSelectNodes(
               updateMultiSelection(
@@ -258,6 +325,20 @@ export const GeometrySidebar = memo(function GeometrySidebar({
               ),
             )
           }
+          onContextMenu={(e) => {
+            e.preventDefault();
+            e.stopPropagation();
+            let targetIds = safeSelectedNodeIds;
+            if (!selectedSet.has(node.id)) {
+              targetIds = [node.id];
+              onSelectNodes(targetIds);
+            }
+            setNodeContextMenu({
+              targetIds,
+              x: e.clientX,
+              y: e.clientY,
+            });
+          }}
           onDoubleClick={() => onFocusNode(node.id)}
           style={{ paddingLeft: `${8 + depth * 14}px` }}
           className={`group flex items-center justify-between gap-1 rounded px-1.5 py-1 text-xs transition-colors ${
@@ -303,57 +384,23 @@ export const GeometrySidebar = memo(function GeometrySidebar({
             </span>
           </div>
 
-          <div className="flex shrink-0 items-center gap-0.5">
-            {node.meshIndex >= 0 && canEdit && onSetPartColor && (
-              <button
-                type="button"
-                title={t("geometry.setPartColor")}
-                aria-label={t("geometry.setPartColor")}
-                onClick={(e) => {
-                  e.stopPropagation();
-                  const rect = e.currentTarget.getBoundingClientRect();
-                  setColorPickerTarget({
-                    nodeId: node.id,
-                    x: rect.left,
-                    y: rect.bottom + 4,
-                  });
-                }}
-                className={`flex h-4 w-4 shrink-0 items-center justify-center rounded transition-opacity hover:bg-surface-hover ${
-                  partColors?.[node.id]
-                    ? "opacity-100"
-                    : "opacity-0 group-hover:opacity-100"
-                }`}
-              >
+          {(partColors?.[node.id] || isHidden) && (
+            <div className="pointer-events-none flex shrink-0 items-center gap-1 pr-0.5">
+              {partColors?.[node.id] && (
                 <span
+                  aria-hidden="true"
                   className="h-2.5 w-2.5 rounded-sm border border-border-control"
-                  style={{
-                    backgroundColor:
-                      partColors?.[node.id] ??
-                      `rgb(${Math.round(node.color[0] * 255)}, ${Math.round(node.color[1] * 255)}, ${Math.round(node.color[2] * 255)})`,
-                  }}
+                  style={{ backgroundColor: partColors[node.id] }}
                 />
-              </button>
-            )}
-            <button
-              type="button"
-              title={isHidden ? t("geometry.showNode") : t("geometry.hideNode")}
-              onClick={(e) => {
-                e.stopPropagation();
-                toggleNodeVisibility(node);
-              }}
-              className={`shrink-0 rounded p-0.5 transition-opacity ${
-                isHidden
-                  ? "text-ink-subtle opacity-100 hover:text-ink-primary"
-                  : "text-ink-muted opacity-0 group-hover:opacity-100 hover:text-ink-primary"
-              }`}
-            >
-              {isHidden ? (
-                <EyeOff className="h-3.5 w-3.5" />
-              ) : (
-                <Eye className="h-3.5 w-3.5" />
               )}
-            </button>
-          </div>
+              {isHidden && (
+                <EyeOff
+                  aria-hidden="true"
+                  className="h-3.5 w-3.5 text-ink-subtle"
+                />
+              )}
+            </div>
+          )}
         </div>
 
         {hasChildren &&
@@ -438,6 +485,14 @@ export const GeometrySidebar = memo(function GeometrySidebar({
                 className="h-7 pl-7 text-xs"
               />
             </div>
+            <IconButton
+              size="sm"
+              aria-label={t("geometry.collapseAll")}
+              title={t("geometry.collapseAll")}
+              onClick={handleCollapseAll}
+            >
+              <ChevronsDownUp className="h-3.5 w-3.5" />
+            </IconButton>
             <IconButton
               size="sm"
               aria-label={t("geometry.isolateSelected")}
@@ -818,72 +873,112 @@ export const GeometrySidebar = memo(function GeometrySidebar({
             </div>
           )}
 
-          {colorPickerTarget && onSetPartColor && (
-            <FloatingMenu
-              x={colorPickerTarget.x}
-              y={colorPickerTarget.y}
-              role="menu"
-              aria-label={t("geometry.setPartColor")}
-              onPointerDown={(e) => e.stopPropagation()}
-              className="w-48 rounded-md border border-border-control bg-surface-chrome p-2.5 text-xs shadow-2xl"
-            >
-              <div className="mb-2 flex items-center justify-between">
-                <span className="text-[11px] font-medium text-ink-secondary">
-                  {t("geometry.setPartColor")}
-                </span>
+          {nodeContextMenu && (() => {
+            const targetIds = nodeContextMenu.targetIds;
+            const expandedIds = expandNodeIdsWithDescendants(nodes, targetIds);
+            const meshTargetIds = expandedIds.filter(
+              (id) => (nodeById.get(id)?.meshIndex ?? -1) >= 0,
+            );
+            const allHidden = targetIds.every((id) => hiddenSet.has(id));
+            const hasColorOverride = meshTargetIds.some((id) =>
+              Boolean(partColors?.[id]),
+            );
+            const firstColor =
+              meshTargetIds.map((id) => partColors?.[id]).find(Boolean) ??
+              "#b8bcc4";
+            return (
+              <FloatingMenu
+                x={nodeContextMenu.x}
+                y={nodeContextMenu.y}
+                role="menu"
+                aria-label={t("geometry.setPartColor")}
+                onPointerDown={(e) => e.stopPropagation()}
+                className="w-52 rounded-md border border-border-control bg-surface-chrome py-1 text-xs shadow-2xl"
+              >
                 <button
                   type="button"
-                  onClick={() => setColorPickerTarget(null)}
-                  className="text-[10px] text-ink-muted hover:text-ink-primary"
-                >
-                  ×
-                </button>
-              </div>
-              <div className="grid grid-cols-4 gap-1.5">
-                {PART_COLOR_PRESETS.map((hex) => (
-                  <button
-                    key={hex}
-                    type="button"
-                    aria-label={hex}
-                    onClick={() => {
-                      onSetPartColor(colorPickerTarget.nodeId, hex);
-                      setColorPickerTarget(null);
-                    }}
-                    className={`h-6 w-full rounded border transition-transform hover:scale-105 ${
-                      partColors?.[colorPickerTarget.nodeId] === hex
-                        ? "border-blue-400 ring-1 ring-blue-400"
-                        : "border-border-control"
-                    }`}
-                    style={{ backgroundColor: hex }}
-                  />
-                ))}
-              </div>
-              <div className="mt-2 flex items-center gap-1.5 border-t border-border-subtle pt-2">
-                <input
-                  type="color"
-                  aria-label={t("geometry.setPartColor")}
-                  value={partColors?.[colorPickerTarget.nodeId] ?? "#b8bcc4"}
-                  onChange={(e) => {
-                    onSetPartColor(colorPickerTarget.nodeId, e.target.value);
+                  role="menuitem"
+                  onClick={() => {
+                    toggleTargetsVisibility(targetIds);
+                    setNodeContextMenu(null);
                   }}
-                  className="h-6 w-8 cursor-pointer rounded border border-border-control bg-transparent p-0"
-                />
-                {partColors?.[colorPickerTarget.nodeId] && onClearPartColor && (
-                  <Button
-                    size="xs"
-                    variant="secondary"
-                    onClick={() => {
-                      onClearPartColor(colorPickerTarget.nodeId);
-                      setColorPickerTarget(null);
-                    }}
-                    className="flex-1"
-                  >
-                    {t("geometry.clearPartColor")}
-                  </Button>
+                  className="flex w-full items-center gap-2 px-3 py-1.5 text-left text-ink-secondary hover:bg-surface-raised hover:text-ink-primary"
+                >
+                  {allHidden ? (
+                    <Eye className="h-3.5 w-3.5 text-ink-muted" />
+                  ) : (
+                    <EyeOff className="h-3.5 w-3.5 text-ink-muted" />
+                  )}
+                  <span>
+                    {allHidden ? t("geometry.showNode") : t("geometry.hideNode")}
+                  </span>
+                </button>
+                <button
+                  type="button"
+                  role="menuitem"
+                  onClick={() => {
+                    handleIsolateTargets(targetIds);
+                    setNodeContextMenu(null);
+                  }}
+                  className="flex w-full items-center gap-2 px-3 py-1.5 text-left text-ink-secondary hover:bg-surface-raised hover:text-ink-primary"
+                >
+                  <Focus className="h-3.5 w-3.5 text-ink-muted" />
+                  <span>{t("geometry.isolateNode")}</span>
+                </button>
+
+                {canEdit && onSetPartColor && meshTargetIds.length > 0 && (
+                  <div className="mt-1 border-t border-border-subtle px-3 py-2">
+                    <div className="mb-1.5 text-[10px] font-medium uppercase tracking-wider text-ink-muted">
+                      {t("geometry.setPartColor")}
+                    </div>
+                    <div className="grid grid-cols-4 gap-1.5">
+                      {PART_COLOR_PRESETS.map((hex) => (
+                        <button
+                          key={hex}
+                          type="button"
+                          aria-label={hex}
+                          onClick={() => {
+                            onSetPartColor(meshTargetIds, hex);
+                            setNodeContextMenu(null);
+                          }}
+                          className={`h-5 w-full rounded border transition-transform hover:scale-105 ${
+                            firstColor === hex && hasColorOverride
+                              ? "border-blue-400 ring-1 ring-blue-400"
+                              : "border-border-control"
+                          }`}
+                          style={{ backgroundColor: hex }}
+                        />
+                      ))}
+                    </div>
+                    <div className="mt-2 flex items-center gap-1.5">
+                      <input
+                        type="color"
+                        aria-label={t("geometry.setPartColor")}
+                        value={firstColor}
+                        onChange={(e) => {
+                          onSetPartColor(meshTargetIds, e.target.value);
+                        }}
+                        className="h-6 w-8 cursor-pointer rounded border border-border-control bg-transparent p-0"
+                      />
+                      {hasColorOverride && onClearPartColor && (
+                        <Button
+                          size="xs"
+                          variant="secondary"
+                          onClick={() => {
+                            onClearPartColor(meshTargetIds);
+                            setNodeContextMenu(null);
+                          }}
+                          className="flex-1"
+                        >
+                          {t("geometry.clearPartColor")}
+                        </Button>
+                      )}
+                    </div>
+                  </div>
                 )}
-              </div>
-            </FloatingMenu>
-          )}
+              </FloatingMenu>
+            );
+          })()}
 
           {modelPickerAnchor && onAddModelViewToAnnotset && (
             <FloatingMenu

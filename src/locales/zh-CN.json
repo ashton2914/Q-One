@@ -1592,5 +1592,13 @@
   "geometry.updateViewConfirm": "确定使用当前相机、显隐、剖切与渲染方式覆盖视图“{name}”吗？",
   "geometry.setPartColor": "设置零件颜色",
   "geometry.clearPartColor": "清除",
-  "geometry.stepViewBadge": "STEP"
+  "geometry.stepViewBadge": "STEP",
+  "geometry.collapseAll": "全部折叠",
+  "geometry.isolateNode": "单独显示",
+  "geometry.theme_dark": "深邃黑",
+  "geometry.theme_slate": "石板灰",
+  "geometry.theme_steel": "冷钢灰",
+  "geometry.theme_midnight": "午夜蓝",
+  "geometry.theme_light": "冰霜白",
+  "geometry.theme_warm": "暖沙色"
 }

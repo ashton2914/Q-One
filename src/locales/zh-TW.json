@@ -1592,5 +1592,13 @@
   "geometry.updateViewConfirm": "確定使用目前相機、顯隱、剖切與渲染方式覆蓋視圖「{name}」嗎？",
   "geometry.setPartColor": "設定零件顏色",
   "geometry.clearPartColor": "清除",
-  "geometry.stepViewBadge": "STEP"
+  "geometry.stepViewBadge": "STEP",
+  "geometry.collapseAll": "全部摺疊",
+  "geometry.isolateNode": "單獨顯示",
+  "geometry.theme_dark": "深邃黑",
+  "geometry.theme_slate": "石板灰",
+  "geometry.theme_steel": "冷鋼灰",
+  "geometry.theme_midnight": "午夜藍",
+  "geometry.theme_light": "冰霜白",
+  "geometry.theme_warm": "暖沙色"
 }
