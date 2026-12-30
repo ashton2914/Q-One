@@ -1586,5 +1586,11 @@
   "geometry.annotsetViewsTitle": "标注集视图",
   "geometry.noAnnotsetViews": "暂无标注集视图",
   "geometry.addFromModelViews": "从模型视图添加",
-  "geometry.annotsetViewsLockedHint": "已随当前标注集锁定"
+  "geometry.annotsetViewsLockedHint": "已随当前标注集锁定",
+  "drawings.officialVersionImmutableTooltip": "正式版图纸的版本号不允许修改，请先创建草稿副本。",
+  "geometry.updateViewTitle": "更新已保存视图",
+  "geometry.updateViewConfirm": "确定使用当前相机、显隐、剖切与渲染方式覆盖视图“{name}”吗？",
+  "geometry.setPartColor": "设置零件颜色",
+  "geometry.clearPartColor": "清除",
+  "geometry.stepViewBadge": "STEP"
 }

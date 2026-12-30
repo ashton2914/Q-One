@@ -100,4 +100,12 @@ describe("parseQmeshBuffer", () => {
     const buf = new ArrayBuffer(16);
     expect(() => parseQmeshBuffer(buf)).toThrow(/magic/i);
   });
+
+  it("defaults visible and isSolid to true and preserves embeddedViews", () => {
+    const buf = buildTestQmesh();
+    const parsed = parseQmeshBuffer(buf);
+    expect(parsed.nodes[0].visible).toBe(true);
+    expect(parsed.meshes[0].isSolid).toBe(true);
+    expect(parsed.embeddedViews).toEqual([]);
+  });
 });

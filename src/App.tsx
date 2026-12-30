@@ -415,6 +415,7 @@ import {
   applyDraftUpdatedToDrawingList,
   canModifyDrawing2d3d,
   canOpenPromoteModal,
+  validateDrawingVersionUpdate,
   clampPageForUpdatedDrawing,
   collectRemoteCloneBlobTransfers,
   cloneOfficialToDraft as cloneOfficialToDraftLocal,
@@ -4373,19 +4374,43 @@ export default function App() {
 
   const handleUpdateDrawingVersion = useCallback(
     (drawingId: string, version: string) => {
+      if (!project) return;
+      const target = project.drawings.find((d) => d.id === drawingId);
+      if (!target) return;
+      const part = project.parts.find((p) => p.drawingIds.includes(drawingId));
+      const siblingDrawings = part
+        ? project.drawings.filter((d) => part.drawingIds.includes(d.id))
+        : project.drawings;
+      const check = validateDrawingVersionUpdate({
+        version,
+        drawingId,
+        drawingStatus: target.status,
+        siblingDrawings,
+      });
+      if (!check.ok) {
+        if (check.reason === "official_locked") {
+          showStatus("error", t("drawings.officialVersionImmutableTooltip"));
+        } else if (check.reason === "duplicate") {
+          showStatus("error", t("drawings.promoteVersionDuplicate"));
+        } else if (check.reason === "empty") {
+          showStatus("error", t("drawings.promoteVersionRequired"));
+        }
+        return;
+      }
+      if ((target.version ?? "").trim() === check.normalized) return;
       setProject((prev) =>
         prev
           ? {
               ...prev,
               drawings: prev.drawings.map((d) =>
-                d.id === drawingId ? { ...d, version } : d,
+                d.id === drawingId ? { ...d, version: check.normalized } : d,
               ),
             }
           : prev,
       );
       markDirty();
     },
-    [markDirty],
+    [project, markDirty, showStatus, t],
   );
 
   const handleMarkLatestDrawing = useCallback(
@@ -4500,6 +4525,9 @@ export default function App() {
 
   const geometryViewportRef = useRef<GeometryViewportHandle | null>(null);
   const [geometryNodes, setGeometryNodes] = useState<ParsedModelNode[]>([]);
+  const [geometryEmbeddedViews, setGeometryEmbeddedViews] = useState<
+    Model3dSavedView[]
+  >([]);
   const [geometrySelectedNodeIds, setGeometrySelectedNodeIds] = useState<
     string[]
   >([]);
@@ -4926,6 +4954,60 @@ export default function App() {
       }
     },
     [remoteSession, activePartId, markDirty],
+  );
+
+  const handleSetGeometryPartColor = useCallback(
+    (nodeId: string, hex: string) => {
+      if (!activeDrawingId) return;
+      setProject((prev) => {
+        if (!prev) return prev;
+        return {
+          ...prev,
+          drawings: prev.drawings.map((d) =>
+            d.id === activeDrawingId && d.model3d
+              ? {
+                  ...d,
+                  model3d: {
+                    ...d.model3d,
+                    partColors: {
+                      ...(d.model3d.partColors ?? {}),
+                      [nodeId]: hex,
+                    },
+                  },
+                }
+              : d,
+          ),
+        };
+      });
+      markDirty();
+    },
+    [activeDrawingId, markDirty],
+  );
+
+  const handleClearGeometryPartColor = useCallback(
+    (nodeId: string) => {
+      if (!activeDrawingId) return;
+      setProject((prev) => {
+        if (!prev) return prev;
+        return {
+          ...prev,
+          drawings: prev.drawings.map((d) => {
+            if (d.id !== activeDrawingId || !d.model3d?.partColors) return d;
+            const nextColors = { ...d.model3d.partColors };
+            delete nextColors[nodeId];
+            return {
+              ...d,
+              model3d: {
+                ...d.model3d,
+                partColors: Object.keys(nextColors).length > 0 ? nextColors : undefined,
+              },
+            };
+          }),
+        };
+      });
+      markDirty();
+    },
+    [activeDrawingId, markDirty],
   );
 
   const handleSaveNewGeometryView = useCallback(
@@ -11449,6 +11531,10 @@ export default function App() {
                                 nodes={geometryNodes}
                                 selectedNodeIds={geometrySelectedNodeIds}
                                 hiddenNodeIds={geometryHiddenNodeIds}
+                                partColors={activeDrawing?.model3d?.partColors}
+                                embeddedViews={geometryEmbeddedViews}
+                                onSetPartColor={handleSetGeometryPartColor}
+                                onClearPartColor={handleClearGeometryPartColor}
                                 allowedModes={
                                   isViewingDrawingOnly
                                     ? ["geometry", "pages"]
@@ -11773,8 +11859,10 @@ export default function App() {
                 mcpEndpointUrl={mcpStatus?.url ?? null}
                 selectedNodeIds={geometrySelectedNodeIds}
                 hiddenNodeIds={geometryHiddenNodeIds}
+                partColors={activeDrawing?.model3d?.partColors}
                 onAttachModel3d={(id) => void handleAttachModel3d(id)}
                 onModelParsed={setGeometryNodes}
+                onEmbeddedViewsLoaded={setGeometryEmbeddedViews}
                 onSelectNodes={setGeometrySelectedNodeIds}
                 onChangeHiddenNodeIds={setGeometryHiddenNodeIds}
                 ensureRemoteModelBlobCached={ensureRemoteModelBlobCached}
@@ -12293,7 +12381,7 @@ export default function App() {
             title={t("drawings.promoteModalTitle")}
             size="sm"
           >
-            <div className="space-y-4 text-xs text-ink-secondary">
+            <div className="space-y-4 px-5 py-4 text-xs text-ink-secondary">
               <p className="leading-relaxed">
                 {t("drawings.promoteModalDescription")}
               </p>
@@ -12323,26 +12411,26 @@ export default function App() {
                   </p>
                 )}
               </div>
-              <div className="flex items-center justify-end gap-2 border-t border-border-subtle pt-3">
-                <Button
-                  variant="secondary"
-                  size="sm"
-                  onClick={() => {
-                    setPromoteDraftTargetId(null);
-                    setPromoteDraftVersionInput("");
-                  }}
-                >
-                  {t("common.cancel")}
-                </Button>
-                <Button
-                  variant="primary"
-                  size="sm"
-                  disabled={!verCheck.ok}
-                  onClick={() => void handleConfirmPromoteDraft()}
-                >
-                  {t("drawings.promoteConfirmButton")}
-                </Button>
-              </div>
+            </div>
+            <div className="flex items-center justify-end gap-2 border-t border-border-subtle bg-surface-chrome/60 px-5 py-3">
+              <Button
+                variant="secondary"
+                size="sm"
+                onClick={() => {
+                  setPromoteDraftTargetId(null);
+                  setPromoteDraftVersionInput("");
+                }}
+              >
+                {t("common.cancel")}
+              </Button>
+              <Button
+                variant="primary"
+                size="sm"
+                disabled={!verCheck.ok}
+                onClick={() => void handleConfirmPromoteDraft()}
+              >
+                {t("drawings.promoteConfirmButton")}
+              </Button>
             </div>
           </Modal>
         );

@@ -39,10 +39,17 @@
 #include <TopoDS_Face.hxx>
 #include <TopoDS_Shape.hxx>
 #include <XCAFApp_Application.hxx>
+#include <XCAFDoc_ClippingPlaneTool.hxx>
 #include <XCAFDoc_ColorTool.hxx>
 #include <XCAFDoc_ColorType.hxx>
 #include <XCAFDoc_DocumentTool.hxx>
+#include <XCAFDoc_LayerTool.hxx>
 #include <XCAFDoc_ShapeTool.hxx>
+#include <XCAFDoc_View.hxx>
+#include <XCAFDoc_ViewTool.hxx>
+#include <XCAFView_Object.hxx>
+#include <TDF_Tool.hxx>
+#include <gp_Pln.hxx>
 #include <gp_Pnt.hxx>
 #include <gp_Trsf.hxx>
 #include <gp_Vec.hxx>
@@ -122,6 +129,7 @@ struct BrepFaceRange {
 struct MeshData {
   std::string nodeId;
   float color[3] = {0.72f, 0.74f, 0.77f};
+  bool isSolid = false;
   std::vector<float> positions;
   std::vector<float> normals;
   std::vector<uint32_t> indices;
@@ -134,9 +142,25 @@ struct TreeNode {
   std::string parentId;
   std::string name;
   bool isAssembly = false;
+  bool visible = true;
   bool hasColor = false;
   float color[3] = {0.72f, 0.74f, 0.77f};
   int32_t meshIndex = -1;
+};
+
+struct EmbeddedView {
+  std::string name;
+  std::string projection; // "orthographic" | "perspective"
+  double projectionPoint[3] = {0.0, 0.0, 0.0};
+  double viewDirection[3] = {0.0, 0.0, 1.0};
+  double upDirection[3] = {0.0, 1.0, 0.0};
+  double zoomFactor = 1.0;
+  double windowH = 0.0;
+  double windowV = 0.0;
+  std::vector<std::string> visibleNodeIds;
+  bool hasClippingPlane = false;
+  double clipNormal[3] = {1.0, 0.0, 0.0};
+  double clipPoint[3] = {0.0, 0.0, 0.0};
 };
 
 static void extractShapeMesh(
@@ -294,13 +318,51 @@ static void extractShapeMesh(
 struct TraverseContext {
   Handle(XCAFDoc_ShapeTool) shapeTool;
   Handle(XCAFDoc_ColorTool) colorTool;
+  Handle(XCAFDoc_LayerTool) layerTool;
+  Handle(XCAFDoc_ViewTool) viewTool;
+  Handle(XCAFDoc_ClippingPlaneTool) clippingPlaneTool;
   std::string fallbackRootName;
   std::vector<TreeNode> nodes;
   std::vector<MeshData> meshes;
+  std::vector<EmbeddedView> embeddedViews;
+  std::unordered_map<std::string, std::vector<std::string>> labelEntryToNodeIds;
   uint32_t nextId = 1;
   float bboxMin[3] = {1e30f, 1e30f, 1e30f};
   float bboxMax[3] = {-1e30f, -1e30f, -1e30f};
 };
+
+static std::string getLabelEntry(const TDF_Label& label) {
+  if (label.IsNull()) return "";
+  TCollection_AsciiString entry;
+  TDF_Tool::Entry(label, entry);
+  return entry.ToCString();
+}
+
+static bool isLabelVisibleInXcaf(
+    const Handle(XCAFDoc_ColorTool)& colorTool,
+    const Handle(XCAFDoc_LayerTool)& layerTool,
+    const TDF_Label& label) {
+  if (label.IsNull()) return true;
+  if (!colorTool.IsNull() && !colorTool->IsVisible(label)) {
+    return false;
+  }
+  if (!layerTool.IsNull()) {
+    NCollection_Sequence<TDF_Label> layers;
+    if (layerTool->GetLayers(label, layers) && layers.Length() > 0) {
+      bool anyLayerVisible = false;
+      for (int i = 1; i <= layers.Length(); ++i) {
+        if (layerTool->IsVisible(layers.Value(i))) {
+          anyLayerVisible = true;
+          break;
+        }
+      }
+      if (!anyLayerVisible) {
+        return false;
+      }
+    }
+  }
+  return true;
+}
 
 static void traverseLabel(
     TraverseContext& ctx,
@@ -308,7 +370,8 @@ static void traverseLabel(
     const std::string& parentId,
     const TopLoc_Location& parentLoc,
     const float inheritedColor[3],
-    bool hasInheritedColor) {
+    bool hasInheritedColor,
+    bool parentVisible = true) {
   TDF_Label refLabel = label;
   if (ctx.shapeTool->IsReference(label)) {
     ctx.shapeTool->GetReferredShape(label, refLabel);
@@ -348,13 +411,27 @@ static void traverseLabel(
     hasColor = true;
   }
 
+  bool isVisible = parentVisible &&
+      isLabelVisibleInXcaf(ctx.colorTool, ctx.layerTool, label) &&
+      (refLabel == label || isLabelVisibleInXcaf(ctx.colorTool, ctx.layerTool, refLabel));
+
   bool isAssembly = ctx.shapeTool->IsAssembly(refLabel);
+
+  std::string labelEntry = getLabelEntry(label);
+  if (!labelEntry.empty()) {
+    ctx.labelEntryToNodeIds[labelEntry].push_back(nodeId);
+  }
+  std::string refEntry = getLabelEntry(refLabel);
+  if (!refEntry.empty() && refEntry != labelEntry) {
+    ctx.labelEntryToNodeIds[refEntry].push_back(nodeId);
+  }
 
   TreeNode node;
   node.id = nodeId;
   node.parentId = parentId;
   node.name = name;
   node.isAssembly = isAssembly;
+  node.visible = isVisible;
   node.hasColor = hasColor;
   node.color[0] = nodeColor[0];
   node.color[1] = nodeColor[1];
@@ -365,7 +442,7 @@ static void traverseLabel(
     NCollection_Sequence<TDF_Label> components;
     ctx.shapeTool->GetComponents(refLabel, components);
     for (int i = 1; i <= components.Length(); ++i) {
-      traverseLabel(ctx, components.Value(i), nodeId, worldLoc, nodeColor, hasColor);
+      traverseLabel(ctx, components.Value(i), nodeId, worldLoc, nodeColor, hasColor, isVisible);
     }
   } else if (!shape.IsNull()) {
     // Split multi-body compounds (solids + free shells + free faces) into individual tree parts.
@@ -428,6 +505,7 @@ static void traverseLabel(
         childNode.parentId = nodeId;
         childNode.name = childName;
         childNode.isAssembly = false;
+        childNode.visible = isVisible;
         childNode.hasColor = childHasColor;
         childNode.color[0] = childColor[0];
         childNode.color[1] = childColor[1];
@@ -435,6 +513,7 @@ static void traverseLabel(
 
         MeshData mesh;
         mesh.nodeId = childId;
+        mesh.isSolid = TopExp_Explorer(body, TopAbs_SOLID).More();
         mesh.color[0] = childColor[0];
         mesh.color[1] = childColor[1];
         mesh.color[2] = childColor[2];
@@ -448,6 +527,7 @@ static void traverseLabel(
     } else {
       MeshData mesh;
       mesh.nodeId = nodeId;
+      mesh.isSolid = TopExp_Explorer(shape, TopAbs_SOLID).More();
       mesh.color[0] = nodeColor[0];
       mesh.color[1] = nodeColor[1];
       mesh.color[2] = nodeColor[2];
@@ -499,6 +579,9 @@ int main(int argc, char** argv) {
   TraverseContext ctx;
   ctx.shapeTool = XCAFDoc_DocumentTool::ShapeTool(doc->Main());
   ctx.colorTool = XCAFDoc_DocumentTool::ColorTool(doc->Main());
+  ctx.layerTool = XCAFDoc_DocumentTool::LayerTool(doc->Main());
+  ctx.viewTool = XCAFDoc_DocumentTool::ViewTool(doc->Main());
+  ctx.clippingPlaneTool = XCAFDoc_DocumentTool::ClippingPlaneTool(doc->Main());
   ctx.fallbackRootName = fs::path(inputPath).stem().string();
 
   TopoDS_Compound rootCompound;
@@ -511,6 +594,7 @@ int main(int argc, char** argv) {
     reader.SetColorMode(true);
     reader.SetNameMode(true);
     reader.SetLayerMode(true);
+    reader.SetViewMode(true);
     if (reader.ReadFile(inputPath.c_str()) != IFSelect_RetDone) {
       std::cerr << "Failed to read STEP file: " << inputPath << "\n";
       return 1;
@@ -582,11 +666,75 @@ int main(int argc, char** argv) {
   float defaultColor[3] = {0.72f, 0.74f, 0.77f};
   if (isXcaf) {
     for (int i = 1; i <= freeShapes.Length(); ++i) {
-      traverseLabel(ctx, freeShapes.Value(i), "", TopLoc_Location(), defaultColor, false);
+      traverseLabel(ctx, freeShapes.Value(i), "", TopLoc_Location(), defaultColor, false, true);
+    }
+    if (!ctx.viewTool.IsNull()) {
+      NCollection_Sequence<TDF_Label> viewLabels;
+      ctx.viewTool->GetViewLabels(viewLabels);
+      for (int i = 1; i <= viewLabels.Length(); ++i) {
+        const TDF_Label& vLabel = viewLabels.Value(i);
+        Handle(XCAFDoc_View) viewAttr;
+        if (!vLabel.FindAttribute(XCAFDoc_View::GetID(), viewAttr) || viewAttr.IsNull()) {
+          continue;
+        }
+        Handle(XCAFView_Object) obj = viewAttr->GetObject();
+        if (obj.IsNull()) continue;
+
+        EmbeddedView ev;
+        if (!obj->Name().IsNull()) {
+          ev.name = obj->Name()->ToCString();
+        }
+        if (ev.name.empty()) {
+          ev.name = getLabelName(vLabel, "View " + std::to_string(ctx.embeddedViews.size() + 1));
+        }
+        ev.projection = (obj->Type() == XCAFView_ProjectionType_Central)
+            ? "perspective"
+            : "orthographic";
+        gp_Pnt pp = obj->ProjectionPoint();
+        gp_Dir vd = obj->ViewDirection();
+        gp_Dir ud = obj->UpDirection();
+        ev.projectionPoint[0] = pp.X(); ev.projectionPoint[1] = pp.Y(); ev.projectionPoint[2] = pp.Z();
+        ev.viewDirection[0] = vd.X(); ev.viewDirection[1] = vd.Y(); ev.viewDirection[2] = vd.Z();
+        ev.upDirection[0] = ud.X(); ev.upDirection[1] = ud.Y(); ev.upDirection[2] = ud.Z();
+        ev.zoomFactor = obj->ZoomFactor();
+        ev.windowH = obj->WindowHorizontalSize();
+        ev.windowV = obj->WindowVerticalSize();
+
+        NCollection_Sequence<TDF_Label> refShapes;
+        if (ctx.viewTool->GetRefShapeLabel(vLabel, refShapes)) {
+          for (int s = 1; s <= refShapes.Length(); ++s) {
+            auto it = ctx.labelEntryToNodeIds.find(getLabelEntry(refShapes.Value(s)));
+            if (it != ctx.labelEntryToNodeIds.end()) {
+              for (const auto& nid : it->second) {
+                ev.visibleNodeIds.push_back(nid);
+              }
+            }
+          }
+        }
+
+        if (!ctx.clippingPlaneTool.IsNull()) {
+          NCollection_Sequence<TDF_Label> clipLabels;
+          if (ctx.viewTool->GetRefClippingPlaneLabel(vLabel, clipLabels) && clipLabels.Length() > 0) {
+            gp_Pln pln;
+            TCollection_ExtendedString cname;
+            bool capping = false;
+            if (ctx.clippingPlaneTool->GetClippingPlane(clipLabels.Value(1), pln, cname, capping)) {
+              ev.hasClippingPlane = true;
+              gp_Dir pn = pln.Axis().Direction();
+              gp_Pnt po = pln.Location();
+              ev.clipNormal[0] = pn.X(); ev.clipNormal[1] = pn.Y(); ev.clipNormal[2] = pn.Z();
+              ev.clipPoint[0] = po.X(); ev.clipPoint[1] = po.Y(); ev.clipPoint[2] = po.Z();
+            }
+          }
+        }
+
+        ctx.embeddedViews.push_back(std::move(ev));
+      }
     }
   } else {
     MeshData mesh;
     mesh.nodeId = "n1";
+    mesh.isSolid = TopExp_Explorer(rootCompound, TopAbs_SOLID).More();
     extractShapeMesh(rootCompound, TopLoc_Location(), ctx.colorTool, defaultColor, mesh, ctx.bboxMin, ctx.bboxMax);
     TreeNode node;
     node.id = "n1";
@@ -627,7 +775,7 @@ int main(int argc, char** argv) {
   }
 
   std::ostringstream hdr;
-  hdr << "{\"cacheVersion\":4,\"nodes\":[";
+  hdr << "{\"cacheVersion\":5,\"nodes\":[";
   for (size_t i = 0; i < ctx.nodes.size(); ++i) {
     const auto& n = ctx.nodes[i];
     if (i > 0) hdr << ",";
@@ -635,6 +783,7 @@ int main(int argc, char** argv) {
         << "\"parentId\":" << (n.parentId.empty() ? "null" : ("\"" + jsonEscape(n.parentId) + "\"")) << ","
         << "\"name\":\"" << jsonEscape(n.name) << "\","
         << "\"isAssembly\":" << (n.isAssembly ? "true" : "false") << ","
+        << "\"visible\":" << (n.visible ? "true" : "false") << ","
         << "\"color\":[" << n.color[0] << "," << n.color[1] << "," << n.color[2] << "],"
         << "\"meshIndex\":" << n.meshIndex << "}";
   }
@@ -645,6 +794,7 @@ int main(int argc, char** argv) {
     if (i > 0) hdr << ",";
     hdr << "{\"nodeId\":\"" << jsonEscape(m.nodeId) << "\","
         << "\"color\":[" << m.color[0] << "," << m.color[1] << "," << m.color[2] << "],"
+        << "\"isSolid\":" << (m.isSolid ? "true" : "false") << ","
         << "\"vertexCount\":" << (m.positions.size() / 3) << ","
         << "\"indexCount\":" << m.indices.size() << ","
         << "\"edgeVertexCount\":" << (m.edgePositions.size() / 3) << ","
@@ -665,6 +815,30 @@ int main(int argc, char** argv) {
       hdr << "}";
     }
     hdr << "]}";
+  }
+  hdr << "],\"embeddedViews\":[";
+  for (size_t v = 0; v < ctx.embeddedViews.size(); ++v) {
+    const auto& ev = ctx.embeddedViews[v];
+    if (v > 0) hdr << ",";
+    hdr << "{\"name\":\"" << jsonEscape(ev.name) << "\","
+        << "\"projection\":\"" << jsonEscape(ev.projection) << "\","
+        << "\"projectionPoint\":[" << ev.projectionPoint[0] << "," << ev.projectionPoint[1] << "," << ev.projectionPoint[2] << "],"
+        << "\"viewDirection\":[" << ev.viewDirection[0] << "," << ev.viewDirection[1] << "," << ev.viewDirection[2] << "],"
+        << "\"upDirection\":[" << ev.upDirection[0] << "," << ev.upDirection[1] << "," << ev.upDirection[2] << "],"
+        << "\"zoomFactor\":" << ev.zoomFactor << ","
+        << "\"windowH\":" << ev.windowH << ","
+        << "\"windowV\":" << ev.windowV << ","
+        << "\"visibleNodeIds\":[";
+    for (size_t s = 0; s < ev.visibleNodeIds.size(); ++s) {
+      if (s > 0) hdr << ",";
+      hdr << "\"" << jsonEscape(ev.visibleNodeIds[s]) << "\"";
+    }
+    hdr << "]";
+    if (ev.hasClippingPlane) {
+      hdr << ",\"clippingPlane\":{\"normal\":[" << ev.clipNormal[0] << "," << ev.clipNormal[1] << "," << ev.clipNormal[2] << "],"
+          << "\"point\":[" << ev.clipPoint[0] << "," << ev.clipPoint[1] << "," << ev.clipPoint[2] << "]}";
+    }
+    hdr << "}";
   }
   hdr << "],\"bbox\":{\"min\":[" << ctx.bboxMin[0] << "," << ctx.bboxMin[1] << "," << ctx.bboxMin[2]
       << "],\"max\":[" << ctx.bboxMax[0] << "," << ctx.bboxMax[1] << "," << ctx.bboxMax[2] << "]}}";

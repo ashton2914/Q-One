@@ -103,6 +103,10 @@ Do **not** repurpose semantic colors for unrelated meanings.
 ## 7. Modals, Settings Cards, Tables & Compare Views
 
 - **Modal Dialogs (`<Modal />`)**: Centered over `bg-black/65 backdrop-blur-[2px]`, `rounded-xl border border-border-control/90 bg-surface-chrome shadow-2xl`. Header has 16px icon + `text-sm font-semibold` title + `Esc` close button. Sizes: `sm` (`480px`, single-pane like `AboutModal`), `md` (`560px`), `lg` (`660×440px`, two-column with `w-48` left category rail like `PreferencesModal`).
+  - **Modal Dialog Spacing & Layout Standard (Mandatory)**: `<Modal />` itself does **not** inject body padding so two-column modals (`PreferencesModal`) can run full-bleed rails. Therefore every single-pane modal **must** follow this three-band rhythm and **never** place unpadded text, inputs, or buttons directly inside `<Modal />`:
+    - **Header**: built-in `<Modal />` header (`border-b border-border-subtle px-4 py-3`).
+    - **Body**: `px-5 py-4 space-y-4` (minimum horizontal padding `20px`, vertical `16px`; scrollable lists use `max-h-[...] overflow-y-auto px-5 py-4`).
+    - **Footer**: separated action bar `flex items-center justify-end gap-2 border-t border-border-subtle bg-surface-chrome/60 px-5 py-3` with `Secondary` Cancel on the left and `Primary` Confirm on the right.
 - **Settings Cards & Controls**: Grouped in `rounded-lg border border-border-subtle bg-surface-canvas/50 p-3.5`. Use `<Switch />` (`h-5 w-9` pill, `h-3.5 w-3.5` thumb) for boolean toggles and bordered monospace segmented groups (`bg-surface-chrome p-0.5 font-mono text-[11px]`) for discrete options.
 - **Data Tables & Spreadsheets**:
   - Read-only `View` tables: subtle row dividers (`border-b border-border-subtle/70`), `hover:bg-surface-raised/40`, right-aligned numeric columns (`Qty`, `X/Y/Z`), em-dash (`—` in `text-ink-disabled`) for empty cells.

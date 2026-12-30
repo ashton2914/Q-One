@@ -39,6 +39,7 @@ import {
   type AutoEditDrawingVersionRequest,
 } from "../lib/drawingVersionEdit";
 import {
+  canEditDrawingVersion,
   canOpenPromoteModal,
   getDraftSidebarState,
   isDraftDrawing,
@@ -252,6 +253,7 @@ export const DrawingListSidebar = memo(function DrawingListSidebar({
   displayedDrawingsRef.current = displayedDrawings;
 
   const startEditingVersion = (drw: DrawingEntry) => {
+    if (!canEditDrawingVersion(drw)) return;
     if (versionClickTimerRef.current !== null) {
       window.clearTimeout(versionClickTimerRef.current);
       versionClickTimerRef.current = null;
@@ -716,7 +718,11 @@ export const DrawingListSidebar = memo(function DrawingListSidebar({
                               />
                             ) : (
                               <span
-                                title={t("drawings.editVersionTooltip")}
+                                title={
+                                  isDraft
+                                    ? t("drawings.editVersionTooltip")
+                                    : t("drawings.officialVersionImmutableTooltip")
+                                }
                                 onClick={(e) => {
                                   e.stopPropagation();
                                   if (suppressClickRef.current) return;
@@ -733,10 +739,14 @@ export const DrawingListSidebar = memo(function DrawingListSidebar({
                                       toggleDrawingExpanded(targetId);
                                     }, 220);
                                 }}
-                                onDoubleClick={(e) => {
-                                  e.stopPropagation();
-                                  startEditingVersion(drw);
-                                }}
+                                onDoubleClick={
+                                  isDraft
+                                    ? (e) => {
+                                        e.stopPropagation();
+                                        startEditingVersion(drw);
+                                      }
+                                    : undefined
+                                }
                                 className="min-w-0 flex-1 truncate rounded px-1 py-0.5 font-mono text-xs font-semibold text-neutral-100"
                               >
                                 {drw.version?.trim() || (
@@ -1415,7 +1425,12 @@ export const DrawingListSidebar = memo(function DrawingListSidebar({
               <button
                 type="button"
                 role="menuitem"
-                disabled={!canDrwLifecycle}
+                disabled={!canDrwLifecycle || !isTargetDraft}
+                title={
+                  !isTargetDraft
+                    ? t("drawings.officialVersionImmutableTooltip")
+                    : undefined
+                }
                 onClick={() => startEditingVersion(target)}
                 className="flex w-full items-center gap-2 px-3 py-1.5 text-left text-neutral-200 hover:bg-neutral-800 hover:text-white disabled:cursor-not-allowed disabled:opacity-40"
               >

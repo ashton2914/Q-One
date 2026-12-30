@@ -1586,5 +1586,11 @@
   "geometry.annotsetViewsTitle": "Annotset Views",
   "geometry.noAnnotsetViews": "No annotset views yet",
   "geometry.addFromModelViews": "Add from Model Views",
-  "geometry.annotsetViewsLockedHint": "Locked with this Annotset"
+  "geometry.annotsetViewsLockedHint": "Locked with this Annotset",
+  "drawings.officialVersionImmutableTooltip": "Official drawing versions cannot be renamed. Create a Draft copy first.",
+  "geometry.updateViewTitle": "Update Saved View",
+  "geometry.updateViewConfirm": "Overwrite saved view \"{name}\" with the current camera, visibility, section, and render mode?",
+  "geometry.setPartColor": "Set part color",
+  "geometry.clearPartColor": "Clear",
+  "geometry.stepViewBadge": "STEP"
 }

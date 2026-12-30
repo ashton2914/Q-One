@@ -223,6 +223,7 @@ export function createSavedViewSnapshot(
     explodeFactor: number;
     partTransforms: Record<string, Model3dPartTransform>;
     sectionPlane: Model3dSectionPlane | null;
+    displayMode?: GeometryDisplayMode;
   },
   nowIso: string = new Date().toISOString(),
 ): Model3dSavedView {
@@ -235,6 +236,7 @@ export function createSavedViewSnapshot(
     explodeFactor: state.explodeFactor,
     partTransforms: { ...state.partTransforms },
     sectionPlane: state.sectionPlane ? { ...state.sectionPlane } : null,
+    ...(state.displayMode ? { displayMode: state.displayMode } : {}),
   };
 }
 

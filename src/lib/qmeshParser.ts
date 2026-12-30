@@ -10,6 +10,7 @@ export interface ParsedModelNode {
   parentId: string | null;
   name: string;
   isAssembly: boolean;
+  visible?: boolean;
   color: [number, number, number];
   meshIndex: number;
 }
@@ -17,6 +18,7 @@ export interface ParsedModelNode {
 export interface ParsedModelMesh {
   nodeId: string;
   color: [number, number, number];
+  isSolid?: boolean;
   positions: Float32Array;
   normals: Float32Array;
   indices: Uint32Array;
@@ -24,9 +26,26 @@ export interface ParsedModelMesh {
   brepFaces: ParsedBrepFace[];
 }
 
+export interface ParsedEmbeddedView {
+  name: string;
+  projection: "orthographic" | "perspective";
+  projectionPoint: [number, number, number];
+  viewDirection: [number, number, number];
+  upDirection: [number, number, number];
+  zoomFactor?: number;
+  windowH?: number;
+  windowV?: number;
+  visibleNodeIds?: string[];
+  clippingPlane?: {
+    normal: [number, number, number];
+    point: [number, number, number];
+  };
+}
+
 export interface ParsedModel3D {
   nodes: ParsedModelNode[];
   meshes: ParsedModelMesh[];
+  embeddedViews?: ParsedEmbeddedView[];
   bbox: {
     min: [number, number, number];
     max: [number, number, number];
@@ -36,6 +55,7 @@ export interface ParsedModel3D {
 interface QmeshHeaderMesh {
   nodeId: string;
   color: [number, number, number];
+  isSolid?: boolean;
   vertexCount: number;
   indexCount: number;
   edgeVertexCount: number;
@@ -49,6 +69,7 @@ interface QmeshHeaderMesh {
 interface QmeshHeader {
   nodes: ParsedModelNode[];
   meshes: QmeshHeaderMesh[];
+  embeddedViews?: ParsedEmbeddedView[];
   bbox: {
     min: [number, number, number];
     max: [number, number, number];
@@ -110,6 +131,7 @@ export function parseQmeshBuffer(buffer: ArrayBuffer): ParsedModel3D {
     return {
       nodeId: m.nodeId,
       color: m.color,
+      isSolid: m.isSolid ?? true,
       positions,
       normals,
       indices,
@@ -119,8 +141,12 @@ export function parseQmeshBuffer(buffer: ArrayBuffer): ParsedModel3D {
   });
 
   return {
-    nodes: header.nodes,
+    nodes: header.nodes.map((n) => ({
+      ...n,
+      visible: n.visible ?? true,
+    })),
     meshes,
+    embeddedViews: header.embeddedViews ?? [],
     bbox: header.bbox,
   };
 }

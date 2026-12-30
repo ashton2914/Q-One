@@ -72,6 +72,7 @@ export interface GeometryViewportHandle {
     explodeFactor: number;
     partTransforms: Record<string, Model3dPartTransform>;
     sectionPlane: Model3dSectionPlane | null;
+    displayMode: GeometryDisplayMode;
   } | null;
   applySavedView: (view: Model3dSavedView) => void;
   capturePngBase64: () => {
@@ -87,8 +88,10 @@ export interface GeometryViewportProps {
   mcpEndpointUrl?: string | null;
   selectedNodeIds: string[];
   hiddenNodeIds: string[];
+  partColors?: Record<string, string>;
   onAttachModel3d: (drawingId: string) => void;
   onModelParsed: (nodes: ParsedModelNode[]) => void;
+  onEmbeddedViewsLoaded?: (views: Model3dSavedView[]) => void;
   onSelectNodes: (nodeIds: string[]) => void;
   onChangeHiddenNodeIds: (nextHidden: string[]) => void;
   ensureRemoteModelBlobCached?: (drawing: DrawingEntry) => Promise<void>;
@@ -145,8 +148,10 @@ export const GeometryViewport = forwardRef<
     mcpEndpointUrl = null,
     selectedNodeIds,
     hiddenNodeIds,
+    partColors,
     onAttachModel3d,
     onModelParsed,
+    onEmbeddedViewsLoaded,
     onSelectNodes,
     onChangeHiddenNodeIds,
     ensureRemoteModelBlobCached,
@@ -246,6 +251,9 @@ export const GeometryViewport = forwardRef<
     },
     applySavedView: (view: Model3dSavedView) => {
       setExplodeFactor(view.explodeFactor ?? 0);
+      if (view.displayMode) {
+        setDisplayMode(view.displayMode);
+      }
       if (view.camera.projection) {
         setProjection(view.camera.projection);
       }
@@ -428,6 +436,7 @@ export const GeometryViewport = forwardRef<
 
         if (cancelled) return;
         engineRef.current?.loadModel(parsed);
+        engineRef.current?.setPartColorOverrides(partColors ?? {});
         setSectionRange(
           engineRef.current?.getSectionOffsetRange() ?? { min: -50, max: 50 },
         );
@@ -442,7 +451,15 @@ export const GeometryViewport = forwardRef<
             partTransforms: preservedViewState.partTransforms,
             sectionPlane: preservedViewState.sectionPlane,
           });
+        } else {
+          const initialHidden =
+            engineRef.current?.getInitialHiddenNodeIds() ?? [];
+          if (initialHidden.length > 0) {
+            engineRef.current?.setHiddenNodeIds(initialHidden);
+            onChangeHiddenNodeIds(initialHidden);
+          }
         }
+        onEmbeddedViewsLoaded?.(engineRef.current?.getEmbeddedViews() ?? []);
         prevLoadedRef.current = {
           drawingId: activeDrawing.id,
           hadModel: true,
@@ -463,6 +480,11 @@ export const GeometryViewport = forwardRef<
       worker?.terminate();
     };
   }, [activeDrawing?.id, model3d?.archivePath, model3d?.sha256]);
+
+  // Sync part color overrides (#400)
+  useEffect(() => {
+    engineRef.current?.setPartColorOverrides(partColors ?? {});
+  }, [partColors]);
 
   // Keyboard shortcuts (F = Fit, Esc = Navigate) with IME & input guards
   useEffect(() => {

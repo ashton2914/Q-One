@@ -14,7 +14,7 @@ use tauri::{Emitter, Manager};
 use tokio::io::{AsyncBufReadExt, BufReader};
 use tokio::process::Command;
 
-const QMESH_CACHE_VERSION: u32 = 4;
+const QMESH_CACHE_VERSION: u32 = 5;
 
 fn qmesh_bytes_match_cache_version(bytes: &[u8], expected_version: u32) -> bool {
     if bytes.len() < 12 || &bytes[0..4] != b"QMSH" {
@@ -875,18 +875,18 @@ mod tests {
     #[test]
     fn qmesh_cache_version_check_rejects_legacy_and_corrupt_headers() {
         let legacy = make_qmesh_header_bytes(r#"{"nodes":[],"meshes":[]}"#);
-        let v3 = make_qmesh_header_bytes(r#"{"cacheVersion":3,"nodes":[],"meshes":[]}"#);
         let v4 = make_qmesh_header_bytes(r#"{"cacheVersion":4,"nodes":[],"meshes":[]}"#);
         let v5 = make_qmesh_header_bytes(r#"{"cacheVersion":5,"nodes":[],"meshes":[]}"#);
+        let v6 = make_qmesh_header_bytes(r#"{"cacheVersion":6,"nodes":[],"meshes":[]}"#);
 
-        assert!(!qmesh_bytes_match_cache_version(&legacy, 4));
-        assert!(!qmesh_bytes_match_cache_version(&v3, 4));
-        assert!(qmesh_bytes_match_cache_version(&v4, 4));
-        assert!(qmesh_bytes_match_cache_version(&v5, 4));
+        assert!(!qmesh_bytes_match_cache_version(&legacy, 5));
+        assert!(!qmesh_bytes_match_cache_version(&v4, 5));
+        assert!(qmesh_bytes_match_cache_version(&v5, 5));
+        assert!(qmesh_bytes_match_cache_version(&v6, 5));
 
-        assert!(!qmesh_bytes_match_cache_version(b"NOPE12345678", 4));
-        let mut truncated = make_qmesh_header_bytes(r#"{"cacheVersion":4}"#);
+        assert!(!qmesh_bytes_match_cache_version(b"NOPE12345678", 5));
+        let mut truncated = make_qmesh_header_bytes(r#"{"cacheVersion":5}"#);
         truncated.pop();
-        assert!(!qmesh_bytes_match_cache_version(&truncated, 4));
+        assert!(!qmesh_bytes_match_cache_version(&truncated, 5));
     }
 }

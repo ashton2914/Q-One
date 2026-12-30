@@ -40,8 +40,12 @@ export interface GeometrySidebarProps {
   nodes: ParsedModelNode[];
   selectedNodeIds: string[];
   hiddenNodeIds: string[];
+  partColors?: Record<string, string>;
+  embeddedViews?: Model3dSavedView[];
   allowedModes?: DrawingAnnotsetMode[];
   canEdit?: boolean;
+  onSetPartColor?: (nodeId: string, hex: string) => void;
+  onClearPartColor?: (nodeId: string) => void;
   pageCount: number;
   griddedPageCount: number;
   annotationCount: number;
@@ -74,8 +78,12 @@ export const GeometrySidebar = memo(function GeometrySidebar({
   nodes,
   selectedNodeIds,
   hiddenNodeIds,
+  partColors,
+  embeddedViews = [],
   allowedModes,
   canEdit = true,
+  onSetPartColor,
+  onClearPartColor,
   pageCount,
   griddedPageCount,
   annotationCount,
@@ -115,6 +123,22 @@ export const GeometrySidebar = memo(function GeometrySidebar({
     x: number;
     y: number;
   } | null>(null);
+  const [colorPickerTarget, setColorPickerTarget] = useState<{
+    nodeId: string;
+    x: number;
+    y: number;
+  } | null>(null);
+
+  const PART_COLOR_PRESETS = [
+    "#b8bcc4",
+    "#64748b",
+    "#ef4444",
+    "#f97316",
+    "#eab308",
+    "#22c55e",
+    "#3b82f6",
+    "#a855f7",
+  ];
 
   useEffect(() => {
     if (!modelPickerAnchor) return;
@@ -279,25 +303,57 @@ export const GeometrySidebar = memo(function GeometrySidebar({
             </span>
           </div>
 
-          <button
-            type="button"
-            title={isHidden ? t("geometry.showNode") : t("geometry.hideNode")}
-            onClick={(e) => {
-              e.stopPropagation();
-              toggleNodeVisibility(node);
-            }}
-            className={`shrink-0 rounded p-0.5 transition-opacity ${
-              isHidden
-                ? "text-ink-subtle opacity-100 hover:text-ink-primary"
-                : "text-ink-muted opacity-0 group-hover:opacity-100 hover:text-ink-primary"
-            }`}
-          >
-            {isHidden ? (
-              <EyeOff className="h-3.5 w-3.5" />
-            ) : (
-              <Eye className="h-3.5 w-3.5" />
+          <div className="flex shrink-0 items-center gap-0.5">
+            {node.meshIndex >= 0 && canEdit && onSetPartColor && (
+              <button
+                type="button"
+                title={t("geometry.setPartColor")}
+                aria-label={t("geometry.setPartColor")}
+                onClick={(e) => {
+                  e.stopPropagation();
+                  const rect = e.currentTarget.getBoundingClientRect();
+                  setColorPickerTarget({
+                    nodeId: node.id,
+                    x: rect.left,
+                    y: rect.bottom + 4,
+                  });
+                }}
+                className={`flex h-4 w-4 shrink-0 items-center justify-center rounded transition-opacity hover:bg-surface-hover ${
+                  partColors?.[node.id]
+                    ? "opacity-100"
+                    : "opacity-0 group-hover:opacity-100"
+                }`}
+              >
+                <span
+                  className="h-2.5 w-2.5 rounded-sm border border-border-control"
+                  style={{
+                    backgroundColor:
+                      partColors?.[node.id] ??
+                      `rgb(${Math.round(node.color[0] * 255)}, ${Math.round(node.color[1] * 255)}, ${Math.round(node.color[2] * 255)})`,
+                  }}
+                />
+              </button>
             )}
-          </button>
+            <button
+              type="button"
+              title={isHidden ? t("geometry.showNode") : t("geometry.hideNode")}
+              onClick={(e) => {
+                e.stopPropagation();
+                toggleNodeVisibility(node);
+              }}
+              className={`shrink-0 rounded p-0.5 transition-opacity ${
+                isHidden
+                  ? "text-ink-subtle opacity-100 hover:text-ink-primary"
+                  : "text-ink-muted opacity-0 group-hover:opacity-100 hover:text-ink-primary"
+              }`}
+            >
+              {isHidden ? (
+                <EyeOff className="h-3.5 w-3.5" />
+              ) : (
+                <Eye className="h-3.5 w-3.5" />
+              )}
+            </button>
+          </div>
         </div>
 
         {hasChildren &&
@@ -428,7 +484,7 @@ export const GeometrySidebar = memo(function GeometrySidebar({
                 <Bookmark className="h-3 w-3 text-ink-muted" />
                 <span>{t("geometry.modelViewsTitle")}</span>
                 <span className="rounded-full bg-surface-raised px-1.5 py-0.5 font-mono text-[10px] text-ink-muted">
-                  {savedViews.length}
+                  {savedViews.length + embeddedViews.length}
                 </span>
               </button>
               <Button
@@ -445,12 +501,29 @@ export const GeometrySidebar = memo(function GeometrySidebar({
 
             {viewsExpanded && (
               <div className="max-h-48 overflow-y-auto px-2 pb-2">
-                {savedViews.length === 0 ? (
+                {savedViews.length === 0 && embeddedViews.length === 0 ? (
                   <div className="rounded border border-dashed border-border-subtle px-2 py-2.5 text-center text-[11px] text-ink-muted">
                     {t("geometry.noSavedViews")}
                   </div>
                 ) : (
                   <div className="flex flex-col gap-1">
+                    {embeddedViews.map((view) => (
+                      <div
+                        key={view.id}
+                        onClick={() => onApplySavedView(view)}
+                        className="group flex cursor-pointer items-center justify-between gap-1 rounded border border-border-subtle bg-surface-chrome px-2 py-1.5 text-xs text-ink-secondary hover:border-border-control hover:bg-surface-raised hover:text-ink-primary"
+                      >
+                        <div className="flex min-w-0 flex-1 items-center gap-1.5">
+                          <Camera className="h-3.5 w-3.5 shrink-0 text-cyan-400" />
+                          <span className="truncate font-medium">
+                            {view.name}
+                          </span>
+                        </div>
+                        <span className="shrink-0 rounded bg-cyan-500/15 px-1 py-0.5 font-mono text-[9px] font-semibold uppercase tracking-wide text-cyan-300 ring-1 ring-cyan-500/40">
+                          {t("geometry.stepViewBadge")}
+                        </span>
+                      </div>
+                    ))}
                     {savedViews.map((view) => {
                       const isEditing = editingViewId === view.id;
                       return (
@@ -495,9 +568,18 @@ export const GeometrySidebar = memo(function GeometrySidebar({
                                 size="sm"
                                 aria-label={t("geometry.updateView")}
                                 title={t("geometry.updateView")}
-                                onClick={(e) => {
+                                onClick={async (e) => {
                                   e.stopPropagation();
-                                  onUpdateSavedView(view.id);
+                                  const ok = await confirmAction(
+                                    t("geometry.updateViewConfirm", {
+                                      name: view.name,
+                                    }),
+                                    {
+                                      title: t("geometry.updateViewTitle"),
+                                      kind: "warning",
+                                    },
+                                  );
+                                  if (ok) onUpdateSavedView(view.id);
                                 }}
                               >
                                 <RefreshCw className="h-3 w-3" />
@@ -671,9 +753,18 @@ export const GeometrySidebar = memo(function GeometrySidebar({
                                     size="sm"
                                     aria-label={t("geometry.updateView")}
                                     title={t("geometry.updateView")}
-                                    onClick={(e) => {
+                                    onClick={async (e) => {
                                       e.stopPropagation();
-                                      onUpdateAnnotsetView(view.id);
+                                      const ok = await confirmAction(
+                                        t("geometry.updateViewConfirm", {
+                                          name: view.name,
+                                        }),
+                                        {
+                                          title: t("geometry.updateViewTitle"),
+                                          kind: "warning",
+                                        },
+                                      );
+                                      if (ok) onUpdateAnnotsetView(view.id);
                                     }}
                                   >
                                     <RefreshCw className="h-3 w-3" />
@@ -725,6 +816,73 @@ export const GeometrySidebar = memo(function GeometrySidebar({
                 </div>
               )}
             </div>
+          )}
+
+          {colorPickerTarget && onSetPartColor && (
+            <FloatingMenu
+              x={colorPickerTarget.x}
+              y={colorPickerTarget.y}
+              role="menu"
+              aria-label={t("geometry.setPartColor")}
+              onPointerDown={(e) => e.stopPropagation()}
+              className="w-48 rounded-md border border-border-control bg-surface-chrome p-2.5 text-xs shadow-2xl"
+            >
+              <div className="mb-2 flex items-center justify-between">
+                <span className="text-[11px] font-medium text-ink-secondary">
+                  {t("geometry.setPartColor")}
+                </span>
+                <button
+                  type="button"
+                  onClick={() => setColorPickerTarget(null)}
+                  className="text-[10px] text-ink-muted hover:text-ink-primary"
+                >
+                  ×
+                </button>
+              </div>
+              <div className="grid grid-cols-4 gap-1.5">
+                {PART_COLOR_PRESETS.map((hex) => (
+                  <button
+                    key={hex}
+                    type="button"
+                    aria-label={hex}
+                    onClick={() => {
+                      onSetPartColor(colorPickerTarget.nodeId, hex);
+                      setColorPickerTarget(null);
+                    }}
+                    className={`h-6 w-full rounded border transition-transform hover:scale-105 ${
+                      partColors?.[colorPickerTarget.nodeId] === hex
+                        ? "border-blue-400 ring-1 ring-blue-400"
+                        : "border-border-control"
+                    }`}
+                    style={{ backgroundColor: hex }}
+                  />
+                ))}
+              </div>
+              <div className="mt-2 flex items-center gap-1.5 border-t border-border-subtle pt-2">
+                <input
+                  type="color"
+                  aria-label={t("geometry.setPartColor")}
+                  value={partColors?.[colorPickerTarget.nodeId] ?? "#b8bcc4"}
+                  onChange={(e) => {
+                    onSetPartColor(colorPickerTarget.nodeId, e.target.value);
+                  }}
+                  className="h-6 w-8 cursor-pointer rounded border border-border-control bg-transparent p-0"
+                />
+                {partColors?.[colorPickerTarget.nodeId] && onClearPartColor && (
+                  <Button
+                    size="xs"
+                    variant="secondary"
+                    onClick={() => {
+                      onClearPartColor(colorPickerTarget.nodeId);
+                      setColorPickerTarget(null);
+                    }}
+                    className="flex-1"
+                  >
+                    {t("geometry.clearPartColor")}
+                  </Button>
+                )}
+              </div>
+            </FloatingMenu>
           )}
 
           {modelPickerAnchor && onAddModelViewToAnnotset && (

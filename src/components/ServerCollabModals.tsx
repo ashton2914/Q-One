@@ -41,7 +41,7 @@ export function AuditHistoryModal({
       icon={<History className="h-4 w-4 text-ink-secondary" />}
       size="lg"
     >
-      <div className="h-[340px] overflow-y-auto space-y-2 pr-1">
+      <div className="h-[340px] space-y-2 overflow-y-auto px-5 py-4">
         {loading ? (
           <p className="py-8 text-center text-xs text-ink-muted">Loading...</p>
         ) : logs.length === 0 ? (
@@ -129,7 +129,7 @@ export function RemoteExportModal({
       icon={<Download className="h-4 w-4 text-ink-secondary" />}
       size="sm"
     >
-      <form onSubmit={handleExport} className="space-y-3">
+      <form onSubmit={handleExport} className="space-y-4 px-5 py-4">
         <p className="text-xs text-ink-muted">
           {requirePassword
             ? t("server.exportEncryptedHint")

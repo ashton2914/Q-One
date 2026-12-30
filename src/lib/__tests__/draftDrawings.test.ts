@@ -4,6 +4,7 @@ import {
   addModelViewToAnnotset,
   applyDraftUpdatedToDrawingList,
   canCreateAnnotsetOnDrawing,
+  canEditDrawingVersion,
   canModifyDrawing2d3d,
   canOpenPromoteModal,
   canPromoteDraftToOfficial,
@@ -15,6 +16,7 @@ import {
   getDraftSidebarState,
   isDraftDrawing,
   promoteDraftToOfficial,
+  validateDrawingVersionUpdate,
   validateOfficialVersion,
 } from "../draftDrawings";
 
@@ -34,6 +36,53 @@ describe("draftDrawings", () => {
     expect(canCreateAnnotsetOnDrawing({ status: "draft" })).toBe(false);
     expect(canCreateAnnotsetOnDrawing({ status: "official" })).toBe(true);
     expect(canCreateAnnotsetOnDrawing({})).toBe(true);
+  });
+
+  it("canEditDrawingVersion_and_validateDrawingVersionUpdate_lock_official_and_block_duplicates", () => {
+    expect(canEditDrawingVersion(null)).toBe(false);
+    expect(canEditDrawingVersion({ status: "official" })).toBe(false);
+    expect(canEditDrawingVersion({})).toBe(false);
+    expect(canEditDrawingVersion({ status: "draft" })).toBe(true);
+
+    const siblings = [
+      { id: "d1", version: "Rev A" },
+      { id: "d2", version: "Rev B" },
+    ];
+    expect(
+      validateDrawingVersionUpdate({
+        version: "Rev C",
+        drawingId: "d1",
+        drawingStatus: "official",
+        siblingDrawings: siblings,
+      }),
+    ).toEqual({ ok: false, reason: "official_locked" });
+
+    expect(
+      validateDrawingVersionUpdate({
+        version: "   ",
+        drawingId: "d2",
+        drawingStatus: "draft",
+        siblingDrawings: siblings,
+      }),
+    ).toEqual({ ok: false, reason: "empty" });
+
+    expect(
+      validateDrawingVersionUpdate({
+        version: " rev a ",
+        drawingId: "d2",
+        drawingStatus: "draft",
+        siblingDrawings: siblings,
+      }),
+    ).toEqual({ ok: false, reason: "duplicate" });
+
+    expect(
+      validateDrawingVersionUpdate({
+        version: " Rev C ",
+        drawingId: "d2",
+        drawingStatus: "draft",
+        siblingDrawings: siblings,
+      }),
+    ).toEqual({ ok: true, normalized: "Rev C" });
   });
 
   it("canPromoteDraftToOfficial_rejects_blank_and_3d_only_drafts_requiring_pageCount_gte_1", () => {
