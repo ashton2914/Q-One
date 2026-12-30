@@ -836,4 +836,20 @@ describe("annotsets", () => {
     expect(openResult[0].annotsets?.[1].discussions).toEqual([existingThread]);
     expect(openResult[0].annotsets?.[1].updatedAt).toBe("2026-12-17T00:00:00Z");
   });
+
+  it("does not fabricate a default Annotset 1 for draft drawings", () => {
+    const draftDrawing: DrawingEntry = {
+      id: "drw-draft",
+      version: "C.2",
+      filename: "assembly.dxf",
+      archivePath: "drawings/drw-draft.dxf",
+      pageCount: 11,
+      status: "draft",
+      annotsets: [],
+    };
+    const ensured = ensureDrawingAnnotsets(draftDrawing, "2026-12-15T14:29:00Z");
+    expect(ensured.annotsets).toEqual([]);
+    expect(ensured.latestAnnotsetId).toBeUndefined();
+    expect(resolveLatestAnnotsetId(draftDrawing)).toBeNull();
+  });
 });

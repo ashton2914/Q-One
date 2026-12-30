@@ -253,8 +253,17 @@ export function ensureDrawingAnnotsets(
   fallbackCreatedAt: string,
 ): {
   annotsets: Annotset[];
-  latestAnnotsetId: string;
+  latestAnnotsetId?: string;
 } {
+  if (
+    drawing.status === "draft" &&
+    (!Array.isArray(drawing.annotsets) || drawing.annotsets.length === 0)
+  ) {
+    return {
+      annotsets: [],
+      latestAnnotsetId: undefined,
+    };
+  }
   const raw =
     Array.isArray(drawing.annotsets) && drawing.annotsets.length > 0
       ? drawing.annotsets
@@ -302,7 +311,7 @@ export function resolveLatestAnnotsetId(
   if (!drawing) return null;
   const annotsets = drawing.annotsets ?? [];
   if (annotsets.length === 0) {
-    return makeDefaultAnnotsetId(drawing.id);
+    return drawing.status === "draft" ? null : makeDefaultAnnotsetId(drawing.id);
   }
   if (
     drawing.latestAnnotsetId &&
