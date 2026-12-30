@@ -371,4 +371,238 @@ EOF
     expect(strings).toEqual(["IN_SHEET_NOTE"]);
     await doc.destroy();
   });
+
+  it("parses multi-sheet Paper Space layouts with VIEWPORT projection in tabOrder order", async () => {
+    const multiSheetDxf = `\
+0
+SECTION
+2
+HEADER
+9
+$INSUNITS
+70
+4
+0
+ENDSEC
+0
+SECTION
+2
+TABLES
+0
+BLOCK_RECORD
+5
+1F
+2
+*Paper_Space
+0
+BLOCK_RECORD
+5
+2F
+2
+*Paper_Space0
+0
+ENDSEC
+0
+SECTION
+2
+BLOCKS
+0
+BLOCK
+2
+*Paper_Space
+10
+0
+20
+0
+0
+TEXT
+8
+0
+10
+10
+20
+10
+40
+5
+1
+SHEET_ONE_TITLE
+0
+VIEWPORT
+8
+0
+69
+1
+10
+210
+20
+148.5
+40
+420
+41
+297
+12
+210
+22
+148.5
+45
+297
+0
+VIEWPORT
+8
+0
+69
+2
+10
+210
+20
+148.5
+40
+200
+41
+150
+12
+50
+22
+50
+17
+0
+27
+0
+45
+100
+51
+0
+0
+ENDBLK
+0
+BLOCK
+2
+*Paper_Space0
+10
+0
+20
+0
+0
+LINE
+8
+0
+10
+20
+20
+20
+11
+200
+21
+120
+0
+TEXT
+8
+0
+10
+30
+20
+30
+40
+5
+1
+SHEET_TWO_TITLE
+0
+ENDBLK
+0
+ENDSEC
+0
+SECTION
+2
+ENTITIES
+0
+LINE
+8
+0
+10
+20
+20
+20
+11
+80
+21
+80
+0
+TEXT
+8
+0
+10
+40
+20
+50
+40
+4
+1
+MODEL_VIEW_NOTE
+0
+ENDSEC
+0
+SECTION
+2
+OBJECTS
+0
+LAYOUT
+1
+Sheet2
+71
+2
+72
+1
+44
+297
+45
+210
+330
+2F
+0
+LAYOUT
+1
+Sheet1
+71
+1
+72
+1
+44
+420
+45
+297
+330
+1F
+0
+ENDSEC
+0
+EOF
+`;
+    const bytes = new TextEncoder().encode(multiSheetDxf);
+    const parsed = parseDxfDocument(bytes);
+
+    expect(parsed.pages).toHaveLength(2);
+    expect(parsed.pages[0].name).toBe("Sheet1");
+    expect(parsed.pages[1].name).toBe("Sheet2");
+    // Sheet1 is A3 landscape (420x297 mm -> ~1190.55x841.89 pt)
+    expect(parsed.pages[0].pageWidth).toBeCloseTo((420 * 72) / 25.4, 1);
+    expect(parsed.pages[0].pageHeight).toBeCloseTo((297 * 72) / 25.4, 1);
+    // Sheet2 is A4 landscape (297x210 mm -> ~841.89x595.28 pt)
+    expect(parsed.pages[1].pageWidth).toBeCloseTo((297 * 72) / 25.4, 1);
+    expect(parsed.pages[1].pageHeight).toBeCloseTo((210 * 72) / 25.4, 1);
+
+    const doc = createDxfDocumentHandle(bytes);
+    expect(doc.numPages).toBe(2);
+
+    const p1 = await doc.getPage(1);
+    const p1Text = (await p1.getTextContent()).items.map((it) => ("str" in it ? it.str : ""));
+    expect(p1Text).toContain("SHEET_ONE_TITLE");
+    expect(p1Text).toContain("MODEL_VIEW_NOTE");
+
+    const p2 = await doc.getPage(2);
+    const p2Text = (await p2.getTextContent()).items.map((it) => ("str" in it ? it.str : ""));
+    expect(p2Text).toEqual(["SHEET_TWO_TITLE"]);
+
+    await expect(doc.getPage(3)).rejects.toThrow();
+    await doc.destroy();
+  });
 });

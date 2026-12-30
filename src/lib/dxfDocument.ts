@@ -96,7 +96,25 @@ export type DxfDrawCmd =
       text: string;
     };
 
+export interface DxfViewportClip {
+  clipRect: DxfBounds2D;
+  commands: DxfDrawCmd[];
+}
+
+export interface ParsedDxfPage {
+  name: string;
+  commands: DxfDrawCmd[];
+  viewports: DxfViewportClip[];
+  bbox: { minX: number; minY: number; maxX: number; maxY: number };
+  pageWidth: number;
+  pageHeight: number;
+  scale: number;
+  offsetX: number;
+  offsetY: number;
+}
+
 export interface ParsedDxfDocument {
+  pages: ParsedDxfPage[];
   commands: DxfDrawCmd[];
   bbox: { minX: number; minY: number; maxX: number; maxY: number };
   pageWidth: number;
@@ -699,10 +717,209 @@ interface DxfHeaderInfo {
 
 interface DxfLayoutInfo {
   name: string;
+  tabOrder: number;
+  blockRecordHandle?: string;
   limits?: DxfBounds2D;
+  extents?: DxfBounds2D;
   paperWidth?: number;
   paperHeight?: number;
   paperUnits?: number;
+}
+
+function affineFromViewport(
+  vpCx: number,
+  vpCy: number,
+  vpHeight: number,
+  viewCx: number,
+  viewCy: number,
+  targetX: number,
+  targetY: number,
+  viewHeight: number,
+  twistDeg: number,
+): Affine2D {
+  const s = vpHeight / viewHeight;
+  const rad = (twistDeg * Math.PI) / 180;
+  const cos = Math.cos(rad);
+  const sin = Math.sin(rad);
+  const tPaper: Affine2D = { a: 1, b: 0, c: 0, d: 1, e: vpCx, f: vpCy };
+  const scale: Affine2D = { a: s, b: 0, c: 0, d: s, e: 0, f: 0 };
+  const rot: Affine2D = { a: cos, b: sin, c: -sin, d: cos, e: 0, f: 0 };
+  const tModel: Affine2D = { a: 1, b: 0, c: 0, d: 1, e: -(targetX + viewCx), f: -(targetY + viewCy) };
+  return affineMul(affineMul(affineMul(tPaper, scale), rot), tModel);
+}
+
+function transformCommand(cmd: DxfDrawCmd, m: Affine2D): DxfDrawCmd {
+  if (cmd.kind === "polyline") {
+    return {
+      kind: "polyline",
+      color: cmd.color,
+      closed: cmd.closed,
+      points: cmd.points.map(([x, y]) => affineApply(m, x, y)),
+    };
+  }
+  if (cmd.kind === "circle") {
+    const [cx, cy] = affineApply(m, cmd.cx, cmd.cy);
+    const mag = Math.max(1e-6, Math.hypot(m.a, m.b));
+    return {
+      kind: "circle",
+      color: cmd.color,
+      cx,
+      cy,
+      r: cmd.r * mag,
+    };
+  }
+  const [x, y] = affineApply(m, cmd.x, cmd.y);
+  const dx = m.a * cmd.dirX + m.c * cmd.dirY;
+  const dy = m.b * cmd.dirX + m.d * cmd.dirY;
+  const mag = Math.max(1e-6, Math.hypot(m.a, m.b));
+  return {
+    kind: "text",
+    color: cmd.color,
+    x,
+    y,
+    height: cmd.height * mag,
+    dirX: dx,
+    dirY: dy,
+    text: cmd.text,
+  };
+}
+
+function computeCommandsBbox(
+  commands: DxfDrawCmd[],
+  extraBounds: DxfBounds2D[] = [],
+): DxfBounds2D {
+  let minX = Infinity;
+  let minY = Infinity;
+  let maxX = -Infinity;
+  let maxY = -Infinity;
+  const inc = (x: number, y: number) => {
+    if (Number.isFinite(x) && Number.isFinite(y)) {
+      if (x < minX) minX = x;
+      if (y < minY) minY = y;
+      if (x > maxX) maxX = x;
+      if (y > maxY) maxY = y;
+    }
+  };
+  for (const cmd of commands) {
+    if (cmd.kind === "polyline") {
+      for (const [x, y] of cmd.points) inc(x, y);
+    } else if (cmd.kind === "circle") {
+      inc(cmd.cx - cmd.r, cmd.cy - cmd.r);
+      inc(cmd.cx + cmd.r, cmd.cy + cmd.r);
+    } else {
+      inc(cmd.x, cmd.y);
+      inc(cmd.x + cmd.text.length * cmd.height * 0.6, cmd.y + cmd.height);
+    }
+  }
+  for (const b of extraBounds) {
+    inc(b.minX, b.minY);
+    inc(b.maxX, b.maxY);
+  }
+  if (!Number.isFinite(minX)) {
+    return { minX: 0, minY: 0, maxX: 100, maxY: 100 };
+  }
+  return { minX, minY, maxX, maxY };
+}
+
+function buildDxfPage(
+  name: string,
+  rawCommands: DxfDrawCmd[],
+  rawViewports: DxfViewportClip[],
+  printArea: DxfBounds2D | null,
+  rawEntityBbox: DxfBounds2D,
+  unitToPt: number | undefined,
+): ParsedDxfPage {
+  if (printArea) {
+    const finalCommands = rawCommands.filter((cmd) => commandIntersectsBounds(cmd, printArea));
+    const finalViewports = rawViewports
+      .filter((vp) => boundsIntersect(vp.clipRect, printArea))
+      .map((vp) => ({
+        clipRect: vp.clipRect,
+        commands: vp.commands.filter(
+          (cmd) => commandIntersectsBounds(cmd, vp.clipRect) && commandIntersectsBounds(cmd, printArea),
+        ),
+      }));
+    const rawW = Math.max(printArea.maxX - printArea.minX, 1e-3);
+    const rawH = Math.max(printArea.maxY - printArea.minY, 1e-3);
+    const physW = unitToPt !== undefined ? rawW * unitToPt : 0;
+    const physH = unitToPt !== undefined ? rawH * unitToPt : 0;
+
+    let pageWidth: number;
+    let pageHeight: number;
+    let scale: number;
+    let offsetX: number;
+    let offsetY: number;
+
+    if (
+      unitToPt !== undefined &&
+      Math.min(physW, physH) >= 100 &&
+      Math.max(physW, physH) <= 14400
+    ) {
+      pageWidth = physW;
+      pageHeight = physH;
+      scale = unitToPt;
+      offsetX = -printArea.minX * scale;
+      offsetY = -printArea.minY * scale;
+    } else {
+      const longEdge = 1190.55;
+      if (rawW >= rawH) {
+        pageWidth = longEdge;
+        pageHeight = (longEdge * rawH) / rawW;
+      } else {
+        pageHeight = longEdge;
+        pageWidth = (longEdge * rawW) / rawH;
+      }
+      scale = Math.min(pageWidth / rawW, pageHeight / rawH);
+      offsetX = (pageWidth - rawW * scale) * 0.5 - printArea.minX * scale;
+      offsetY = (pageHeight - rawH * scale) * 0.5 - printArea.minY * scale;
+    }
+
+    return {
+      name,
+      commands: finalCommands,
+      viewports: finalViewports,
+      bbox: printArea,
+      pageWidth,
+      pageHeight,
+      scale,
+      offsetX,
+      offsetY,
+    };
+  }
+
+  const rawW = Math.max(rawEntityBbox.maxX - rawEntityBbox.minX, 1e-3);
+  const rawH = Math.max(rawEntityBbox.maxY - rawEntityBbox.minY, 1e-3);
+  const longEdge = 1190.55;
+  const margin = 24;
+  let pageWidth: number;
+  let pageHeight: number;
+  if (rawW >= rawH) {
+    const cw = longEdge - 2 * margin;
+    const ch = Math.max(180, Math.min(longEdge - 2 * margin, (cw * rawH) / rawW));
+    pageWidth = longEdge;
+    pageHeight = ch + 2 * margin;
+  } else {
+    const ch = longEdge - 2 * margin;
+    const cw = Math.max(180, Math.min(longEdge - 2 * margin, (ch * rawW) / rawH));
+    pageWidth = cw + 2 * margin;
+    pageHeight = longEdge;
+  }
+
+  const scale = Math.min((pageWidth - 2 * margin) / rawW, (pageHeight - 2 * margin) / rawH);
+  const offsetX = margin + (pageWidth - 2 * margin - rawW * scale) * 0.5 - rawEntityBbox.minX * scale;
+  const offsetY = margin + (pageHeight - 2 * margin - rawH * scale) * 0.5 - rawEntityBbox.minY * scale;
+
+  return {
+    name,
+    commands: rawCommands,
+    viewports: rawViewports,
+    bbox: rawEntityBbox,
+    pageWidth,
+    pageHeight,
+    scale,
+    offsetX,
+    offsetY,
+  };
 }
 
 function isValidBounds(b: DxfBounds2D | undefined): b is DxfBounds2D {
@@ -870,9 +1087,11 @@ export function parseDxfDocument(bytes: Uint8Array): ParsedDxfDocument {
 
   const header: DxfHeaderInfo = {};
   const layouts: DxfLayoutInfo[] = [];
+  const blockRecords = new Map<string, string>();
   const layers = new Map<string, LayerInfo>();
   const blocks = new Map<string, BlockDef>();
-  const entities: DxfEntity[] = [];
+  const modelEntities: DxfEntity[] = [];
+  const paperEntities: DxfEntity[] = [];
 
   for (let i = 0; i < pairs.length; i++) {
     if (pairs[i][0] === 0 && pairs[i][1].toUpperCase() === "SECTION") {
@@ -931,6 +1150,18 @@ export function parseDxfDocument(bytes: Uint8Array): ParsedDxfDocument {
                 visible: colorCode >= 0 && (flags & 1) === 0,
               });
             }
+          } else if (pairs[i][0] === 0 && pairs[i][1].toUpperCase() === "BLOCK_RECORD") {
+            i++;
+            let handle = "";
+            let name = "";
+            while (i < pairs.length && pairs[i][0] !== 0) {
+              if (pairs[i][0] === 5) handle = pairs[i][1].toUpperCase();
+              else if (pairs[i][0] === 2) name = pairs[i][1].toUpperCase();
+              i++;
+            }
+            if (handle && name) {
+              blockRecords.set(handle, name);
+            }
           } else {
             i++;
           }
@@ -976,7 +1207,12 @@ export function parseDxfDocument(bytes: Uint8Array): ParsedDxfDocument {
             const kind = pairs[i++][1].toUpperCase();
             const epairs: Array<[number, string]> = [];
             while (i < pairs.length && pairs[i][0] !== 0) epairs.push(pairs[i++]);
-            entities.push({ kind, pairs: epairs });
+            const spaceFlag = firstNum(epairs, 67) ?? 0;
+            if (spaceFlag === 1) {
+              paperEntities.push({ kind, pairs: epairs });
+            } else {
+              modelEntities.push({ kind, pairs: epairs });
+            }
           } else {
             i++;
           }
@@ -986,6 +1222,8 @@ export function parseDxfDocument(bytes: Uint8Array): ParsedDxfDocument {
           if (pairs[i][0] === 0 && pairs[i][1].toUpperCase() === "LAYOUT") {
             i++;
             let name = "";
+            let tabOrder = 0;
+            let blockRecordHandle: string | undefined;
             let paperWidth: number | undefined;
             let paperHeight: number | undefined;
             let paperUnits: number | undefined;
@@ -993,6 +1231,10 @@ export function parseDxfDocument(bytes: Uint8Array): ParsedDxfDocument {
             let limMinY: number | undefined;
             let limMaxX: number | undefined;
             let limMaxY: number | undefined;
+            let extMinX: number | undefined;
+            let extMinY: number | undefined;
+            let extMaxX: number | undefined;
+            let extMaxY: number | undefined;
             while (i < pairs.length && pairs[i][0] !== 0) {
               const [c, v] = pairs[i++];
               if (c === 1 && v) name = v;
@@ -1000,11 +1242,20 @@ export function parseDxfDocument(bytes: Uint8Array): ParsedDxfDocument {
               else if (c === 20) limMinY = Number(v);
               else if (c === 11) limMaxX = Number(v);
               else if (c === 21) limMaxY = Number(v);
+              else if (c === 14) extMinX = Number(v);
+              else if (c === 24) extMinY = Number(v);
+              else if (c === 15) extMaxX = Number(v);
+              else if (c === 25) extMaxY = Number(v);
               else if (c === 44) paperWidth = Number(v);
               else if (c === 45) paperHeight = Number(v);
-              else if (c === 72) {
+              else if (c === 71) {
+                const n = Number.parseInt(v, 10);
+                if (Number.isFinite(n)) tabOrder = n;
+              } else if (c === 72) {
                 const n = Number.parseInt(v, 10);
                 if (Number.isFinite(n)) paperUnits = n;
+              } else if (c === 330 && v) {
+                blockRecordHandle = v.toUpperCase();
               }
             }
             const limits: DxfBounds2D | undefined =
@@ -1014,7 +1265,23 @@ export function parseDxfDocument(bytes: Uint8Array): ParsedDxfDocument {
               limMaxY !== undefined
                 ? { minX: limMinX, minY: limMinY, maxX: limMaxX, maxY: limMaxY }
                 : undefined;
-            layouts.push({ name, limits, paperWidth, paperHeight, paperUnits });
+            const extents: DxfBounds2D | undefined =
+              extMinX !== undefined &&
+              extMinY !== undefined &&
+              extMaxX !== undefined &&
+              extMaxY !== undefined
+                ? { minX: extMinX, minY: extMinY, maxX: extMaxX, maxY: extMaxY }
+                : undefined;
+            layouts.push({
+              name,
+              tabOrder,
+              blockRecordHandle,
+              limits,
+              extents,
+              paperWidth,
+              paperHeight,
+              paperUnits,
+            });
           } else {
             i++;
           }
@@ -1027,113 +1294,213 @@ export function parseDxfDocument(bytes: Uint8Array): ParsedDxfDocument {
     }
   }
 
-  const commands: DxfDrawCmd[] = [];
-  collectEntities(entities, layers, blocks, affineIdentity(), DEFAULT_INK, 0, commands);
+  const modelCommands: DxfDrawCmd[] = [];
+  collectEntities(modelEntities, layers, blocks, affineIdentity(), DEFAULT_INK, 0, modelCommands);
 
-  let minX = Infinity;
-  let minY = Infinity;
-  let maxX = -Infinity;
-  let maxY = -Infinity;
-  const inc = (x: number, y: number) => {
-    if (Number.isFinite(x) && Number.isFinite(y)) {
-      if (x < minX) minX = x;
-      if (y < minY) minY = y;
-      if (x > maxX) maxX = x;
-      if (y > maxY) maxY = y;
+  const paperLayouts = layouts
+    .filter((l) => l.name.toUpperCase() !== "MODEL" && l.tabOrder > 0)
+    .sort((a, b) => a.tabOrder - b.tabOrder);
+
+  const usedPaperBlocks = new Set<string>();
+  const sheetCandidates: Array<{ layout: DxfLayoutInfo; entities: DxfEntity[] }> = [];
+
+  for (let idx = 0; idx < paperLayouts.length; idx++) {
+    const layout = paperLayouts[idx];
+    const layoutNameUpper = layout.name.toUpperCase();
+    const resolvedBlock =
+      (layout.blockRecordHandle ? blockRecords.get(layout.blockRecordHandle) : undefined) ??
+      (idx === 0 && blocks.has("*PAPER_SPACE") ? "*PAPER_SPACE" : undefined);
+
+    const combined: DxfEntity[] = [];
+    if (resolvedBlock) {
+      usedPaperBlocks.add(resolvedBlock);
+      const blk = blocks.get(resolvedBlock);
+      if (blk) combined.push(...blk.entities);
     }
+
+    for (const ent of paperEntities) {
+      const entLayout = firstStr(ent.pairs, 410)?.toUpperCase();
+      if (entLayout ? entLayout === layoutNameUpper : idx === 0) {
+        combined.push(ent);
+      }
+    }
+
+    sheetCandidates.push({ layout, entities: combined });
+  }
+
+  // Fallback: discover any non-empty *PAPER_SPACE* blocks not linked by a LAYOUT record
+  const extraPaperBlockNames = [...blocks.keys()]
+    .filter((k) => k.startsWith("*PAPER_SPACE") && !usedPaperBlocks.has(k))
+    .sort();
+  for (let idx = 0; idx < extraPaperBlockNames.length; idx++) {
+    const blkName = extraPaperBlockNames[idx];
+    const blk = blocks.get(blkName);
+    if (!blk || blk.entities.length === 0) continue;
+    sheetCandidates.push({
+      layout: { name: blkName, tabOrder: 1000 + idx },
+      entities: blk.entities,
+    });
+  }
+
+  const assembledPages: ParsedDxfPage[] = [];
+  for (const { layout, entities: sheetEntities } of sheetCandidates) {
+    const nonVpEntities = sheetEntities.filter((e) => e.kind !== "VIEWPORT");
+    const sheetCommands: DxfDrawCmd[] = [];
+    collectEntities(nonVpEntities, layers, blocks, affineIdentity(), DEFAULT_INK, 0, sheetCommands);
+
+    const viewports: DxfViewportClip[] = [];
+    if (modelCommands.length > 0) {
+      for (const ent of sheetEntities) {
+        if (ent.kind !== "VIEWPORT") continue;
+        const vpId = firstNum(ent.pairs, 69);
+        if (vpId === 1) continue; // paper-space container viewport itself
+        const vpCx = firstNum(ent.pairs, 10) ?? 0;
+        const vpCy = firstNum(ent.pairs, 20) ?? 0;
+        const vpW = firstNum(ent.pairs, 40) ?? 0;
+        const vpH = firstNum(ent.pairs, 41) ?? 0;
+        const viewCx = firstNum(ent.pairs, 12) ?? 0;
+        const viewCy = firstNum(ent.pairs, 22) ?? 0;
+        const targetX = firstNum(ent.pairs, 17) ?? 0;
+        const targetY = firstNum(ent.pairs, 27) ?? 0;
+        const viewH = firstNum(ent.pairs, 45) ?? 0;
+        const twistDeg = firstNum(ent.pairs, 51) ?? 0;
+        if (vpW <= 0 || vpH <= 0 || viewH <= 0) continue;
+
+        const clipRect: DxfBounds2D = {
+          minX: vpCx - vpW * 0.5,
+          minY: vpCy - vpH * 0.5,
+          maxX: vpCx + vpW * 0.5,
+          maxY: vpCy + vpH * 0.5,
+        };
+        const xf = affineFromViewport(
+          vpCx,
+          vpCy,
+          vpH,
+          viewCx,
+          viewCy,
+          targetX,
+          targetY,
+          viewH,
+          twistDeg,
+        );
+        const projected = modelCommands
+          .map((cmd) => transformCommand(cmd, xf))
+          .filter((cmd) => commandIntersectsBounds(cmd, clipRect));
+        viewports.push({ clipRect, commands: projected });
+      }
+    }
+
+    if (sheetCommands.length === 0 && viewports.length === 0) continue;
+
+    const rawEntityBbox = computeCommandsBbox(
+      sheetCommands,
+      viewports.map((vp) => vp.clipRect),
+    );
+    let printArea: DxfBounds2D | null = null;
+    if (isValidBounds(layout.limits) && boundsIntersect(layout.limits, rawEntityBbox)) {
+      printArea = layout.limits;
+    } else if (
+      layout.paperWidth !== undefined &&
+      layout.paperHeight !== undefined &&
+      layout.paperWidth > 0 &&
+      layout.paperHeight > 0
+    ) {
+      const paper: DxfBounds2D = {
+        minX: 0,
+        minY: 0,
+        maxX: layout.paperWidth,
+        maxY: layout.paperHeight,
+      };
+      if (isValidBounds(paper) && boundsIntersect(paper, rawEntityBbox)) {
+        printArea = paper;
+      }
+    } else if (isValidBounds(layout.extents) && boundsIntersect(layout.extents, rawEntityBbox)) {
+      printArea = layout.extents;
+    }
+
+    const paperUnitToPt =
+      layout.paperUnits === 0
+        ? 72
+        : layout.paperUnits === 1
+          ? 72 / 25.4
+          : dxfUnitToPt(header.insUnits, header.measurement);
+
+    assembledPages.push(
+      buildDxfPage(
+        layout.name || `Sheet ${assembledPages.length + 1}`,
+        sheetCommands,
+        viewports,
+        printArea,
+        rawEntityBbox,
+        paperUnitToPt,
+      ),
+    );
+  }
+
+  let pages: ParsedDxfPage[];
+  if (assembledPages.length > 0) {
+    pages = assembledPages;
+  } else {
+    const rawEntityBbox = computeCommandsBbox(modelCommands);
+    const printArea = resolveDxfPrintArea(header, layouts, rawEntityBbox);
+    const unitToPt = dxfUnitToPt(header.insUnits, header.measurement);
+    pages = [
+      buildDxfPage("Model", modelCommands, [], printArea, rawEntityBbox, unitToPt),
+    ];
+  }
+
+  const first = pages[0];
+  return {
+    pages,
+    commands: first.commands,
+    bbox: first.bbox,
+    pageWidth: first.pageWidth,
+    pageHeight: first.pageHeight,
+    scale: first.scale,
+    offsetX: first.offsetX,
+    offsetY: first.offsetY,
   };
+}
+
+function drawDxfCommands(
+  ctx: CanvasRenderingContext2D,
+  commands: DxfDrawCmd[],
+  mapX: (x: number) => number,
+  mapY: (y: number) => number,
+  docScale: number,
+  vpScale: number,
+) {
   for (const cmd of commands) {
     if (cmd.kind === "polyline") {
-      for (const [x, y] of cmd.points) inc(x, y);
-    } else if (cmd.kind === "circle") {
-      inc(cmd.cx - cmd.r, cmd.cy - cmd.r);
-      inc(cmd.cx + cmd.r, cmd.cy + cmd.r);
-    } else {
-      inc(cmd.x, cmd.y);
-      inc(cmd.x + cmd.text.length * cmd.height * 0.6, cmd.y + cmd.height);
-    }
-  }
-  if (!Number.isFinite(minX)) {
-    minX = 0;
-    minY = 0;
-    maxX = 100;
-    maxY = 100;
-  }
-
-  const rawEntityBbox: DxfBounds2D = { minX, minY, maxX, maxY };
-  const printArea = resolveDxfPrintArea(header, layouts, rawEntityBbox);
-
-  let finalCommands = commands;
-  let bbox: DxfBounds2D = rawEntityBbox;
-  let pageWidth: number;
-  let pageHeight: number;
-  let scale: number;
-  let offsetX: number;
-  let offsetY: number;
-
-  if (printArea) {
-    finalCommands = commands.filter((cmd) => commandIntersectsBounds(cmd, printArea));
-    bbox = printArea;
-    const rawW = Math.max(printArea.maxX - printArea.minX, 1e-3);
-    const rawH = Math.max(printArea.maxY - printArea.minY, 1e-3);
-    const unitToPt = dxfUnitToPt(header.insUnits, header.measurement);
-    const physW = unitToPt !== undefined ? rawW * unitToPt : 0;
-    const physH = unitToPt !== undefined ? rawH * unitToPt : 0;
-
-    if (
-      unitToPt !== undefined &&
-      Math.min(physW, physH) >= 100 &&
-      Math.max(physW, physH) <= 14400
-    ) {
-      pageWidth = physW;
-      pageHeight = physH;
-      scale = unitToPt;
-      offsetX = -printArea.minX * scale;
-      offsetY = -printArea.minY * scale;
-    } else {
-      const longEdge = 1190.55;
-      if (rawW >= rawH) {
-        pageWidth = longEdge;
-        pageHeight = (longEdge * rawH) / rawW;
-      } else {
-        pageHeight = longEdge;
-        pageWidth = (longEdge * rawW) / rawH;
+      if (cmd.points.length < 2) continue;
+      ctx.strokeStyle = rgbCss(cmd.color);
+      ctx.beginPath();
+      ctx.moveTo(mapX(cmd.points[0][0]), mapY(cmd.points[0][1]));
+      for (let i = 1; i < cmd.points.length; i++) {
+        ctx.lineTo(mapX(cmd.points[i][0]), mapY(cmd.points[i][1]));
       }
-      scale = Math.min(pageWidth / rawW, pageHeight / rawH);
-      offsetX = (pageWidth - rawW * scale) * 0.5 - printArea.minX * scale;
-      offsetY = (pageHeight - rawH * scale) * 0.5 - printArea.minY * scale;
-    }
-  } else {
-    const rawW = Math.max(maxX - minX, 1e-3);
-    const rawH = Math.max(maxY - minY, 1e-3);
-    const longEdge = 1190.55;
-    const margin = 24;
-    if (rawW >= rawH) {
-      const cw = longEdge - 2 * margin;
-      const ch = Math.max(180, Math.min(longEdge - 2 * margin, (cw * rawH) / rawW));
-      pageWidth = longEdge;
-      pageHeight = ch + 2 * margin;
+      if (cmd.closed) ctx.closePath();
+      ctx.stroke();
+    } else if (cmd.kind === "circle") {
+      ctx.strokeStyle = rgbCss(cmd.color);
+      ctx.beginPath();
+      ctx.arc(mapX(cmd.cx), mapY(cmd.cy), Math.max(0.5, cmd.r * docScale * vpScale), 0, Math.PI * 2);
+      ctx.stroke();
     } else {
-      const ch = longEdge - 2 * margin;
-      const cw = Math.max(180, Math.min(longEdge - 2 * margin, (ch * rawW) / rawH));
-      pageWidth = cw + 2 * margin;
-      pageHeight = longEdge;
+      const px = mapX(cmd.x);
+      const py = mapY(cmd.y);
+      const fontPx = Math.max(4, cmd.height * docScale * vpScale);
+      const angle = Math.atan2(-cmd.dirY, cmd.dirX);
+      ctx.save();
+      ctx.translate(px, py);
+      ctx.rotate(angle);
+      ctx.fillStyle = rgbCss(cmd.color);
+      ctx.font = `${fontPx}px "Segoe UI", "Microsoft YaHei", sans-serif`;
+      ctx.textBaseline = "alphabetic";
+      ctx.fillText(cmd.text, 0, 0);
+      ctx.restore();
     }
-
-    scale = Math.min((pageWidth - 2 * margin) / rawW, (pageHeight - 2 * margin) / rawH);
-    offsetX = margin + (pageWidth - 2 * margin - rawW * scale) * 0.5 - minX * scale;
-    offsetY = margin + (pageHeight - 2 * margin - rawH * scale) * 0.5 - minY * scale;
   }
-
-  return {
-    commands: finalCommands,
-    bbox,
-    pageWidth,
-    pageHeight,
-    scale,
-    offsetX,
-    offsetY,
-  };
 }
 
 /**
@@ -1143,104 +1510,95 @@ export function parseDxfDocument(bytes: Uint8Array): ParsedDxfDocument {
 export function createDxfDocumentHandle(bytes: Uint8Array): PDFDocumentProxy {
   const doc = parseDxfDocument(bytes);
 
-  const page = {
-    pageNumber: 1,
-    rotate: 0,
-    view: [0, 0, doc.pageWidth, doc.pageHeight],
-    getViewport({ scale = 1, rotation = 0 }: { scale?: number; rotation?: number } = {}) {
-      const w = doc.pageWidth * scale;
-      const h = doc.pageHeight * scale;
-      const vp = {
-        width: w,
-        height: h,
-        scale,
-        rotation,
-        offsetX: 0,
-        offsetY: 0,
-        viewBox: [0, 0, doc.pageWidth, doc.pageHeight],
-        transform: [scale, 0, 0, -scale, 0, h],
-        convertToViewportPoint(x: number, y: number): [number, number] {
-          return [x * scale, (doc.pageHeight - y) * scale];
-        },
-        convertToPdfPoint(x: number, y: number): [number, number] {
-          return [x / scale, doc.pageHeight - y / scale];
-        },
-        clone(params: { scale?: number; rotation?: number } = {}) {
-          return page.getViewport({
-            scale: params.scale ?? scale,
-            rotation: params.rotation ?? rotation,
-          });
-        },
-      };
-      return vp;
-    },
-    render({
-      canvasContext,
-      viewport,
-    }: {
-      canvasContext: CanvasRenderingContext2D;
-      viewport: { width: number; height: number; scale: number };
-    }) {
-      const ctx = canvasContext;
-      const vpScale = viewport.scale || 1;
-      const mapX = (x: number) => (x * doc.scale + doc.offsetX) * vpScale;
-      const mapY = (y: number) => (doc.pageHeight - (y * doc.scale + doc.offsetY)) * vpScale;
+  const pageHandles = doc.pages.map((dxfPage, pageIdx) => {
+    const page = {
+      pageNumber: pageIdx + 1,
+      rotate: 0,
+      view: [0, 0, dxfPage.pageWidth, dxfPage.pageHeight],
+      getViewport({ scale = 1, rotation = 0 }: { scale?: number; rotation?: number } = {}) {
+        const w = dxfPage.pageWidth * scale;
+        const h = dxfPage.pageHeight * scale;
+        const vp = {
+          width: w,
+          height: h,
+          scale,
+          rotation,
+          offsetX: 0,
+          offsetY: 0,
+          viewBox: [0, 0, dxfPage.pageWidth, dxfPage.pageHeight],
+          transform: [scale, 0, 0, -scale, 0, h],
+          convertToViewportPoint(x: number, y: number): [number, number] {
+            return [x * scale, (dxfPage.pageHeight - y) * scale];
+          },
+          convertToPdfPoint(x: number, y: number): [number, number] {
+            return [x / scale, dxfPage.pageHeight - y / scale];
+          },
+          clone(params: { scale?: number; rotation?: number } = {}) {
+            return page.getViewport({
+              scale: params.scale ?? scale,
+              rotation: params.rotation ?? rotation,
+            });
+          },
+        };
+        return vp;
+      },
+      render({
+        canvasContext,
+        viewport,
+      }: {
+        canvasContext: CanvasRenderingContext2D;
+        viewport: { width: number; height: number; scale: number };
+      }) {
+        const ctx = canvasContext;
+        const vpScale = viewport.scale || 1;
+        const mapX = (x: number) => (x * dxfPage.scale + dxfPage.offsetX) * vpScale;
+        const mapY = (y: number) => (dxfPage.pageHeight - (y * dxfPage.scale + dxfPage.offsetY)) * vpScale;
 
-      ctx.save();
-      ctx.fillStyle = "#ffffff";
-      ctx.fillRect(0, 0, viewport.width, viewport.height);
-      ctx.beginPath();
-      ctx.rect(0, 0, viewport.width, viewport.height);
-      ctx.clip();
-      ctx.lineCap = "round";
-      ctx.lineJoin = "round";
-      ctx.lineWidth = Math.max(0.6, 0.7 * vpScale);
+        ctx.save();
+        ctx.fillStyle = "#ffffff";
+        ctx.fillRect(0, 0, viewport.width, viewport.height);
+        ctx.beginPath();
+        ctx.rect(0, 0, viewport.width, viewport.height);
+        ctx.clip();
+        ctx.lineCap = "round";
+        ctx.lineJoin = "round";
+        ctx.lineWidth = Math.max(0.6, 0.7 * vpScale);
 
-      for (const cmd of doc.commands) {
-        if (cmd.kind === "polyline") {
-          if (cmd.points.length < 2) continue;
-          ctx.strokeStyle = rgbCss(cmd.color);
-          ctx.beginPath();
-          ctx.moveTo(mapX(cmd.points[0][0]), mapY(cmd.points[0][1]));
-          for (let i = 1; i < cmd.points.length; i++) {
-            ctx.lineTo(mapX(cmd.points[i][0]), mapY(cmd.points[i][1]));
-          }
-          if (cmd.closed) ctx.closePath();
-          ctx.stroke();
-        } else if (cmd.kind === "circle") {
-          ctx.strokeStyle = rgbCss(cmd.color);
-          ctx.beginPath();
-          ctx.arc(mapX(cmd.cx), mapY(cmd.cy), Math.max(0.5, cmd.r * doc.scale * vpScale), 0, Math.PI * 2);
-          ctx.stroke();
-        } else {
-          const px = mapX(cmd.x);
-          const py = mapY(cmd.y);
-          const fontPx = Math.max(4, cmd.height * doc.scale * vpScale);
-          const angle = Math.atan2(-cmd.dirY, cmd.dirX);
+        for (const vpClip of dxfPage.viewports) {
+          const rx1 = mapX(vpClip.clipRect.minX);
+          const ry1 = mapY(vpClip.clipRect.maxY);
+          const rw = mapX(vpClip.clipRect.maxX) - rx1;
+          const rh = mapY(vpClip.clipRect.minY) - ry1;
           ctx.save();
-          ctx.translate(px, py);
-          ctx.rotate(angle);
-          ctx.fillStyle = rgbCss(cmd.color);
-          ctx.font = `${fontPx}px "Segoe UI", "Microsoft YaHei", sans-serif`;
-          ctx.textBaseline = "alphabetic";
-          ctx.fillText(cmd.text, 0, 0);
+          ctx.beginPath();
+          ctx.rect(rx1, ry1, rw, rh);
+          ctx.clip();
+          drawDxfCommands(ctx, vpClip.commands, mapX, mapY, dxfPage.scale, vpScale);
           ctx.restore();
         }
-      }
 
-      ctx.restore();
-      return {
-        promise: Promise.resolve(),
-        cancel() {},
-      };
-    },
-    async getTextContent() {
-      const items = doc.commands
-        .filter((cmd): cmd is Extract<DxfDrawCmd, { kind: "text" }> => cmd.kind === "text")
-        .map((cmd) => {
-          const tx = cmd.x * doc.scale + doc.offsetX;
-          const ty = cmd.y * doc.scale + doc.offsetY;
-          const h = Math.max(2, cmd.height * doc.scale);
+        drawDxfCommands(ctx, dxfPage.commands, mapX, mapY, dxfPage.scale, vpScale);
+
+        ctx.restore();
+        return {
+          promise: Promise.resolve(),
+          cancel() {},
+        };
+      },
+      async getTextContent() {
+        const allTextCommands: Array<Extract<DxfDrawCmd, { kind: "text" }>> = [];
+        for (const vpClip of dxfPage.viewports) {
+          for (const cmd of vpClip.commands) {
+            if (cmd.kind === "text") allTextCommands.push(cmd);
+          }
+        }
+        for (const cmd of dxfPage.commands) {
+          if (cmd.kind === "text") allTextCommands.push(cmd);
+        }
+        const items = allTextCommands.map((cmd) => {
+          const tx = cmd.x * dxfPage.scale + dxfPage.offsetX;
+          const ty = cmd.y * dxfPage.scale + dxfPage.offsetY;
+          const h = Math.max(2, cmd.height * dxfPage.scale);
           const dlen = Math.max(1e-6, Math.hypot(cmd.dirX, cmd.dirY));
           const cos = cmd.dirX / dlen;
           const sin = cmd.dirY / dlen;
@@ -1254,30 +1612,32 @@ export function createDxfDocumentHandle(bytes: Uint8Array): PDFDocumentProxy {
             hasEOL: true,
           };
         });
-      return {
-        items,
-        styles: {
-          "dxf-sans": {
-            fontFamily: "sans-serif",
-            ascent: 0.8,
-            descent: -0.2,
-            vertical: false,
+        return {
+          items,
+          styles: {
+            "dxf-sans": {
+              fontFamily: "sans-serif",
+              ascent: 0.8,
+              descent: -0.2,
+              vertical: false,
+            },
           },
-        },
-        lang: null,
-      };
-    },
-    cleanup() {},
-    destroy() {},
-  };
+          lang: null,
+        };
+      },
+      cleanup() {},
+      destroy() {},
+    };
+    return page;
+  });
 
   return {
-    numPages: 1,
+    numPages: pageHandles.length,
     getPage: async (pageNumber: number) => {
-      if (pageNumber !== 1) {
-        throw new Error(`DXF drawing has 1 page (requested ${pageNumber}).`);
+      if (pageNumber < 1 || pageNumber > pageHandles.length) {
+        throw new Error(`DXF drawing has ${pageHandles.length} page(s) (requested ${pageNumber}).`);
       }
-      return page;
+      return pageHandles[pageNumber - 1];
     },
     destroy: async () => {},
     cleanup: async () => {},
