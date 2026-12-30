@@ -3132,7 +3132,11 @@ pub async fn put_blob(
     let _guard = project_mutex.lock().await;
 
     let (drawing_id, part_id, action) = if let Some(rest) = archive_path.strip_prefix("drawings/") {
-        let drw_id = rest.strip_suffix(".pdf").unwrap_or(rest).to_string();
+        let drw_id = rest
+            .rsplit_once('.')
+            .map(|(id, _)| id)
+            .unwrap_or(rest)
+            .to_string();
         let pid = find_part_id_for_drawing(db, keychain, project_id, &drw_id)
             .map_err(CommitError::Other)?
             .or_else(|| {
@@ -4162,5 +4166,56 @@ mod tests {
         )
         .await;
         assert!(matches!(bad_get, Err(CommitError::Other(_))));
+
+        // DXF drawing blob upload & download resolves drawing_id without keeping ".dxf" suffix
+        let dxf_bytes = b"0\nSECTION\n2\nENTITIES\n0\nENDSEC\n0\nEOF\n";
+        put_blob(
+            &db,
+            &kc,
+            &locks,
+            dir.path(),
+            &project_id,
+            "drawings/drw-dxf-1.dxf",
+            dxf_bytes,
+            Some("part-1"),
+            &ashton,
+        )
+        .await
+        .unwrap();
+        commit_unit(
+            &db,
+            &kc,
+            &locks,
+            &project_id,
+            "drawing:drw-dxf-1",
+            0,
+            None,
+            ProjectAction::EditDrawingFiles,
+            serde_json::json!({
+                "id": "drw-dxf-1",
+                "partId": "part-1",
+                "version": "Rev A",
+                "filename": "part.dxf",
+                "archivePath": "drawings/drw-dxf-1.dxf",
+                "pageCount": 1,
+                "annotsets": []
+            }),
+            "Add DXF drawing",
+            &ashton,
+        )
+        .await
+        .unwrap();
+        let fetched_dxf = get_blob(
+            &db,
+            &kc,
+            &locks,
+            dir.path(),
+            &project_id,
+            "drawings/drw-dxf-1.dxf",
+            &ashton,
+        )
+        .await
+        .unwrap();
+        assert_eq!(fetched_dxf, dxf_bytes);
     }
 }
