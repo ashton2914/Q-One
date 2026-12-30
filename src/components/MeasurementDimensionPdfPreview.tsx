@@ -7,7 +7,8 @@ import {
   Plus,
   RotateCcw,
 } from "lucide-react";
-import { GlobalWorkerOptions, getDocument, type PDFDocumentProxy } from "pdfjs-dist";
+import { GlobalWorkerOptions, type PDFDocumentProxy } from "pdfjs-dist";
+import { loadDrawing2dDocument } from "../lib/drawing2dDocument";
 import pdfWorkerUrl from "pdfjs-dist/build/pdf.worker.min.mjs?url";
 import type { Dimension, MarkerPosition } from "../types/project";
 import type { MeasurementColumnSpec } from "../lib/measurements";
@@ -268,7 +269,7 @@ export function MeasurementDimensionPdfPreview({
       void existing.promise.then((doc) => doc.destroy()).catch(() => {});
     }
     const promise = getDrawingBytes(targetDrawingId).then((bytes) =>
-      getDocument({ data: bytes.slice() }).promise,
+      loadDrawing2dDocument(bytes).promise,
     );
     pdfDocCacheRef.current = { drawingId: targetDrawingId, promise };
     return promise;

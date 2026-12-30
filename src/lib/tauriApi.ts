@@ -120,10 +120,15 @@ export async function pickPdfFile(
   options?: { title?: string; filterName?: string },
 ): Promise<string | null> {
   const selected = await open({
-    title: options?.title ?? "Open PDF Drawing",
+    title: options?.title ?? "Open 2D Drawing (PDF / DXF)",
     multiple: false,
     directory: false,
-    filters: [{ name: options?.filterName ?? "PDF Drawing", extensions: ["pdf"] }],
+    filters: [
+      {
+        name: options?.filterName ?? "2D Drawing (PDF / DXF)",
+        extensions: ["pdf", "dxf"],
+      },
+    ],
   });
   return typeof selected === "string" ? selected : null;
 }

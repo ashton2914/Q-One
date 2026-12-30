@@ -320,7 +320,7 @@ export function cloneOfficialToDraft(params: {
 }): DrawingEntry {
   const { source, newId, version, createdBy, nowIso } = params;
   const archivePath = source.archivePath.trim()
-    ? `drawings/${newId}.pdf`
+    ? `drawings/${newId}.${source.archivePath.trim().toLowerCase().endsWith(".dxf") ? "dxf" : "pdf"}`
     : "";
 
   return {

@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from "react";
-import { getDocument, type PDFDocumentProxy } from "pdfjs-dist";
+import { type PDFDocumentProxy } from "pdfjs-dist";
+import { loadDrawing2dDocument } from "../lib/drawing2dDocument";
 import { ChevronLeft, FileText } from "lucide-react";
 import type { DrawingAnnotsetMode, PageGridConfig } from "../types/project";
 import { useI18n } from "../contexts/I18nContext";
@@ -62,7 +63,7 @@ export function PagesSidebar({
 
     const run = async () => {
       try {
-        const loadingTask = getDocument({ data: pdfBytes.slice() });
+        const loadingTask = loadDrawing2dDocument(pdfBytes);
         pdfDoc = await loadingTask.promise;
         if (cancelled) return;
         const total = pdfDoc.numPages;
