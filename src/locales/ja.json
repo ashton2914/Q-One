@@ -1586,5 +1586,19 @@
   "geometry.annotsetViewsTitle": "注釈セットビュー",
   "geometry.noAnnotsetViews": "注釈セットビューはまだありません",
   "geometry.addFromModelViews": "モデルビューから追加",
-  "geometry.annotsetViewsLockedHint": "この注釈セットと共にロック済み"
+  "geometry.annotsetViewsLockedHint": "この注釈セットと共にロック済み",
+  "drawings.officialVersionImmutableTooltip": "正式版図面のバージョン番号は変更できません。先に下書きコピーを作成してください。",
+  "geometry.updateViewTitle": "保存ビューを更新",
+  "geometry.updateViewConfirm": "現在のカメラ、表示状態、断面、描画モードで保存ビュー「{name}」を上書きしますか？",
+  "geometry.setPartColor": "パーツの色を設定",
+  "geometry.clearPartColor": "クリア",
+  "geometry.stepViewBadge": "STEP",
+  "geometry.collapseAll": "すべて折りたたむ",
+  "geometry.isolateNode": "単独表示",
+  "geometry.theme_dark": "ダーク",
+  "geometry.theme_slate": "スレート",
+  "geometry.theme_steel": "スチール",
+  "geometry.theme_midnight": "ミッドナイト",
+  "geometry.theme_light": "ライト",
+  "geometry.theme_warm": "ウォーム"
 }

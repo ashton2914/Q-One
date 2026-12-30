@@ -26,6 +26,38 @@ export function canModifyDrawing2d3d(
 }
 
 /**
+ * Returns true when a drawing's version label may be edited.
+ * Once promoted to official, versions are permanently locked.
+ */
+export function canEditDrawingVersion(
+  drawing: Pick<DrawingEntry, "status"> | null | undefined,
+): boolean {
+  return isDraftDrawing(drawing);
+}
+
+/**
+ * Validates an inline drawing version update against status immutability and
+ * case-insensitive sibling uniqueness within the same Part.
+ */
+export function validateDrawingVersionUpdate(params: {
+  version: string;
+  drawingId: string;
+  drawingStatus?: DrawingEntry["status"];
+  siblingDrawings: readonly Pick<DrawingEntry, "id" | "version">[];
+}):
+  | { ok: true; normalized: string }
+  | { ok: false; reason: "official_locked" | "empty" | "duplicate" } {
+  if (!isDraftDrawing({ status: params.drawingStatus })) {
+    return { ok: false, reason: "official_locked" };
+  }
+  return validateOfficialVersion({
+    version: params.version,
+    drawingId: params.drawingId,
+    siblingDrawings: params.siblingDrawings,
+  });
+}
+
+/**
  * Validates an official drawing version string against sibling drawings of
  * the same Part (non-empty and case-insensitively unique).
  */

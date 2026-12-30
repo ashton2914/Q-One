@@ -1586,5 +1586,19 @@
   "geometry.annotsetViewsTitle": "標註集視圖",
   "geometry.noAnnotsetViews": "尚無標註集視圖",
   "geometry.addFromModelViews": "從模型視圖加入",
-  "geometry.annotsetViewsLockedHint": "已隨目前標註集鎖定"
+  "geometry.annotsetViewsLockedHint": "已隨目前標註集鎖定",
+  "drawings.officialVersionImmutableTooltip": "正式版圖紙的版本號不允許修改，請先建立草稿副本。",
+  "geometry.updateViewTitle": "更新已儲存視圖",
+  "geometry.updateViewConfirm": "確定使用目前相機、顯隱、剖切與渲染方式覆蓋視圖「{name}」嗎？",
+  "geometry.setPartColor": "設定零件顏色",
+  "geometry.clearPartColor": "清除",
+  "geometry.stepViewBadge": "STEP",
+  "geometry.collapseAll": "全部摺疊",
+  "geometry.isolateNode": "單獨顯示",
+  "geometry.theme_dark": "深邃黑",
+  "geometry.theme_slate": "石板灰",
+  "geometry.theme_steel": "冷鋼灰",
+  "geometry.theme_midnight": "午夜藍",
+  "geometry.theme_light": "冰霜白",
+  "geometry.theme_warm": "暖沙色"
 }

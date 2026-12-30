@@ -20,7 +20,11 @@ import {
   DEFAULT_GEOMETRY_DISPLAY_SETTINGS,
   normalizeGeometryDisplaySettings,
   hasCustomGeometryDisplaySettings,
+  GEOMETRY_BACKGROUND_PRESETS,
   buildGeometryBackdropStyle,
+  collectAncestorNodeIds,
+  collectDefaultCollapsedNodeIds,
+  expandNodeIdsWithDescendants,
   type OrientConstraint,
 } from "../geometryState";
 import type { ParsedModelNode } from "../qmeshParser";
@@ -396,7 +400,7 @@ describe("geometryState", () => {
       theme: "light",
       backgroundStyle: "grid",
     });
-    expect(lightGrid.backgroundColor).toBe("#f4f6f9");
+    expect(lightGrid.backgroundColor).toBe("#f1f5f9");
     expect(lightGrid.backgroundSize).toContain("120px 120px");
 
     const lightDots = buildGeometryBackdropStyle({
@@ -419,5 +423,32 @@ describe("geometryState", () => {
     });
     expect(lightSolid.backgroundColor).toBe("#f1f5f9");
     expect(lightSolid.backgroundImage).toBe("none");
+
+    for (const preset of GEOMETRY_BACKGROUND_PRESETS) {
+      for (const bgStyle of ["solid", "gradient", "grid", "dots"] as const) {
+        const style = buildGeometryBackdropStyle({
+          theme: preset.id,
+          backgroundStyle: bgStyle,
+        });
+        expect(style.backgroundColor).toBe(preset.solidColor);
+        if (bgStyle === "solid") {
+          expect(style.backgroundImage).toBe("none");
+        } else {
+          expect(style.backgroundImage).not.toBe("none");
+        }
+      }
+    }
+  });
+
+  it("collects default collapsed parents, ancestors, and descendants (#406)", () => {
+    const tree = [
+      { id: "root", parentId: null, name: "Root", isAssembly: true, color: [1, 1, 1] as [number, number, number], meshIndex: -1 },
+      { id: "sub", parentId: "root", name: "Sub", isAssembly: true, color: [1, 1, 1] as [number, number, number], meshIndex: -1 },
+      { id: "p1", parentId: "sub", name: "P1", isAssembly: false, color: [1, 1, 1] as [number, number, number], meshIndex: 0 },
+      { id: "p2", parentId: "sub", name: "P2", isAssembly: false, color: [1, 1, 1] as [number, number, number], meshIndex: 1 },
+    ];
+    expect(collectDefaultCollapsedNodeIds(tree).sort()).toEqual(["root", "sub"]);
+    expect(collectAncestorNodeIds(tree, ["p1"]).sort()).toEqual(["root", "sub"]);
+    expect(expandNodeIdsWithDescendants(tree, ["sub"]).sort()).toEqual(["p1", "p2", "sub"]);
   });
 });

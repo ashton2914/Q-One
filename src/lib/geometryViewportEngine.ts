@@ -45,6 +45,13 @@ interface PartEntry {
   mesh: THREE.Mesh;
   material: THREE.MeshStandardMaterial;
   baseColor: THREE.Color;
+  hasVertexColors: boolean;
+  isSolid: boolean;
+  stencilGroup: THREE.Group | null;
+  stencilBackMat: THREE.MeshBasicMaterial | null;
+  stencilFrontMat: THREE.MeshBasicMaterial | null;
+  capMesh: THREE.Mesh | null;
+  capMaterial: THREE.MeshStandardMaterial | null;
   edges: THREE.LineSegments | null;
   edgeMaterial: THREE.LineBasicMaterial | null;
   edgePositions: Float32Array;
@@ -90,6 +97,10 @@ export class GeometryViewportEngine {
   private hiddenNodeIds = new Set<string>();
   private explodeFactor = 0;
   private displayMode: GeometryDisplayMode = "shaded-edges";
+  private partColorOverrides: Record<string, string> = {};
+  private initialHiddenNodeIds: string[] = [];
+  private embeddedViews: Model3dSavedView[] = [];
+  private capPlaneGeometry = new THREE.PlaneGeometry(1, 1);
   private toolMode: GeometryToolMode = "navigate";
   private selectionFilter: GeometrySelectionFilter = "auto";
   private gizmoMode: "translate" | "rotate" = "translate";
@@ -149,6 +160,7 @@ export class GeometryViewportEngine {
     this.renderer = new THREE.WebGLRenderer({
       antialias: true,
       alpha: true,
+      stencil: true,
       powerPreference: "high-performance",
     });
     this.renderer.setClearColor(0x000000, 0);
@@ -521,11 +533,21 @@ export class GeometryViewportEngine {
       ((clientX - rect.left) / rect.width) * 2 - 1,
       -((clientY - rect.top) / rect.height) * 2 + 1,
     );
+    this.camera.updateMatrixWorld();
+    this.rootGroup.updateMatrixWorld(true);
     this.raycaster.setFromCamera(ndc, this.camera);
     const visibleMeshes = this.pickableMeshes.filter(
       (m) => m.visible && (m.parent?.visible ?? true),
     );
     const hits = this.raycaster.intersectObjects(visibleMeshes, false);
+    if (this.sectionState?.enabled) {
+      for (const hit of hits) {
+        if (this.sectionPlane.distanceToPoint(hit.point) >= -1e-4) {
+          return hit;
+        }
+      }
+      return null;
+    }
     return hits.length > 0 ? hits[0] : null;
   }
 
@@ -534,12 +556,21 @@ export class GeometryViewportEngine {
     if (hit) {
       return hit.point.clone();
     }
-    // Empty space: intersect pointer ray with camera-facing plane through target
+    // Empty space: orbit around the current view focus target, not the mouse canvas position
+    return this.target.clone();
+  }
+
+  private resolveZoomAnchor(clientX: number, clientY: number): THREE.Vector3 {
+    const hit = this.raycastAtClientPoint(clientX, clientY);
+    if (hit) {
+      return hit.point.clone();
+    }
     const rect = this.renderer.domElement.getBoundingClientRect();
     const ndc = new THREE.Vector2(
       ((clientX - rect.left) / rect.width) * 2 - 1,
       -((clientY - rect.top) / rect.height) * 2 + 1,
     );
+    this.camera.updateMatrixWorld();
     this.raycaster.setFromCamera(ndc, this.camera);
     const viewNormal = new THREE.Vector3()
       .subVectors(this.target, this.camera.position)
@@ -838,7 +869,7 @@ export class GeometryViewportEngine {
     this.animCancel?.();
     const zoomFactor = Math.exp(-e.deltaY * 0.0012);
 
-    const anchor = this.resolveOrbitPivot(e.clientX, e.clientY);
+    const anchor = this.resolveZoomAnchor(e.clientX, e.clientY);
     const viewNormal = new THREE.Vector3()
       .subVectors(this.target, this.camera.position)
       .normalize();
@@ -961,12 +992,102 @@ export class GeometryViewportEngine {
     const size = new THREE.Vector3().subVectors(this.bboxMax, this.bboxMin);
     this.assemblyRadius = Math.max(size.length() * 0.5, 1);
 
+    this.initialHiddenNodeIds = model.nodes
+      .filter((n) => n.visible === false)
+      .map((n) => n.id);
+
+    const allNodeIds = model.nodes.map((n) => n.id);
+    this.embeddedViews = (model.embeddedViews ?? []).map((ev, idx) => {
+      const dist = this.assemblyRadius * 2.4;
+      const vd = new THREE.Vector3(
+        ev.viewDirection[0],
+        ev.viewDirection[1],
+        ev.viewDirection[2],
+      );
+      if (vd.lengthSq() < 1e-8) vd.set(1, 0.75, 1);
+      vd.normalize();
+      const up = new THREE.Vector3(
+        ev.upDirection[0],
+        ev.upDirection[1],
+        ev.upDirection[2],
+      );
+      if (up.lengthSq() < 1e-8) up.set(0, 1, 0);
+      up.normalize();
+      const targetPt = this.assemblyCenter.clone();
+      const posPt = targetPt.clone().addScaledVector(vd, dist);
+      let hiddenIds: string[] | undefined;
+      if (ev.visibleNodeIds && ev.visibleNodeIds.length > 0) {
+        const visSet = new Set(ev.visibleNodeIds);
+        hiddenIds = allNodeIds.filter((id) => !visSet.has(id));
+      }
+      let sectionPlane: Model3dSectionPlane | null = null;
+      if (ev.clippingPlane) {
+        const cn = new THREE.Vector3(...ev.clippingPlane.normal).normalize();
+        const cp = new THREE.Vector3(...ev.clippingPlane.point);
+        const offset = cp.clone().sub(this.assemblyCenter).dot(cn);
+        sectionPlane = {
+          enabled: true,
+          axis: "face",
+          normal: [cn.x, cn.y, cn.z],
+          offset,
+          flipped: false,
+        };
+      }
+      return {
+        id: `step-view-${idx}`,
+        name: ev.name || `STEP View ${idx + 1}`,
+        createdAt: "",
+        source: "step",
+        camera: {
+          position: [posPt.x, posPt.y, posPt.z],
+          target: [targetPt.x, targetPt.y, targetPt.z],
+          up: [up.x, up.y, up.z],
+          projection: ev.projection,
+          zoom: ev.zoomFactor && ev.zoomFactor > 0 ? ev.zoomFactor : 1,
+        },
+        ...(hiddenIds ? { hiddenNodeIds: hiddenIds } : {}),
+        sectionPlane,
+      };
+    });
+
+    let stencilOrder = 10;
     for (const m of model.meshes) {
       const geom = new THREE.BufferGeometry();
       geom.setAttribute("position", new THREE.BufferAttribute(m.positions, 3));
       geom.setAttribute("normal", new THREE.BufferAttribute(m.normals, 3));
       geom.setIndex(new THREE.BufferAttribute(m.indices, 1));
       geom.computeBoundingBox();
+
+      const hasFaceColorOverrides = m.brepFaces.some(
+        (bf) =>
+          bf.color &&
+          (Math.abs(bf.color[0] - m.color[0]) > 1e-3 ||
+            Math.abs(bf.color[1] - m.color[1]) > 1e-3 ||
+            Math.abs(bf.color[2] - m.color[2]) > 1e-3),
+      );
+      if (hasFaceColorOverrides && m.positions.length > 0) {
+        const vertColors = new Float32Array(m.positions.length);
+        for (let i = 0; i < vertColors.length; i += 3) {
+          vertColors[i] = m.color[0];
+          vertColors[i + 1] = m.color[1];
+          vertColors[i + 2] = m.color[2];
+        }
+        for (const bf of m.brepFaces) {
+          if (!bf.color) continue;
+          const endTri = bf.firstTriangle + bf.triangleCount;
+          for (let t = bf.firstTriangle; t < endTri; t++) {
+            for (let k = 0; k < 3; k++) {
+              const vIdx = m.indices[t * 3 + k];
+              if (vIdx !== undefined && vIdx * 3 + 2 < vertColors.length) {
+                vertColors[vIdx * 3] = bf.color[0];
+                vertColors[vIdx * 3 + 1] = bf.color[1];
+                vertColors[vIdx * 3 + 2] = bf.color[2];
+              }
+            }
+          }
+        }
+        geom.setAttribute("color", new THREE.BufferAttribute(vertColors, 3));
+      }
 
       const localCenter = new THREE.Vector3();
       geom.boundingBox?.getCenter(localCenter);
@@ -975,7 +1096,8 @@ export class GeometryViewportEngine {
 
       const baseColor = new THREE.Color(m.color[0], m.color[1], m.color[2]);
       const mat = new THREE.MeshStandardMaterial({
-        color: baseColor.clone(),
+        color: hasFaceColorOverrides ? new THREE.Color(0xffffff) : baseColor.clone(),
+        vertexColors: hasFaceColorOverrides,
         roughness: 0.42,
         metalness: 0.18,
         side: THREE.DoubleSide,
@@ -985,6 +1107,65 @@ export class GeometryViewportEngine {
 
       const mesh = new THREE.Mesh(geom, mat);
       mesh.userData.nodeId = m.nodeId;
+
+      const isSolid = m.isSolid ?? true;
+      let stencilGroup: THREE.Group | null = null;
+      let stencilBackMat: THREE.MeshBasicMaterial | null = null;
+      let stencilFrontMat: THREE.MeshBasicMaterial | null = null;
+      let capMesh: THREE.Mesh | null = null;
+      let capMaterial: THREE.MeshStandardMaterial | null = null;
+
+      if (isSolid) {
+        stencilGroup = new THREE.Group();
+        stencilBackMat = new THREE.MeshBasicMaterial({
+          depthWrite: false,
+          depthTest: false,
+          colorWrite: false,
+          stencilWrite: true,
+          stencilFunc: THREE.AlwaysStencilFunc,
+          side: THREE.BackSide,
+          stencilFail: THREE.IncrementWrapStencilOp,
+          stencilZFail: THREE.IncrementWrapStencilOp,
+          stencilZPass: THREE.IncrementWrapStencilOp,
+          clippingPlanes: [this.sectionPlane],
+        });
+        stencilFrontMat = new THREE.MeshBasicMaterial({
+          depthWrite: false,
+          depthTest: false,
+          colorWrite: false,
+          stencilWrite: true,
+          stencilFunc: THREE.AlwaysStencilFunc,
+          side: THREE.FrontSide,
+          stencilFail: THREE.DecrementWrapStencilOp,
+          stencilZFail: THREE.DecrementWrapStencilOp,
+          stencilZPass: THREE.DecrementWrapStencilOp,
+          clippingPlanes: [this.sectionPlane],
+        });
+        const backMesh = new THREE.Mesh(geom, stencilBackMat);
+        const frontMesh = new THREE.Mesh(geom, stencilFrontMat);
+        backMesh.renderOrder = stencilOrder;
+        frontMesh.renderOrder = stencilOrder;
+        stencilGroup.add(backMesh, frontMesh);
+        stencilGroup.visible = Boolean(this.sectionState?.enabled);
+
+        capMaterial = new THREE.MeshStandardMaterial({
+          color: baseColor.clone().multiplyScalar(0.85),
+          roughness: 0.65,
+          metalness: 0.1,
+          side: THREE.DoubleSide,
+          stencilWrite: true,
+          stencilRef: 0,
+          stencilFunc: THREE.NotEqualStencilFunc,
+          stencilFail: THREE.ZeroStencilOp,
+          stencilZFail: THREE.ZeroStencilOp,
+          stencilZPass: THREE.ZeroStencilOp,
+        });
+        capMesh = new THREE.Mesh(this.capPlaneGeometry, capMaterial);
+        capMesh.renderOrder = stencilOrder + 1;
+        capMesh.visible = Boolean(this.sectionState?.enabled);
+        stencilOrder += 2;
+        this.scene.add(capMesh);
+      }
 
       let edges: THREE.LineSegments | null = null;
       let edgeMaterial: THREE.LineBasicMaterial | null = null;
@@ -1013,6 +1194,9 @@ export class GeometryViewportEngine {
       const group = new THREE.Group();
       group.position.copy(localCenter);
       group.add(mesh);
+      if (stencilGroup) {
+        group.add(stencilGroup);
+      }
       this.rootGroup.add(group);
 
       this.pickableMeshes.push(mesh);
@@ -1022,6 +1206,13 @@ export class GeometryViewportEngine {
         mesh,
         material: mat,
         baseColor,
+        hasVertexColors: hasFaceColorOverrides,
+        isSolid,
+        stencilGroup,
+        stencilBackMat,
+        stencilFrontMat,
+        capMesh,
+        capMaterial,
         edges,
         edgeMaterial,
         edgePositions,
@@ -1033,6 +1224,7 @@ export class GeometryViewportEngine {
       });
     }
 
+    this.applyPartColorOverrides();
     this.applyDisplayMode();
     this.fitToScreen(false);
   }
@@ -1048,9 +1240,18 @@ export class GeometryViewportEngine {
     this.explodeFactor = 0;
     this.pickableMeshes = [];
 
+    this.initialHiddenNodeIds = [];
+    this.embeddedViews = [];
+
     for (const part of this.partsByNodeId.values()) {
       part.mesh.geometry.dispose();
       part.material.dispose();
+      part.stencilBackMat?.dispose();
+      part.stencilFrontMat?.dispose();
+      if (part.capMesh) {
+        this.scene.remove(part.capMesh);
+      }
+      part.capMaterial?.dispose();
       if (part.edges) {
         part.edges.geometry.dispose();
       }
@@ -1060,14 +1261,62 @@ export class GeometryViewportEngine {
     this.partsByNodeId.clear();
   }
 
+  getInitialHiddenNodeIds(): string[] {
+    return [...this.initialHiddenNodeIds];
+  }
+
+  getEmbeddedViews(): Model3dSavedView[] {
+    return this.embeddedViews.map((v) => ({ ...v }));
+  }
+
+  setPartColorOverrides(overrides: Record<string, string>) {
+    this.partColorOverrides = { ...overrides };
+    this.applyPartColorOverrides();
+  }
+
+  private applyPartColorOverrides() {
+    for (const [id, part] of this.partsByNodeId.entries()) {
+      const hex = this.partColorOverrides[id];
+      if (hex) {
+        part.material.vertexColors = false;
+        part.material.color.set(hex);
+        part.material.needsUpdate = true;
+        if (part.capMaterial) {
+          part.capMaterial.color.set(hex).multiplyScalar(0.85);
+        }
+      } else {
+        part.material.vertexColors = part.hasVertexColors;
+        if (part.hasVertexColors) {
+          part.material.color.setHex(0xffffff);
+        } else {
+          part.material.color.copy(part.baseColor);
+        }
+        part.material.needsUpdate = true;
+        if (part.capMaterial) {
+          part.capMaterial.color.copy(part.baseColor).multiplyScalar(0.85);
+        }
+      }
+    }
+  }
+
   setDisplayMode(mode: GeometryDisplayMode) {
     this.displayMode = mode;
     this.applyDisplayMode();
   }
 
   private applyDisplayMode() {
+    const shouldShowCaps =
+      Boolean(this.sectionState?.enabled) &&
+      this.displayMode !== "wireframe" &&
+      this.displayMode !== "translucent";
     for (const part of this.partsByNodeId.values()) {
       const mat = part.material;
+      if (part.stencilGroup) {
+        part.stencilGroup.visible = shouldShowCaps && part.group.visible;
+      }
+      if (part.capMesh) {
+        part.capMesh.visible = shouldShowCaps && part.group.visible;
+      }
       if (this.displayMode === "wireframe") {
         mat.wireframe = true;
         mat.transparent = false;
@@ -1448,8 +1697,19 @@ export class GeometryViewportEngine {
 
   setHiddenNodeIds(hiddenIds: Iterable<string>) {
     this.hiddenNodeIds = new Set(hiddenIds);
+    const shouldShowCaps =
+      Boolean(this.sectionState?.enabled) &&
+      this.displayMode !== "wireframe" &&
+      this.displayMode !== "translucent";
     for (const [id, part] of this.partsByNodeId.entries()) {
-      part.group.visible = !this.hiddenNodeIds.has(id);
+      const visible = !this.hiddenNodeIds.has(id);
+      part.group.visible = visible;
+      if (part.stencilGroup) {
+        part.stencilGroup.visible = shouldShowCaps && visible;
+      }
+      if (part.capMesh) {
+        part.capMesh.visible = shouldShowCaps && visible;
+      }
     }
     this.updateTransformAttachment();
   }
@@ -1516,6 +1776,8 @@ export class GeometryViewportEngine {
       for (const part of this.partsByNodeId.values()) {
         part.material.clippingPlanes = [];
         part.material.needsUpdate = true;
+        if (part.stencilGroup) part.stencilGroup.visible = false;
+        if (part.capMesh) part.capMesh.visible = false;
         if (part.edgeMaterial) {
           part.edgeMaterial.clippingPlanes = [];
           part.edgeMaterial.needsUpdate = true;
@@ -1544,19 +1806,33 @@ export class GeometryViewportEngine {
       );
     this.sectionPlane.setFromNormalAndCoplanarPoint(n, pointOnPlane);
 
+    const planeSize = this.assemblyRadius * 2.2;
+    const lookTarget = pointOnPlane.clone().add(n);
+    const shouldShowCaps =
+      this.displayMode !== "wireframe" && this.displayMode !== "translucent";
+
     for (const part of this.partsByNodeId.values()) {
       part.material.clippingPlanes = [this.sectionPlane];
       part.material.needsUpdate = true;
+      const isPartVisible = part.group.visible && part.mesh.visible;
+      if (part.stencilGroup) {
+        part.stencilGroup.visible = shouldShowCaps && isPartVisible;
+      }
+      if (part.capMesh) {
+        part.capMesh.scale.set(planeSize, planeSize, 1);
+        part.capMesh.position.copy(pointOnPlane);
+        part.capMesh.lookAt(lookTarget);
+        part.capMesh.visible = shouldShowCaps && isPartVisible;
+      }
       if (part.edgeMaterial) {
         part.edgeMaterial.clippingPlanes = [this.sectionPlane];
         part.edgeMaterial.needsUpdate = true;
       }
     }
 
-    const planeSize = this.assemblyRadius * 2.2;
     this.sectionHelperMesh.scale.set(planeSize, planeSize, 1);
     this.sectionHelperMesh.position.copy(pointOnPlane);
-    this.sectionHelperMesh.lookAt(pointOnPlane.clone().add(n));
+    this.sectionHelperMesh.lookAt(lookTarget);
     this.sectionHelperMesh.visible = true;
 
     this.callbacks.onSectionPlaneChange?.(this.sectionState);
@@ -1729,6 +2005,7 @@ export class GeometryViewportEngine {
     explodeFactor: number;
     partTransforms: Record<string, Model3dPartTransform>;
     sectionPlane: Model3dSectionPlane | null;
+    displayMode: GeometryDisplayMode;
   } {
     const partTransforms: Record<string, Model3dPartTransform> = {};
     for (const [id, part] of this.partsByNodeId.entries()) {
@@ -1769,11 +2046,16 @@ export class GeometryViewportEngine {
       explodeFactor: this.explodeFactor,
       partTransforms,
       sectionPlane: this.sectionState ? { ...this.sectionState } : null,
+      displayMode: this.displayMode,
     };
   }
 
   applySavedView(view: Model3dSavedView) {
     this.setHiddenNodeIds(view.hiddenNodeIds ?? []);
+
+    if (view.displayMode) {
+      this.setDisplayMode(view.displayMode);
+    }
 
     const transforms = view.partTransforms ?? {};
     for (const [id, part] of this.partsByNodeId.entries()) {
@@ -1848,6 +2130,7 @@ export class GeometryViewportEngine {
     window.removeEventListener("keyup", this.handleKeyUp);
     window.removeEventListener("blur", this.handleWindowBlur);
     this.clearModel();
+    this.capPlaneGeometry.dispose();
     this.sectionHelperMesh.geometry.dispose();
     (this.sectionHelperMesh.material as THREE.Material).dispose();
     this.pivotMarker.geometry.dispose();

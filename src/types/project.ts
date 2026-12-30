@@ -568,6 +568,8 @@ export interface Model3dSavedView {
   explodeFactor?: number;
   partTransforms?: Record<string, Model3dPartTransform>;
   sectionPlane?: Model3dSectionPlane | null;
+  displayMode?: "shaded-edges" | "shaded" | "wireframe" | "translucent";
+  source?: "user" | "step";
 }
 
 export interface Model3dAttachment {
@@ -578,6 +580,7 @@ export interface Model3dAttachment {
   sha256?: string;
   qmeshArchivePath?: string | null;
   savedViews?: Model3dSavedView[];
+  partColors?: Record<string, string>;
 }
 
 export type DrawingStatus = "official" | "draft";

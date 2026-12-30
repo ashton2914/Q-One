@@ -1566,7 +1566,7 @@ export const AnnotationsWorkspace = memo(function AnnotationsWorkspace({
         size="sm"
       >
         {pendingDuplicateIdPrompt && (
-          <div className="space-y-4">
+          <div className="space-y-4 px-5 py-4">
             <p className="text-xs leading-relaxed text-ink-primary">
               {t("annotations.duplicateIdModalDesc", {
                 count: pendingDuplicateIdPrompt.conflicts.length,

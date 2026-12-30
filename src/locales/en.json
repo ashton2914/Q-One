@@ -1586,5 +1586,19 @@
   "geometry.annotsetViewsTitle": "Annotset Views",
   "geometry.noAnnotsetViews": "No annotset views yet",
   "geometry.addFromModelViews": "Add from Model Views",
-  "geometry.annotsetViewsLockedHint": "Locked with this Annotset"
+  "geometry.annotsetViewsLockedHint": "Locked with this Annotset",
+  "drawings.officialVersionImmutableTooltip": "Official drawing versions cannot be renamed. Create a Draft copy first.",
+  "geometry.updateViewTitle": "Update Saved View",
+  "geometry.updateViewConfirm": "Overwrite saved view \"{name}\" with the current camera, visibility, section, and render mode?",
+  "geometry.setPartColor": "Set part color",
+  "geometry.clearPartColor": "Clear",
+  "geometry.stepViewBadge": "STEP",
+  "geometry.collapseAll": "Collapse all",
+  "geometry.isolateNode": "Isolate",
+  "geometry.theme_dark": "Obsidian",
+  "geometry.theme_slate": "Slate",
+  "geometry.theme_steel": "Steel",
+  "geometry.theme_midnight": "Midnight",
+  "geometry.theme_light": "Frost",
+  "geometry.theme_warm": "Sand"
 }

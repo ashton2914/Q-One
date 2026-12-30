@@ -1586,5 +1586,19 @@
   "geometry.annotsetViewsTitle": "Góc nhìn Annotset",
   "geometry.noAnnotsetViews": "Chưa có góc nhìn Annotset nào",
   "geometry.addFromModelViews": "Thêm từ góc nhìn mô hình",
-  "geometry.annotsetViewsLockedHint": "Đã khóa cùng Annotset này"
+  "geometry.annotsetViewsLockedHint": "Đã khóa cùng Annotset này",
+  "drawings.officialVersionImmutableTooltip": "Không thể đổi tên phiên bản bản vẽ chính thức. Hãy tạo bản nháp trước.",
+  "geometry.updateViewTitle": "Cập nhật góc nhìn đã lưu",
+  "geometry.updateViewConfirm": "Ghi đè góc nhìn \"{name}\" bằng camera, trạng thái hiển thị, mặt cắt và chế độ hiển thị hiện tại?",
+  "geometry.setPartColor": "Đặt màu chi tiết",
+  "geometry.clearPartColor": "Xóa",
+  "geometry.stepViewBadge": "STEP",
+  "geometry.collapseAll": "Thu gọn tất cả",
+  "geometry.isolateNode": "Chỉ hiển thị",
+  "geometry.theme_dark": "Đen sâu",
+  "geometry.theme_slate": "Đá phiến",
+  "geometry.theme_steel": "Thép",
+  "geometry.theme_midnight": "Nửa đêm",
+  "geometry.theme_light": "Sương trắng",
+  "geometry.theme_warm": "Cát ấm"
 }

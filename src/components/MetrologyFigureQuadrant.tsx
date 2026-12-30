@@ -1014,7 +1014,7 @@ export function MetrologyFigureQuadrant({
           title={t("metrology.pasteConflictTitle")}
           size="sm"
         >
-          <div className="space-y-3 text-xs text-ink-secondary">
+          <div className="space-y-3 px-5 py-4 text-xs text-ink-secondary">
             <p>{t("metrology.pasteConflictDescription")}</p>
             <div className="flex flex-wrap gap-1.5 rounded border border-border-subtle bg-surface-canvas p-2">
               {pendingPasteConflicts.conflicts.map((c, idx) => (

@@ -1586,5 +1586,19 @@
   "geometry.annotsetViewsTitle": "Annotset-Ansichten",
   "geometry.noAnnotsetViews": "Noch keine Annotset-Ansichten",
   "geometry.addFromModelViews": "Aus Modellansichten hinzufügen",
-  "geometry.annotsetViewsLockedHint": "Mit diesem Annotset gesperrt"
+  "geometry.annotsetViewsLockedHint": "Mit diesem Annotset gesperrt",
+  "drawings.officialVersionImmutableTooltip": "Offizielle Zeichnungsversionen können nicht umbenannt werden. Erstellen Sie zuerst eine Entwurfskopie.",
+  "geometry.updateViewTitle": "Gespeicherte Ansicht aktualisieren",
+  "geometry.updateViewConfirm": "Gespeicherte Ansicht „{name}“ mit der aktuellen Kamera, Sichtbarkeit, Schnittansicht und Darstellung überschreiben?",
+  "geometry.setPartColor": "Teilfarbe festlegen",
+  "geometry.clearPartColor": "Zurücksetzen",
+  "geometry.stepViewBadge": "STEP",
+  "geometry.collapseAll": "Alle einklappen",
+  "geometry.isolateNode": "Isolieren",
+  "geometry.theme_dark": "Obsidian",
+  "geometry.theme_slate": "Schiefer",
+  "geometry.theme_steel": "Stahl",
+  "geometry.theme_midnight": "Mitternacht",
+  "geometry.theme_light": "Frost",
+  "geometry.theme_warm": "Sand"
 }

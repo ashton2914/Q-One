@@ -1586,5 +1586,19 @@
   "geometry.annotsetViewsTitle": "Vistas de Annotset",
   "geometry.noAnnotsetViews": "Aún no hay vistas de Annotset",
   "geometry.addFromModelViews": "Añadir desde vistas del modelo",
-  "geometry.annotsetViewsLockedHint": "Bloqueado con este Annotset"
+  "geometry.annotsetViewsLockedHint": "Bloqueado con este Annotset",
+  "drawings.officialVersionImmutableTooltip": "Las versiones de planos oficiales no se pueden renombrar. Cree primero una copia borrador.",
+  "geometry.updateViewTitle": "Actualizar vista guardada",
+  "geometry.updateViewConfirm": "¿Sobrescribir la vista \"{name}\" con la cámara, visibilidad, sección y modo de renderizado actuales?",
+  "geometry.setPartColor": "Definir color de pieza",
+  "geometry.clearPartColor": "Limpiar",
+  "geometry.stepViewBadge": "STEP",
+  "geometry.collapseAll": "Contraer todo",
+  "geometry.isolateNode": "Aislar",
+  "geometry.theme_dark": "Obsidiana",
+  "geometry.theme_slate": "Pizarra",
+  "geometry.theme_steel": "Acero",
+  "geometry.theme_midnight": "Medianoche",
+  "geometry.theme_light": "Escarcha",
+  "geometry.theme_warm": "Arena"
 }

@@ -1586,5 +1586,19 @@
   "geometry.annotsetViewsTitle": "Vues Annotset",
   "geometry.noAnnotsetViews": "Aucune vue Annotset pour le moment",
   "geometry.addFromModelViews": "Ajouter depuis les vues du modèle",
-  "geometry.annotsetViewsLockedHint": "Verrouillé avec cet Annotset"
+  "geometry.annotsetViewsLockedHint": "Verrouillé avec cet Annotset",
+  "drawings.officialVersionImmutableTooltip": "Les versions de plans officiels ne peuvent pas être renommées. Créez d'abord une copie brouillon.",
+  "geometry.updateViewTitle": "Mettre à jour la vue enregistrée",
+  "geometry.updateViewConfirm": "Remplacer la vue « {name} » par la caméra, visibilité, coupe et mode d'affichage actuels ?",
+  "geometry.setPartColor": "Définir la couleur de la pièce",
+  "geometry.clearPartColor": "Effacer",
+  "geometry.stepViewBadge": "STEP",
+  "geometry.collapseAll": "Tout réduire",
+  "geometry.isolateNode": "Isoler",
+  "geometry.theme_dark": "Obsidienne",
+  "geometry.theme_slate": "Ardoise",
+  "geometry.theme_steel": "Acier",
+  "geometry.theme_midnight": "Minuit",
+  "geometry.theme_light": "Givre",
+  "geometry.theme_warm": "Sable"
 }
