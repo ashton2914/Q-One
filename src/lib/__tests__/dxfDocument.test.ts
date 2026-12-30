@@ -749,4 +749,183 @@ EOF
 
     await doc.destroy();
   });
+
+  it("parses LEADER (with arrowhead), ACAD_TABLE (*T block), HATCH (solid fill), and applies render transform matrix", async () => {
+    const richDxf = `\
+0
+SECTION
+2
+BLOCKS
+0
+BLOCK
+2
+*T1
+10
+0
+20
+0
+0
+LINE
+8
+0
+10
+0
+20
+0
+11
+40
+21
+0
+0
+LINE
+8
+0
+10
+0
+20
+10
+11
+40
+21
+10
+0
+ENDBLK
+0
+ENDSEC
+0
+SECTION
+2
+ENTITIES
+0
+LEADER
+8
+0
+71
+1
+40
+4.0
+10
+0
+20
+0
+10
+20
+20
+10
+30
+20
+0
+ACAD_TABLE
+8
+0
+2
+*T1
+10
+50
+20
+0
+0
+HATCH
+8
+0
+70
+1
+91
+1
+92
+1
+93
+4
+72
+1
+10
+10
+20
+10
+11
+20
+21
+10
+72
+1
+10
+20
+20
+11
+20
+21
+20
+72
+1
+10
+20
+20
+11
+10
+21
+20
+72
+1
+10
+10
+20
+20
+11
+10
+21
+10
+0
+ENDSEC
+0
+EOF
+`;
+    const bytes = new TextEncoder().encode(richDxf);
+    const parsed = parseDxfDocument(bytes);
+
+    // 1 LEADER polyline + 2 ACAD_TABLE lines
+    expect(parsed.commands.filter((c) => c.kind === "polyline").length).toBe(3);
+    // 1 LEADER arrowhead fill + 1 HATCH solid fill
+    expect(parsed.commands.filter((c) => c.kind === "fill").length).toBe(2);
+
+    const doc = createDxfDocumentHandle(bytes);
+    const page = await doc.getPage(1);
+    const vp = page.getViewport({ scale: 1 });
+    const mockCtx = {
+      save: vi.fn(),
+      restore: vi.fn(),
+      transform: vi.fn(),
+      fillRect: vi.fn(),
+      rect: vi.fn(),
+      clip: vi.fn(),
+      beginPath: vi.fn(),
+      moveTo: vi.fn(),
+      lineTo: vi.fn(),
+      closePath: vi.fn(),
+      arc: vi.fn(),
+      stroke: vi.fn(),
+      fill: vi.fn(),
+      translate: vi.fn(),
+      rotate: vi.fn(),
+      fillText: vi.fn(),
+      fillStyle: "",
+      strokeStyle: "",
+      lineCap: "",
+      lineJoin: "",
+      lineWidth: 1,
+      font: "",
+      textBaseline: "",
+    };
+
+    const task = page.render({
+      canvas: null,
+      canvasContext: mockCtx as unknown as CanvasRenderingContext2D,
+      viewport: vp,
+      transform: [2, 0, 0, 2, -100, -50],
+    });
+    await task.promise;
+    expect(mockCtx.transform).toHaveBeenCalledWith(2, 0, 0, 2, -100, -50);
+    expect(mockCtx.fill).toHaveBeenCalledWith("evenodd");
+    expect(mockCtx.stroke).toHaveBeenCalled();
+    await doc.destroy();
+  });
 });

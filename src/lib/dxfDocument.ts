@@ -79,6 +79,11 @@ export type DxfDrawCmd =
       closed: boolean;
     }
   | {
+      kind: "fill";
+      color: Rgb;
+      loops: Array<Array<[number, number]>>;
+    }
+  | {
       kind: "circle";
       color: Rgb;
       cx: number;
@@ -627,6 +632,236 @@ function collectEntities(
         }
         break;
       }
+      case "LEADER": {
+        const verts: Array<[number, number]> = [];
+        for (let i = 0; i < ent.pairs.length; i++) {
+          if (ent.pairs[i][0] === 10) {
+            const x = Number(ent.pairs[i][1]);
+            const y =
+              i + 1 < ent.pairs.length && ent.pairs[i + 1][0] === 20
+                ? Number(ent.pairs[i + 1][1])
+                : 0;
+            if (Number.isFinite(x) && Number.isFinite(y)) {
+              verts.push(affineApply(transform, x, y));
+            }
+          }
+        }
+        if (verts.length >= 2) {
+          out.push({ kind: "polyline", color, points: verts, closed: false });
+          const hasArrow = (firstNum(ent.pairs, 71) ?? 1) !== 0;
+          if (hasArrow) {
+            const [x0, y0] = verts[0];
+            const [x1, y1] = verts[1];
+            const dx = x1 - x0;
+            const dy = y1 - y0;
+            const segLen = Math.hypot(dx, dy);
+            if (segLen > 1e-4) {
+              const ux = dx / segLen;
+              const uy = dy / segLen;
+              const px = -uy;
+              const py = ux;
+              const scaleMag = Math.max(1e-6, Math.hypot(transform.a, transform.b));
+              const rawArrow = (firstNum(ent.pairs, 40) ?? 3.0) * scaleMag;
+              const arrowLen = Math.min(Math.max(0.5, rawArrow), segLen * 0.35);
+              const halfW = arrowLen * 0.28;
+              out.push({
+                kind: "fill",
+                color,
+                loops: [
+                  [
+                    [x0, y0],
+                    [x0 + ux * arrowLen + px * halfW, y0 + uy * arrowLen + py * halfW],
+                    [x0 + ux * arrowLen - px * halfW, y0 + uy * arrowLen - py * halfW],
+                  ],
+                ],
+              });
+            }
+          }
+        }
+        break;
+      }
+      case "ACAD_TABLE": {
+        const name = firstStr(ent.pairs, 2)?.toUpperCase();
+        const block = name ? blocks.get(name) : undefined;
+        if (block) {
+          const tx = firstNum(ent.pairs, 10) ?? 0;
+          const ty = firstNum(ent.pairs, 20) ?? 0;
+          const sx = firstNum(ent.pairs, 41) ?? 1;
+          const sy = firstNum(ent.pairs, 42) ?? 1;
+          const rot = firstNum(ent.pairs, 50) ?? 0;
+          const local = affineFromInsert(tx, ty, sx, sy, rot, block.baseX, block.baseY);
+          collectEntities(
+            block.entities,
+            layers,
+            blocks,
+            affineMul(transform, local),
+            color,
+            depth + 1,
+            out,
+          );
+        }
+        break;
+      }
+      case "HATCH": {
+        const isSolid = (firstNum(ent.pairs, 70) ?? 0) === 1;
+        const loops: Array<Array<[number, number]>> = [];
+        const pairs = ent.pairs;
+        let pIdx = 0;
+        while (pIdx < pairs.length && pairs[pIdx][0] !== 91) pIdx++;
+        if (pIdx < pairs.length) {
+          const numLoops = Math.max(0, Math.floor(Number(pairs[pIdx][1]) || 0));
+          pIdx++;
+          for (let l = 0; l < numLoops && pIdx < pairs.length; l++) {
+            while (pIdx < pairs.length && pairs[pIdx][0] !== 92) pIdx++;
+            if (pIdx >= pairs.length) break;
+            const pathFlags = Number.parseInt(pairs[pIdx][1], 10) || 0;
+            pIdx++;
+            const isPolylinePath = (pathFlags & 2) !== 0;
+            const pts: Array<[number, number]> = [];
+            if (isPolylinePath) {
+              while (pIdx < pairs.length && pairs[pIdx][0] !== 73 && pairs[pIdx][0] !== 93) pIdx++;
+              let isClosed = true;
+              while (pIdx < pairs.length && pairs[pIdx][0] !== 93 && pairs[pIdx][0] !== 92) {
+                if (pairs[pIdx][0] === 73) isClosed = (Number.parseInt(pairs[pIdx][1], 10) || 0) !== 0;
+                pIdx++;
+              }
+              if (pIdx < pairs.length && pairs[pIdx][0] === 93) {
+                const vCount = Math.max(0, Math.floor(Number(pairs[pIdx][1]) || 0));
+                pIdx++;
+                const verts: Array<{ x: number; y: number; bulge: number }> = [];
+                for (let v = 0; v < vCount && pIdx < pairs.length; v++) {
+                  while (pIdx < pairs.length && pairs[pIdx][0] !== 10 && pairs[pIdx][0] !== 92) pIdx++;
+                  if (pIdx >= pairs.length || pairs[pIdx][0] !== 10) break;
+                  const vx = Number(pairs[pIdx++][1]) || 0;
+                  const vy = pIdx < pairs.length && pairs[pIdx][0] === 20 ? Number(pairs[pIdx++][1]) || 0 : 0;
+                  let bulge = 0;
+                  if (pIdx < pairs.length && pairs[pIdx][0] === 42) bulge = Number(pairs[pIdx++][1]) || 0;
+                  verts.push({ x: vx, y: vy, bulge });
+                }
+                for (let v = 0; v < verts.length; v++) {
+                  const cur = verts[v];
+                  const next = verts[(v + 1) % verts.length];
+                  pts.push(affineApply(transform, cur.x, cur.y));
+                  if (Math.abs(cur.bulge) > 1e-4 && (isClosed || v + 1 < verts.length)) {
+                    const segs = 8;
+                    const dx = next.x - cur.x;
+                    const dy = next.y - cur.y;
+                    const chord = Math.hypot(dx, dy);
+                    if (chord > 1e-6) {
+                      const theta = 4 * Math.atan(cur.bulge);
+                      const radius = chord / (2 * Math.sin(Math.abs(theta) * 0.5));
+                      const sagitta = (cur.bulge * chord) * 0.5;
+                      const mx = (cur.x + next.x) * 0.5;
+                      const my = (cur.y + next.y) * 0.5;
+                      const nx = -dy / chord;
+                      const ny = dx / chord;
+                      const dist = radius - Math.abs(sagitta);
+                      const sign = cur.bulge >= 0 ? 1 : -1;
+                      const side = Math.abs(theta) <= Math.PI ? sign : -sign;
+                      const cx = mx + nx * side * dist;
+                      const cy = my + ny * side * dist;
+                      const a0 = Math.atan2(cur.y - cy, cur.x - cx);
+                      for (let s = 1; s < segs; s++) {
+                        const a = a0 + (theta * s) / segs;
+                        pts.push(affineApply(transform, cx + Math.cos(a) * radius, cy + Math.sin(a) * radius));
+                      }
+                    }
+                  }
+                }
+              }
+            } else {
+              while (pIdx < pairs.length && pairs[pIdx][0] !== 93 && pairs[pIdx][0] !== 92) pIdx++;
+              if (pIdx < pairs.length && pairs[pIdx][0] === 93) {
+                const eCount = Math.max(0, Math.floor(Number(pairs[pIdx][1]) || 0));
+                pIdx++;
+                for (let e = 0; e < eCount && pIdx < pairs.length; e++) {
+                  while (pIdx < pairs.length && pairs[pIdx][0] !== 72 && pairs[pIdx][0] !== 92) pIdx++;
+                  if (pIdx >= pairs.length || pairs[pIdx][0] !== 72) break;
+                  const edgeType = Number.parseInt(pairs[pIdx++][1], 10) || 0;
+                  if (edgeType === 1) {
+                    let x0 = 0, y0 = 0, x1 = 0, y1 = 0;
+                    while (pIdx < pairs.length && ![72, 92, 97, 98].includes(pairs[pIdx][0])) {
+                      const [ec, ev] = pairs[pIdx++];
+                      if (ec === 10) x0 = Number(ev) || 0;
+                      else if (ec === 20) y0 = Number(ev) || 0;
+                      else if (ec === 11) x1 = Number(ev) || 0;
+                      else if (ec === 21) y1 = Number(ev) || 0;
+                    }
+                    if (pts.length === 0) pts.push(affineApply(transform, x0, y0));
+                    pts.push(affineApply(transform, x1, y1));
+                  } else if (edgeType === 2) {
+                    let cx = 0, cy = 0, r = 0, a0 = 0, a1 = 360, ccw = 1;
+                    while (pIdx < pairs.length && ![72, 92, 97, 98].includes(pairs[pIdx][0])) {
+                      const [ec, ev] = pairs[pIdx++];
+                      if (ec === 10) cx = Number(ev) || 0;
+                      else if (ec === 20) cy = Number(ev) || 0;
+                      else if (ec === 40) r = Number(ev) || 0;
+                      else if (ec === 50) a0 = Number(ev) || 0;
+                      else if (ec === 51) a1 = Number(ev) || 0;
+                      else if (ec === 73) ccw = Number.parseInt(ev, 10) || 0;
+                    }
+                    if (r > 1e-6) {
+                      let sweep = ccw ? a1 - a0 : a0 - a1;
+                      while (sweep <= 0) sweep += 360;
+                      if (sweep > 360) sweep = 360;
+                      const segs = Math.max(8, Math.ceil((sweep / 360) * 24));
+                      for (let s = 0; s <= segs; s++) {
+                        const deg = ccw ? a0 + (sweep * s) / segs : a0 - (sweep * s) / segs;
+                        const rad = (deg * Math.PI) / 180;
+                        pts.push(affineApply(transform, cx + Math.cos(rad) * r, cy + Math.sin(rad) * r));
+                      }
+                    }
+                  } else if (edgeType === 3) {
+                    let cx = 0, cy = 0, mx = 1, my = 0, ratio = 1, a0 = 0, a1 = 360, ccw = 1;
+                    while (pIdx < pairs.length && ![72, 92, 97, 98].includes(pairs[pIdx][0])) {
+                      const [ec, ev] = pairs[pIdx++];
+                      if (ec === 10) cx = Number(ev) || 0;
+                      else if (ec === 20) cy = Number(ev) || 0;
+                      else if (ec === 11) mx = Number(ev) || 0;
+                      else if (ec === 21) my = Number(ev) || 0;
+                      else if (ec === 40) ratio = Number(ev) || 1;
+                      else if (ec === 50) a0 = Number(ev) || 0;
+                      else if (ec === 51) a1 = Number(ev) || 0;
+                      else if (ec === 73) ccw = Number.parseInt(ev, 10) || 0;
+                    }
+                    const maj = Math.hypot(mx, my);
+                    const min = maj * Math.abs(ratio);
+                    if (maj > 1e-6) {
+                      const rot = Math.atan2(my, mx);
+                      const cr = Math.cos(rot);
+                      const sr = Math.sin(rot);
+                      let sweep = ccw ? a1 - a0 : a0 - a1;
+                      while (sweep <= 0) sweep += 360;
+                      if (sweep > 360) sweep = 360;
+                      const segs = Math.max(8, Math.ceil((sweep / 360) * 24));
+                      for (let s = 0; s <= segs; s++) {
+                        const deg = ccw ? a0 + (sweep * s) / segs : a0 - (sweep * s) / segs;
+                        const rad = (deg * Math.PI) / 180;
+                        const lx = Math.cos(rad) * maj;
+                        const ly = Math.sin(rad) * min;
+                        pts.push(affineApply(transform, cx + lx * cr - ly * sr, cy + lx * sr + ly * cr));
+                      }
+                    }
+                  } else {
+                    while (pIdx < pairs.length && ![72, 92, 97, 98].includes(pairs[pIdx][0])) pIdx++;
+                  }
+                }
+              }
+            }
+            if (pts.length >= 2) loops.push(pts);
+          }
+        }
+        if (loops.length > 0) {
+          if (isSolid) {
+            out.push({ kind: "fill", color, loops });
+          } else {
+            for (const lp of loops) {
+              out.push({ kind: "polyline", color, points: lp, closed: true });
+            }
+          }
+        }
+        break;
+      }
       case "INSERT": {
         const name = firstStr(ent.pairs, 2)?.toUpperCase();
         const block = name ? blocks.get(name) : undefined;
@@ -757,6 +992,13 @@ function transformCommand(cmd: DxfDrawCmd, m: Affine2D): DxfDrawCmd {
       points: cmd.points.map(([x, y]) => affineApply(m, x, y)),
     };
   }
+  if (cmd.kind === "fill") {
+    return {
+      kind: "fill",
+      color: cmd.color,
+      loops: cmd.loops.map((lp) => lp.map(([x, y]) => affineApply(m, x, y))),
+    };
+  }
   if (cmd.kind === "circle") {
     const [cx, cy] = affineApply(m, cmd.cx, cmd.cy);
     const mag = Math.max(1e-6, Math.hypot(m.a, m.b));
@@ -803,6 +1045,10 @@ function computeCommandsBbox(
   for (const cmd of commands) {
     if (cmd.kind === "polyline") {
       for (const [x, y] of cmd.points) inc(x, y);
+    } else if (cmd.kind === "fill") {
+      for (const lp of cmd.loops) {
+        for (const [x, y] of lp) inc(x, y);
+      }
     } else if (cmd.kind === "circle") {
       inc(cmd.cx - cmd.r, cmd.cy - cmd.r);
       inc(cmd.cx + cmd.r, cmd.cy + cmd.r);
@@ -1048,6 +1294,24 @@ function commandIntersectsBounds(cmd: DxfDrawCmd, area: DxfBounds2D, tol = 1e-3)
       if (y < minY) minY = y;
       if (x > maxX) maxX = x;
       if (y > maxY) maxY = y;
+    }
+    return (
+      Number.isFinite(minX) &&
+      boundsIntersect({ minX, minY, maxX, maxY }, area, tol)
+    );
+  }
+  if (cmd.kind === "fill") {
+    let minX = Infinity;
+    let minY = Infinity;
+    let maxX = -Infinity;
+    let maxY = -Infinity;
+    for (const lp of cmd.loops) {
+      for (const [x, y] of lp) {
+        if (x < minX) minX = x;
+        if (y < minY) minY = y;
+        if (x > maxX) maxX = x;
+        if (y > maxY) maxY = y;
+      }
     }
     return (
       Number.isFinite(minX) &&
@@ -1496,6 +1760,18 @@ function drawDxfCommands(
       }
       if (cmd.closed) ctx.closePath();
       ctx.stroke();
+    } else if (cmd.kind === "fill") {
+      ctx.fillStyle = rgbCss(cmd.color);
+      ctx.beginPath();
+      for (const lp of cmd.loops) {
+        if (lp.length < 2) continue;
+        ctx.moveTo(mapX(lp[0][0]), mapY(lp[0][1]));
+        for (let i = 1; i < lp.length; i++) {
+          ctx.lineTo(mapX(lp[i][0]), mapY(lp[i][1]));
+        }
+        ctx.closePath();
+      }
+      ctx.fill("evenodd");
     } else if (cmd.kind === "circle") {
       ctx.strokeStyle = rgbCss(cmd.color);
       ctx.beginPath();
@@ -1560,9 +1836,11 @@ export function createDxfDocumentHandle(bytes: Uint8Array): PDFDocumentProxy {
       render({
         canvasContext,
         viewport,
+        transform,
       }: {
         canvasContext: CanvasRenderingContext2D;
         viewport: { width: number; height: number; scale: number };
+        transform?: number[];
       }) {
         const ctx = canvasContext;
         const vpScale = viewport.scale || 1;
@@ -1570,6 +1848,16 @@ export function createDxfDocumentHandle(bytes: Uint8Array): PDFDocumentProxy {
         const mapY = (y: number) => (dxfPage.pageHeight - (y * dxfPage.scale + dxfPage.offsetY)) * vpScale;
 
         ctx.save();
+        if (transform && transform.length === 6) {
+          ctx.transform(
+            transform[0],
+            transform[1],
+            transform[2],
+            transform[3],
+            transform[4],
+            transform[5],
+          );
+        }
         ctx.fillStyle = "#ffffff";
         ctx.fillRect(0, 0, viewport.width, viewport.height);
         ctx.beginPath();

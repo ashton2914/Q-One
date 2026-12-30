@@ -404,6 +404,8 @@ const PdfPageItem = memo(function PdfPageItem({
   const textLayerScaleRef = useRef<number>(0);
   const baseScaleRef = useRef<number>(0);
   const baseLineWeightKeyRef = useRef<string>("");
+  const basePdfDocRef = useRef<PDFDocumentProxy | null>(null);
+  const detailPdfDocRef = useRef<PDFDocumentProxy | null>(null);
   const detailTileRef = useRef<DetailTileRect | null>(null);
   const displayZoomRef = useRef<number>(displayZoom);
   displayZoomRef.current = displayZoom;
@@ -500,8 +502,19 @@ const PdfPageItem = memo(function PdfPageItem({
       Math.min(rawOverviewScale, overviewMaxSide, overviewMaxArea),
     );
     const lineWeightKey = getPdfDisplayCanvasRenderKey(displaySettings);
+    const docChanged = basePdfDocRef.current !== pdfDoc;
+    if (docChanged) {
+      if (detailCanvasRef.current) {
+        detailCanvasRef.current.style.opacity = "0";
+        detailCanvasRef.current.width = 0;
+        detailCanvasRef.current.height = 0;
+      }
+      detailTileRef.current = null;
+      detailPdfDocRef.current = null;
+    }
     // Avoid re-rendering overview layer once rendered at sufficient overview quality with matching line weights
     if (
+      !docChanged &&
       baseCanvas.width > 0 &&
       baseScaleRef.current > 0 &&
       Math.abs(baseScaleRef.current - targetBaseScale) < 0.05 &&
@@ -554,6 +567,7 @@ const PdfPageItem = memo(function PdfPageItem({
               targetCtx.drawImage(offscreen, 0, 0);
               baseScaleRef.current = targetBaseScale;
               baseLineWeightKeyRef.current = lineWeightKey;
+              basePdfDocRef.current = pdfDoc;
             }
           })
           .finally(() => {
@@ -648,6 +662,7 @@ const PdfPageItem = memo(function PdfPageItem({
     }
     const lineWeightKey = getPdfDisplayCanvasRenderKey(displaySettings);
     if (
+      detailPdfDocRef.current === pdfDoc &&
       existing &&
       existing.lineWeightKey === lineWeightKey &&
       Math.abs(existing.zoom - renderZoom) < 0.001 &&
@@ -746,6 +761,7 @@ const PdfPageItem = memo(function PdfPageItem({
             target.style.height = `${crop.height * ratio}px`;
             target.style.opacity = "1";
             detailTileRef.current = { ...crop, zoom: renderZoom, lineWeightKey };
+            detailPdfDocRef.current = pdfDoc;
           })
           .finally(() => {
             offscreen.width = 0;
