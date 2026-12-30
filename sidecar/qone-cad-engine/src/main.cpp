@@ -321,9 +321,15 @@ static void traverseLabel(
   ctx.shapeTool->GetShape(refLabel, shape);
 
   std::string nodeId = "n" + std::to_string(ctx.nextId++);
+  auto isInternalRefName = [](const std::string& s) {
+    return s.empty() || s.rfind("=>[", 0) == 0;
+  };
   std::string name = getLabelName(label, "");
-  if (name.empty()) {
-    name = getLabelName(refLabel, "Part_" + nodeId);
+  if (isInternalRefName(name)) {
+    name = getLabelName(refLabel, "");
+  }
+  if (isInternalRefName(name)) {
+    name = "Part_" + nodeId;
   }
   if (parentId.empty() &&
       (name.empty() || name.rfind("Open CASCADE STEP translator", 0) == 0) &&
@@ -362,24 +368,28 @@ static void traverseLabel(
       traverseLabel(ctx, components.Value(i), nodeId, worldLoc, nodeColor, hasColor);
     }
   } else if (!shape.IsNull()) {
-    NCollection_Sequence<TDF_Label> subShapes;
-    ctx.shapeTool->GetSubShapes(refLabel, subShapes);
-    if (subShapes.Length() > 1) {
-      node.isAssembly = true;
-      ctx.nodes.push_back(node);
-      for (int i = 1; i <= subShapes.Length(); ++i) {
-        traverseLabel(ctx, subShapes.Value(i), nodeId, worldLoc, nodeColor, hasColor);
-      }
-      return;
-    }
-
-    // Split multi-body compounds (solids + free shells) into individual tree parts
+    // Split multi-body compounds (solids + free shells + free faces) into individual tree parts.
+    // Note: Do NOT expand XCAFDoc_ShapeTool::GetSubShapes() here — in STEP files it holds
+    // styled face/edge metadata labels rather than a full geometric decomposition.
     std::vector<TopoDS_Shape> bodies;
     for (TopExp_Explorer exp(shape, TopAbs_SOLID); exp.More(); exp.Next()) {
       bodies.push_back(exp.Current());
     }
     for (TopExp_Explorer exp(shape, TopAbs_SHELL, TopAbs_SOLID); exp.More(); exp.Next()) {
       bodies.push_back(exp.Current());
+    }
+    if (!bodies.empty()) {
+      TopoDS_Compound freeFaces;
+      BRep_Builder freeBuilder;
+      freeBuilder.MakeCompound(freeFaces);
+      bool hasFreeFaces = false;
+      for (TopExp_Explorer exp(shape, TopAbs_FACE, TopAbs_SHELL); exp.More(); exp.Next()) {
+        freeBuilder.Add(freeFaces, exp.Current());
+        hasFreeFaces = true;
+      }
+      if (hasFreeFaces) {
+        bodies.push_back(freeFaces);
+      }
     }
 
     if (bodies.size() > 1) {
@@ -617,7 +627,7 @@ int main(int argc, char** argv) {
   }
 
   std::ostringstream hdr;
-  hdr << "{\"nodes\":[";
+  hdr << "{\"cacheVersion\":4,\"nodes\":[";
   for (size_t i = 0; i < ctx.nodes.size(); ++i) {
     const auto& n = ctx.nodes[i];
     if (i > 0) hdr << ",";
