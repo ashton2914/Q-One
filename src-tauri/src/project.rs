@@ -718,6 +718,9 @@ pub fn import_pdf(
             .map_err(|_| "Internal state lock poisoned.".to_string())?;
         guard.insert(drawing_id.clone(), pdf_bytes.clone());
     }
+    if let Ok(mut cache) = win_state.drawing_cache.lock() {
+        cache.remove(&drawing_id);
+    }
 
     Ok(ImportedPdfPayload {
         drawing_id,
@@ -1084,8 +1087,18 @@ pub fn save_project_inner(
         if let Ok(mut guard) = state.drawings.lock() {
             guard.clear();
         }
+        if let Ok(mut cache) = state.drawing_cache.lock() {
+            for id in snapshot.keys() {
+                cache.remove(id);
+            }
+        }
         if let Ok(mut guard) = state.assets.lock() {
             guard.clear();
+        }
+        if let Ok(mut cache) = state.asset_cache.lock() {
+            for id in assets_snapshot.keys() {
+                cache.remove(id);
+            }
         }
         if let Ok(mut guard) = state.dirty_model_paths.lock() {
             guard.clear();
@@ -2901,5 +2914,42 @@ mod tests {
                 .get(&format!("drafts/{}/src/part.py", cloned_from_saved.id)),
             Some(&b"box = Box(1, 2, 3)".to_vec())
         );
+    }
+
+    #[test]
+    fn save_project_evicts_replaced_drawing_from_lru_cache() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("replace_cache.qone");
+        let win_state = WindowProjectState::default();
+
+        let (proj, _) = sample_multi_drawing_project();
+        let drw_id = proj.drawings[0].id.clone();
+        let old_bytes = sample_pdf("old-version");
+        let new_bytes = sample_pdf("new-version");
+
+        {
+            let mut guard = win_state.drawings.lock().unwrap();
+            for d in &proj.drawings {
+                guard.insert(d.id.clone(), sample_pdf(&d.id));
+            }
+            guard.insert(drw_id.clone(), old_bytes.clone());
+        }
+        save_project_inner(&path, proj.clone(), &win_state).unwrap();
+
+        // Populate LRU cache from open_archive
+        let loaded_old = get_drawing_bytes_inner(&drw_id, &win_state).unwrap();
+        assert_eq!(loaded_old, old_bytes);
+
+        // Replace drawing bytes in dirty map and save
+        win_state
+            .drawings
+            .lock()
+            .unwrap()
+            .insert(drw_id.clone(), new_bytes.clone());
+        save_project_inner(&path, proj.clone(), &win_state).unwrap();
+
+        // Must return new_bytes, NOT stale old_bytes from drawing_cache
+        let loaded_new = get_drawing_bytes_inner(&drw_id, &win_state).unwrap();
+        assert_eq!(loaded_new, new_bytes);
     }
 }

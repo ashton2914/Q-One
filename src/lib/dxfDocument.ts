@@ -718,7 +718,7 @@ interface DxfHeaderInfo {
 interface DxfLayoutInfo {
   name: string;
   tabOrder: number;
-  blockRecordHandle?: string;
+  blockRecordHandles?: string[];
   limits?: DxfBounds2D;
   extents?: DxfBounds2D;
   paperWidth?: number;
@@ -1223,7 +1223,7 @@ export function parseDxfDocument(bytes: Uint8Array): ParsedDxfDocument {
             i++;
             let name = "";
             let tabOrder = 0;
-            let blockRecordHandle: string | undefined;
+            const blockRecordHandles: string[] = [];
             let paperWidth: number | undefined;
             let paperHeight: number | undefined;
             let paperUnits: number | undefined;
@@ -1255,7 +1255,7 @@ export function parseDxfDocument(bytes: Uint8Array): ParsedDxfDocument {
                 const n = Number.parseInt(v, 10);
                 if (Number.isFinite(n)) paperUnits = n;
               } else if (c === 330 && v) {
-                blockRecordHandle = v.toUpperCase();
+                blockRecordHandles.push(v.toUpperCase());
               }
             }
             const limits: DxfBounds2D | undefined =
@@ -1275,7 +1275,7 @@ export function parseDxfDocument(bytes: Uint8Array): ParsedDxfDocument {
             layouts.push({
               name,
               tabOrder,
-              blockRecordHandle,
+              blockRecordHandles,
               limits,
               extents,
               paperWidth,
@@ -1301,15 +1301,30 @@ export function parseDxfDocument(bytes: Uint8Array): ParsedDxfDocument {
     .filter((l) => l.name.toUpperCase() !== "MODEL" && l.tabOrder > 0)
     .sort((a, b) => a.tabOrder - b.tabOrder);
 
+  const resolvedBlocks: Array<string | undefined> = paperLayouts.map((layout, idx) => {
+    const handles = layout.blockRecordHandles ?? [];
+    for (const h of handles) {
+      const matched = blockRecords.get(h);
+      if (matched) return matched;
+    }
+    if (handles.length > 0) {
+      const last = handles[handles.length - 1];
+      const matched = blockRecords.get(last);
+      if (matched) return matched;
+    }
+    return idx === 0 && blocks.has("*PAPER_SPACE") ? "*PAPER_SPACE" : undefined;
+  });
+
+  const activeIdxCandidate = resolvedBlocks.findIndex((b) => b === "*PAPER_SPACE");
+  const activePaperLayoutIdx = activeIdxCandidate >= 0 ? activeIdxCandidate : 0;
+
   const usedPaperBlocks = new Set<string>();
   const sheetCandidates: Array<{ layout: DxfLayoutInfo; entities: DxfEntity[] }> = [];
 
   for (let idx = 0; idx < paperLayouts.length; idx++) {
     const layout = paperLayouts[idx];
     const layoutNameUpper = layout.name.toUpperCase();
-    const resolvedBlock =
-      (layout.blockRecordHandle ? blockRecords.get(layout.blockRecordHandle) : undefined) ??
-      (idx === 0 && blocks.has("*PAPER_SPACE") ? "*PAPER_SPACE" : undefined);
+    const resolvedBlock = resolvedBlocks[idx];
 
     const combined: DxfEntity[] = [];
     if (resolvedBlock) {
@@ -1320,7 +1335,7 @@ export function parseDxfDocument(bytes: Uint8Array): ParsedDxfDocument {
 
     for (const ent of paperEntities) {
       const entLayout = firstStr(ent.pairs, 410)?.toUpperCase();
-      if (entLayout ? entLayout === layoutNameUpper : idx === 0) {
+      if (entLayout ? entLayout === layoutNameUpper : idx === activePaperLayoutIdx) {
         combined.push(ent);
       }
     }

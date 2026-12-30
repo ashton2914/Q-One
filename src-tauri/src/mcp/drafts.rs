@@ -950,6 +950,10 @@ pub fn execute_draft_tool(
                     Err(_) => return Some(Err("Drawing cache lock poisoned.".to_string())),
                 };
                 guard.insert(drawing_id_out.clone(), pdf_bytes);
+                drop(guard);
+                if let Ok(mut cache) = ws.drawing_cache.lock() {
+                    cache.remove(&drawing_id_out);
+                }
             }
 
             drawing.archive_path = archive_path.clone();

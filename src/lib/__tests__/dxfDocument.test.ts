@@ -605,4 +605,148 @@ EOF
     await expect(doc.getPage(3)).rejects.toThrow();
     await doc.destroy();
   });
+
+  it("routes untagged paper-space ENTITIES (67=1) to the active *Paper_Space layout, not Sheet 1", async () => {
+    const dxf = `\
+0
+SECTION
+2
+HEADER
+9
+$INSUNITS
+70
+4
+0
+ENDSEC
+0
+SECTION
+2
+TABLES
+0
+BLOCK_RECORD
+5
+100
+2
+*Paper_Space0
+0
+BLOCK_RECORD
+5
+200
+2
+*Paper_Space
+0
+ENDSEC
+0
+SECTION
+2
+BLOCKS
+0
+BLOCK
+2
+*Paper_Space0
+10
+0
+20
+0
+0
+TEXT
+8
+0
+10
+20
+20
+20
+40
+5
+1
+ONLY_ON_SHEET_1
+0
+ENDBLK
+0
+BLOCK
+2
+*Paper_Space
+10
+0
+20
+0
+0
+ENDBLK
+0
+ENDSEC
+0
+SECTION
+2
+ENTITIES
+0
+TEXT
+8
+0
+67
+1
+10
+20
+20
+20
+40
+5
+1
+ONLY_ON_ACTIVE_SHEET_2
+0
+ENDSEC
+0
+SECTION
+2
+OBJECTS
+0
+LAYOUT
+330
+1A
+1
+Sheet1
+71
+1
+72
+1
+44
+420
+45
+297
+330
+100
+0
+LAYOUT
+330
+1A
+1
+Sheet2
+71
+2
+72
+1
+44
+420
+45
+297
+330
+200
+0
+ENDSEC
+0
+EOF
+`;
+    const bytes = new TextEncoder().encode(dxf);
+    const doc = createDxfDocumentHandle(bytes);
+    expect(doc.numPages).toBe(2);
+
+    const p1 = await doc.getPage(1);
+    const p1Text = (await p1.getTextContent()).items.map((it) => ("str" in it ? it.str : ""));
+    expect(p1Text).toEqual(["ONLY_ON_SHEET_1"]);
+
+    const p2 = await doc.getPage(2);
+    const p2Text = (await p2.getTextContent()).items.map((it) => ("str" in it ? it.str : ""));
+    expect(p2Text).toEqual(["ONLY_ON_ACTIVE_SHEET_2"]);
+
+    await doc.destroy();
+  });
 });
