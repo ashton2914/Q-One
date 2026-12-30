@@ -928,4 +928,65 @@ EOF
     expect(mockCtx.stroke).toHaveBeenCalled();
     await doc.destroy();
   });
+
+  it("parses IMAGEDEF + IMAGE + embedded 999 comment raster preview", () => {
+    const dxf = `\
+0
+SECTION
+2
+OBJECTS
+0
+IMAGEDEF
+5
+13E39
+1
+preview_img_1.png
+0
+ENDSEC
+0
+SECTION
+2
+ENTITIES
+0
+IMAGE
+8
+0
+10
+100
+20
+50
+11
+0.2
+21
+0
+12
+0
+22
+0.2
+13
+500
+23
+400
+340
+13E39
+0
+ENDSEC
+999
+QONE_EMBEDDED_IMAGE_START:preview_img_1.png:image/png
+999
+QONE_EMBEDDED_IMAGE_DATA:iVBORw0KGgo=
+999
+QONE_EMBEDDED_IMAGE_END
+0
+EOF
+`;
+    const parsed = parseDxfDocument(new TextEncoder().encode(dxf));
+    const images = parsed.commands.filter((c) => c.kind === "image");
+    expect(images).toHaveLength(1);
+    expect(images[0].dataUrl).toBe("data:image/png;base64,iVBORw0KGgo=");
+    expect(parsed.bbox.minX).toBeCloseTo(100, 1);
+    expect(parsed.bbox.minY).toBeCloseTo(50, 1);
+    expect(parsed.bbox.maxX).toBeCloseTo(200, 1);
+    expect(parsed.bbox.maxY).toBeCloseTo(130, 1);
+  });
 });

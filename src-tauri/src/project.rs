@@ -685,6 +685,173 @@ pub fn promote_draft_to_official(
     Ok(DraftMutationResult { project, drawing })
 }
 
+fn encode_base64_standard(bytes: &[u8]) -> String {
+    const TABLE: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+    let mut out = String::with_capacity(((bytes.len() + 2) / 3) * 4);
+    for chunk in bytes.chunks(3) {
+        let b0 = chunk[0] as u32;
+        let b1 = if chunk.len() > 1 { chunk[1] as u32 } else { 0 };
+        let b2 = if chunk.len() > 2 { chunk[2] as u32 } else { 0 };
+        let triple = (b0 << 16) | (b1 << 8) | b2;
+        out.push(TABLE[((triple >> 18) & 0x3f) as usize] as char);
+        out.push(TABLE[((triple >> 12) & 0x3f) as usize] as char);
+        if chunk.len() > 1 {
+            out.push(TABLE[((triple >> 6) & 0x3f) as usize] as char);
+        } else {
+            out.push('=');
+        }
+        if chunk.len() > 2 {
+            out.push(TABLE[(triple & 0x3f) as usize] as char);
+        } else {
+            out.push('=');
+        }
+    }
+    out
+}
+
+fn image_mime_for_path(path: &Path) -> Option<&'static str> {
+    match path
+        .extension()
+        .and_then(|e| e.to_str())
+        .map(|s| s.to_ascii_lowercase())
+        .as_deref()
+    {
+        Some("png") => Some("image/png"),
+        Some("jpg") | Some("jpeg") => Some("image/jpeg"),
+        Some("webp") => Some("image/webp"),
+        Some("gif") => Some("image/gif"),
+        Some("bmp") => Some("image/bmp"),
+        _ => None,
+    }
+}
+
+pub fn embed_dxf_sidecar_images(dxf_bytes: &[u8], dxf_path: &Path) -> Vec<u8> {
+    const MAX_IMAGE_BYTES: u64 = 20 * 1024 * 1024;
+    let dxf_dir = match dxf_path.parent() {
+        Some(p) if !p.as_os_str().is_empty() => p,
+        _ => Path::new("."),
+    };
+    let text = String::from_utf8_lossy(dxf_bytes);
+    if text.contains("QONE_EMBEDDED_IMAGE_START:") {
+        return dxf_bytes.to_vec();
+    }
+
+    let lines: Vec<&str> = text.split('\n').collect();
+    let mut image_refs: Vec<String> = Vec::new();
+    let mut seen: std::collections::HashSet<String> = std::collections::HashSet::new();
+    let mut i = 0;
+    while i + 1 < lines.len() {
+        let code = lines[i].trim();
+        let val = lines[i + 1].trim();
+        if code == "0" && val.eq_ignore_ascii_case("IMAGEDEF") {
+            i += 2;
+            while i + 1 < lines.len() {
+                let c = lines[i].trim();
+                let v = lines[i + 1].trim();
+                if c == "0" {
+                    break;
+                }
+                if c == "1" && !v.is_empty() {
+                    let key = v.to_ascii_lowercase();
+                    if seen.insert(key) {
+                        image_refs.push(v.to_string());
+                    }
+                }
+                i += 2;
+            }
+            continue;
+        }
+        i += 2;
+    }
+
+    if image_refs.is_empty() {
+        return dxf_bytes.to_vec();
+    }
+
+    let mut appendix = String::new();
+    for raw_ref in &image_refs {
+        let direct = dxf_dir.join(raw_ref);
+        let fallback_name = Path::new(raw_ref)
+            .file_name()
+            .and_then(|n| n.to_str())
+            .unwrap_or(raw_ref.as_str());
+        let resolved = if direct.is_file() {
+            direct
+        } else {
+            let alt = dxf_dir.join(fallback_name);
+            if alt.is_file() {
+                alt
+            } else {
+                continue;
+            }
+        };
+        let Some(mime) = image_mime_for_path(&resolved) else {
+            continue;
+        };
+        let Ok(meta) = fs::metadata(&resolved) else {
+            continue;
+        };
+        if meta.len() == 0 || meta.len() > MAX_IMAGE_BYTES {
+            continue;
+        }
+        let Ok(img_bytes) = fs::read(&resolved) else {
+            continue;
+        };
+        let basename_lower = resolved
+            .file_name()
+            .and_then(|n| n.to_str())
+            .unwrap_or(fallback_name)
+            .to_ascii_lowercase();
+        let b64 = encode_base64_standard(&img_bytes);
+        appendix.push_str(&format!(
+            "999\nQONE_EMBEDDED_IMAGE_START:{basename_lower}:{mime}\n"
+        ));
+        for chunk in b64.as_bytes().chunks(1000) {
+            if let Ok(s) = std::str::from_utf8(chunk) {
+                appendix.push_str("999\nQONE_EMBEDDED_IMAGE_DATA:");
+                appendix.push_str(s);
+                appendix.push('\n');
+            }
+        }
+        appendix.push_str("999\nQONE_EMBEDDED_IMAGE_END\n");
+    }
+
+    if appendix.is_empty() {
+        return dxf_bytes.to_vec();
+    }
+
+    // Insert standard 999 comment pairs right before the trailing 0\nEOF
+    let mut eof_byte_idx: Option<usize> = None;
+    let mut offset = 0usize;
+    let mut li = 0usize;
+    while li + 1 < lines.len() {
+        let l0 = lines[li];
+        let l1 = lines[li + 1];
+        if l0.trim() == "0" && l1.trim().eq_ignore_ascii_case("EOF") {
+            eof_byte_idx = Some(offset);
+        }
+        offset += l0.len() + 1;
+        li += 1;
+    }
+
+    let mut result = Vec::with_capacity(dxf_bytes.len() + appendix.len() + 1);
+    if let Some(idx) = eof_byte_idx {
+        result.extend_from_slice(&dxf_bytes[..idx]);
+        if !result.ends_with(b"\n") {
+            result.push(b'\n');
+        }
+        result.extend_from_slice(appendix.as_bytes());
+        result.extend_from_slice(&dxf_bytes[idx..]);
+    } else {
+        result.extend_from_slice(dxf_bytes);
+        if !result.ends_with(b"\n") {
+            result.push(b'\n');
+        }
+        result.extend_from_slice(appendix.as_bytes());
+    }
+    result
+}
+
 #[tauri::command]
 pub fn import_pdf(
     path: String,
@@ -695,9 +862,15 @@ pub fn import_pdf(
 ) -> Result<ImportedPdfPayload, String> {
     let win_state = state.window_state(&registry.owner_label_for(window.label()));
     let pdf_path = Path::new(&path);
-    let pdf_bytes = fs::read(pdf_path)
+    let raw_bytes = fs::read(pdf_path)
         .map_err(|e| format!("Failed to read 2D drawing '{}': {}", pdf_path.display(), e))?;
-    validate_2d_drawing_bytes(&pdf_bytes, &path)?;
+    validate_2d_drawing_bytes(&raw_bytes, &path)?;
+    let is_dxf = path.trim().to_ascii_lowercase().ends_with(".dxf");
+    let pdf_bytes = if is_dxf {
+        embed_dxf_sidecar_images(&raw_bytes, pdf_path)
+    } else {
+        raw_bytes
+    };
 
     let filename = pdf_path
         .file_name()
@@ -2951,5 +3124,27 @@ mod tests {
         // Must return new_bytes, NOT stale old_bytes from drawing_cache
         let loaded_new = get_drawing_bytes_inner(&drw_id, &win_state).unwrap();
         assert_eq!(loaded_new, new_bytes);
+    }
+
+    #[test]
+    fn embed_dxf_sidecar_images_inlines_imagedef_png_as_999_comments() {
+        let dir = tempfile::tempdir().unwrap();
+        let img_path = dir.path().join("preview_1.png");
+        let png_bytes = vec![0x89u8, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A, 1, 2, 3, 4];
+        std::fs::write(&img_path, &png_bytes).unwrap();
+
+        let dxf = b"0\nSECTION\n2\nOBJECTS\n0\nIMAGEDEF\n5\n10\n1\npreview_1.png\n0\nENDSEC\n0\nEOF\n";
+        let dxf_path = dir.path().join("sheet.dxf");
+        let embedded = embed_dxf_sidecar_images(dxf, &dxf_path);
+        assert!(validate_dxf_bytes(&embedded).is_ok());
+
+        let text = String::from_utf8(embedded).unwrap();
+        let start_idx = text
+            .find("999\nQONE_EMBEDDED_IMAGE_START:preview_1.png:image/png\n")
+            .expect("must contain embedded image start comment");
+        assert!(text.contains("999\nQONE_EMBEDDED_IMAGE_DATA:"));
+        assert!(text.contains("999\nQONE_EMBEDDED_IMAGE_END\n"));
+        let eof_idx = text.find("0\nEOF").expect("EOF must remain at end");
+        assert!(start_idx < eof_idx);
     }
 }

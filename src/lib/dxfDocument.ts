@@ -91,6 +91,18 @@ export type DxfDrawCmd =
       r: number;
     }
   | {
+      kind: "image";
+      x: number;
+      y: number;
+      ux: number;
+      uy: number;
+      vx: number;
+      vy: number;
+      pixelW: number;
+      pixelH: number;
+      dataUrl: string;
+    }
+  | {
       kind: "text";
       color: Rgb;
       x: number;
@@ -327,6 +339,8 @@ function collectEntities(
   parentColor: Rgb,
   depth: number,
   out: DxfDrawCmd[],
+  imageDefs: Map<string, string> = new Map(),
+  embeddedImages: Map<string, string> = new Map(),
 ) {
   if (depth > MAX_INSERT_DEPTH) return;
   let idx = 0;
@@ -680,6 +694,45 @@ function collectEntities(
         }
         break;
       }
+      case "IMAGE": {
+        const defHandle = firstStr(ent.pairs, 340)?.toUpperCase();
+        const rawFilename = defHandle ? imageDefs.get(defHandle) : undefined;
+        if (rawFilename) {
+          const normalized = rawFilename.replace(/\\/g, "/").toLowerCase();
+          const base = normalized.split("/").pop() ?? normalized;
+          const dataUrl = embeddedImages.get(normalized) ?? embeddedImages.get(base);
+          if (dataUrl) {
+            const ix = firstNum(ent.pairs, 10) ?? 0;
+            const iy = firstNum(ent.pairs, 20) ?? 0;
+            const iux = firstNum(ent.pairs, 11) ?? 1;
+            const iuy = firstNum(ent.pairs, 21) ?? 0;
+            const ivx = firstNum(ent.pairs, 12) ?? 0;
+            const ivy = firstNum(ent.pairs, 22) ?? 1;
+            const pixelW = firstNum(ent.pairs, 13) ?? 0;
+            const pixelH = firstNum(ent.pairs, 23) ?? 0;
+            if (pixelW > 0 && pixelH > 0) {
+              const [x, y] = affineApply(transform, ix, iy);
+              const ux = transform.a * iux + transform.c * iuy;
+              const uy = transform.b * iux + transform.d * iuy;
+              const vx = transform.a * ivx + transform.c * ivy;
+              const vy = transform.b * ivx + transform.d * ivy;
+              out.push({
+                kind: "image",
+                x,
+                y,
+                ux,
+                uy,
+                vx,
+                vy,
+                pixelW,
+                pixelH,
+                dataUrl,
+              });
+            }
+          }
+        }
+        break;
+      }
       case "ACAD_TABLE": {
         const name = firstStr(ent.pairs, 2)?.toUpperCase();
         const block = name ? blocks.get(name) : undefined;
@@ -698,6 +751,8 @@ function collectEntities(
             color,
             depth + 1,
             out,
+            imageDefs,
+            embeddedImages,
           );
         }
         break;
@@ -894,6 +949,8 @@ function collectEntities(
                 color,
                 depth + 1,
                 out,
+                imageDefs,
+                embeddedImages,
               );
             }
           }
@@ -904,7 +961,7 @@ function collectEntities(
         const blockName = firstStr(ent.pairs, 2)?.toUpperCase();
         const block = blockName ? blocks.get(blockName) : undefined;
         if (block) {
-          collectEntities(block.entities, layers, blocks, transform, color, depth + 1, out);
+          collectEntities(block.entities, layers, blocks, transform, color, depth + 1, out, imageDefs, embeddedImages);
           break;
         }
         const x = firstNum(ent.pairs, 11);
@@ -1010,6 +1067,21 @@ function transformCommand(cmd: DxfDrawCmd, m: Affine2D): DxfDrawCmd {
       r: cmd.r * mag,
     };
   }
+  if (cmd.kind === "image") {
+    const [x, y] = affineApply(m, cmd.x, cmd.y);
+    return {
+      kind: "image",
+      x,
+      y,
+      ux: m.a * cmd.ux + m.c * cmd.uy,
+      uy: m.b * cmd.ux + m.d * cmd.uy,
+      vx: m.a * cmd.vx + m.c * cmd.vy,
+      vy: m.b * cmd.vx + m.d * cmd.vy,
+      pixelW: cmd.pixelW,
+      pixelH: cmd.pixelH,
+      dataUrl: cmd.dataUrl,
+    };
+  }
   const [x, y] = affineApply(m, cmd.x, cmd.y);
   const dx = m.a * cmd.dirX + m.c * cmd.dirY;
   const dy = m.b * cmd.dirX + m.d * cmd.dirY;
@@ -1052,6 +1124,15 @@ function computeCommandsBbox(
     } else if (cmd.kind === "circle") {
       inc(cmd.cx - cmd.r, cmd.cy - cmd.r);
       inc(cmd.cx + cmd.r, cmd.cy + cmd.r);
+    } else if (cmd.kind === "image") {
+      const wX = cmd.ux * cmd.pixelW;
+      const wY = cmd.uy * cmd.pixelW;
+      const hX = cmd.vx * cmd.pixelH;
+      const hY = cmd.vy * cmd.pixelH;
+      inc(cmd.x, cmd.y);
+      inc(cmd.x + wX, cmd.y + wY);
+      inc(cmd.x + hX, cmd.y + hY);
+      inc(cmd.x + wX + hX, cmd.y + wY + hY);
     } else {
       inc(cmd.x, cmd.y);
       inc(cmd.x + cmd.text.length * cmd.height * 0.6, cmd.y + cmd.height);
@@ -1330,6 +1411,24 @@ function commandIntersectsBounds(cmd: DxfDrawCmd, area: DxfBounds2D, tol = 1e-3)
       tol,
     );
   }
+  if (cmd.kind === "image") {
+    const wX = cmd.ux * cmd.pixelW;
+    const wY = cmd.uy * cmd.pixelW;
+    const hX = cmd.vx * cmd.pixelH;
+    const hY = cmd.vy * cmd.pixelH;
+    const xs = [cmd.x, cmd.x + wX, cmd.x + hX, cmd.x + wX + hX];
+    const ys = [cmd.y, cmd.y + wY, cmd.y + hY, cmd.y + wY + hY];
+    return boundsIntersect(
+      {
+        minX: Math.min(...xs),
+        minY: Math.min(...ys),
+        maxX: Math.max(...xs),
+        maxY: Math.max(...ys),
+      },
+      area,
+      tol,
+    );
+  }
   return (
     cmd.x >= area.minX - tol &&
     cmd.x <= area.maxX + tol &&
@@ -1352,10 +1451,36 @@ export function parseDxfDocument(bytes: Uint8Array): ParsedDxfDocument {
   const header: DxfHeaderInfo = {};
   const layouts: DxfLayoutInfo[] = [];
   const blockRecords = new Map<string, string>();
+  const imageDefs = new Map<string, string>();
+  const embeddedImages = new Map<string, string>();
   const layers = new Map<string, LayerInfo>();
   const blocks = new Map<string, BlockDef>();
   const modelEntities: DxfEntity[] = [];
   const paperEntities: DxfEntity[] = [];
+
+  // Extract Q-One embedded sidecar images stored in standard DXF 999 comments
+  let embedName = "";
+  let embedMime = "";
+  let embedChunks: string[] = [];
+  for (const [c, v] of pairs) {
+    if (c !== 999) continue;
+    if (v.startsWith("QONE_EMBEDDED_IMAGE_START:")) {
+      const rest = v.slice("QONE_EMBEDDED_IMAGE_START:".length);
+      const sep = rest.indexOf(":");
+      if (sep > 0) {
+        embedName = rest.slice(0, sep).trim().toLowerCase();
+        embedMime = rest.slice(sep + 1).trim();
+        embedChunks = [];
+      }
+    } else if (v.startsWith("QONE_EMBEDDED_IMAGE_DATA:") && embedName) {
+      embedChunks.push(v.slice("QONE_EMBEDDED_IMAGE_DATA:".length));
+    } else if (v === "QONE_EMBEDDED_IMAGE_END" && embedName && embedMime) {
+      embeddedImages.set(embedName, `data:${embedMime};base64,${embedChunks.join("")}`);
+      embedName = "";
+      embedMime = "";
+      embedChunks = [];
+    }
+  }
 
   for (let i = 0; i < pairs.length; i++) {
     if (pairs[i][0] === 0 && pairs[i][1].toUpperCase() === "SECTION") {
@@ -1546,6 +1671,18 @@ export function parseDxfDocument(bytes: Uint8Array): ParsedDxfDocument {
               paperHeight,
               paperUnits,
             });
+          } else if (pairs[i][0] === 0 && pairs[i][1].toUpperCase() === "IMAGEDEF") {
+            i++;
+            let handle = "";
+            let filename = "";
+            while (i < pairs.length && pairs[i][0] !== 0) {
+              const [c, v] = pairs[i++];
+              if (c === 5 && v) handle = v.toUpperCase();
+              else if (c === 1 && v) filename = v;
+            }
+            if (handle && filename) {
+              imageDefs.set(handle, filename);
+            }
           } else {
             i++;
           }
@@ -1559,7 +1696,7 @@ export function parseDxfDocument(bytes: Uint8Array): ParsedDxfDocument {
   }
 
   const modelCommands: DxfDrawCmd[] = [];
-  collectEntities(modelEntities, layers, blocks, affineIdentity(), DEFAULT_INK, 0, modelCommands);
+  collectEntities(modelEntities, layers, blocks, affineIdentity(), DEFAULT_INK, 0, modelCommands, imageDefs, embeddedImages);
 
   const paperLayouts = layouts
     .filter((l) => l.name.toUpperCase() !== "MODEL" && l.tabOrder > 0)
@@ -1625,7 +1762,7 @@ export function parseDxfDocument(bytes: Uint8Array): ParsedDxfDocument {
   for (const { layout, entities: sheetEntities } of sheetCandidates) {
     const nonVpEntities = sheetEntities.filter((e) => e.kind !== "VIEWPORT");
     const sheetCommands: DxfDrawCmd[] = [];
-    collectEntities(nonVpEntities, layers, blocks, affineIdentity(), DEFAULT_INK, 0, sheetCommands);
+    collectEntities(nonVpEntities, layers, blocks, affineIdentity(), DEFAULT_INK, 0, sheetCommands, imageDefs, embeddedImages);
 
     const viewports: DxfViewportClip[] = [];
     if (modelCommands.length > 0) {
@@ -1748,8 +1885,33 @@ function drawDxfCommands(
   mapY: (y: number) => number,
   docScale: number,
   vpScale: number,
+  decodedImages?: Map<string, HTMLImageElement | null>,
 ) {
+  // Draw raster images first so vector lines, leaders, and text stay crisp on top
+  if (decodedImages && decodedImages.size > 0) {
+    for (const cmd of commands) {
+      if (cmd.kind !== "image") continue;
+      const img = decodedImages.get(cmd.dataUrl);
+      if (!img) continue;
+      const wX = cmd.ux * cmd.pixelW;
+      const wY = cmd.uy * cmd.pixelW;
+      const hX = cmd.vx * cmd.pixelH;
+      const hY = cmd.vy * cmd.pixelH;
+      // Canvas image (0,0) is top-left (DXF origin + V), (1,0) is top-right, (0,1) is bottom-left (DXF origin)
+      const tlX = mapX(cmd.x + hX);
+      const tlY = mapY(cmd.y + hY);
+      const trX = mapX(cmd.x + wX + hX);
+      const trY = mapY(cmd.y + wY + hY);
+      const blX = mapX(cmd.x);
+      const blY = mapY(cmd.y);
+      ctx.save();
+      ctx.transform(trX - tlX, trY - tlY, blX - tlX, blY - tlY, tlX, tlY);
+      ctx.drawImage(img, 0, 0, 1, 1);
+      ctx.restore();
+    }
+  }
   for (const cmd of commands) {
+    if (cmd.kind === "image") continue;
     if (cmd.kind === "polyline") {
       if (cmd.points.length < 2) continue;
       ctx.strokeStyle = rgbCss(cmd.color);
@@ -1800,6 +1962,23 @@ function drawDxfCommands(
  */
 export function createDxfDocumentHandle(bytes: Uint8Array): PDFDocumentProxy {
   const doc = parseDxfDocument(bytes);
+  const imageDecodeCache = new Map<string, Promise<HTMLImageElement | null>>();
+
+  const loadDecodedImage = (dataUrl: string): Promise<HTMLImageElement | null> => {
+    const existing = imageDecodeCache.get(dataUrl);
+    if (existing) return existing;
+    if (typeof Image === "undefined") {
+      return Promise.resolve(null);
+    }
+    const promise = new Promise<HTMLImageElement | null>((resolve) => {
+      const img = new Image();
+      img.onload = () => resolve(img);
+      img.onerror = () => resolve(null);
+      img.src = dataUrl;
+    });
+    imageDecodeCache.set(dataUrl, promise);
+    return promise;
+  };
 
   const pageHandles = doc.pages.map((dxfPage, pageIdx) => {
     const page = {
@@ -1847,45 +2026,76 @@ export function createDxfDocumentHandle(bytes: Uint8Array): PDFDocumentProxy {
         const mapX = (x: number) => (x * dxfPage.scale + dxfPage.offsetX) * vpScale;
         const mapY = (y: number) => (dxfPage.pageHeight - (y * dxfPage.scale + dxfPage.offsetY)) * vpScale;
 
-        ctx.save();
-        if (transform && transform.length === 6) {
-          ctx.transform(
-            transform[0],
-            transform[1],
-            transform[2],
-            transform[3],
-            transform[4],
-            transform[5],
-          );
-        }
-        ctx.fillStyle = "#ffffff";
-        ctx.fillRect(0, 0, viewport.width, viewport.height);
-        ctx.beginPath();
-        ctx.rect(0, 0, viewport.width, viewport.height);
-        ctx.clip();
-        ctx.lineCap = "round";
-        ctx.lineJoin = "round";
-        ctx.lineWidth = Math.max(0.6, 0.7 * vpScale);
-
-        for (const vpClip of dxfPage.viewports) {
-          const rx1 = mapX(vpClip.clipRect.minX);
-          const ry1 = mapY(vpClip.clipRect.maxY);
-          const rw = mapX(vpClip.clipRect.maxX) - rx1;
-          const rh = mapY(vpClip.clipRect.minY) - ry1;
+        const drawFrame = (decodedImages?: Map<string, HTMLImageElement | null>) => {
           ctx.save();
+          if (transform && transform.length === 6) {
+            ctx.transform(
+              transform[0],
+              transform[1],
+              transform[2],
+              transform[3],
+              transform[4],
+              transform[5],
+            );
+          }
+          ctx.fillStyle = "#ffffff";
+          ctx.fillRect(0, 0, viewport.width, viewport.height);
           ctx.beginPath();
-          ctx.rect(rx1, ry1, rw, rh);
+          ctx.rect(0, 0, viewport.width, viewport.height);
           ctx.clip();
-          drawDxfCommands(ctx, vpClip.commands, mapX, mapY, dxfPage.scale, vpScale);
+          ctx.lineCap = "round";
+          ctx.lineJoin = "round";
+          ctx.lineWidth = Math.max(0.6, 0.7 * vpScale);
+
+          for (const vpClip of dxfPage.viewports) {
+            const rx1 = mapX(vpClip.clipRect.minX);
+            const ry1 = mapY(vpClip.clipRect.maxY);
+            const rw = mapX(vpClip.clipRect.maxX) - rx1;
+            const rh = mapY(vpClip.clipRect.minY) - ry1;
+            ctx.save();
+            ctx.beginPath();
+            ctx.rect(rx1, ry1, rw, rh);
+            ctx.clip();
+            drawDxfCommands(ctx, vpClip.commands, mapX, mapY, dxfPage.scale, vpScale, decodedImages);
+            ctx.restore();
+          }
+
+          drawDxfCommands(ctx, dxfPage.commands, mapX, mapY, dxfPage.scale, vpScale, decodedImages);
+
           ctx.restore();
+        };
+
+        const imageUrls = new Set<string>();
+        for (const cmd of dxfPage.commands) {
+          if (cmd.kind === "image") imageUrls.add(cmd.dataUrl);
+        }
+        for (const vpClip of dxfPage.viewports) {
+          for (const cmd of vpClip.commands) {
+            if (cmd.kind === "image") imageUrls.add(cmd.dataUrl);
+          }
         }
 
-        drawDxfCommands(ctx, dxfPage.commands, mapX, mapY, dxfPage.scale, vpScale);
+        if (imageUrls.size === 0 || typeof Image === "undefined") {
+          drawFrame();
+          return {
+            promise: Promise.resolve(),
+            cancel() {},
+          };
+        }
 
-        ctx.restore();
+        let cancelled = false;
+        const promise = Promise.all(
+          [...imageUrls].map(async (url) => [url, await loadDecodedImage(url)] as const),
+        ).then((entries) => {
+          if (cancelled) return;
+          const decoded = new Map<string, HTMLImageElement | null>(entries);
+          drawFrame(decoded);
+        });
         return {
-          promise: Promise.resolve(),
-          cancel() {},
+          promise,
+          cancel() {
+            cancelled = true;
+          },
         };
       },
       async getTextContent() {
