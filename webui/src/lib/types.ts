@@ -110,12 +110,14 @@ export interface PartCapabilities {
   canManageAnnotsets: boolean;
   canManageMetrology: boolean;
   canManageMeasurements: boolean;
+  canManageSimulation?: boolean;
   canEditContents: boolean;
   canView: boolean;
   drawingRole?: ModuleAccessLevel;
   annotsetRole?: ModuleAccessLevel;
   metrologyRole?: ModuleAccessLevel;
   measurementRole?: ModuleAccessLevel;
+  simulationRole?: ModuleAccessLevel;
 }
 
 export type EffectivePartCaps = PartCapabilities;
@@ -140,6 +142,7 @@ export type PartGroupKey =
   | "part"
   | "drawing"
   | "annotset"
+  | "simulation"
   | "metrology"
   | "measurement";
 
@@ -209,7 +212,7 @@ export interface CollabMemberEntry {
 export interface MyCollabItem {
   projectId: string;
   projectName: string;
-  resourceKind: "annotset" | "mtd" | "measurement";
+  resourceKind: "annotset" | "mtd" | "measurement" | "simulation";
   resourceId: string;
   resourceName: string;
   partId: string | null;

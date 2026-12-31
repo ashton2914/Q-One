@@ -33,6 +33,7 @@ const SCOPE_LABELS: Record<PartGroupKey, string> = {
   part: "Part",
   drawing: "Drawing",
   annotset: "Annotset",
+  simulation: "Simulation",
   metrology: "Metrology",
   measurement: "Measurement",
 };
@@ -41,6 +42,7 @@ const PREREQ_SCOPES: Record<PartGroupKey, PartGroupKey[]> = {
   part: [],
   drawing: ["part"],
   annotset: ["part", "drawing"],
+  simulation: ["part", "drawing"],
   metrology: ["part", "drawing"],
   measurement: ["part", "drawing"],
 };
@@ -130,6 +132,7 @@ export function ProjectPartTreeView({
     part: false,
     drawing: false,
     annotset: false,
+    simulation: false,
     metrology: false,
     measurement: false,
   });
@@ -695,6 +698,10 @@ export function ProjectPartTreeView({
           : selectedCaps.canManageParts ||
               selectedCaps.drawingRole === "admin" ||
               selectedCaps.annotsetRole === "admin";
+      case "simulation":
+        return isTargetAdmin
+          ? selectedCaps.canManageParts
+          : selectedCaps.canManageParts || selectedCaps.simulationRole === "admin";
       case "metrology":
         return isTargetAdmin
           ? selectedCaps.canManageParts
@@ -1375,6 +1382,7 @@ export function ProjectPartTreeView({
                         "bg-surface-canvas/60",
                         renderScopeBox("annotset", "Annotset", 2, "bg-surface-panel/80"),
                       )}
+                      {renderScopeBox("simulation", "Simulation", 1, "bg-surface-canvas/60")}
                       {renderScopeBox("metrology", "Metrology", 1, "bg-surface-canvas/60")}
                       {renderScopeBox("measurement", "Measurement", 1, "bg-surface-canvas/60")}
                     </>,

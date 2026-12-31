@@ -23,7 +23,7 @@ export function ResourceCollabModal({
   open: boolean;
   client: QOneServerClient | null;
   projectId: string | null;
-  resourceKind: "annotset" | "mtd" | "measurement" | null;
+  resourceKind: "annotset" | "mtd" | "measurement" | "simulation" | null;
   resourceId: string | null;
   resourceName: string | null;
   onUpdated?: () => void;

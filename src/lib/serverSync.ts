@@ -57,11 +57,13 @@ export interface ServerPartCapabilities {
   canManageAnnotsets: boolean;
   canManageMetrology: boolean;
   canManageMeasurements: boolean;
+  canManageSimulation?: boolean;
   canEditContents: boolean;
   drawingRole?: ServerModuleAccessLevel;
   annotsetRole?: ServerModuleAccessLevel;
   metrologyRole?: ServerModuleAccessLevel;
   measurementRole?: ServerModuleAccessLevel;
+  simulationRole?: ServerModuleAccessLevel;
 }
 
 export type ServerResourceRole = "owner" | "contributor" | "other_owner";

@@ -684,7 +684,7 @@ export default function App() {
     Record<string, ServerResourceRole>
   >({});
   const [resourceCollabTarget, setResourceCollabTarget] = useState<{
-    resourceKind: "annotset" | "mtd" | "measurement";
+    resourceKind: "annotset" | "mtd" | "measurement" | "simulation";
     resourceId: string;
     resourceName: string;
     partId: string;
@@ -1646,11 +1646,13 @@ export default function App() {
         canManageAnnotsets: true,
         canManageMetrology: true,
         canManageMeasurements: true,
+        canManageSimulation: true,
         canEditContents: true,
         drawingRole: "admin",
         annotsetRole: "admin",
         metrologyRole: "admin",
         measurementRole: "admin",
+        simulationRole: "admin",
       };
     }
     if (remoteSession.projectSummary.isProjectAdmin) {
@@ -1661,11 +1663,13 @@ export default function App() {
         canManageAnnotsets: false,
         canManageMetrology: false,
         canManageMeasurements: false,
+        canManageSimulation: false,
         canEditContents: false,
         drawingRole: "none",
         annotsetRole: "none",
         metrologyRole: "none",
         measurementRole: "none",
+        simulationRole: "none",
       };
     }
     return null;
@@ -1675,9 +1679,10 @@ export default function App() {
   const canEditAnnotsets = !remoteSession || Boolean(activePartCaps?.canManageAnnotsets);
   const canEditMetrology = !remoteSession || Boolean(activePartCaps?.canManageMetrology);
   const canEditMeasurements = !remoteSession || Boolean(activePartCaps?.canManageMeasurements);
+  const canEditSimulation = !remoteSession || Boolean(activePartCaps?.canManageSimulation);
 
   const canCollaborateResource = useCallback(
-    (kind: "annotset" | "mtd" | "measurement"): boolean => {
+    (kind: "annotset" | "mtd" | "measurement" | "simulation"): boolean => {
       if (!remoteSession || !activePartId) return false;
       if (remoteSession.user.isServerAdmin || remoteSession.projectSummary.isProjectAdmin) {
         return true;
@@ -1686,6 +1691,7 @@ export default function App() {
       if (!caps) return false;
       if (kind === "annotset") return caps.canManageAnnotsets;
       if (kind === "mtd") return caps.canManageMetrology;
+      if (kind === "simulation") return Boolean(caps.canManageSimulation);
       return caps.canManageMeasurements;
     },
     [remoteSession, activePartId, remotePartCaps],
@@ -1693,7 +1699,7 @@ export default function App() {
 
   const canManageResourceLifecycle = useCallback(
     (
-      kind: "drawing" | "annotset" | "mtd" | "measurement",
+      kind: "drawing" | "annotset" | "mtd" | "measurement" | "simulation",
       resourceId: string,
     ): boolean => {
       if (!remoteSession) return true;
@@ -1706,7 +1712,9 @@ export default function App() {
             ? caps?.annotsetRole
             : kind === "mtd"
               ? caps?.metrologyRole
-              : caps?.measurementRole;
+              : kind === "simulation"
+                ? caps?.simulationRole
+                : caps?.measurementRole;
       if (partRole === "admin") return true;
       if (partRole !== "maintainer") return false;
       const resRole = remoteResourceRoles[`${kind}:${resourceId}`];
@@ -3057,6 +3065,23 @@ export default function App() {
             (ds?.drawingId ? resolveDrawingOwnerPartId(ds.drawingId) : null) ??
             currentActivePartId;
           return pid ? Boolean(partCaps[pid]?.canManageMeasurements) : false;
+        }
+        if (unitKey.startsWith("simulation:")) {
+          if (
+            resourceRoles[unitKey] === "contributor" ||
+            resourceRoles[unitKey] === "owner"
+          ) {
+            return true;
+          }
+          const simId = unitKey.slice("simulation:".length);
+          const syncedSim = lastSyncedUnitsRef.current[unitKey] as
+            | { partId?: string | null }
+            | undefined;
+          const ta =
+            (currentProject.toleranceAnalyses ?? []).find((t) => t.id === simId) ??
+            syncedSim;
+          const pid = ta?.partId ?? currentActivePartId;
+          return pid ? Boolean(partCaps[pid]?.canManageSimulation) : false;
         }
         if (unitKey.startsWith("asset:")) {
           return (
@@ -11525,6 +11550,7 @@ export default function App() {
                 isActive={
                   !isActiveModuleDetached && activeModule === "simulation"
                 }
+                readOnly={!canEditSimulation}
                 activePart={activePart}
                 parts={project.parts}
                 drawings={project.drawings}
