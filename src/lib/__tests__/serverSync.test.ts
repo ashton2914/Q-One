@@ -207,12 +207,12 @@ describe("serverClient & serverSync", () => {
     expect(isServerVersionSupported("1.3.1")).toBe(true);
     expect(isServerVersionSupported("1.3.9")).toBe(true);
     expect(isServerVersionSupported("1.3.2-beta.1")).toBe(true);
-    expect(isServerVersionSupported("1.2.0")).toBe(false);
     expect(isServerVersionSupported("0.1.0")).toBe(false);
     expect(isServerVersionSupported("0.2.0")).toBe(false);
     expect(isServerVersionSupported("0.3.0")).toBe(false);
     expect(isServerVersionSupported("1.0.0")).toBe(false);
     expect(isServerVersionSupported("1.1.0")).toBe(false);
+    expect(isServerVersionSupported("1.2.0")).toBe(false);
     expect(isServerVersionSupported("")).toBe(false);
 
     const serverIdSk = ed25519.utils.randomSecretKey();
