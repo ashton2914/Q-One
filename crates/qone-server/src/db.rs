@@ -151,16 +151,15 @@ impl Db {
                 can_view INTEGER NOT NULL DEFAULT 1
             );
 
-            INSERT OR IGNORE INTO role_presets (id, name, description, is_builtin, can_manage_parts, can_manage_drawings, can_manage_annotsets, can_manage_metrology, can_manage_measurements, can_manage_simulation, can_edit_contents, can_view)
+            INSERT OR IGNORE INTO role_presets (id, name, description, is_builtin, can_manage_parts, can_manage_drawings, can_manage_annotsets, can_manage_metrology, can_manage_measurements, can_edit_contents, can_view)
             VALUES
-                ('role_part_admin', 'Part Admin', 'Manage sub-parts, part ACLs, and all module lifecycles within scope', 1, 1, 1, 1, 1, 1, 1, 1, 1),
-                ('role_drawing_admin', 'Drawing Admin', 'Add, replace, and delete drawings within scope', 1, 0, 1, 0, 0, 0, 0, 1, 1),
-                ('role_annotset_admin', 'Annotset Admin', 'Create, lock/unlock, and delete annotation sets within scope', 1, 0, 0, 1, 0, 0, 0, 1, 1),
-                ('role_metrology_admin', 'Metrology Admin', 'Create, lock/unlock, and delete metrology designs within scope', 1, 0, 0, 0, 1, 0, 0, 1, 1),
-                ('role_measurement_admin', 'Measurement Admin', 'Create and delete measurement datasets within scope', 1, 0, 0, 0, 0, 1, 0, 1, 1),
-                ('role_simulation_admin', 'Simulation Admin', 'Create, edit, and delete simulation analyses within scope', 1, 0, 0, 0, 0, 0, 1, 1, 1),
-                ('role_engineer', 'Engineer', 'View and edit unlocked engineering contents within scope', 1, 0, 0, 0, 0, 0, 0, 1, 1),
-                ('role_viewer', 'Viewer', 'Read-only access within scope', 1, 0, 0, 0, 0, 0, 0, 0, 1);
+                ('role_part_admin', 'Part Admin', 'Manage sub-parts, part ACLs, and all module lifecycles within scope', 1, 1, 1, 1, 1, 1, 1, 1),
+                ('role_drawing_admin', 'Drawing Admin', 'Add, replace, and delete drawings within scope', 1, 0, 1, 0, 0, 0, 1, 1),
+                ('role_annotset_admin', 'Annotset Admin', 'Create, lock/unlock, and delete annotation sets within scope', 1, 0, 0, 1, 0, 0, 1, 1),
+                ('role_metrology_admin', 'Metrology Admin', 'Create, lock/unlock, and delete metrology designs within scope', 1, 0, 0, 0, 1, 0, 1, 1),
+                ('role_measurement_admin', 'Measurement Admin', 'Create and delete measurement datasets within scope', 1, 0, 0, 0, 0, 1, 1, 1),
+                ('role_engineer', 'Engineer', 'View and edit unlocked engineering contents within scope', 1, 0, 0, 0, 0, 0, 1, 1),
+                ('role_viewer', 'Viewer', 'Read-only access within scope', 1, 0, 0, 0, 0, 0, 0, 1);
 
             CREATE TABLE IF NOT EXISTS teams (
                 id TEXT PRIMARY KEY,
@@ -347,5 +346,69 @@ impl Db {
         )
         .map_err(|e| format!("Failed to backfill legacy project admins: {e}"))?;
         Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use tempfile::tempdir;
+
+    #[test]
+    fn migrates_legacy_role_presets_without_can_manage_simulation() {
+        let dir = tempdir().unwrap();
+        let db_path = dir.path().join("server.db");
+        {
+            let conn = Connection::open(&db_path).unwrap();
+            conn.execute_batch(
+                r#"
+                CREATE TABLE role_presets (
+                    id TEXT PRIMARY KEY,
+                    name TEXT NOT NULL UNIQUE,
+                    description TEXT NOT NULL DEFAULT '',
+                    is_builtin INTEGER NOT NULL DEFAULT 0,
+                    can_manage_parts INTEGER NOT NULL DEFAULT 0,
+                    can_manage_drawings INTEGER NOT NULL DEFAULT 0,
+                    can_manage_annotsets INTEGER NOT NULL DEFAULT 0,
+                    can_manage_metrology INTEGER NOT NULL DEFAULT 0,
+                    can_manage_measurements INTEGER NOT NULL DEFAULT 0,
+                    can_edit_contents INTEGER NOT NULL DEFAULT 0,
+                    can_view INTEGER NOT NULL DEFAULT 1
+                );
+                INSERT INTO role_presets (id, name, description, is_builtin, can_manage_parts, can_manage_drawings, can_manage_annotsets, can_manage_metrology, can_manage_measurements, can_edit_contents, can_view)
+                VALUES
+                    ('role_part_admin', 'Part Admin', 'Legacy part admin', 1, 1, 1, 1, 1, 1, 1, 1),
+                    ('role_viewer', 'Viewer', 'Legacy viewer', 1, 0, 0, 0, 0, 0, 0, 1);
+                "#,
+            )
+            .unwrap();
+        }
+
+        let db = Db::open(dir.path()).unwrap();
+        let conn = db.conn.lock().unwrap();
+        let part_admin_sim: i64 = conn
+            .query_row(
+                "SELECT can_manage_simulation FROM role_presets WHERE id = 'role_part_admin'",
+                [],
+                |r| r.get(0),
+            )
+            .unwrap();
+        let sim_admin_sim: i64 = conn
+            .query_row(
+                "SELECT can_manage_simulation FROM role_presets WHERE id = 'role_simulation_admin'",
+                [],
+                |r| r.get(0),
+            )
+            .unwrap();
+        let viewer_sim: i64 = conn
+            .query_row(
+                "SELECT can_manage_simulation FROM role_presets WHERE id = 'role_viewer'",
+                [],
+                |r| r.get(0),
+            )
+            .unwrap();
+        assert_eq!(part_admin_sim, 1);
+        assert_eq!(sim_admin_sim, 1);
+        assert_eq!(viewer_sim, 0);
     }
 }
