@@ -6,6 +6,7 @@ export interface MenuBarBreadcrumbInput {
   activeAnnotset: { name?: string | null } | null | undefined;
   activeMetrologyDesign: { name?: string | null } | null | undefined;
   activeMeasurementDataset: { name?: string | null } | null | undefined;
+  activeSimulationAnalysis?: { name?: string | null } | null | undefined;
 }
 
 export interface MenuBarBreadcrumb {
@@ -22,6 +23,7 @@ export function resolveMenuBarBreadcrumb({
   activeAnnotset,
   activeMetrologyDesign,
   activeMeasurementDataset,
+  activeSimulationAnalysis,
 }: MenuBarBreadcrumbInput): MenuBarBreadcrumb {
   switch (activeModule) {
     case "drawing": {
@@ -44,6 +46,11 @@ export function resolveMenuBarBreadcrumb({
     case "measurement":
       return {
         drawingLabel: activeMeasurementDataset?.name?.trim() || null,
+        reviewLabel: null,
+      };
+    case "simulation":
+      return {
+        drawingLabel: activeSimulationAnalysis?.name?.trim() || null,
         reviewLabel: null,
       };
     case "project":

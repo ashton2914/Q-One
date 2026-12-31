@@ -8,11 +8,13 @@ import type { MeasurementViewTab } from "./measurements";
 
 export type TabbedModule =
   | "drawing"
+  | "simulation"
   | "metrology"
   | "measurement";
 
 export const TABBED_MODULES: readonly TabbedModule[] = [
   "drawing",
+  "simulation",
   "metrology",
   "measurement",
 ] as const;
@@ -22,6 +24,7 @@ export function isTabbedModule(
 ): value is TabbedModule {
   return (
     value === "drawing" ||
+    value === "simulation" ||
     value === "metrology" ||
     value === "measurement"
   );
@@ -118,6 +121,9 @@ export interface WorkspaceTab {
   metrologySidebarView: "designs" | "detail";
   measurementDatasetId: string | null;
   measurementKindTab: MeasurementViewTab;
+  simulationAnalysisId?: string | null;
+  simulationCaseId?: string | null;
+  simulationSidebarView?: "studies" | "cases";
   detachedWindowLabel?: string | null;
   viewport?: WorkspaceTabViewport;
 }
@@ -153,6 +159,9 @@ export function createWorkspaceTab(
     metrologySidebarView: seed?.metrologySidebarView ?? "designs",
     measurementDatasetId: seed?.measurementDatasetId ?? null,
     measurementKindTab: seed?.measurementKindTab ?? "dimensions",
+    simulationAnalysisId: seed?.simulationAnalysisId ?? null,
+    simulationCaseId: seed?.simulationCaseId ?? null,
+    simulationSidebarView: seed?.simulationSidebarView ?? "studies",
     detachedWindowLabel: seed?.detachedWindowLabel ?? null,
     viewport: seed?.viewport ? cloneTabViewport(seed.viewport) : undefined,
   };
@@ -162,16 +171,19 @@ export function createInitialTabsState(
   seed?: Partial<Omit<WorkspaceTab, "id" | "module">>,
 ): { tabsByModule: TabsByModule; activeTabIdByModule: ActiveTabIdByModule } {
   const drawingTab = createWorkspaceTab("drawing", seed);
+  const simulationTab = createWorkspaceTab("simulation", seed);
   const metrologyTab = createWorkspaceTab("metrology", seed);
   const measurementTab = createWorkspaceTab("measurement", seed);
   return {
     tabsByModule: {
       drawing: [drawingTab],
+      simulation: [simulationTab],
       metrology: [metrologyTab],
       measurement: [measurementTab],
     },
     activeTabIdByModule: {
       drawing: drawingTab.id,
+      simulation: simulationTab.id,
       metrology: metrologyTab.id,
       measurement: measurementTab.id,
     },
@@ -275,6 +287,15 @@ export function formatWorkspaceTabTitle(
       tooltip: `${drawingLabel} · ${annotsetName} · P${tab.currentPage}`,
     };
   }
+  if (tab.module === "simulation") {
+    const analysis = tab.simulationAnalysisId
+      ? (project.toleranceAnalyses ?? []).find((a) => a.id === tab.simulationAnalysisId)
+      : null;
+    return {
+      title: analysis?.name?.trim() || fallbackModuleLabel,
+      subtitle: analysis ? "TA" : undefined,
+    };
+  }
   if (tab.module === "metrology") {
     const design = tab.metrologyDesignId
       ? (project.metrologyDesigns ?? []).find((d) => d.id === tab.metrologyDesignId)
@@ -375,16 +396,19 @@ export function restorePersistedTabsState(params: {
 
   const validPartIds = new Set(project.parts.map((p) => p.id));
   const validDrawings = new Map(project.drawings.map((d) => [d.id, d]));
+  const validSimIds = new Set((project.toleranceAnalyses ?? []).map((a) => a.id));
   const validMtdIds = new Set((project.metrologyDesigns ?? []).map((d) => d.id));
   const validMeasIds = new Set((project.measurements ?? []).map((m) => m.id));
 
   const nextTabsByModule: TabsByModule = {
     drawing: [],
+    simulation: [],
     metrology: [],
     measurement: [],
   };
   const nextActiveTabIdByModule: ActiveTabIdByModule = {
     drawing: fallback.activeTabIdByModule.drawing,
+    simulation: fallback.activeTabIdByModule.simulation,
     metrology: fallback.activeTabIdByModule.metrology,
     measurement: fallback.activeTabIdByModule.measurement,
   };
@@ -417,6 +441,11 @@ export function restorePersistedTabsState(params: {
         (drawing.annotsets ?? []).some((a) => a.id === raw.annotsetId)
           ? raw.annotsetId
           : (drawing?.latestAnnotsetId ?? drawing?.annotsets?.[0]?.id ?? null);
+      const simulationAnalysisId =
+        typeof raw.simulationAnalysisId === "string" &&
+        validSimIds.has(raw.simulationAnalysisId)
+          ? raw.simulationAnalysisId
+          : null;
       const metrologyDesignId =
         typeof raw.metrologyDesignId === "string" &&
         validMtdIds.has(raw.metrologyDesignId)
@@ -477,6 +506,15 @@ export function restorePersistedTabsState(params: {
           typeof raw.measurementKindTab === "string" && raw.measurementKindTab
             ? raw.measurementKindTab
             : "dimensions",
+        simulationAnalysisId,
+        simulationCaseId:
+          typeof raw.simulationCaseId === "string"
+            ? raw.simulationCaseId
+            : null,
+        simulationSidebarView:
+          raw.simulationSidebarView === "cases" && simulationAnalysisId
+            ? "cases"
+            : "studies",
         detachedWindowLabel: null,
         viewport: raw.viewport ? cloneTabViewport(raw.viewport) : undefined,
       });

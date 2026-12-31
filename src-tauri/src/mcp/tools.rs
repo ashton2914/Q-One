@@ -1665,6 +1665,7 @@ mod tests {
             measurements: vec![],
             assets: vec![],
             metrology_designs: vec![],
+            tolerance_analyses: vec![],
             workspace_state: None,
         }
     }

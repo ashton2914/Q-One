@@ -14,12 +14,14 @@ const KIND_LABELS: Record<MyCollabItem["resourceKind"], string> = {
   annotset: "Annotset",
   mtd: "Metrology",
   measurement: "Measurement",
+  simulation: "Simulation",
 };
 
-const KIND_TONES: Record<MyCollabItem["resourceKind"], "blue" | "amber" | "emerald"> = {
+const KIND_TONES: Record<MyCollabItem["resourceKind"], "neutral" | "blue" | "amber" | "emerald"> = {
   annotset: "blue",
   mtd: "amber",
   measurement: "emerald",
+  simulation: "neutral",
 };
 
 interface PendingRemove {

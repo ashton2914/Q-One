@@ -248,6 +248,7 @@ async fn e2ee_server_full_lifecycle_rbac_occ_ws_and_encrypted_mode() {
         measurements: vec![],
         assets: vec![],
         metrology_designs: vec![],
+        tolerance_analyses: vec![],
         workspace_state: None,
     };
     let mut drw_map = HashMap::new();

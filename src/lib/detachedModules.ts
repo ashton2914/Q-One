@@ -5,12 +5,14 @@ import type { WorkspaceTab } from "./workspaceTabs";
 export type DetachableModule =
   | "project"
   | "drawing"
+  | "simulation"
   | "metrology"
   | "measurement";
 
 export const DETACHABLE_MODULES: readonly DetachableModule[] = [
   "project",
   "drawing",
+  "simulation",
   "metrology",
   "measurement",
 ] as const;
@@ -75,6 +77,12 @@ export interface ModuleSyncStatePayload {
   activeMetrologyDesignId: string | null;
   activeMetrologyTab: "design" | "verify" | "analyze";
   activeMetrologyDimensionId: string | null;
+  activeSimulationAnalysisId?: string | null;
+  partWindowLocate?: {
+    drawingId: string;
+    annotsetId: string;
+    dimensionId: string;
+  } | null;
 }
 
 export type ModuleSyncPatchPayload =

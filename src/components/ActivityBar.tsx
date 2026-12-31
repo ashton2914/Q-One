@@ -6,6 +6,7 @@ import {
   Minimize2,
   Network,
   Ruler,
+  Sigma,
 } from "lucide-react";
 import type { ActiveModule } from "../types/project";
 import { useI18n } from "../contexts/I18nContext";
@@ -74,6 +75,12 @@ export function ActivityBar({
       id: "drawing",
       label: t("activity.drawing"),
       icon: FileText,
+    },
+    {
+      id: "simulation",
+      label: t("activity.simulation"),
+      shortLabel: t("activity.simulationShort"),
+      icon: Sigma,
     },
     {
       id: "metrology",

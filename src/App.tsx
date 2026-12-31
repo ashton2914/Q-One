@@ -42,6 +42,11 @@ import {
 import { GridSidebar } from "./components/GridSidebar";
 import { MeasurementWorkspace } from "./components/MeasurementWorkspace";
 import { MetrologyWorkspace } from "./components/MetrologyWorkspace";
+import { SimulationWorkspace } from "./components/SimulationWorkspace";
+import {
+  createToleranceAnalysis,
+  duplicateToleranceAnalysis,
+} from "./lib/toleranceAnalysis";
 import { MenuBar } from "./components/MenuBar";
 import { PagesSidebar } from "./components/PagesSidebar";
 import { SidebarResizeHandle } from "./components/ui";
@@ -447,11 +452,13 @@ import type {
   PointGroupCalibration,
   ProjectData,
   ProjectWorkspaceState,
+  ToleranceAnalysis,
 } from "./types/project";
 
 const EMPTY_POINT_GROUPS: PointGroup[] = [];
 const EMPTY_MEASUREMENTS: MeasurementDataset[] = [];
 const EMPTY_METROLOGY_DESIGNS: MetrologyDesign[] = [];
+const EMPTY_TOLERANCE_ANALYSES: ToleranceAnalysis[] = [];
 
 interface StatusMessage {
   kind: "info" | "error";
@@ -486,6 +493,12 @@ export default function App() {
     [openPartWindows],
   );
   const partWindowInitializedRef = useRef(false);
+  const pendingPartWindowLocateRef = useRef<
+    Record<
+      string,
+      { drawingId: string; annotsetId: string; dimensionId: string }
+    >
+  >({});
   const windowBoundsCacheRef = useRef<
     Record<string, PersistedWindowBoundsPayload>
   >({});
@@ -613,6 +626,9 @@ export default function App() {
   const [activeMetrologyDesignId, setActiveMetrologyDesignId] = useState<
     string | null
   >(null);
+  const [activeSimulationAnalysisId, setActiveSimulationAnalysisId] = useState<
+    string | null
+  >(null);
   const [activeMetrologySubModule, setActiveMetrologySubModule] =
     useState<MetrologySubModule>("design");
   const [activeMetrologyDimensionId, setActiveMetrologyDimensionId] = useState<
@@ -668,7 +684,7 @@ export default function App() {
     Record<string, ServerResourceRole>
   >({});
   const [resourceCollabTarget, setResourceCollabTarget] = useState<{
-    resourceKind: "annotset" | "mtd" | "measurement";
+    resourceKind: "annotset" | "mtd" | "measurement" | "simulation";
     resourceId: string;
     resourceName: string;
     partId: string;
@@ -1630,11 +1646,13 @@ export default function App() {
         canManageAnnotsets: true,
         canManageMetrology: true,
         canManageMeasurements: true,
+        canManageSimulation: true,
         canEditContents: true,
         drawingRole: "admin",
         annotsetRole: "admin",
         metrologyRole: "admin",
         measurementRole: "admin",
+        simulationRole: "admin",
       };
     }
     if (remoteSession.projectSummary.isProjectAdmin) {
@@ -1645,11 +1663,13 @@ export default function App() {
         canManageAnnotsets: false,
         canManageMetrology: false,
         canManageMeasurements: false,
+        canManageSimulation: false,
         canEditContents: false,
         drawingRole: "none",
         annotsetRole: "none",
         metrologyRole: "none",
         measurementRole: "none",
+        simulationRole: "none",
       };
     }
     return null;
@@ -1659,9 +1679,10 @@ export default function App() {
   const canEditAnnotsets = !remoteSession || Boolean(activePartCaps?.canManageAnnotsets);
   const canEditMetrology = !remoteSession || Boolean(activePartCaps?.canManageMetrology);
   const canEditMeasurements = !remoteSession || Boolean(activePartCaps?.canManageMeasurements);
+  const canEditSimulation = !remoteSession || Boolean(activePartCaps?.canManageSimulation);
 
   const canCollaborateResource = useCallback(
-    (kind: "annotset" | "mtd" | "measurement"): boolean => {
+    (kind: "annotset" | "mtd" | "measurement" | "simulation"): boolean => {
       if (!remoteSession || !activePartId) return false;
       if (remoteSession.user.isServerAdmin || remoteSession.projectSummary.isProjectAdmin) {
         return true;
@@ -1670,6 +1691,7 @@ export default function App() {
       if (!caps) return false;
       if (kind === "annotset") return caps.canManageAnnotsets;
       if (kind === "mtd") return caps.canManageMetrology;
+      if (kind === "simulation") return Boolean(caps.canManageSimulation);
       return caps.canManageMeasurements;
     },
     [remoteSession, activePartId, remotePartCaps],
@@ -1677,7 +1699,7 @@ export default function App() {
 
   const canManageResourceLifecycle = useCallback(
     (
-      kind: "drawing" | "annotset" | "mtd" | "measurement",
+      kind: "drawing" | "annotset" | "mtd" | "measurement" | "simulation",
       resourceId: string,
     ): boolean => {
       if (!remoteSession) return true;
@@ -1690,7 +1712,9 @@ export default function App() {
             ? caps?.annotsetRole
             : kind === "mtd"
               ? caps?.metrologyRole
-              : caps?.measurementRole;
+              : kind === "simulation"
+                ? caps?.simulationRole
+                : caps?.measurementRole;
       if (partRole === "admin") return true;
       if (partRole !== "maintainer") return false;
       const resRole = remoteResourceRoles[`${kind}:${resourceId}`];
@@ -1771,6 +1795,15 @@ export default function App() {
     );
   }, [project?.metrologyDesigns, activeMetrologyDesignId]);
 
+  const activeSimulationAnalysis = useMemo(() => {
+    if (!activeSimulationAnalysisId) return null;
+    return (
+      (project?.toleranceAnalyses ?? EMPTY_TOLERANCE_ANALYSES).find(
+        (a) => a.id === activeSimulationAnalysisId,
+      ) ?? null
+    );
+  }, [project?.toleranceAnalyses, activeSimulationAnalysisId]);
+
   const activeMeasurementDataset = useMemo(() => {
     if (!activeMeasurementDatasetId) return null;
     return (
@@ -1846,6 +1879,7 @@ export default function App() {
         activeAnnotset,
         activeMetrologyDesign,
         activeMeasurementDataset,
+        activeSimulationAnalysis,
       }),
     [
       activeModule,
@@ -1853,6 +1887,7 @@ export default function App() {
       activeAnnotset,
       activeMetrologyDesign,
       activeMeasurementDataset,
+      activeSimulationAnalysis,
     ],
   );
 
@@ -2131,6 +2166,7 @@ export default function App() {
     setActiveMetrologyDesignId(null);
     setActiveMetrologySubModule("design");
     setActiveMetrologyDimensionId(null);
+    setActiveSimulationAnalysisId(null);
     setIsDirty(false);
     setActiveModule("project");
     showStatus("info", t("app.statusCreatedProject"));
@@ -2272,6 +2308,17 @@ export default function App() {
           ? ws.activeMetrologyDesignId
           : (normalized.metrologyDesigns ?? []).find(
               (d) => d.partId === initialPartId,
+            )?.id ?? null,
+      );
+      const validTaIds = new Set(
+        (normalized.toleranceAnalyses ?? []).map((a) => a.id),
+      );
+      setActiveSimulationAnalysisId(
+        ws?.activeSimulationAnalysisId &&
+          validTaIds.has(ws.activeSimulationAnalysisId)
+          ? ws.activeSimulationAnalysisId
+          : (normalized.toleranceAnalyses ?? []).find(
+              (a) => a.partId === initialPartId,
             )?.id ?? null,
       );
       const rawSub = ws?.activeMetrologySubModule as string | undefined;
@@ -2773,6 +2820,7 @@ export default function App() {
           activeMetrologySubModule,
           activeMetrologyDimensionId,
           metrologySidebarView,
+          activeSimulationAnalysisId,
         };
         const snapshot: ProjectData = {
           ...project,
@@ -3018,6 +3066,23 @@ export default function App() {
             currentActivePartId;
           return pid ? Boolean(partCaps[pid]?.canManageMeasurements) : false;
         }
+        if (unitKey.startsWith("simulation:")) {
+          if (
+            resourceRoles[unitKey] === "contributor" ||
+            resourceRoles[unitKey] === "owner"
+          ) {
+            return true;
+          }
+          const simId = unitKey.slice("simulation:".length);
+          const syncedSim = lastSyncedUnitsRef.current[unitKey] as
+            | { partId?: string | null }
+            | undefined;
+          const ta =
+            (currentProject.toleranceAnalyses ?? []).find((t) => t.id === simId) ??
+            syncedSim;
+          const pid = ta?.partId ?? currentActivePartId;
+          return pid ? Boolean(partCaps[pid]?.canManageSimulation) : false;
+        }
         if (unitKey.startsWith("asset:")) {
           return (
             Object.values(partCaps).some((c) => c.canEditContents) ||
@@ -3223,6 +3288,7 @@ export default function App() {
         activeMetrologySubModule,
         activeMetrologyDimensionId,
         metrologySidebarView,
+        activeSimulationAnalysisId,
         multiWindow: {
           hostBounds: bounds.host ?? null,
           tabsByModule: serializedTabsByModule,
@@ -3251,6 +3317,7 @@ export default function App() {
       activeMetrologySubModule,
       activeMetrologyDimensionId,
       metrologySidebarView,
+      activeSimulationAnalysisId,
     ],
   );
 
@@ -3700,6 +3767,7 @@ export default function App() {
     setActiveMetrologyDesignId(null);
     setActiveMetrologySubModule("design");
     setActiveMetrologyDimensionId(null);
+    setActiveSimulationAnalysisId(null);
     setIsDirty(false);
     showStatus("info", t("app.statusProjectClosed"));
   }, [project, remoteSession, buildCurrentWorkspaceState, confirmDiscardIfDirty, showStatus, t]);
@@ -9392,6 +9460,98 @@ export default function App() {
       jumpToModuleTarget,
     ],
   );
+  const locateDimensionInDrawingTab = useCallback(
+    async (drawingId: string, annotsetId: string, dimensionId: string) => {
+      const existing = findMatchingTabForJump(
+        tabsByModuleRef.current.drawing,
+        { drawingId, annotsetId },
+        activeTabIdByModuleRef.current.drawing,
+      );
+      if (!existing) {
+        const ownerPart = project?.parts.find((p) =>
+          p.drawingIds.includes(drawingId),
+        );
+        const newTab = createWorkspaceTab("drawing", {
+          partId: ownerPart?.id ?? activePartId,
+          drawingId,
+          annotsetId,
+          drawingSidebarView: "dimensions",
+          drawingAnnotsetMode: "annotation",
+        });
+        setTabsByModule((prev) => ({
+          ...prev,
+          drawing: addWorkspaceTab(
+            prev.drawing,
+            newTab,
+            activeTabIdByModuleRef.current.drawing,
+          ),
+        }));
+        setActiveTabIdByModule((prev) => ({
+          ...prev,
+          drawing: newTab.id,
+        }));
+      }
+      await handleMeasurementLocateInDrawing(drawingId, annotsetId, dimensionId);
+    },
+    [project?.parts, activePartId, handleMeasurementLocateInDrawing],
+  );
+
+  const handleSimulationLocateInDrawing = useCallback(
+    async (
+      partId: string,
+      drawingId: string,
+      annotsetId: string,
+      dimensionId: string,
+    ) => {
+      if (!partId || partId === activePartId || isPartWindow) {
+        await locateDimensionInDrawingTab(drawingId, annotsetId, dimensionId);
+        return;
+      }
+      const existingLabel = openPartWindowsRef.current[partId];
+      if (existingLabel) {
+        void focusWindowByLabel(existingLabel);
+        void relayWindowMessage(existingLabel, MODULE_SYNC_STATE_EVENT, {
+          ...buildSyncSnapshotRef.current(),
+          partWindowLocate: { drawingId, annotsetId, dimensionId },
+        });
+        return;
+      }
+      const targetPart = project?.parts.find((p) => p.id === partId);
+      pendingPartWindowLocateRef.current[partId] = {
+        drawingId,
+        annotsetId,
+        dimensionId,
+      };
+      try {
+        const label = await openPartWindow({
+          partId,
+          projectName: windowTitleLabel,
+          partName: targetPart?.name.trim() || t("app.untitledPart"),
+        });
+        if (label) {
+          setOpenPartWindows((prev) => ({ ...prev, [partId]: label }));
+        } else {
+          delete pendingPartWindowLocateRef.current[partId];
+          await locateDimensionInDrawingTab(drawingId, annotsetId, dimensionId);
+        }
+      } catch (err) {
+        delete pendingPartWindowLocateRef.current[partId];
+        showStatus(
+          "error",
+          err instanceof Error ? err.message : String(err),
+        );
+      }
+    },
+    [
+      activePartId,
+      isPartWindow,
+      locateDimensionInDrawingTab,
+      project?.parts,
+      showStatus,
+      t,
+    ],
+  );
+
   const handleMeasurementLocateInAnnotations = useCallback(
     async (drawingId: string, revisionId: string, dimensionId: string) => {
       const locateReq = { id: dimensionId, key: Date.now() };
@@ -9597,6 +9757,8 @@ export default function App() {
           return t("activity.project");
         case "drawing":
           return t("activity.drawing");
+        case "simulation":
+          return t("activity.simulation");
         case "metrology":
           return t("activity.metrology");
         case "measurement":
@@ -9804,10 +9966,18 @@ export default function App() {
                   ? prev
                   : { ...prev, [reqTabId]: childLabel },
               );
+              const pendingLoc =
+                pendingPartWindowLocateRef.current[reqTabId] ?? null;
+              if (pendingLoc) {
+                delete pendingPartWindowLocateRef.current[reqTabId];
+              }
               void relayWindowMessage(
                 childLabel,
                 MODULE_SYNC_STATE_EVENT,
-                snapshot,
+                {
+                  ...snapshot,
+                  ...(pendingLoc ? { partWindowLocate: pendingLoc } : {}),
+                },
               );
               return;
             }
@@ -10245,6 +10415,16 @@ export default function App() {
                 measurementDatasetId: firstMeasId,
                 measurementKindTab: "dimensions",
               });
+              if (payload.partWindowLocate) {
+                const loc = payload.partWindowLocate;
+                window.setTimeout(() => {
+                  void locateDimensionInDrawingTab(
+                    loc.drawingId,
+                    loc.annotsetId,
+                    loc.dimensionId,
+                  );
+                }, 0);
+              }
               return;
             }
             lastSyncedProjectRef.current = payload.project ?? null;
@@ -10254,6 +10434,14 @@ export default function App() {
               isDirty: payload.isDirty,
               isProjectEncrypted: payload.isProjectEncrypted,
             });
+            if (payload.partWindowLocate) {
+              const loc = payload.partWindowLocate;
+              void locateDimensionInDrawingTab(
+                loc.drawingId,
+                loc.annotsetId,
+                loc.dimensionId,
+              );
+            }
           },
         );
         if (disposed) {
@@ -10507,6 +10695,7 @@ export default function App() {
                 metrologySidebarView,
                 measurementDatasetId: activeMeasurementDatasetId,
                 measurementKindTab,
+                simulationAnalysisId: activeSimulationAnalysisId,
               }
             : t,
         ),
@@ -10532,6 +10721,7 @@ export default function App() {
     metrologySidebarView,
     activeMeasurementDatasetId,
     measurementKindTab,
+    activeSimulationAnalysisId,
   ]);
 
   const saveCurrentTabViewport = useCallback(
@@ -10659,6 +10849,9 @@ export default function App() {
       setActiveMetrologySubModule(tab.metrologySubModule);
       setActiveMetrologyDimensionId(tab.metrologyDimensionId);
       setMetrologySidebarView(tab.metrologySidebarView ?? "designs");
+      if (tab.module === "simulation") {
+        setActiveSimulationAnalysisId(tab.simulationAnalysisId ?? null);
+      }
       setActiveMeasurementDatasetId(tab.measurementDatasetId);
       setMeasurementKindTab(tab.measurementKindTab);
     },
@@ -10706,6 +10899,7 @@ export default function App() {
       metrologySubModule: activeMetrologySubModule,
       measurementDatasetId: activeMeasurementDatasetId,
       measurementKindTab,
+      simulationAnalysisId: activeSimulationAnalysisId,
       viewport: freshViewport,
     });
     tabViewportMapRef.current[newTab.id] = freshViewport;
@@ -10736,6 +10930,7 @@ export default function App() {
     activeMetrologySubModule,
     activeMeasurementDatasetId,
     measurementKindTab,
+    activeSimulationAnalysisId,
     saveCurrentTabViewport,
     applyTabViewState,
     restoreTabViewport,
@@ -11342,6 +11537,110 @@ export default function App() {
                   onViewportChange={handleProjectViewportChange}
                 />
               )}
+            </div>
+
+            <div
+              className={
+                !isActiveModuleDetached && activeModule === "simulation"
+                  ? "flex min-h-0 min-w-0 flex-1"
+                  : "hidden"
+              }
+            >
+              <SimulationWorkspace
+                isActive={
+                  !isActiveModuleDetached && activeModule === "simulation"
+                }
+                readOnly={!canEditSimulation}
+                activePart={activePart}
+                parts={project.parts}
+                drawings={project.drawings}
+                dimensions={project.dimensions}
+                pointGroups={project.pointGroups ?? EMPTY_POINT_GROUPS}
+                datasets={project.measurements ?? EMPTY_MEASUREMENTS}
+                analyses={project.toleranceAnalyses ?? EMPTY_TOLERANCE_ANALYSES}
+                activeAnalysisId={activeSimulationAnalysisId}
+                onSelectAnalysis={setActiveSimulationAnalysisId}
+                onCreateAnalysis={(name) => {
+                  if (!activePart) return;
+                  let createdId: string | null = null;
+                  setProject((prev) => {
+                    if (!prev) return prev;
+                    const existing = prev.toleranceAnalyses ?? [];
+                    const created = createToleranceAnalysis(
+                      activePart.id,
+                      existing,
+                      name,
+                    );
+                    createdId = created.id;
+                    return {
+                      ...prev,
+                      toleranceAnalyses: [...existing, created],
+                    };
+                  });
+                  if (createdId) setActiveSimulationAnalysisId(createdId);
+                  markDirty();
+                }}
+                onUpdateAnalysis={(updated) => {
+                  setProject((prev) => {
+                    if (!prev) return prev;
+                    const list = prev.toleranceAnalyses ?? [];
+                    return {
+                      ...prev,
+                      toleranceAnalyses: list.map((a) =>
+                        a.id === updated.id ? updated : a,
+                      ),
+                    };
+                  });
+                  markDirty();
+                }}
+                onDuplicateAnalysis={(analysisId) => {
+                  let createdId: string | null = null;
+                  setProject((prev) => {
+                    if (!prev) return prev;
+                    const list = prev.toleranceAnalyses ?? [];
+                    const src = list.find((a) => a.id === analysisId);
+                    if (!src) return prev;
+                    const dup = duplicateToleranceAnalysis(src, list);
+                    createdId = dup.id;
+                    return {
+                      ...prev,
+                      toleranceAnalyses: [...list, dup],
+                    };
+                  });
+                  if (createdId) setActiveSimulationAnalysisId(createdId);
+                  markDirty();
+                }}
+                onDeleteAnalysis={(analysisId) => {
+                  setProject((prev) => {
+                    if (!prev) return prev;
+                    const list = prev.toleranceAnalyses ?? [];
+                    return {
+                      ...prev,
+                      toleranceAnalyses: list.filter(
+                        (a) => a.id !== analysisId,
+                      ),
+                    };
+                  });
+                  setActiveSimulationAnalysisId((cur) =>
+                    cur === analysisId ? null : cur,
+                  );
+                  markDirty();
+                }}
+                onGoToProject={handleGoToProject}
+                onLocateDimensionInDrawing={(
+                  partId,
+                  drawingId,
+                  annotsetId,
+                  dimensionId,
+                ) => {
+                  void handleSimulationLocateInDrawing(
+                    partId,
+                    drawingId,
+                    annotsetId,
+                    dimensionId,
+                  );
+                }}
+              />
             </div>
 
             <div

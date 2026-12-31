@@ -146,19 +146,21 @@ impl Db {
                 can_manage_annotsets INTEGER NOT NULL DEFAULT 0,
                 can_manage_metrology INTEGER NOT NULL DEFAULT 0,
                 can_manage_measurements INTEGER NOT NULL DEFAULT 0,
+                can_manage_simulation INTEGER NOT NULL DEFAULT 0,
                 can_edit_contents INTEGER NOT NULL DEFAULT 0,
                 can_view INTEGER NOT NULL DEFAULT 1
             );
 
-            INSERT OR IGNORE INTO role_presets (id, name, description, is_builtin, can_manage_parts, can_manage_drawings, can_manage_annotsets, can_manage_metrology, can_manage_measurements, can_edit_contents, can_view)
+            INSERT OR IGNORE INTO role_presets (id, name, description, is_builtin, can_manage_parts, can_manage_drawings, can_manage_annotsets, can_manage_metrology, can_manage_measurements, can_manage_simulation, can_edit_contents, can_view)
             VALUES
-                ('role_part_admin', 'Part Admin', 'Manage sub-parts, part ACLs, and all module lifecycles within scope', 1, 1, 1, 1, 1, 1, 1, 1),
-                ('role_drawing_admin', 'Drawing Admin', 'Add, replace, and delete drawings within scope', 1, 0, 1, 0, 0, 0, 1, 1),
-                ('role_annotset_admin', 'Annotset Admin', 'Create, lock/unlock, and delete annotation sets within scope', 1, 0, 0, 1, 0, 0, 1, 1),
-                ('role_metrology_admin', 'Metrology Admin', 'Create, lock/unlock, and delete metrology designs within scope', 1, 0, 0, 0, 1, 0, 1, 1),
-                ('role_measurement_admin', 'Measurement Admin', 'Create and delete measurement datasets within scope', 1, 0, 0, 0, 0, 1, 1, 1),
-                ('role_engineer', 'Engineer', 'View and edit unlocked engineering contents within scope', 1, 0, 0, 0, 0, 0, 1, 1),
-                ('role_viewer', 'Viewer', 'Read-only access within scope', 1, 0, 0, 0, 0, 0, 0, 1);
+                ('role_part_admin', 'Part Admin', 'Manage sub-parts, part ACLs, and all module lifecycles within scope', 1, 1, 1, 1, 1, 1, 1, 1, 1),
+                ('role_drawing_admin', 'Drawing Admin', 'Add, replace, and delete drawings within scope', 1, 0, 1, 0, 0, 0, 0, 1, 1),
+                ('role_annotset_admin', 'Annotset Admin', 'Create, lock/unlock, and delete annotation sets within scope', 1, 0, 0, 1, 0, 0, 0, 1, 1),
+                ('role_metrology_admin', 'Metrology Admin', 'Create, lock/unlock, and delete metrology designs within scope', 1, 0, 0, 0, 1, 0, 0, 1, 1),
+                ('role_measurement_admin', 'Measurement Admin', 'Create and delete measurement datasets within scope', 1, 0, 0, 0, 0, 1, 0, 1, 1),
+                ('role_simulation_admin', 'Simulation Admin', 'Create, edit, and delete simulation analyses within scope', 1, 0, 0, 0, 0, 0, 1, 1, 1),
+                ('role_engineer', 'Engineer', 'View and edit unlocked engineering contents within scope', 1, 0, 0, 0, 0, 0, 0, 1, 1),
+                ('role_viewer', 'Viewer', 'Read-only access within scope', 1, 0, 0, 0, 0, 0, 0, 0, 1);
 
             CREATE TABLE IF NOT EXISTS teams (
                 id TEXT PRIMARY KEY,
@@ -227,6 +229,18 @@ impl Db {
         );
         let _ = conn.execute(
             "ALTER TABLE part_group_members ADD COLUMN role_level TEXT NOT NULL DEFAULT 'admin'",
+            [],
+        );
+        let _ = conn.execute(
+            "ALTER TABLE role_presets ADD COLUMN can_manage_simulation INTEGER NOT NULL DEFAULT 0",
+            [],
+        );
+        let _ = conn.execute(
+            "UPDATE role_presets SET can_manage_simulation = 1 WHERE id = 'role_part_admin'",
+            [],
+        );
+        let _ = conn.execute(
+            "INSERT OR IGNORE INTO role_presets (id, name, description, is_builtin, can_manage_parts, can_manage_drawings, can_manage_annotsets, can_manage_metrology, can_manage_measurements, can_manage_simulation, can_edit_contents, can_view) VALUES ('role_simulation_admin', 'Simulation Admin', 'Create, edit, and delete simulation analyses within scope', 1, 0, 0, 0, 0, 0, 1, 1, 1)",
             [],
         );
         let has_legacy_part_groups: bool = conn

@@ -7,10 +7,11 @@ use serde::{Deserialize, Serialize};
 use std::collections::{HashMap, HashSet};
 use uuid::Uuid;
 
-pub const PART_GROUP_KEYS: [&str; 5] = [
+pub const PART_GROUP_KEYS: [&str; 6] = [
     "part",
     "drawing",
     "annotset",
+    "simulation",
     "metrology",
     "measurement",
 ];
@@ -68,11 +69,13 @@ pub struct PartCapabilities {
     pub can_manage_annotsets: bool,
     pub can_manage_metrology: bool,
     pub can_manage_measurements: bool,
+    pub can_manage_simulation: bool,
     pub can_edit_contents: bool,
     pub drawing_role: ModuleAccessLevel,
     pub annotset_role: ModuleAccessLevel,
     pub metrology_role: ModuleAccessLevel,
     pub measurement_role: ModuleAccessLevel,
+    pub simulation_role: ModuleAccessLevel,
 }
 
 pub type EffectivePartCaps = PartCapabilities;
@@ -86,11 +89,13 @@ impl PartCapabilities {
             can_manage_annotsets: true,
             can_manage_metrology: true,
             can_manage_measurements: true,
+            can_manage_simulation: true,
             can_edit_contents: true,
             drawing_role: ModuleAccessLevel::Admin,
             annotset_role: ModuleAccessLevel::Admin,
             metrology_role: ModuleAccessLevel::Admin,
             measurement_role: ModuleAccessLevel::Admin,
+            simulation_role: ModuleAccessLevel::Admin,
         }
     }
 
@@ -1708,6 +1713,15 @@ pub fn can_manage_scope_role(
                     || caps.measurement_role == ModuleAccessLevel::Admin
             }
         }
+        "simulation" => {
+            if is_target_admin {
+                is_project_admin || caps.can_manage_parts
+            } else {
+                is_project_admin
+                    || caps.can_manage_parts
+                    || caps.simulation_role == ModuleAccessLevel::Admin
+            }
+        }
         _ => false,
     }
 }
@@ -1719,6 +1733,7 @@ pub fn can_manage_any_scope(is_project_admin: bool, caps: &PartCapabilities) -> 
         || caps.annotset_role == ModuleAccessLevel::Admin
         || caps.metrology_role == ModuleAccessLevel::Admin
         || caps.measurement_role == ModuleAccessLevel::Admin
+        || caps.simulation_role == ModuleAccessLevel::Admin
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -2052,12 +2067,14 @@ pub fn resolve_part_caps_by_parents(
         let annotset_role = max_module_role("annotset").max(drawing_role);
         let metrology_role = max_module_role("metrology").max(effective_part_role);
         let measurement_role = max_module_role("measurement").max(effective_part_role);
+        let simulation_role = max_module_role("simulation").max(effective_part_role);
 
         let can_view = effective_part_role >= ModuleAccessLevel::Access
             || drawing_role >= ModuleAccessLevel::Access
             || annotset_role >= ModuleAccessLevel::Access
             || metrology_role >= ModuleAccessLevel::Access
-            || measurement_role >= ModuleAccessLevel::Access;
+            || measurement_role >= ModuleAccessLevel::Access
+            || simulation_role >= ModuleAccessLevel::Access;
 
         if !can_view {
             out.insert(part_id.clone(), PartCapabilities::default());
@@ -2070,10 +2087,12 @@ pub fn resolve_part_caps_by_parents(
         let can_manage_annotsets = annotset_role >= ModuleAccessLevel::Maintainer;
         let can_manage_metrology = metrology_role >= ModuleAccessLevel::Maintainer;
         let can_manage_measurements = measurement_role >= ModuleAccessLevel::Maintainer;
+        let can_manage_simulation = simulation_role >= ModuleAccessLevel::Maintainer;
         let can_edit_contents = can_manage_drawings
             || can_manage_annotsets
             || can_manage_metrology
-            || can_manage_measurements;
+            || can_manage_measurements
+            || can_manage_simulation;
 
         out.insert(
             part_id.clone(),
@@ -2084,11 +2103,13 @@ pub fn resolve_part_caps_by_parents(
                 can_manage_annotsets,
                 can_manage_metrology,
                 can_manage_measurements,
+                can_manage_simulation,
                 can_edit_contents,
                 drawing_role,
                 annotset_role,
                 metrology_role,
                 measurement_role,
+                simulation_role,
             },
         );
     }

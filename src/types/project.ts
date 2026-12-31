@@ -3,8 +3,101 @@ export type DimensionUnit = string;
 export type ActiveModule =
   | "project"
   | "drawing"
+  | "simulation"
   | "metrology"
   | "measurement";
+
+export type ToleranceAnalysisMethod =
+  | "worst_case"
+  | "rss"
+  | "modified_rss"
+  | "monte_carlo";
+
+export type ToleranceDistributionType = "normal" | "uniform" | "triangular";
+
+export type ToleranceSigmaSource = "manual" | "measurement";
+
+export type ToleranceTaInputMode = "dimension" | "measurement" | "manual";
+
+export type ToleranceMeasurementAggregation = "pooled" | "individual";
+
+export interface ToleranceAnnotsetRef {
+  partId: string;
+  drawingId: string;
+  annotsetId: string;
+  dimensionId: string;
+  partName?: string;
+  drawingLabel?: string;
+  annotsetName?: string;
+  dimensionLabel?: string;
+}
+
+export interface ToleranceMeasurementRef {
+  partId: string;
+  datasetId: string;
+  columnKey: string;
+  datasetName?: string;
+  useEmpiricalMean?: boolean;
+}
+
+export interface ToleranceTargetSpec {
+  nominal?: string;
+  upperTol?: string;
+  lowerTol?: string;
+  lsl?: string;
+  usl?: string;
+}
+
+export interface ToleranceContributor {
+  id: string;
+  code?: string;
+  name: string;
+  sign: 1 | -1;
+  sensitivity: number;
+  meanShift?: number;
+  nominal: string;
+  upperTol: string;
+  lowerTol: string;
+  distribution: ToleranceDistributionType;
+  sigmaSource: ToleranceSigmaSource;
+  taInputMode?: ToleranceTaInputMode;
+  manualTolBand?: string;
+  manualSigma: number;
+  annotsetRef?: ToleranceAnnotsetRef | null;
+  measurementRef?: ToleranceMeasurementRef | null;
+  measurementRefs?: ToleranceMeasurementRef[];
+  measurementAggregation?: ToleranceMeasurementAggregation;
+  notes?: string;
+}
+
+export interface ToleranceAnalysisCase {
+  id: string;
+  targetId?: string;
+  description?: string;
+  method: ToleranceAnalysisMethod;
+  targetSigma: number;
+  modifiedRssFactor: number;
+  monteCarloSamples: number;
+  monteCarloSeed: number;
+  targetSpec?: ToleranceTargetSpec | null;
+  targetAnnotsetRef?: ToleranceAnnotsetRef | null;
+  contributors: ToleranceContributor[];
+  notes?: string;
+}
+
+export interface ToleranceAnalysis {
+  id: string;
+  partId: string;
+  kind?: "tolerance_analysis";
+  name: string;
+  unit: string;
+  cases: ToleranceAnalysisCase[];
+  notes?: string;
+  createdAt: string;
+  updatedAt?: string;
+  createdBy?: string;
+  updatedBy?: string;
+}
 
 export type MetrologySubModule = "design" | "verify" | "analyze";
 
@@ -724,6 +817,7 @@ export interface ProjectWorkspaceState {
   activeMetrologySubModule?: MetrologySubModule;
   activeMetrologyDimensionId?: string | null;
   metrologySidebarView?: "designs" | "detail";
+  activeSimulationAnalysisId?: string | null;
   multiWindow?: PersistedMultiWindowState | null;
 }
 
@@ -740,6 +834,7 @@ export interface ProjectData {
   measurements?: MeasurementDataset[];
   assets?: ProjectAssetEntry[];
   metrologyDesigns?: MetrologyDesign[];
+  toleranceAnalyses?: ToleranceAnalysis[];
   /** Persisted UI/viewport state so reopening the .qone restores the exact last session view. */
   workspaceState?: ProjectWorkspaceState | null;
 }

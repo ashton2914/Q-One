@@ -8,6 +8,7 @@ import type {
   PointGroup,
   ProjectAssetEntry,
   ProjectData,
+  ToleranceAnalysis,
 } from "../types/project";
 
 export interface ServerInfo {
@@ -56,11 +57,13 @@ export interface ServerPartCapabilities {
   canManageAnnotsets: boolean;
   canManageMetrology: boolean;
   canManageMeasurements: boolean;
+  canManageSimulation?: boolean;
   canEditContents: boolean;
   drawingRole?: ServerModuleAccessLevel;
   annotsetRole?: ServerModuleAccessLevel;
   metrologyRole?: ServerModuleAccessLevel;
   measurementRole?: ServerModuleAccessLevel;
+  simulationRole?: ServerModuleAccessLevel;
 }
 
 export type ServerResourceRole = "owner" | "contributor" | "other_owner";
@@ -194,6 +197,9 @@ export function extractUnitsFromProject(project: ProjectData): Record<string, un
   for (const meas of project.measurements ?? []) {
     units[`measurement:${meas.id}`] = meas;
   }
+  for (const ta of project.toleranceAnalyses ?? []) {
+    units[`simulation:${ta.id}`] = ta;
+  }
   for (const asset of project.assets ?? []) {
     units[`asset:${asset.id}`] = asset;
   }
@@ -239,6 +245,7 @@ export function assembleProjectFromUnits(
   const pointGroups: PointGroup[] = [];
   const metrologyDesigns: MetrologyDesign[] = [];
   const measurements: MeasurementDataset[] = [];
+  const toleranceAnalyses: ToleranceAnalysis[] = [];
   const assets: ProjectAssetEntry[] = [];
 
   for (const env of envelopes) {
@@ -255,6 +262,8 @@ export function assembleProjectFromUnits(
       metrologyDesigns.push(env.payload as MetrologyDesign);
     } else if (env.unitKey.startsWith("measurement:")) {
       measurements.push(env.payload as MeasurementDataset);
+    } else if (env.unitKey.startsWith("simulation:")) {
+      toleranceAnalyses.push(env.payload as ToleranceAnalysis);
     } else if (env.unitKey.startsWith("asset:")) {
       assets.push(env.payload as ProjectAssetEntry);
     }
@@ -287,6 +296,7 @@ export function assembleProjectFromUnits(
     measurements,
     assets,
     metrologyDesigns,
+    toleranceAnalyses,
     workspaceState: undefined,
   };
   return { project, versions };
@@ -331,6 +341,13 @@ export function applyRemoteUnitUpdate(
       return {
         ...project,
         measurements: (project.measurements ?? []).filter((m) => m.id !== id),
+      };
+    }
+    if (unitKey.startsWith("simulation:")) {
+      const id = unitKey.slice("simulation:".length);
+      return {
+        ...project,
+        toleranceAnalyses: (project.toleranceAnalyses ?? []).filter((t) => t.id !== id),
       };
     }
     if (unitKey.startsWith("asset:")) {
@@ -398,6 +415,14 @@ export function applyRemoteUnitUpdate(
       ? (project.measurements ?? []).map((m) => (m.id === incoming.id ? incoming : m))
       : [...(project.measurements ?? []), incoming];
     return { ...project, measurements };
+  }
+  if (unitKey.startsWith("simulation:")) {
+    const incoming = payload as ToleranceAnalysis;
+    const exists = (project.toleranceAnalyses ?? []).some((t) => t.id === incoming.id);
+    const toleranceAnalyses = exists
+      ? (project.toleranceAnalyses ?? []).map((t) => (t.id === incoming.id ? incoming : t))
+      : [...(project.toleranceAnalyses ?? []), incoming];
+    return { ...project, toleranceAnalyses };
   }
   if (unitKey.startsWith("asset:")) {
     const incoming = payload as ProjectAssetEntry;

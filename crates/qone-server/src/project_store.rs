@@ -14,7 +14,7 @@ use qone_core::archive::{stream_assemble_qone_from_blobs, stream_extract_qone_to
 use qone_core::crypto::{encrypt_qone_stream, EncryptedSeekableReader, QONE_ENC_MAGIC};
 use qone_core::model::{
     Annotset, Dimension, DrawingEntry, MeasurementDataset, MetrologyDesign, Part, PointGroup,
-    ProjectAssetEntry, ProjectData, CURRENT_SCHEMA_VERSION,
+    ProjectAssetEntry, ProjectData, ToleranceAnalysis, CURRENT_SCHEMA_VERSION,
 };
 use qone_core::permissions::{authorize, PermissionContext, ProjectAction, ResourceRole};
 use qone_core::sync::{AuditLogEntry, ConflictPayload, SyncUnitKind};
@@ -594,6 +594,12 @@ pub async fn import_qone_project(
         ));
         acl_entries.push(("measurement", meas.id.clone()));
     }
+    for ta in &project.tolerance_analyses {
+        units_to_insert.push((
+            SyncUnitKind::Simulation(ta.id.clone()).unit_key(),
+            serde_json::to_value(ta).map_err(|e| e.to_string())?,
+        ));
+    }
     for asset in &project.assets {
         units_to_insert.push((
             SyncUnitKind::Asset(asset.id.clone()).unit_key(),
@@ -742,6 +748,7 @@ pub async fn export_qone_project(
     let mut point_groups: Vec<PointGroup> = Vec::new();
     let mut metrology_designs: Vec<MetrologyDesign> = Vec::new();
     let mut measurements: Vec<MeasurementDataset> = Vec::new();
+    let mut tolerance_analyses: Vec<ToleranceAnalysis> = Vec::new();
     let mut assets: Vec<ProjectAssetEntry> = Vec::new();
 
     for (uk, blob, is_enc) in raw_units {
@@ -764,6 +771,9 @@ pub async fn export_qone_project(
             }
             Some(SyncUnitKind::Measurement(_)) => {
                 measurements.push(serde_json::from_value(val).map_err(|e| e.to_string())?);
+            }
+            Some(SyncUnitKind::Simulation(_)) => {
+                tolerance_analyses.push(serde_json::from_value(val).map_err(|e| e.to_string())?);
             }
             Some(SyncUnitKind::Asset(_)) => {
                 assets.push(serde_json::from_value(val).map_err(|e| e.to_string())?);
@@ -793,6 +803,7 @@ pub async fn export_qone_project(
         measurements,
         assets,
         metrology_designs,
+        tolerance_analyses,
         workspace_state: None,
     };
 
@@ -980,6 +991,7 @@ fn can_view_unit(unit_key: &str, caps: &EffectivePartCaps) -> bool {
         Some(SyncUnitKind::Annotset(_)) => caps.annotset_role >= ModuleAccessLevel::Access,
         Some(SyncUnitKind::Mtd(_)) => caps.metrology_role >= ModuleAccessLevel::Access,
         Some(SyncUnitKind::Measurement(_)) => caps.measurement_role >= ModuleAccessLevel::Access,
+        Some(SyncUnitKind::Simulation(_)) => caps.simulation_role >= ModuleAccessLevel::Access,
         _ => caps.can_view,
     }
 }
@@ -1437,7 +1449,10 @@ pub async fn commit_unit(
             }
             _ => ProjectAction::EditDrawingFiles,
         },
-        SyncUnitKind::Annotset(_) | SyncUnitKind::Mtd(_) | SyncUnitKind::Measurement(_) => {
+        SyncUnitKind::Annotset(_)
+        | SyncUnitKind::Mtd(_)
+        | SyncUnitKind::Measurement(_)
+        | SyncUnitKind::Simulation(_) => {
             if current_snapshot.is_none() {
                 ProjectAction::CreateChildUnit
             } else if matches!(requested_action, ProjectAction::ManageUnitLifecycleAndAcl) {
@@ -1502,6 +1517,10 @@ pub async fn commit_unit(
                 actor.is_server_admin
                     || part_caps.as_ref().is_some_and(|c| c.measurement_role == ModuleAccessLevel::Admin)
             }
+            SyncUnitKind::Simulation(_) => {
+                actor.is_server_admin
+                    || part_caps.as_ref().is_some_and(|c| c.simulation_role == ModuleAccessLevel::Admin)
+            }
             _ => actor.is_server_admin,
         };
         let allowed = match &kind {
@@ -1564,6 +1583,17 @@ pub async fn commit_unit(
                         c.measurement_role == ModuleAccessLevel::Admin
                             || (c.measurement_role == ModuleAccessLevel::Maintainer && is_owner)
                             || (c.measurement_role >= ModuleAccessLevel::Access && is_contributor)
+                    })
+                }
+            }
+            SyncUnitKind::Simulation(_) => {
+                if current_snapshot.is_none() {
+                    part_caps.is_some_and(|c| c.simulation_role >= ModuleAccessLevel::Maintainer)
+                } else {
+                    part_caps.is_some_and(|c| {
+                        c.simulation_role == ModuleAccessLevel::Admin
+                            || (c.simulation_role == ModuleAccessLevel::Maintainer && is_owner)
+                            || (c.simulation_role >= ModuleAccessLevel::Access && is_contributor)
                     })
                 }
             }
@@ -1645,6 +1675,7 @@ pub async fn commit_unit(
                     | SyncUnitKind::Annotset(_)
                     | SyncUnitKind::Mtd(_)
                     | SyncUnitKind::Measurement(_)
+                    | SyncUnitKind::Simulation(_)
             ) {
                 tx.execute(
                     "INSERT OR IGNORE INTO resource_acls (project_id, resource_kind, resource_id, user_id, role)
@@ -1825,6 +1856,10 @@ pub async fn delete_unit(
             SyncUnitKind::Measurement(_) => part_caps.is_some_and(|c| {
                 c.measurement_role == ModuleAccessLevel::Admin
                     || (c.measurement_role == ModuleAccessLevel::Maintainer && is_owner)
+            }),
+            SyncUnitKind::Simulation(_) => part_caps.is_some_and(|c| {
+                c.simulation_role == ModuleAccessLevel::Admin
+                    || (c.simulation_role == ModuleAccessLevel::Maintainer && is_owner)
             }),
             SyncUnitKind::Asset(_) => actor.is_server_admin || is_pa,
         };
@@ -2255,7 +2290,7 @@ fn user_has_any_contributor_acl(db: &Db, project_id: &str, user_id: &str) -> Res
 }
 
 fn is_valid_collab_kind(kind: &str) -> bool {
-    matches!(kind, "annotset" | "mtd" | "measurement")
+    matches!(kind, "annotset" | "mtd" | "measurement" | "simulation")
 }
 
 fn collab_unit_key(resource_kind: &str, resource_id: &str) -> String {
@@ -2285,6 +2320,7 @@ fn module_role_for_kind(caps: &EffectivePartCaps, resource_kind: &str) -> Module
         "annotset" => caps.annotset_role,
         "mtd" => caps.metrology_role,
         "measurement" => caps.measurement_role,
+        "simulation" => caps.simulation_role,
         _ => ModuleAccessLevel::None,
     }
 }
@@ -2737,7 +2773,7 @@ pub fn list_my_collaborations(
                 SELECT DISTINCT r.project_id, p.name, r.resource_kind, r.resource_id
                 FROM resource_acls r
                 JOIN projects p ON p.id = r.project_id
-                WHERE r.resource_kind IN ('annotset', 'mtd', 'measurement')
+                WHERE r.resource_kind IN ('annotset', 'mtd', 'measurement', 'simulation')
                   AND EXISTS (
                     SELECT 1 FROM resource_acls r2
                     WHERE r2.project_id = r.project_id
@@ -3658,6 +3694,7 @@ mod tests {
             }],
             assets: vec![],
             metrology_designs: vec![],
+            tolerance_analyses: vec![],
             workspace_state: None,
         };
         write_qone_atomic_with_password(&src_qone, &pdata, &HashMap::new(), &HashMap::new(), None)
@@ -4217,5 +4254,295 @@ mod tests {
         .await
         .unwrap();
         assert_eq!(fetched_dxf, dxf_bytes);
+    }
+
+    #[tokio::test]
+    async fn simulation_unit_rbac_commit_collab_and_delete() {
+        let dir = tempdir().unwrap();
+        let db = Db::open(dir.path()).unwrap();
+        let kc = KeychainState::default();
+        let locks = ProjectLocks::default();
+
+        let admin_id = create_admin(&db, &kc, "admin", "Admin", "admin-pw").unwrap();
+        let admin = AuthenticatedUser {
+            user_id: admin_id,
+            username: "admin".into(),
+            display_name: "Admin".into(),
+            is_server_admin: true,
+            must_change_password: false,
+        };
+        let viewer_id =
+            create_user(&db, &kc, "viewer", "Viewer", None, "pw", true).unwrap();
+        let viewer = AuthenticatedUser {
+            user_id: viewer_id.clone(),
+            username: "viewer".into(),
+            display_name: "Viewer".into(),
+            is_server_admin: false,
+            must_change_password: false,
+        };
+        let maint_id =
+            create_user(&db, &kc, "maint", "Maintainer", None, "pw", true).unwrap();
+        let maint = AuthenticatedUser {
+            user_id: maint_id.clone(),
+            username: "maint".into(),
+            display_name: "Maintainer".into(),
+            is_server_admin: false,
+            must_change_password: false,
+        };
+        let collab_id =
+            create_user(&db, &kc, "collab", "Collaborator", None, "pw", true).unwrap();
+        let collab = AuthenticatedUser {
+            user_id: collab_id.clone(),
+            username: "collab".into(),
+            display_name: "Collaborator".into(),
+            is_server_admin: false,
+            must_change_password: false,
+        };
+
+        let src_qone = dir.path().join("sim.qone");
+        let pdata = ProjectData {
+            schema_version: CURRENT_SCHEMA_VERSION,
+            project_id: "local-sim".into(),
+            name: "Sim RBAC".into(),
+            created_at: "2026-12-31T00:00:00Z".into(),
+            updated_at: "2026-12-31T00:00:00Z".into(),
+            parts: vec![Part {
+                id: "p1".into(),
+                parent_id: None,
+                name: "Housing".into(),
+                part_number: "H-1".into(),
+                notes: "".into(),
+                drawing_ids: vec![],
+                latest_drawing_id: None,
+                created_at: None,
+                updated_at: None,
+                created_by: None,
+                updated_by: None,
+            }],
+            drawings: vec![],
+            dimensions: vec![],
+            point_groups: vec![],
+            measurements: vec![],
+            tolerance_analyses: vec![],
+            metrology_designs: vec![],
+            assets: vec![],
+            workspace_state: None,
+        };
+        write_qone_atomic_with_password(&src_qone, &pdata, &HashMap::new(), &HashMap::new(), None)
+            .unwrap();
+        let pid = import_qone_project(&db, &kc, &locks, dir.path(), &src_qone, None, &admin)
+            .await
+            .unwrap();
+
+        // Grant part access (read-only) to viewer, simulation maintainer to maint & collab
+        let parent_map = HashMap::new();
+        crate::part_rbac::add_part_group_member(
+            &db,
+            &kc,
+            &pid,
+            "p1",
+            "part",
+            "access",
+            "user",
+            &viewer_id,
+            true,
+            &parent_map,
+        )
+        .unwrap();
+        crate::part_rbac::add_part_group_member(
+            &db,
+            &kc,
+            &pid,
+            "p1",
+            "part",
+            "access",
+            "user",
+            &maint_id,
+            true,
+            &parent_map,
+        )
+        .unwrap();
+        crate::part_rbac::add_part_group_member(
+            &db,
+            &kc,
+            &pid,
+            "p1",
+            "simulation",
+            "maintainer",
+            "user",
+            &maint_id,
+            true,
+            &parent_map,
+        )
+        .unwrap();
+        crate::part_rbac::add_part_group_member(
+            &db,
+            &kc,
+            &pid,
+            "p1",
+            "part",
+            "access",
+            "user",
+            &collab_id,
+            true,
+            &parent_map,
+        )
+        .unwrap();
+        crate::part_rbac::add_part_group_member(
+            &db,
+            &kc,
+            &pid,
+            "p1",
+            "simulation",
+            "maintainer",
+            "user",
+            &collab_id,
+            true,
+            &parent_map,
+        )
+        .unwrap();
+
+        let mut ta = qone_core::model::ToleranceAnalysis {
+            id: "ta-1".into(),
+            part_id: "p1".into(),
+            kind: Some("tolerance_analysis".into()),
+            name: "Stackup 1".into(),
+            unit: "mm".into(),
+            cases: vec![],
+            notes: None,
+            created_at: "2026-12-31T00:00:00Z".into(),
+            updated_at: None,
+            created_by: None,
+            updated_by: None,
+        };
+
+        // Read-only viewer cannot create simulation unit
+        let denied_create = commit_unit(
+            &db,
+            &kc,
+            &locks,
+            &pid,
+            "simulation:ta-1",
+            0,
+            None,
+            ProjectAction::EditUnitContents,
+            serde_json::to_value(&ta).unwrap(),
+            "Viewer create denied",
+            &viewer,
+        )
+        .await;
+        assert!(matches!(denied_create, Err(CommitError::Forbidden(_))));
+
+        // Maintainer creates simulation:ta-1 and automatically becomes owner
+        let created = commit_unit(
+            &db,
+            &kc,
+            &locks,
+            &pid,
+            "simulation:ta-1",
+            0,
+            None,
+            ProjectAction::EditUnitContents,
+            serde_json::to_value(&ta).unwrap(),
+            "Create TA",
+            &maint,
+        )
+        .await
+        .unwrap();
+        assert_eq!(created.version, 1);
+
+        // Read-only viewer cannot update or delete
+        let denied_update = commit_unit(
+            &db,
+            &kc,
+            &locks,
+            &pid,
+            "simulation:ta-1",
+            1,
+            None,
+            ProjectAction::EditUnitContents,
+            serde_json::to_value(&ta).unwrap(),
+            "Viewer update denied",
+            &viewer,
+        )
+        .await;
+        assert!(matches!(denied_update, Err(CommitError::Forbidden(_))));
+
+        let denied_delete = delete_unit(
+            &db,
+            &kc,
+            &locks,
+            &pid,
+            "simulation:ta-1",
+            1,
+            &viewer,
+        )
+        .await;
+        assert!(matches!(denied_delete, Err(CommitError::Forbidden(_))));
+
+        // Owner shares simulation:ta-1 with collab as contributor
+        set_resource_collaborator(
+            &db,
+            &kc,
+            &pid,
+            "simulation",
+            "ta-1",
+            &collab_id,
+            true,
+            &maint,
+        )
+        .unwrap();
+
+        // Contributor can update content, cannot delete
+        ta.name = "Stackup 1 Updated".into();
+        let updated = commit_unit(
+            &db,
+            &kc,
+            &locks,
+            &pid,
+            "simulation:ta-1",
+            1,
+            None,
+            ProjectAction::EditUnitContents,
+            serde_json::to_value(&ta).unwrap(),
+            "Collab rename",
+            &collab,
+        )
+        .await
+        .unwrap();
+        assert_eq!(updated.version, 2);
+
+        let collab_del = delete_unit(
+            &db,
+            &kc,
+            &locks,
+            &pid,
+            "simulation:ta-1",
+            2,
+            &collab,
+        )
+        .await;
+        assert!(matches!(collab_del, Err(CommitError::Forbidden(_))));
+
+        // Collaborations list includes simulation resource
+        let my_collabs = list_my_collaborations(&db, &kc, &maint).unwrap();
+        assert!(my_collabs
+            .shared_by_me
+            .iter()
+            .any(|item| item.resource_kind == "simulation" && item.resource_id == "ta-1"));
+
+        // Export .qone round-trips tolerance_analyses
+        let exported = dir.path().join("sim-out.qone");
+        export_qone_project(&db, &kc, &locks, dir.path(), &pid, &admin, None, &exported)
+            .await
+            .unwrap();
+        let (opened, _, _, _) = read_qone_with_password(&exported, None).unwrap();
+        assert_eq!(opened.tolerance_analyses.len(), 1);
+        assert_eq!(opened.tolerance_analyses[0].name, "Stackup 1 Updated");
+
+        // Owner deletes simulation:ta-1
+        delete_unit(&db, &kc, &locks, &pid, "simulation:ta-1", 2, &maint)
+            .await
+            .unwrap();
     }
 }
