@@ -1290,6 +1290,7 @@ mod tests {
             measurements: vec![],
             assets: vec![],
             metrology_designs: vec![],
+            tolerance_analyses: vec![],
             workspace_state: None,
         };
         let shared = Arc::new(RwLock::new(HashMap::from([(
@@ -1594,6 +1595,7 @@ mod tests {
             measurements: vec![],
             assets: vec![],
             metrology_designs: vec![],
+            tolerance_analyses: vec![],
             workspace_state: None,
         };
 
@@ -1805,6 +1807,7 @@ mod tests {
             measurements: vec![],
             assets: vec![],
             metrology_designs: vec![],
+            tolerance_analyses: vec![],
             workspace_state: None,
         };
         let shared = Arc::new(RwLock::new(HashMap::from([(

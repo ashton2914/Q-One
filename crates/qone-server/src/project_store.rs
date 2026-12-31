@@ -14,7 +14,7 @@ use qone_core::archive::{stream_assemble_qone_from_blobs, stream_extract_qone_to
 use qone_core::crypto::{encrypt_qone_stream, EncryptedSeekableReader, QONE_ENC_MAGIC};
 use qone_core::model::{
     Annotset, Dimension, DrawingEntry, MeasurementDataset, MetrologyDesign, Part, PointGroup,
-    ProjectAssetEntry, ProjectData, CURRENT_SCHEMA_VERSION,
+    ProjectAssetEntry, ProjectData, ToleranceAnalysis, CURRENT_SCHEMA_VERSION,
 };
 use qone_core::permissions::{authorize, PermissionContext, ProjectAction, ResourceRole};
 use qone_core::sync::{AuditLogEntry, ConflictPayload, SyncUnitKind};
@@ -594,6 +594,12 @@ pub async fn import_qone_project(
         ));
         acl_entries.push(("measurement", meas.id.clone()));
     }
+    for ta in &project.tolerance_analyses {
+        units_to_insert.push((
+            SyncUnitKind::Simulation(ta.id.clone()).unit_key(),
+            serde_json::to_value(ta).map_err(|e| e.to_string())?,
+        ));
+    }
     for asset in &project.assets {
         units_to_insert.push((
             SyncUnitKind::Asset(asset.id.clone()).unit_key(),
@@ -742,6 +748,7 @@ pub async fn export_qone_project(
     let mut point_groups: Vec<PointGroup> = Vec::new();
     let mut metrology_designs: Vec<MetrologyDesign> = Vec::new();
     let mut measurements: Vec<MeasurementDataset> = Vec::new();
+    let mut tolerance_analyses: Vec<ToleranceAnalysis> = Vec::new();
     let mut assets: Vec<ProjectAssetEntry> = Vec::new();
 
     for (uk, blob, is_enc) in raw_units {
@@ -764,6 +771,9 @@ pub async fn export_qone_project(
             }
             Some(SyncUnitKind::Measurement(_)) => {
                 measurements.push(serde_json::from_value(val).map_err(|e| e.to_string())?);
+            }
+            Some(SyncUnitKind::Simulation(_)) => {
+                tolerance_analyses.push(serde_json::from_value(val).map_err(|e| e.to_string())?);
             }
             Some(SyncUnitKind::Asset(_)) => {
                 assets.push(serde_json::from_value(val).map_err(|e| e.to_string())?);
@@ -793,6 +803,7 @@ pub async fn export_qone_project(
         measurements,
         assets,
         metrology_designs,
+        tolerance_analyses,
         workspace_state: None,
     };
 
@@ -1437,7 +1448,10 @@ pub async fn commit_unit(
             }
             _ => ProjectAction::EditDrawingFiles,
         },
-        SyncUnitKind::Annotset(_) | SyncUnitKind::Mtd(_) | SyncUnitKind::Measurement(_) => {
+        SyncUnitKind::Annotset(_)
+        | SyncUnitKind::Mtd(_)
+        | SyncUnitKind::Measurement(_)
+        | SyncUnitKind::Simulation(_) => {
             if current_snapshot.is_none() {
                 ProjectAction::CreateChildUnit
             } else if matches!(requested_action, ProjectAction::ManageUnitLifecycleAndAcl) {
@@ -1566,6 +1580,11 @@ pub async fn commit_unit(
                             || (c.measurement_role >= ModuleAccessLevel::Access && is_contributor)
                     })
                 }
+            }
+            SyncUnitKind::Simulation(_) => {
+                actor.is_server_admin
+                    || part_caps.is_some_and(|c| c.can_view)
+                    || caps.values().any(|c| c.can_edit_contents)
             }
             SyncUnitKind::Asset(_) => {
                 actor.is_server_admin
@@ -1826,6 +1845,11 @@ pub async fn delete_unit(
                 c.measurement_role == ModuleAccessLevel::Admin
                     || (c.measurement_role == ModuleAccessLevel::Maintainer && is_owner)
             }),
+            SyncUnitKind::Simulation(_) => {
+                actor.is_server_admin
+                    || is_pa
+                    || part_caps.is_some_and(|c| c.can_view)
+            }
             SyncUnitKind::Asset(_) => actor.is_server_admin || is_pa,
         };
         if !allowed {
@@ -3654,6 +3678,7 @@ mod tests {
             }],
             assets: vec![],
             metrology_designs: vec![],
+            tolerance_analyses: vec![],
             workspace_state: None,
         };
         write_qone_atomic_with_password(&src_qone, &pdata, &HashMap::new(), &HashMap::new(), None)

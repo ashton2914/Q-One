@@ -7,6 +7,7 @@ import {
   FileText,
   Plus,
   Ruler,
+  Sigma,
   X,
 } from "lucide-react";
 import type { ProjectData } from "../types/project";
@@ -47,6 +48,8 @@ function ModuleIcon({
   switch (module) {
     case "drawing":
       return <FileText className={`h-3.5 w-3.5 shrink-0 ${toneClass}`} />;
+    case "simulation":
+      return <Sigma className={`h-3.5 w-3.5 shrink-0 ${toneClass}`} />;
     case "metrology":
       return (
         <DraftingCompass className={`h-3.5 w-3.5 shrink-0 ${toneClass}`} />

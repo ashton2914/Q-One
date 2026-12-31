@@ -520,6 +520,8 @@ pub struct ProjectWorkspaceState {
     pub active_metrology_sub_module: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub active_metrology_dimension_id: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub active_simulation_analysis_id: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
@@ -924,6 +926,136 @@ pub struct MetrologyDesign {
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 #[serde(rename_all = "camelCase")]
+pub struct ToleranceAnnotsetRef {
+    pub part_id: String,
+    pub drawing_id: String,
+    pub annotset_id: String,
+    pub dimension_id: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub part_name: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub drawing_label: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub annotset_name: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub dimension_label: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct ToleranceMeasurementRef {
+    pub part_id: String,
+    pub dataset_id: String,
+    pub column_key: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub dataset_name: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub use_empirical_mean: Option<bool>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct ToleranceTargetSpec {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub nominal: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub upper_tol: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub lower_tol: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub lsl: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub usl: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct ToleranceContributor {
+    pub id: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub code: Option<String>,
+    #[serde(default)]
+    pub name: String,
+    pub sign: i8,
+    pub sensitivity: f64,
+    #[serde(default)]
+    pub mean_shift: f64,
+    #[serde(default)]
+    pub nominal: String,
+    #[serde(default)]
+    pub upper_tol: String,
+    #[serde(default)]
+    pub lower_tol: String,
+    #[serde(default)]
+    pub distribution: String,
+    #[serde(default)]
+    pub sigma_source: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub ta_input_mode: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub manual_tol_band: Option<String>,
+    pub manual_sigma: f64,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub annotset_ref: Option<ToleranceAnnotsetRef>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub measurement_ref: Option<ToleranceMeasurementRef>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub measurement_refs: Vec<ToleranceMeasurementRef>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub measurement_aggregation: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub notes: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct ToleranceAnalysisCase {
+    pub id: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub target_id: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub description: Option<String>,
+    #[serde(default)]
+    pub method: String,
+    pub target_sigma: f64,
+    pub modified_rss_factor: f64,
+    pub monte_carlo_samples: u32,
+    pub monte_carlo_seed: u64,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub target_spec: Option<ToleranceTargetSpec>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub target_annotset_ref: Option<ToleranceAnnotsetRef>,
+    #[serde(default)]
+    pub contributors: Vec<ToleranceContributor>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub notes: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct ToleranceAnalysis {
+    pub id: String,
+    pub part_id: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub kind: Option<String>,
+    pub name: String,
+    #[serde(default)]
+    pub unit: String,
+    #[serde(default)]
+    pub cases: Vec<ToleranceAnalysisCase>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub notes: Option<String>,
+    pub created_at: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub updated_at: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub created_by: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub updated_by: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
 pub struct ProjectData {
     pub schema_version: u32,
     pub project_id: String,
@@ -942,6 +1074,8 @@ pub struct ProjectData {
     pub assets: Vec<ProjectAssetEntry>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub metrology_designs: Vec<MetrologyDesign>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub tolerance_analyses: Vec<ToleranceAnalysis>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub workspace_state: Option<ProjectWorkspaceState>,
 }
@@ -1083,5 +1217,71 @@ mod tests {
         let serialized = serde_json::to_string(&draft).unwrap();
         assert!(serialized.contains("\"status\":\"draft\""));
         assert!(serialized.contains("\"draftWorkspace\""));
+    }
+
+    #[test]
+    fn roundtrips_tolerance_analysis_and_defaults_empty_for_legacy_project() {
+        let legacy_project = r#"{
+            "schemaVersion": 1,
+            "projectId": "p-legacy",
+            "name": "Legacy",
+            "createdAt": "2026-01-01T00:00:00Z",
+            "updatedAt": "2026-01-01T00:00:00Z",
+            "parts": [],
+            "drawings": [],
+            "dimensions": []
+        }"#;
+        let parsed: ProjectData =
+            serde_json::from_str(legacy_project).expect("legacy project should deserialize");
+        assert!(parsed.tolerance_analyses.is_empty());
+
+        let ta_json = r#"{
+            "id": "ta-1",
+            "partId": "part-1",
+            "kind": "tolerance_analysis",
+            "name": "Housing Stackup",
+            "unit": "mm",
+            "cases": [{
+                "id": "case-1",
+                "targetId": "G-01",
+                "description": "Gap A",
+                "method": "rss",
+                "targetSigma": 3.0,
+                "modifiedRssFactor": 1.5,
+                "monteCarloSamples": 50000,
+                "monteCarloSeed": 1,
+                "targetSpec": {"nominal": "2.0", "lsl": "1.7", "usl": "2.3"},
+                "contributors": [{
+                    "id": "c-1",
+                    "name": "Housing Depth",
+                    "sign": 1,
+                    "sensitivity": 1.0,
+                    "nominal": "25.0",
+                    "upperTol": "0.15",
+                    "lowerTol": "0.15",
+                    "distribution": "normal",
+                    "sigmaSource": "manual",
+                    "manualSigma": 3.0,
+                    "annotsetRef": {
+                        "partId": "part-2",
+                        "drawingId": "drw-1",
+                        "annotsetId": "ann-1",
+                        "dimensionId": "dim-1"
+                    },
+                    "measurementRef": {
+                        "partId": "part-2",
+                        "datasetId": "meas-1",
+                        "columnKey": "dim:dim-1",
+                        "useEmpiricalMean": true
+                    }
+                }]
+            }],
+            "createdAt": "2026-12-30T00:00:00Z"
+        }"#;
+        let ta: ToleranceAnalysis =
+            serde_json::from_str(ta_json).expect("tolerance analysis should deserialize");
+        let roundtripped: ToleranceAnalysis =
+            serde_json::from_str(&serde_json::to_string(&ta).unwrap()).unwrap();
+        assert_eq!(roundtripped, ta);
     }
 }

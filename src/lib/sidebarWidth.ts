@@ -28,6 +28,13 @@ export const MEASUREMENT_LEFT_SIDEBAR_CONFIG: SidebarWidthConfig = {
   maxWidth: 520,
 };
 
+export const SIMULATION_LEFT_SIDEBAR_CONFIG: SidebarWidthConfig = {
+  storageKey: "qone.simulation.leftSidebarWidth",
+  defaultWidth: 296,
+  minWidth: 230,
+  maxWidth: 520,
+};
+
 /**
  * Clamp a sidebar width to `[minWidth, maxWidth]` and round to integer pixels.
  */

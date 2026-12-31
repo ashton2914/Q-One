@@ -7,6 +7,7 @@ pub enum SyncUnitKind {
     Annotset(String),
     Mtd(String),
     Measurement(String),
+    Simulation(String),
     Asset(String),
 }
 
@@ -18,6 +19,7 @@ impl SyncUnitKind {
             Self::Annotset(id) => format!("annotset:{id}"),
             Self::Mtd(id) => format!("mtd:{id}"),
             Self::Measurement(id) => format!("measurement:{id}"),
+            Self::Simulation(id) => format!("simulation:{id}"),
             Self::Asset(id) => format!("asset:{id}"),
         }
     }
@@ -35,6 +37,7 @@ impl SyncUnitKind {
             "annotset" => Some(Self::Annotset(id.to_string())),
             "mtd" => Some(Self::Mtd(id.to_string())),
             "measurement" => Some(Self::Measurement(id.to_string())),
+            "simulation" => Some(Self::Simulation(id.to_string())),
             "asset" => Some(Self::Asset(id.to_string())),
             _ => None,
         }
@@ -47,6 +50,7 @@ impl SyncUnitKind {
             Self::Annotset(_) => "annotset",
             Self::Mtd(_) => "mtd",
             Self::Measurement(_) => "measurement",
+            Self::Simulation(_) => "simulation",
             Self::Asset(_) => "asset",
         }
     }
@@ -58,6 +62,7 @@ impl SyncUnitKind {
             | Self::Annotset(id)
             | Self::Mtd(id)
             | Self::Measurement(id)
+            | Self::Simulation(id)
             | Self::Asset(id) => Some(id.as_str()),
         }
     }
@@ -134,6 +139,7 @@ mod tests {
             SyncUnitKind::Annotset("a1".to_string()),
             SyncUnitKind::Mtd("m1".to_string()),
             SyncUnitKind::Measurement("meas1".to_string()),
+            SyncUnitKind::Simulation("sim1".to_string()),
             SyncUnitKind::Asset("ast1".to_string()),
         ] {
             let key = kind.unit_key();

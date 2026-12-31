@@ -1806,9 +1806,11 @@ mod tests {
                 active_metrology_design_id: None,
                 active_metrology_sub_module: None,
                 active_metrology_dimension_id: None,
+                active_simulation_analysis_id: None,
             }),
             assets: vec![],
             metrology_designs: vec![],
+            tolerance_analyses: vec![],
             measurements: vec![MeasurementDataset {
                 id: "meas-1".to_string(),
                 part_id: "part-1".to_string(),
@@ -1886,6 +1888,7 @@ mod tests {
             measurements: vec![],
             assets: vec![],
             metrology_designs: vec![],
+            tolerance_analyses: vec![],
             workspace_state: None,
         };
         let empty_map = HashMap::new();
